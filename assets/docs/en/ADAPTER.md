@@ -4,7 +4,7 @@
 
 Each LLM API source corresponds to a Lua script, responsible for request transformation (Go unified format → API format) and response transformation (API format → Go unified format).
 
-<img src="../../branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
+<img src="../../assets/branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
 
 ## Adapter Contract
 
@@ -45,7 +45,7 @@ end
 return adapter
 ```
 
-<img src="../../branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
+<img src="../../assets/branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
 
 ## Unified CompletionRequest Format (Go → Adapter)
 
@@ -65,7 +65,7 @@ return adapter
 }
 ```
 
-<img src="../../branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
+<img src="../../assets/branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
 
 ## Unified CompletionResponse Format (Adapter → Go)
 
@@ -80,7 +80,7 @@ return adapter
 }
 ```
 
-<img src="../../branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
+<img src="../../assets/branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
 
 ## Lua VM Built-in Functions
 
@@ -94,7 +94,7 @@ return adapter
 
 `http_post(url, body)` — Perform HTTP POST request, returns response body as string
 
-<img src="../../branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
+<img src="../../assets/branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
 
 ## Adapting Typical APIs
 
@@ -109,7 +109,7 @@ return adapter
 | **GitHub Models** | `/chat/completions` | `Authorization: Bearer <pat>` | OpenAI compatible |
 | **Ollama** | `/api/chat` | None | Different options format |
 
-<img src="../../branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
+<img src="../../assets/branding/mascot-xiaozhai.webp" width="20" style="border-radius:50%;vertical-align:middle"> :
 
 ## Steps to Add a New Source
 

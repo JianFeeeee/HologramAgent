@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUILD_DIR="${PROJECT_ROOT}/build"
 DIST_DIR="${PROJECT_ROOT}/dist/linux"
 VERSION="${VERSION:-$(git -C "$PROJECT_ROOT" describe --tags --dirty 2>/dev/null || echo "0.7.1")}"
-PACKAGE_ROOT="${PROJECT_ROOT}/package/linux"
+PACKAGE_ROOT="${PROJECT_ROOT}/deploy/packaging/linux"
 GO="${GO:-$(command -v go 2>/dev/null || echo "/home/jianf/go1.26.5/go/bin/go")}"
 
 ARCH="${1:-amd64}"   # amd64 or arm64
@@ -84,10 +84,10 @@ build_go() {
   prepare_gomod || true
   hide_syso
 
-  bash "$PROJECT_ROOT/package/build.sh" "linux/$ARCH" "homed" 2>&1 || {
+  bash "$PROJECT_ROOT/deploy/packaging/build.sh" "linux/$ARCH" "homed" 2>&1 || {
     echo "WARNING: homed build failed (CGO/sqlite3 issue). Server/full packages may be incomplete."
   }
-  bash "$PROJECT_ROOT/package/build.sh" "linux/$ARCH" "waiter" 2>&1 || {
+  bash "$PROJECT_ROOT/deploy/packaging/build.sh" "linux/$ARCH" "waiter" 2>&1 || {
     echo "WARNING: waiter build failed."
   }
 
@@ -240,7 +240,7 @@ SCRIPT
 
 stage_setup() {
   local staging="$1"
-  local setup_src="$PROJECT_ROOT/package/linux/setup.sh"
+  local setup_src="$PROJECT_ROOT/deploy/packaging/linux/setup.sh"
   if [ -f "$setup_src" ]; then
     mkdir -p "$staging/usr/lib/homeagent"
     cp "$setup_src" "$staging/usr/lib/homeagent/setup.sh"
@@ -309,7 +309,7 @@ build_tar() {
   done
 
   # setup script
-  local setup_src="$PROJECT_ROOT/package/linux/setup.sh"
+  local setup_src="$PROJECT_ROOT/deploy/packaging/linux/setup.sh"
   [ -f "$setup_src" ] && cp "$setup_src" "$staging/usr/lib/homeagent/setup.sh"
 
   # GUI if available
@@ -350,7 +350,7 @@ build_rpm() {
   if [ -z "$fpm_bin" ]; then
     echo "  SKIP .rpm: fpm not installed. Install it with: gem install fpm"
     echo "  Alternatively, build RPM on Fedora/RHEL using:"
-    echo "    rpmbuild -ba package/linux/homeagent.spec"
+    echo "    rpmbuild -ba deploy/packaging/linux/homeagent.spec"
     return
   fi
 

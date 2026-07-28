@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # HomeAgent 部署脚本
-# 用法: cd <project-root> && sudo bash tools/deploy/deploy.sh
+# 用法: cd <project-root> && sudo bash deploy/scripts/deploy.sh
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN_DIR="/usr/local/bin"
