@@ -171,8 +171,22 @@ func (v *virtualHost) LoadSkipping(dir string, skip map[string]bool) error {
 // 受限启动用）。让某个实例经虚拟管理器改它，等于让实例改别人的世界 ——
 // 那是越权，而且静默成功会让"我明明配了 failback 白名单"变得无法解释。
 func (v *virtualHost) SetLoadAllowlist(names []string) {
-	// 逆操作：非可写视图直接忽略；可写视图也**不**透传（它不是实例级能力）。
+	// 非可写视图 / 可写视图**都不透传**：它不是实例级能力。
 	_ = names
+}
+
+// loadAllowlistIsSet 报告底层是否设了进程级白名单（判据用）。
+//
+// ★ 它存在的唯一理由是让"SetLoadAllowlist 真的没透传"这条能被**观测**：
+//
+//	接口签名无返回值，光看调用点看不出它是不是空操作。
+func (v *virtualHost) loadAllowlistIsSet() bool {
+	if v == nil || v.real == nil {
+		return false
+	}
+	v.real.mu.RLock()
+	defer v.real.mu.RUnlock()
+	return v.real.allowlist != nil
 }
 
 // VirtualList 是给基座用的便利口：返回本实例可见插件名（已排序）。
@@ -365,4 +379,18 @@ func (v *virtualHost) PluginsAt(agentID string) []string {
 		return nil
 	}
 	return v.real.PluginsAt(agentID)
+}
+
+// LoadAllowlistIsSet 报告某个虚拟管理器**底层**是否真的设了进程级白名单。
+//
+// ★ 导出它只为一条判据服务：`SetLoadAllowlist` 的签名没有 error，
+//
+//	所以"它到底透传了没有"无法从返回值观测 —— 只能从底层状态看。
+//	这不是给生产用的口子（写面仍然只有 `Registry.SetLoadAllowlist` 一个）。
+func LoadAllowlistIsSet(h kernelapi.PluginHost) bool {
+	v, ok := h.(*virtualHost)
+	if !ok || v == nil {
+		return false
+	}
+	return v.loadAllowlistIsSet()
 }
