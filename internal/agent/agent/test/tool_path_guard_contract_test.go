@@ -23,7 +23,6 @@ package test
 // 等于判据侵入被测代码；而"拒绝理由出现在结果里"正是模型与用户看到的那个面。
 
 import (
-	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/device"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,8 +58,12 @@ func pathGuardHarnessDef(t *testing.T, dataDir string, sandbox security.SandboxP
 	if err := tr.RegisterTool(def.Name, def, noop); err != nil {
 		t.Fatalf("RegisterTool: %v", err)
 	}
-	// ★ 执行链是内核设施（装配侧注入）；判据自己当装配侧。
-	a := faces{ToolReg: tr, Security: rt.AsGate(), ToolExec: device.NewExecutor(nil, rt.AsGate(), tr)}.
+	// ★ 执行链是 device 的**能力**（`DeviceFace.Execute`，2026-11-30 去名）。
+	//   判据自己当装配侧：造一个真实的 DeviceView，挂到 `faces.DeviceFace`。
+	//
+	//   为什么不再用 `device.NewExecutor(...)`：那是被删掉的"第二个入口"
+	//   —— 它不带实例身份，结构上无法按实例裁插件/通道授权。
+	a := faces{ToolReg: tr, Security: rt.AsGate(), DeviceDeriver: deviceFaceFor(t, tr, rt.AsGate())}.
 		mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "pathguard", DataDir: dataDir}))
 	t.Cleanup(a.Stop)
 	return a

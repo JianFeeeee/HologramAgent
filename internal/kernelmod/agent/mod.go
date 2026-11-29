@@ -273,16 +273,14 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	agent.MountProviders(provider, providerMgr)
 
 	// ★ 主 agent 私有值已在上面随 `arg` 进 Construct（那里挂得比 installState 早）。
-	// ★ 工具执行设施（内核唯一执行链，由 device 模块产出 `FacToolExec`）：
-	//   基座只转发，宿主每次随 BatchOpts 传入。
+	// ★ 工具执行链**不再单独注入**（2026-11-30 去名）。
 	//
-	//   此前这里是 `toolexec.New()` —— 那个包是**平行实现**，与 device 的执行
-	//   职责重叠，且让 device 退化成空壳。现在执行链归 device，基座从设施取。
-	if impl, ok := k.Require(kernelapi.FacToolExec); ok {
-		if te, _ := impl.(agentCore.ToolExecutor); te != nil {
-			agent.SetToolExec(te)
-		}
-	}
+	// 执行入口是 `DeviceFace.Execute`，而面在 `MountSurface` 里挂好了
+	// （见 agent/deviceface.go）。这里再塞一个执行设施就是第二条路径 ——
+	// 而两条路径必然漂移（其中一条会绕过实例插件门禁）。
+	//
+	// 判据钉住它：`TestNoToolExecFacility` 断言 `FacToolExec` 这个名字
+	// 不许复活（复活即意味着又开了第二条执行路径）。
 
 	mountSemanticFacilities(k, agent)
 	// ★ **装配期只造实例，不启动**（2026-11-26 实测修复）。

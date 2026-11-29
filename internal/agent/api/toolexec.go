@@ -107,7 +107,8 @@ type AgentHandle interface {
 //
 // ★ 为什么声明在这里而不是基座：基座与 device 都要它，而 device import
 //
-//	基座会成环。放叶子包后，"谁实现它"由 `FacToolExec` 决定，与声明位置无关。
+//	基座会成环。放叶子包后，实现方（device 的 `Executor`）与使用方（基座）
+//	都只依赖这一份声明。
 type ToolExecutor interface {
 	// Execute 执行一批工具调用，返回与入参**同序**的结果。
 	//
