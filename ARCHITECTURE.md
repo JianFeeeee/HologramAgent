@@ -377,7 +377,7 @@ internal/agent/agentreg   agent 记录表实现（纯数据）
 
 ## 七、**未完成**（诚实清单，每条给取数）
 
-### 7.1 工具维度的授权三档 —— **已接通**（2026-11-28）
+### 7.1 工具维度的授权三档 —— **已接通**（2026-11-28，2026-11-29 重建复核）
 
 改造前的实测缺口（三处断点）：
 
@@ -441,7 +441,7 @@ security per-agent 判定           → authz.Visible（同一个函数）
 **变异证据**：从 `factsPolicy` 删掉 `AddTools` ⇒ 判据红（`add_tools` 里的工具被拒）；
 让 `GrantOf` 忽略 `AgentFacts` ⇒ plghost 的表与 security 判定分岔，判据红。
 
-### 7.2 skill 归属与按实例裁剪 —— **已接通**（2026-11-28）
+### 7.2 skill 归属与按实例裁剪 —— **已接通**（2026-11-28，2026-11-29 重建复核）
 
 改造前：`SkillEntry` 无 `plugin` 字段，订阅处只读 `path`、**丢弃** `from_plugin`。
 
@@ -644,7 +644,7 @@ grep -rn "onProcCrash|crashplugin|Crash" --include=*_test.go internal/plugin/
    `crashplugin.go` 当前**不注册任何工具** ⇒ 也无法经 `core.tool(name)` 触发。
 2. e2e 环境 12 个插件全是内置 ⇒ 造不出真实进程崩溃。
 
-### 7.5 `iobus` 一个模块两职责 —— **已拆完**（2026-11-28）
+### 7.5 `iobus` 一个模块两职责 —— **已拆完**（2026-11-28，2026-11-29 重建复核）
 
 改造前：`kernelmod/iobus` 同时提供
 
@@ -693,7 +693,7 @@ grep -n "func (r \*Registry) IOManager" internal/plugin/registry.go
 [homed] kernel assembly complete: 7 layers / 16 modules
 ```
 
-### 7.6 `stagehost` 改插件的包级全局 —— **已消除**（2026-11-28）
+### 7.6 `stagehost` 改插件的包级全局 —— **已消除**（2026-11-28，2026-11-29 重建复核）
 
 改造前（`stagehost` 的 `Init` 里）：
 
@@ -1156,6 +1156,31 @@ agent.Start（挂订阅）        ← 晚于插件加载 ⇒ 那次通知永远�
 ```text
 ALL PASS —— 本轮五条判定在真实内核上均生效
 ```
+
+### 重建记录（2026-11-29）
+
+`git checkout -- internal/` 误操作把 2026-11-27 18:25 之后对**已跟踪文件**的
+全部修改抹掉（未跟踪的新文件与判据幸存）。恢复过程不用记忆，用**编译产物**
+反推：`/var/tmp/e2e/homed-e2e`（崩溃前二进制，带 DWARF）给出结构体字段的
+**字节偏移**与函数签名，`/var/tmp/goc` 缓存的包对象给出每个包的方法集。
+
+据此修正了记忆版的三处偏差：
+
+| 项 | 记忆版 | 事实（DWARF） |
+| --- | --- | --- |
+| `DeviceView.stages` | 无此字段 | `*VirtualStageHost`（偏移 112） |
+| `DeviceView.Real()` | 无此方法 | 返回 `*agentIO.IOManager` |
+| `Device` 字段序 | `bus`/`subs` 位置含糊 | `io→plugins→tools→stages→exe→bus→subs→subsMu→…` |
+
+同时补回 e2e 抓到的两处真实缺陷（不是重建遗漏，是原本就没接线）：
+
+- `worker` 的 `Construct/Admin` 用 `Of(hostRoot(host))` 取载体，而根主 agent
+  的载体从未创建 ⇒ 建 worker 恒报"宿主不是实例管理器"。改用 `ensure`。
+- `pluginhost` 把 `FacKernelIO` 列在 `Requires` 里，而它自己就是 IOManager 的
+  产出者 ⇒ 自依赖，装配期报"循环依赖"。已改为 `Provides`。
+
+验收：四项绿（build / vet / gofmt / test -race）+ 干净 worktree 复验 +
+真内核三套 e2e（`e2e-structure` 13 条 / `e2e-round7` 12 条 / `e2e-extreme` 20 子并发）全 PASS。
 
 ### 7.7 待裁定（不许自己定）
 
