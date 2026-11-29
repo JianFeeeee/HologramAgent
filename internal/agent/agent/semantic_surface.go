@@ -272,6 +272,32 @@ func (a *Agent) MountSurface(io *agentIO.IOManager, stageHost *kit.StageHostType
 	//   IO 不再经 AgentConfig 传入，所以 New 里那段接线搬到了这里；
 	//   漏掉的后果是"通道归属路由与 L4 夹取在装配后静默失效"。
 	a.wireIO()
+
+	// ★ 授权事实落表（幂等）：子实例的表是**此刻**才到手的。
+	//   见 `recordFacts` 的注释（只在 New 里写 ⇒ 子一条记录都没有）。
+	//
+	// ⚠️ 必须**先解锁再调用**：本函数整段持 `semanticMu`，
+	//   而 `agentsRegistry()` 会读 `a.agents`（同一把锁）⇒ 自死锁。
+	//   所以这里复制所需字段后解锁，再落表。
+	a.semanticMu.Unlock()
+	a.recordFacts()
+	a.semanticMu.Lock()
+
+	// ★ 设备面也在这里挂（**同一处装配点**）。
+	//
+	// 为什么收进 MountSurface 而不是让每个装配点各调一次
+	// `MountDeviceFace`：那条路漏了三处（root / resident / rtchild /
+	// worker / 插件类型全都没调）⇒ 面恒 nil ⇒
+	//
+	//	① 渲染侧退回全局工具表（deny 不生效）
+	//	② 执行侧 `PluginVisible` 恒 nil ⇒ 门禁恒放行
+	//	③ `RunStage` 退回全量（禁插件的勾子照样跑）
+	//
+	// 而所有装配点都会调 MountSurface（它是"把这个实例接进内核"的唯一步骤）
+	// ⇒ 挂在这里，**结构上**不可能漏。失败留痕但不阻断（无内核 = 独立使用）。
+	if err := a.MountDeviceFaceFromKernel(); err != nil {
+		a.Logf("mount device face: %v", err)
+	}
 }
 
 // MountProviders 挂载**模型源**（只有主 agent 与需要独立选源的根实例用）。

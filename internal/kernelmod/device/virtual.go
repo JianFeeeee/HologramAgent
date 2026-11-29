@@ -85,7 +85,17 @@ type DeviceView struct {
 // VirtualDevice 返回某实例视角的虚拟设备管理器。
 //
 // 每次调用返回新对象（只几个指针，无快照）⇒ 设备/通道/插件变化**立刻**反映。
-func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []string) *DeviceView {
+// ★ 返回类型是 `kernelapi.DeviceFace`（接口）**不是** `*DeviceView`：
+//
+//	  Go 的接口方法签名要求返回类型逐字一致 —— 返回具体类型时
+//	  `*Device` 结构上**不满足** `VirtualDeviceDeriver`，而装配点拿到它做
+//	  窄契约断言就失败。实测症状（真内核）：
+//
+//		mount device face: agent: 设备面实现不满足 kernelapi.VirtualDeviceDeriver
+//
+//	  ⇒ 每个实例的设备面恒 nil ⇒ 渲染退回全局表、插件门禁恒放行。
+//	  判据发现不了它（判据自己直接用 `*device.Device`，不经接口断言）。
+func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []string) kernelapi.DeviceFace {
 	if d == nil {
 		return nil
 	}
@@ -693,3 +703,9 @@ func (v *DeviceView) RestoreChannelsOnReady() (int, int) {
 	}
 	return v.owner.RestoreChannelsOnReady()
 }
+
+// 编译期钉住派生口（改签名即红）。
+var (
+	_ kernelapi.VirtualDeviceDeriver = (*Device)(nil)
+	_ kernelapi.DeviceFace           = (*DeviceView)(nil)
+)

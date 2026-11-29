@@ -89,6 +89,18 @@ type AgentHandle interface {
 	// ★ 为什么归实例而不是设施：归档目录是**本实例的 dataDir**
 	//   （`<data>/agents/<type>/<id>/file_baseline/`），设施不知道它是谁。
 	ArchiveBeforeWrite(path string) (bool, error)
+
+	// PluginVisible 报告某插件**对本实例**是否可见（§7.2 执行面的那把尺）。
+	//
+	// # 为什么执行链必须问它
+	//
+	// 渲染侧已经把不可见插件的工具剔掉了，但模型可以**直接点名**调一个
+	// 它没见过的工具。没有这道判定，`deny_plugins:["cli"]` 的实例就是
+	// "看不见、调得了"—— 授权在渲染面生效、在执行面失效。
+	//
+	// 判定实现在 plghost（`Grant.PluginVisible`），实例侧只转述。
+	// ★ 未装配插件面（单测 / 独立工具）⇒ 返回 true（存量 fail-open 契约）。
+	PluginVisible(plugin string) bool
 }
 
 // ToolExecutor 是**工具执行设施**的契约（内核实现，基座转发）。

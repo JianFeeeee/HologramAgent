@@ -171,6 +171,7 @@ func (m *M) spawnRTChildForAdmin(arg map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("rt: create 必须成对给出 inputch 与 outputch（当前 inputch=%q outputch=%q）。\n%s",
 			input, output, m.listRTChannels())
 	}
+	grant := registry.ParseGrantArg(arg)
 	got, err := m.SpawnRTChild(RTChildOptions{
 		ID:                id,
 		Input:             input,
@@ -183,8 +184,13 @@ func (m *M) spawnRTChildForAdmin(arg map[string]interface{}) (string, error) {
 		WorkDir:         strings.TrimSpace(strOf(arg, registry.ArgWorkDir)),
 		TempPath:        filepath.Join(strings.TrimSpace(strOf(arg, registry.ArgWorkDir)), rtGraphFileName),
 		AllowGraphWrite: boolOf(arg, "allow_graph_write"),
-		AllowedTools:    splitComma(strOf(arg, "allowed_tools")),
-		DenyTools:       splitComma(strOf(arg, "deny_tools")),
+		// ★ 七档一个解析点（`registry.ParseGrantArg`），不手抄键名。
+		AllowedTools:   grant.AllowedTools,
+		AddTools:       grant.AddTools,
+		DenyTools:      grant.DenyTools,
+		AllowedPlugins: grant.AllowedPlugins,
+		AddPlugins:     grant.AddPlugins,
+		DenyPlugins:    grant.DenyPlugins,
 	})
 	if err != nil {
 		return "", err

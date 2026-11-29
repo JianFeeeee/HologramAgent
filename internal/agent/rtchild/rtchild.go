@@ -520,7 +520,13 @@ type RTChildOptions struct {
 	// 但 R3 说的是“内核不拔工具”，不是“父不能收窄”—— 通话场景下
 	// 把 cmd_run 这类高危工具从子手里拿掉是合理且必要的。
 	AllowedTools []string
+	AddTools     []string
 	DenyTools    []string
+
+	// 插件三档（§7.2）。
+	AllowedPlugins []string
+	AddPlugins     []string
+	DenyPlugins    []string
 }
 
 // rtChildDefaultPrompt 是 rtchild 的默认系统提示词。
@@ -632,7 +638,11 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		// ★ 同一个注册表指针（不是拷贝）：插件运行时更新的段立刻对子 agent 生效。
 		AllowedOutputs: []string{opts.Output},
 		AllowedTools:   opts.AllowedTools,
+		AddTools:       opts.AddTools,
 		DenyTools:      opts.DenyTools,
+		AllowedPlugins: opts.AllowedPlugins,
+		AddPlugins:     opts.AddPlugins,
+		DenyPlugins:    opts.DenyPlugins,
 		// ★ 工作目录由内核分配（用户裁定 2026-11-19）。
 		WorkDir:      opts.WorkDir,
 		KernelSource: string(m.A.ID()),

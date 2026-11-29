@@ -30,7 +30,13 @@ type ResidentOptions struct {
 	PreferredProvider string
 	OffloadOwned      bool
 	AllowedTools      []string
+	AddTools          []string
 	DenyTools         []string
+
+	// 插件三档（§7.2）：插件不许 ⇒ 它注册的工具/stage/通道/提示词段全不生效。
+	AllowedPlugins []string
+	AddPlugins     []string
+	DenyPlugins    []string
 }
 
 // ResidentInfo 是父对某个驻留子的可查询状态。
