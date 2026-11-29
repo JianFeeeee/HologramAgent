@@ -133,6 +133,22 @@ type Registry struct {
 	// 设备工具放行 —— 保持存量行为不变。
 	deviceAuth func(deviceID string) bool
 
+	// kernelCfg 是**内核装配期的配置注入**（§7.6：消除 stagehost 的包级全局）。
+	//
+	// cli socket 路径、webui 监听地址这类"内核知道、插件要用"的值，
+	// 之前经 `cli.DefaultSocket = ...` / `webui.SetListenOverride(...)`
+	// 写进插件的包级变量 —— 那条路让内核模块必须 import 每个插件（分层倒挂），
+	// 而且多实例下必然串味。改成装配期注入 + 插件从 factory 的 cfg 读。
+	kernelCfg map[string]string
+
+	// agentIndex 是 agent 记录表的只读面（推注自第 6 层）。
+	//
+	// ★ 用途：`GrantOf` 从「运行期 grants」升级为「AgentFacts ∪ 运行期」
+	//   需要读记录表。plghost 在第 4 层、agent 在第 6 层 ⇒ 只能推注。
+	agentIndex kernelapi.AgentIndex
+
+	// knownDisabled 记住"本次进程里因缺依赖/不兼容被跳过的插件"。
+	// 与持久化的 disabled_plugins 配置是两件事（那个跨重启）。
 	knownDisabled map[string]bool
 	allowlist     map[string]bool
 
@@ -230,6 +246,7 @@ func NewRegistry() *Registry {
 		pluginAutoRestart: make(map[string]bool),
 		sdkRefs:           make(map[string]*sdk.PluginSDK),
 		knownDisabled:     make(map[string]bool),
+		kernelCfg:         map[string]string{},
 		runtimeStopped:    make(map[string]bool),
 		pluginHashes:      make(map[string]string),
 		pluginChannels:    make(map[string]*pluginChannelSet),
@@ -627,11 +644,15 @@ func (r *Registry) SetGrant(agentID string, g Grant) {
 	gc := g
 	r.grants[agentID] = &gc
 	r.mu.Unlock()
+	// 落盘（内存态已生效；落盘失败只记日志，不阻断 —— 本次跑得起来，
+	// 代价是重启后这份授权丢失，而那是可观测的降级）。
+	logIfErr("保存授权表", r.saveGrants())
 	r.publishGrantUpdate(agentID)
 }
 
 // ClearGrant 删除某实例的授权（实例销毁时调用）。
 func (r *Registry) ClearGrant(agentID string) {
+	defer func() { logIfErr("保存授权表", r.saveGrants()) }()
 	if r == nil || agentID == "" {
 		return
 	}
@@ -682,17 +703,51 @@ func (r *Registry) publishPluginsChanged(agentID, reason, pluginName string) {
 }
 
 // GrantOf 返回某实例的授权声明（不存在 ⇒ 零值 + false）。
+// GrantOf 返回某实例的**合成授权**：`AgentFacts ∪ 运行期 grants`。
+//
+// # 为什么要合成（§7.1 的核心断点）
+//
+// 改造前这里只读 `r.grants`，而那张 map 的**生产写入方是零** ——
+// `admin_child` 的七档参数写进的是记录表（`AgentFacts`），plghost 从不知道。
+// 症状：给子 declare `add_tools:["cmd_*"]` 完全无效（表里没有），
+// 而父以为收窄/放宽都配好了。
+//
+// # 为什么是并集而不是覆盖
+//
+//	记录表      创建时的**静态事实**
+//	grants      运行期的**二次调整**（SetGrant / ClearGrant）
+//
+// 覆盖会让"先声明后调整"丢掉一侧。逐档取并集是唯一不丢信息的选择
+// （收紧靠 Deny 档，它在表运算里优先级最高，不会被并集削弱）。
 func (r *Registry) GrantOf(agentID string) (Grant, bool) {
 	if r == nil || agentID == "" {
 		return Grant{}, false
 	}
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	g, ok := r.grants[agentID]
-	if !ok || g == nil {
+	var rt Grant
+	if ok && g != nil {
+		rt = *g
+	}
+	idx := r.agentIndex
+	r.mu.RUnlock()
+
+	// Facts 侧（可能没有：裸实例 / 未推注记录表）。
+	var f model.AgentFacts
+	if idx != nil {
+		if f2, has := idx.Facts(agentID); has {
+			f = f2
+		}
+	}
+	hasFacts := idx != nil
+
+	if !ok && !hasFacts {
 		return Grant{}, false
 	}
-	return *g, true
+	if !hasFacts {
+		return rt, true
+	}
+	return mergeGrants(grantFromFacts(f), rt), true
 }
 
 func (r *Registry) RegisterNative(name string, factory NativeFactory) {
@@ -976,6 +1031,9 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 		RegOutputUnreg:    regOutputUnreg,
 		RegInput:          regInput,
 		PluginMgr:         r,
+		// ★ SourceVis 是**实例级**询问口（§7.2）：插件按调用方身份问
+		//   "那个实例看得见哪些插件"，自己不判。
+		SourceVis: r,
 		// ★ 晚绑定（2026-10-26 真机 503 实测）。
 		//
 		// 原先把 deps.kernelCtl 的**当时的取值**交给插件，而 webui 由
@@ -2334,15 +2392,41 @@ func (r *Registry) tryDynamic(plgDir, name string, config map[string]interface{}
 	return tryLoadLua(plgDir, name, config)
 }
 
+// readConfig 读插件目录里的 skill.json，并**合并内核装配期注入**（§7.6）。
+//
+// 合并顺序：磁盘值先、内核注入后 ⇒ **启动参数覆盖磁盘配置**（运维显式
+// 指定优先）。反过来的后果是"--webui 127.0.0.1:18202"这类调试参数被
+// 配置文件里上一次的值静默顶掉。
+//
+// ★ 两个坑都在这里踩过：
+//
+//	① `json.Unmarshal` 对 `null` **不报错**，但 map 仍是 nil ⇒ 直接往
+//	   nil map 写会 panic。所以先判 nil 再补。
+//	② 读失败（文件不存在）也必须把内核注入交出去 —— 否则"配置文件没写"
+//	   会连带丢掉启动参数。
 func (r *Registry) readConfig(plgDir string) map[string]interface{} {
 	cfg := map[string]interface{}{}
-	data, err := os.ReadFile(filepath.Join(plgDir, "skill.json"))
-	if err != nil {
-		return cfg
+	if data, err := os.ReadFile(filepath.Join(plgDir, "skill.json")); err == nil {
+		var meta map[string]interface{}
+		if err := json.Unmarshal(data, &meta); err == nil && meta != nil {
+			cfg = meta
+		}
 	}
-	var meta map[string]interface{}
-	if err := json.Unmarshal(data, &meta); err == nil {
-		return meta
+
+	r.mu.RLock()
+	injected := make(map[string]string, len(r.kernelCfg))
+	for k, v := range r.kernelCfg {
+		injected[k] = v
+	}
+	r.mu.RUnlock()
+
+	if cfg == nil {
+		cfg = map[string]interface{}{}
+	}
+	for k, v := range injected {
+		if v != "" {
+			cfg[k] = v
+		}
 	}
 	return cfg
 }
@@ -2434,4 +2518,129 @@ func editDistance(a, b string) int {
 		prev = cur
 	}
 	return prev[len(rb)]
+}
+
+// ───────────────────────── §7.6 配置注入（替代包级全局）─────────────────────────
+
+// 内核装配期可注入的配置键（插件从 factory 的 cfg 读，不再读包级变量）。
+const (
+	// KernelCfgCLISocket 是 cli 插件的 unix socket 路径。
+	KernelCfgCLISocket = "kernel.cli_socket"
+	// KernelCfgWebUIAddr 是 webui 插件的监听地址（覆盖配置项）。
+	KernelCfgWebUIAddr = "kernel.webui_addr"
+)
+
+// SetKernelConfig 注入装配期配置（启动参数覆盖磁盘配置，见 readConfig）。
+func (r *Registry) SetKernelConfig(cfg map[string]string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kernelCfg == nil {
+		r.kernelCfg = map[string]string{}
+	}
+	for k, v := range cfg {
+		if v != "" {
+			r.kernelCfg[k] = v
+		}
+	}
+}
+
+// kernelCfgLocked 读注入值（调用方持锁）。
+func (r *Registry) kernelCfgLocked(key string) string {
+	if r == nil || r.kernelCfg == nil {
+		return ""
+	}
+	return r.kernelCfg[key]
+}
+
+// ───────────────────────── Grant 合成（Facts ∪ 运行期）─────────────────────────
+
+// grantFromFacts 把实例的**声明事实**转成 Grant。
+//
+// ★ 为什么要有这一步：`admin_child` 的七档参数写进记录表（AgentFacts），
+//   而 plghost 的 grants map 只由运行期 SetGrant 写。不合成的话
+//   "给子 declare add_tools" 在 plghost 侧完全无效（表里没有）。
+func grantFromFacts(f model.AgentFacts) Grant {
+	return Grant{
+		AllowPlugins: f.AllowedPlugins,
+		AddPlugins:   f.AddPlugins,
+		DenyPlugins:  f.DenyPlugins,
+		AllowTools:   f.AllowedTools,
+		AddTools:     f.AddTools,
+		DenyTools:    f.DenyTools,
+	}
+}
+
+// mergeGrants 合并两份声明（**并集**语义：任一处允许即允许）。
+//
+// ★ 为什么不是"后者覆盖前者"：记录表是**创建时**的静态事实，运行期
+//   SetGrant 是**后来**的放宽/收紧。覆盖会让先声明后收紧的情况丢掉收紧，
+//   反过来会让先收紧后放宽的情况丢掉放宽。逐档取并集是唯一不丢信息的选择。
+func mergeGrants(a, b Grant) Grant {
+	return Grant{
+		AllowPlugins: append(append([]string{}, a.AllowPlugins...), b.AllowPlugins...),
+		AddPlugins:   append(append([]string{}, a.AddPlugins...), b.AddPlugins...),
+		DenyPlugins:  append(append([]string{}, a.DenyPlugins...), b.DenyPlugins...),
+		AllowTools:   append(append([]string{}, a.AllowTools...), b.AllowTools...),
+		AddTools:     append(append([]string{}, a.AddTools...), b.AddTools...),
+		DenyTools:    append(append([]string{}, a.DenyTools...), b.DenyTools...),
+	}
+}
+
+// SetAgentIndex 由 agent 模块**推注**记录表只读面（第 6 层 → 第 4 层）。
+func (r *Registry) SetAgentIndex(idx kernelapi.AgentIndex) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.agentIndex = idx
+}
+
+// PluginsAt 回答"某实例可见的插件名"（skillmgr 一类插件问它，自己不判）。
+func (r *Registry) PluginsAt(agentID string) []string {
+	if r == nil {
+		return nil
+	}
+	if agentID == "" {
+		return r.List()
+	}
+	g, ok := r.GrantOf(agentID)
+	if !ok {
+		return r.List()
+	}
+	all := r.List()
+	out := make([]string, 0, len(all))
+	for _, n := range all {
+		if g.PluginVisible(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// PluginMgrFor 返回某实例视角的插件管理器（**实例级**：谁能改什么）。
+//
+// 与 `PluginMgr()` 的分工（用户裁定保留两条道路）：
+//
+//	PluginMgr()              进程级：这个内核装了什么（只读）
+//	PluginMgrFor(agentID, w) 实例级：启停/重载要过门禁
+//
+// 返回类型是 sdk.PluginManager（插件侧看到的那张面），
+// 而 kernelapi.PluginHost 是内核侧的面 —— virtualHost 同时实现两者。
+func (r *Registry) PluginMgrFor(agentID string, writable bool) sdk.PluginManager {
+	if r == nil {
+		return nil
+	}
+	return r.VirtualPlugins(agentID, writable).(sdk.PluginManager)
+}
+
+// IOManager 返回本 plghost 持有的设备与通道管理器（§7.5 拆分后的归属）。
+func (r *Registry) IOManager() *agentIO.IOManager {
+	if r == nil {
+		return nil
+	}
+	return r.iom
 }

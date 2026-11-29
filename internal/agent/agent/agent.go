@@ -301,7 +301,25 @@ type Agent struct {
 
 	// device 是**内核持有的设备数据面**（用户裁定：与 toolcall 同类 ——
 	// 基座接受请求、内核统一调用、经防火墙）。它**不是**任何类型的私有状态。
-	device   agentAPI.DeviceSurface
+	device agentAPI.DeviceSurface
+
+	// deviceFace 是本实例的**虚拟设备管理器**（每实例一份，装配期挂一次）。
+	//
+	// ★ 它与上面的 `device` 是两件事：
+	//
+	//	device      内核级的设备抽象（`DeviceSurface`，装配点给的实现）
+	//	deviceFace  按 agentID 算定的**视图**（`kernelapi.DeviceFace`）
+	//
+	// 基座只持字段、只读；派生口由装配侧给（`MountDeviceFace`），
+	// 基座内部只做窄契约断言 —— 它不认识 device 包。
+	//
+	// ★ 为什么要字段而不是每次现取：面是**算定快照**（确定性要求），
+	//   底层变了由 `EventDevicesChanged` 通知重挂。现取会每次重算三张表。
+	deviceFace kernelapi.DeviceFace
+
+	// deviceMu 保护 deviceFace（挂载是装配期动作，读取来自运行期热路径）。
+	//
+	// ★ 与 `device` 分开：`device` 是装配期一次写入、之后只读，无需锁。
 	deviceMu sync.RWMutex
 
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**

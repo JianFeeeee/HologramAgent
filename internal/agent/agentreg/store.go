@@ -125,6 +125,21 @@ func (s *Store) Facts(id string) (model.AgentFacts, bool) {
 }
 
 // Present 报告某 agent 是否有记录。
+// ParentOf 返回某 agent 的父（`AgentRecord.ParentID`；根实例 ⇒ ok=false）。
+//
+// ★ 它是"谁是子"这个事实的**唯一来源**（用户裁定 A）：通道划分、
+//   子实例管辖范围、上行通路归属全部问它，不让调用方声明。
+func (s *Store) ParentOf(id string) (string, bool) {
+	if s == nil || id == "" {
+		return "", false
+	}
+	rec, ok := s.record(id)
+	if !ok || rec.ParentID == "" {
+		return "", false
+	}
+	return rec.ParentID, true
+}
+
 func (s *Store) Present(id string) bool {
 	if s == nil || id == "" {
 		return false

@@ -117,17 +117,19 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, tc ag
 // ★ 未命中任何一处 ⇒ 响亮报错并给出可执行指引（不静默成功）。
 func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentPkg.ToolCall) toolOutcome {
 	// ① 注册表（谁拥有能力谁登记）。
-	// ★ 基座登记的工具（`admin_child` 族 / 内核族 `llm_*` / `secret_*` / …）
-	//   执行体就是基座自己的方法，要读写本实例字段 —— 那不是设施能替代的，
-	//   所以交给实例句柄执行。
-	if text, handled := h.DialTool(ctx, tc); handled {
-		return toolOutcome{Text: text}
-	}
+	//
+	// ★ 走 `kit` 的注册表执行体，**不回调基座**：路由在 2026-11-27 之后是
+	//   「基座先挑走自己那批，剩下整批给 device」⇒ 进到 device 的永远不可能是
+	//   基座工具 ⇒ 那条 `DialTool` 回调是死路径（已实测零调用）。
+	//   留着它等于保留一条"device 反向依赖基座执行体"的口子。
+	//
+	// ★ 调用方身份同时下传：skillmgr 一类插件要按**发起实例**裁剪内容，
+	//   而它自己看不到别的实例（`h.AgentID()` 是内核本来就有的实例事实）。
 
 	// ② 插件工具。
 	if deps.Tools != nil {
 		if tr := deps.Tools.ToolRegistry(); tr != nil {
-			result, err := tr.ExecuteToolCtx(ctx, tc.Name, tc.Arguments)
+			result, err := tr.ExecuteToolCtx(ctx, tc.Name, tc.Arguments, h.AgentID())
 			if err == nil {
 				return toolOutcome{Text: kit.RenderToolResult(tc.Name, result), Raw: result}
 			}

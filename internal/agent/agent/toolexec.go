@@ -12,58 +12,30 @@ package agent
 // SDK 做不到（§1.2 的判据）。
 
 import (
-	"context"
-
-	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
-
+	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 )
 
-// ToolExecutor 是内核工具执行链的入口。
+// ToolExecutor 是内核工具执行链的入口 —— **直接别名到叶子契约**。
 //
-// ## 谁实现它
+// # 为什么是别名而不是自己的声明（2026-11-29 收敛）
 //
-// `internal/kernelmod/toolexec`（内核设施模块），装配时
-// `ks.Provide(kernelapi.FacToolExec, impl)`。基座从挂载点取它并转发。
+// 改造前这里声明了一份 `ToolExecutor` + `AgentHandleFace`，而
+// `internal/agent/api` 里也有一份同形的 `ToolExecutor` + `AgentHandle`。
+// 两个同形接口的后果：
 //
-// ## 为什么契约在基座而不是 kernelapi
+//	① `*Agent` 实现了其中一个、不实现另一个 ⇒ 装配期报"值类型不匹配"
+//	② device 只能断言成基座的接口 ⇒ `FacToolExec` 有名字没契约
 //
-// `kernelapi` 是叶子层，而契约值里带 `sdk.ToolDef`，`sdk` 又 import `kernelapi`
-// —— 放进去直接成环。基座本来就 import sdk，所以契约放在这里零代价；
-// 而 `agent` 不被任何内核模块 import（`kernelmod/toolexec` import 它是合法方向）。
-//
-// ## 为什么不用 `any` 传参
-//
-// 试过：`Execute(ctx, calls any, opts any) any` + 装配侧断言。
-// 那是把**类型安全**换成"运行期断言失败"，而调用点只有一处 —— 不值得。
-type ToolExecutor interface {
-	// Execute 执行一批工具调用，返回与入参**同序**的结果。
-	//
-	// ★ 只有三个参数（2026-11-27 收敛）：`ctx` 取消域、`h` 实例句柄、
-	//   `calls` 要执行什么。此前还有 `BatchOpts` 的 7 个字段，其中 4 个是
-	//   死字段或逃逸（见 kernelmod/device/toolexec_batch.go 的注释）。
-	Execute(ctx context.Context, h AgentHandleFace, calls []ToolCall) []BatchResult
-}
+// 现在契约只在叶子（`internal/agent/api`），基座与 device 各自别名到它。
+// 层层别名保证**只有一份定义**，`go build` 直接钉住形状一致。
+type ToolExecutor = agentAPI.ToolExecutor
 
-// AgentHandleFace 是执行链需要的**实例句柄**（由基座实现）。
-//
-// 只含执行链替代不了的四样：身份、取消登记、交回基座工具、工具阶段。
-// 安全闸 / io / 插件工具表 / 工具声明全部由 device 从设施自取。
-type AgentHandleFace interface {
-	AgentID() string
-	IsChild() bool
-	DialTool(ctx context.Context, call ToolCall) (string, bool)
-	RegisterToolCancel(cancel context.CancelFunc) uint64
-	UnregisterToolCancel(id uint64)
-	RunToolStage(stage sdk.Stage, tc ToolCall, result *sdk.ToolResult) (bool, *sdk.StageContext)
-	// ArchiveBeforeWrite 在写操作前归档文件（受保护路径的可回滚基线）。
-	//
-	// ★ 为什么归实例而不是设施：归档目录是**本实例的 dataDir**
-	//   （`<data>/agents/<type>/<id>/file_baseline/`），设施不知道它是谁。
-	ArchiveBeforeWrite(path string) (bool, error)
-}
+// AgentHandle 是执行链需要的实例句柄 —— 同样别名到叶子契约。
+type AgentHandle = agentAPI.AgentHandle
 
+// ToolExecOf 向内核取**工具执行设施**（未装配 ⇒ nil）。
 // ToolExecOf 向内核取**工具执行设施**（未装配 ⇒ nil）。
 //
 // 与 `ToolRegistryOf` / `StageHostOf` 同一形态：基座按**具名设施**取内核组件。

@@ -32,6 +32,7 @@ import (
 	"sort"
 
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
 // virtualHost 是一个实例视角下的插件管理器（实现 kernelapi.PluginHost）。
@@ -182,4 +183,185 @@ func (v *virtualHost) VirtualList() []string {
 	out := v.List()
 	sort.Strings(out)
 	return out
+}
+
+// ───────────────────────── 写门禁（§7.2 补） ─────────────────────────
+
+// gateWrite 是**所有写操作**的统一门禁（三条判据，缺一即拒）。
+//
+//	① writable  本实例是否有写权限（只有主 agent 有）
+//	② visible   目标插件在本实例的可见表里（不可见的不能操作）
+//	③ 转给 real 做真正的动作
+//
+// ★ 为什么写门禁必须存在：改造前 `sdk.PluginMgr()` 注入的是**裸 Registry**
+//   ⇒ 子实例能停掉全局插件。重载有门禁、启停没有，而启停的影响面更大
+//   （停掉一个插件 = 它注册的工具/通道/stage 全部对**所有**实例失效）。
+func (v *virtualHost) gateWrite(name, action string) error {
+	if v == nil || v.real == nil {
+		return fmt.Errorf("插件管理面未装配")
+	}
+	if !v.writable {
+		return fmt.Errorf("插件%s需要主 agent 权限（本实例是只读视图）", action)
+	}
+	if !v.visible(name) {
+		return fmt.Errorf("插件 %q 不在本实例的可见范围内", name)
+	}
+	return nil
+}
+
+// Visible 报告某插件对本实例是否可见（实现 kernelapi.PluginVisibleGate）。
+func (v *virtualHost) Visible(name string) bool { return v.visible(name) }
+
+// StopPlugin 停掉插件运行时（不卸载）。
+func (v *virtualHost) StopPlugin(name string) error {
+	if err := v.gateWrite(name, "停止"); err != nil {
+		return err
+	}
+	return v.real.StopPlugin(name)
+}
+
+// StartPlugin 启动已停掉的插件运行时。
+func (v *virtualHost) StartPlugin(name string) error {
+	if err := v.gateWrite(name, "启动"); err != nil {
+		return err
+	}
+	return v.real.StartPlugin(name)
+}
+
+// IsPluginRuntimeStopped 报告插件运行时是否被停。
+func (v *virtualHost) IsPluginRuntimeStopped(name string) bool {
+	if v == nil || v.real == nil || !v.visible(name) {
+		return false
+	}
+	return v.real.IsPluginRuntimeStopped(name)
+}
+
+// DisablePlugin 禁用插件（持久化，重启后仍禁用）。
+func (v *virtualHost) DisablePlugin(name, by string) error {
+	if err := v.gateWrite(name, "禁用"); err != nil {
+		return err
+	}
+	return v.real.DisablePlugin(name, by)
+}
+
+// EnablePlugin 解除禁用。
+func (v *virtualHost) EnablePlugin(name string) error {
+	if err := v.gateWrite(name, "启用"); err != nil {
+		return err
+	}
+	return v.real.EnablePlugin(name)
+}
+
+// IsPluginDisabled 报告插件是否被禁用。
+func (v *virtualHost) IsPluginDisabled(name string) bool {
+	if v == nil || v.real == nil || !v.visible(name) {
+		return false
+	}
+	return v.real.IsPluginDisabled(name)
+}
+
+// ───────────────────────── 只读面（按可见性裁） ─────────────────────────
+
+// ListDisabledPlugins 返回被禁用的插件（按本实例可见性裁）。
+func (v *virtualHost) ListDisabledPlugins() []sdk.DisabledPluginInfo {
+	if v == nil || v.real == nil {
+		return nil
+	}
+	all := v.real.ListDisabledPlugins()
+	out := make([]sdk.DisabledPluginInfo, 0, len(all))
+	for _, it := range all {
+		if v.visible(it.Name) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// ListPluginRuntimes 返回插件运行时清单（按可见性裁）。
+func (v *virtualHost) ListPluginRuntimes() []sdk.PluginRuntimeInfo {
+	if v == nil || v.real == nil {
+		return nil
+	}
+	all := v.real.ListPluginRuntimes()
+	out := make([]sdk.PluginRuntimeInfo, 0, len(all))
+	for _, it := range all {
+		if v.visible(it.Name) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// PluginDir 返回插件目录（只读事实，不涉及可见性）。
+func (v *virtualHost) PluginDir() string {
+	if v == nil || v.real == nil {
+		return ""
+	}
+	return v.real.PluginDir()
+}
+
+// PluginMetas 返回插件元信息（按可见性裁）。
+func (v *virtualHost) PluginMetas() map[string]sdk.PluginMeta {
+	if v == nil || v.real == nil {
+		return nil
+	}
+	all := v.real.PluginMetas()
+	out := make(map[string]sdk.PluginMeta, len(all))
+	for name, m := range all {
+		if v.visible(name) {
+			out[name] = m
+		}
+	}
+	return out
+}
+
+// PluginRuntime 返回单个插件的运行时（不可见 ⇒ ok=false）。
+func (v *virtualHost) PluginRuntime(name string) (sdk.PluginRuntimeInfo, bool) {
+	if v == nil || v.real == nil || !v.visible(name) {
+		return sdk.PluginRuntimeInfo{}, false
+	}
+	return v.real.PluginRuntime(name)
+}
+
+// ReloadPlugins 重载全部插件（写门禁：要求 writable）。
+func (v *virtualHost) ReloadPlugins() (string, error) {
+	if v == nil || v.real == nil {
+		return "", fmt.Errorf("插件管理面未装配")
+	}
+	if !v.writable {
+		return "", fmt.Errorf("插件重载需要主 agent 权限（本实例是只读视图）")
+	}
+	return v.real.ReloadPlugins()
+}
+
+// RemovePlugin 删除插件（写门禁）。
+func (v *virtualHost) RemovePlugin(name string) error {
+	if err := v.gateWrite(name, "删除"); err != nil {
+		return err
+	}
+	return v.real.RemovePlugin(name)
+}
+
+// StopAndUnload 停掉并卸载插件（写门禁）。
+func (v *virtualHost) StopAndUnload(name string) error {
+	if err := v.gateWrite(name, "卸载"); err != nil {
+		return err
+	}
+	return v.real.StopAndUnload(name)
+}
+
+// PluginMgrFor 让虚拟管理器也能派生下一层实例视图（组合而非复制指针）。
+func (v *virtualHost) PluginMgrFor(agentID string, writable bool) kernelapi.PluginHost {
+	if v == nil || v.real == nil {
+		return nil
+	}
+	return v.real.VirtualPlugins(agentID, writable)
+}
+
+// PluginsAt 在虚拟视图上问"本实例可见的插件名"（已裁过，故直接用可见表）。
+func (v *virtualHost) PluginsAt(agentID string) []string {
+	if v == nil || v.real == nil {
+		return nil
+	}
+	return v.real.PluginsAt(agentID)
 }

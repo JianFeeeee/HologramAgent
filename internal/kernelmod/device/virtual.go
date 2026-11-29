@@ -36,23 +36,50 @@ package device
 
 import (
 	"context"
+	"strings"
+	"fmt"
+	"sync"
+	"sync/atomic"
 
-	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
+	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
+	sdk "github.com/JianFeeeee/hologramagentsdk/sdk"
+
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
-	"github.com/JianFeeeee/HologramAgent/internal/plugin"
 )
 
 // DeviceView 是一个实例视角的设备管理器（tool + ch + 插件三面合一）。
 //
 // 它是**同接口对象**：调用方原本怎么用，仍然怎么用，只是每条查询已过滤。
 type DeviceView struct {
+	// ── 算定表（实例化时算一次，查询走查表）──
+	//
+	// ★ 为什么算定：每次查询都向下遍历 real 会让"渲染"与"执行"读到
+	//   不同时刻的表。算定之后面是**快照**，要新数据必须由通知驱动重建。
+	pluginTools     []agentIO.ToolDef
+	pluginToolIndex map[string]int
+	channels        []agentIO.ChannelInfo
+	channelIndex    map[string]int
+	inputs          []agentIO.InputChannel
+
+	// ── 真实指针（执行/写操作用，不复制事实）──
 	io      *agentIO.IOView
 	plugins kernelapi.PluginHost
-	tools   *kit.ToolRegistry
+	stages  *VirtualStageHost
 	exe     *Executor
 	agentID string
+	owner   *Device
+
+	// kernelTools / slotTools 同样是算定表（内核族工具与槽内工具）。
+	kernelTools []kernelapi.KernelToolDef
+	slotTools   []registry.Tool
+
+	isChild bool
+
+	// sourceTools 是算定期用的真实工具表（只被 re-compute 用，不对外）。
+	sourceTools *kit.ToolRegistry
 }
 
 // VirtualDevice 返回某实例视角的虚拟设备管理器。
@@ -68,17 +95,34 @@ func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []st
 	if d.io != nil {
 		iov = d.io.VirtualIO(agentID, !isChild, allowedOutputs)
 	}
-	var pv kernelapi.PluginHost
-	if d.plugins != nil {
-		pv = d.plugins.(*plugin.Registry).VirtualPlugins(agentID, !isChild)
+	v := &DeviceView{
+		io:          iov,
+		plugins:     d.virtualPlugins(agentID),
+		agentID:     agentID,
+		owner:       d,
+		isChild:     isChild,
+		sourceTools: d.tools,
 	}
-	return &DeviceView{
-		io:      iov,
-		plugins: pv,
-		tools:   d.tools,
-		exe:     d.exe,
-		agentID: agentID,
+	// 阶段管道视图：按本实例的插件表过滤条目（与工具/通道同一把尺）。
+	if pv := v.plugins; pv != nil {
+		if gate, ok := pv.(kernelapi.PluginVisibleGate); ok {
+			v.stages = d.VirtualStageHost(agentID, gate.Visible)
+		} else {
+			v.stages = d.VirtualStageHost(agentID, nil)
+		}
+	} else {
+		v.stages = d.VirtualStageHost(agentID, nil)
 	}
+	v.exe = d.exe
+
+	// 登记"这台内核有这个实例"（通知要定向到它）。
+	d.registerSub(agentID)
+
+	// ★ 表在**实例化时**一次算定（确定性要求，见 ARCHITECTURE §3.3）。
+	v.computePluginTools()
+	v.computeChannels()
+	v.computeInputs(isChild)
+	return v
 }
 
 // ───────────────────────── tool 面 ─────────────────────────
@@ -91,12 +135,15 @@ func (v *DeviceView) Tools() []agentIO.ToolDef {
 	return v.io.GetAllTools()
 }
 
-// ToolRegistry 返回插件工具表（执行链用；可见性由插件视图把关）。
+// ToolRegistry 返回**算定期用的真实工具表**（内部接口，不暴露给外部）。
+//
+// ★ 刻意不作为 `DeviceFace` 的方法：那正是 plan-new §三 的"逃逸" ——
+//   基座拿到全量指针就能绕过面自己渲染。外部只能看 `PluginTools()`。
 func (v *DeviceView) ToolRegistry() *kit.ToolRegistry {
 	if v == nil {
 		return nil
 	}
-	return v.tools
+	return v.sourceTools
 }
 
 // Execute 执行一批工具调用（走完整内核执行链）。
@@ -105,7 +152,7 @@ func (v *DeviceView) ToolRegistry() *kit.ToolRegistry {
 //
 //	由 `internal/agent/agent` 定义。该包**零 kernelmod 依赖**，所以 device
 //	import 它是单向的、不成环；而且只是用它的 struct，不碰实现。
-func (v *DeviceView) Execute(ctx context.Context, h AgentHandle, calls []agentPkg.ToolCall) []agentPkg.BatchResult {
+func (v *DeviceView) Execute(ctx context.Context, h agentAPI.AgentHandle, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if v == nil || v.exe == nil {
 		return nil
 	}
@@ -166,7 +213,40 @@ type Device struct {
 	io      *agentIO.IOManager
 	plugins kernelapi.PluginHost
 	tools   *kit.ToolRegistry
+	stages  *kit.StageHostType
 	exe     *Executor
+
+	// bus 是**代理总线**（变更通知出口）。
+	//
+	// nil = 未装配（单测 / 裸实例）⇒ 不发事件，这是**明确定义的状态**
+	//（与 `DeviceFaceOf() == nil` 同一形态），不是降级。
+	bus kernelapi.EventBus
+
+	// subs 是已登记实例（见 notify.go 的 `subs` 注释）。
+	//
+	// 通知必须**定向**到"需要重算的实例"，而"这台内核有哪些实例"只有这里知道
+	//（device 不持有实例对象）。登记发生在 `VirtualDevice` 构造时。
+	subs   *subs
+	subsMu sync.RWMutex
+
+	// pending 是"等 ready 再恢复通道归属"的登记（见 persist.go）。
+	pendingRestoreMu sync.Mutex
+	pending          *pendingRestore
+
+	// agentIndex 是 agent 记录表的只读面（判"目标是不是我的子"用）。
+	//
+	// ★ 为什么需要它：通道划分只能划给自己的子，而"谁是子"的事实只有
+	//   记录表有（`AgentRecord.ParentID`）。device 在第 5 层、agent 在第 6 层
+	//   ⇒ 由 agent 模块**推注**。
+	//
+	// nil = 未装配（单测/裁剪版）⇒ 身份门禁退化为"只认本人与幂等重划"。
+	agentIndex kernelapi.AgentIndex
+
+	// restoreDone 标记"落盘归属已恢复完毕"。
+	//
+	// ★ 在它变 true 之前，`SetOnChange` 钩子**拒绝落盘**（见 mod.go 的注释）：
+	//   早写会用"Owner 全空"的当前状态覆盖掉上一进程的正确数据。
+	restoreDone atomic.Bool
 }
 
 // NewDevice 构造 device 管理者（装配期一次）。
@@ -188,4 +268,419 @@ func (d *Device) Executor() *Executor {
 		return nil
 	}
 	return d.exe
+}
+
+// ───────────────────────── 算定表（实例化时一次） ─────────────────────────
+
+// AgentID 实现 kernelapi.DeviceFace：本视图所属的实例。
+func (v *DeviceView) AgentID() string {
+	if v == nil {
+		return ""
+	}
+	return v.agentID
+}
+
+// computePluginTools 算定本实例可见的插件工具。
+//
+// 判据：工具归属的插件对本实例**可见**（`pluginAllowed`）。
+// 插件级禁用的后果是它注册的一切不生效 —— 工具面是其中一块。
+func (v *DeviceView) computePluginTools() {
+	if v == nil || v.sourceTools == nil {
+		v.pluginTools = nil
+		v.pluginToolIndex = map[string]int{}
+		return
+	}
+	all := v.sourceTools.GetToolDefs()
+	out := make([]agentIO.ToolDef, 0, len(all))
+	idx := make(map[string]int, len(all))
+	for _, td := range all {
+		if !v.pluginAllowed(v.sourceTools.ToolPlugin(td.Name)) {
+			continue
+		}
+		idx[td.Name] = len(out)
+		out = append(out, agentIO.ToolDef{
+			Name: td.Name, Description: td.Description,
+			Parameters: td.Parameters, ParallelSafe: td.ParallelSafe,
+		})
+	}
+	v.pluginTools = out
+	v.pluginToolIndex = idx
+}
+
+// computeChannels 算定本实例可见的出站设备（已按输出授权裁）。
+func (v *DeviceView) computeChannels() {
+	if v == nil || v.io == nil {
+		return
+	}
+	v.channels = v.io.ListChannels()
+}
+
+// computeInputs 算定本实例可见的入站通道（已按 Owner 裁）。
+func (v *DeviceView) computeInputs(isChild bool) {
+	if v == nil || v.io == nil {
+		return
+	}
+	// IOView 已按 Owner/seeAll 过滤（根实例看得见未分配通道，子只看自己的）。
+	v.inputs = v.io.InputChannels()
+}
+
+// PluginTools 返回本实例可见的插件工具声明（算定切片，调用方不得修改）。
+func (v *DeviceView) PluginTools() []agentIO.ToolDef {
+	if v == nil {
+		return nil
+	}
+	return v.pluginTools
+}
+
+// ToolDefOf 取某个**本实例可见**的插件工具声明（不可见 / 不存在 ⇒ nil）。
+func (v *DeviceView) ToolDefOf(name string) *agentIO.ToolDef {
+	if v == nil || name == "" {
+		return nil
+	}
+	i, ok := v.pluginToolIndex[name]
+	if !ok || i >= len(v.pluginTools) {
+		return nil
+	}
+	td := v.pluginTools[i]
+	return &td
+}
+
+// PluginToolParallelSafe 报告某插件工具能否并发执行（不可见 ⇒ false）。
+func (v *DeviceView) PluginToolParallelSafe(name string) (safe, found bool) {
+	if v == nil || v.sourceTools == nil {
+		return false, false
+	}
+	if _, ok := v.pluginToolIndex[name]; !ok {
+		return false, false
+	}
+	return v.sourceTools.ConcurrencySafeOf(name)
+}
+
+// pluginAllowed 判"某插件对本实例是否可见"。
+//
+// ★ owner 为空 ⇒ 内核自身注册的，恒可见（它不属于任何插件）。
+// ★ 插件视图未装配 ⇒ 恒可见（单测/裸实例的存量行为）。
+// ★ 视图存在但不回答"可见吗" ⇒ **保守拒绝**：放行会让插件级禁用失效。
+func (v *DeviceView) pluginAllowed(owner string) bool {
+	if owner == "" {
+		return true
+	}
+	if v.plugins == nil {
+		return true
+	}
+	gate, ok := v.plugins.(kernelapi.PluginVisibleGate)
+	if !ok {
+		return false
+	}
+	return gate.Visible(owner)
+}
+
+// ───────────────────────── 内核族工具面（算定） ─────────────────────────
+
+// KernelToolDefs 返回本实例可见的**内核族工具**（含 childadmin 三件套）。
+//
+// 算定依据（都是面已持有的**实例事实**，不新增数据源）：
+//
+//	① side      父/子 —— 由派生方给（device 不持有层级事实）
+//	② 槽工具**不在这里**（它们由 SlotTools 单独交出，判据不同）
+//
+// 返回**算定切片**（调用方不得修改）。
+func (v *DeviceView) KernelToolDefs() []kernelapi.KernelToolDef {
+	if v == nil {
+		return nil
+	}
+	if v.kernelTools == nil {
+		v.computeKernelTools()
+	}
+	return v.kernelTools
+}
+
+// computeKernelTools 算定本实例的内核族工具（一次）。
+//
+// ★ 只按 **side** 算，不判"能力是否已装配" —— 与
+//   `AssignChannelWithCapability` 不收 agentCap 同一条纪律：
+//   device 不持有 agent 层级的设施事实（没有 llm 句柄、没有变量库）。
+//
+//   分工：device 按 side 算"有哪些"，基座按设施算"这一条能不能用"。
+func (v *DeviceView) computeKernelTools() {
+	side := registry.SideParent
+	if v.isChild {
+		side = registry.SideChild
+	}
+	// admin_child 三件套的 schema 是**每轮现算**的（枚举来自类型注册表）。
+	fresh := map[string]registry.ToolDef{}
+	if side == registry.SideParent {
+		for _, d := range registry.ChildAdminTools() {
+			fresh[d.Name] = d
+		}
+	}
+	tools := registry.ToolsFor(side)
+	out := make([]kernelapi.KernelToolDef, 0, len(tools))
+	for _, t := range tools {
+		// 槽工具由 SlotTools 单独交出（判据是 owner 可见性，不是 side）。
+		if t.Slot {
+			continue
+		}
+		d := kernelapi.KernelToolDef{
+			Name: t.Name, Description: t.Description,
+			Properties: t.Properties, Required: t.Required,
+			OutputGate: t.OutputGate,
+		}
+		if fd, ok := fresh[t.Name]; ok {
+			d.Description, d.Properties, d.Required = fd.Description, fd.Properties, fd.Required
+		}
+		out = append(out, d)
+	}
+	v.kernelTools = out
+}
+
+// ───────────────────────── 槽内工具面 ─────────────────────────
+
+// RegisterExtSlot 把槽内工具交给内核（**唯一写入口**，在 device）。
+//
+// 归属（Owner）由调用方给 —— device 不持有"谁是主 agent"的层级事实。
+// 同名槽工具**覆盖**：多个主 agent 实例交的是同一能力，"后注册者赢"。
+func (d *Device) RegisterExtSlot(ownerAgentID string, tools []registry.Tool) error {
+	if d == nil {
+		return fmt.Errorf("device: RegisterExtSlot 在未装配的 device 上调用")
+	}
+	if d.tools == nil {
+		return fmt.Errorf("device: 工具表未装配（FacToolReg 缺失）")
+	}
+	for _, t := range tools {
+		if strings.TrimSpace(t.Name) == "" {
+			return fmt.Errorf("槽内工具缺名字（owner=%q）", ownerAgentID)
+		}
+		if t.Handle == nil {
+			return fmt.Errorf("槽内工具 %q 缺处理钩子（注册时必须交出逻辑）", t.Name)
+		}
+		t.Owner = ownerAgentID
+		t.Slot = true
+		if err := registry.RegisterToolReplace(t); err != nil {
+			return fmt.Errorf("注册槽内工具 %q 失败: %w", t.Name, err)
+		}
+	}
+	// 工具表变了 ⇒ 受影响实例换面。
+	if len(tools) > 0 {
+		d.publishChannelsChanged()
+	}
+	return nil
+}
+
+// RegisterExtSlot 在**视图**上的形态：转给管理者本体。
+//
+// ★ 注册是**全局写**（改真实工具表），不是"改我这个实例的看法" ——
+//   所以只能转到 owner。视图上直接写会造出"每实例一张表"的错觉。
+func (v *DeviceView) RegisterExtSlot(ownerAgentID string, tools []registry.Tool) error {
+	if v == nil || v.owner == nil {
+		return fmt.Errorf("device: 视图没有 owner（装配缺陷）")
+	}
+	return v.owner.RegisterExtSlot(ownerAgentID, tools)
+}
+
+// SlotTools 返回**本实例可见的槽内工具**（算定切片）。
+//
+// ★ **不按 owner 裁**：槽工具的 Owner 是**交出口的 agent id**，不是插件名。
+//   拿 agent id 去查插件表必然查不到 ⇒ 槽工具全部消失（实测过）。
+//   细筛在渲染出口（`FilterToolDefsForRender` 的三档），那才是
+//   「创建参数划定暴露范围」的落点。
+func (v *DeviceView) SlotTools() []registry.Tool {
+	if v == nil {
+		return nil
+	}
+	if v.slotTools == nil {
+		v.computeSlotTools()
+	}
+	return v.slotTools
+}
+
+// computeSlotTools 算定本实例可见的槽内工具（一次）。
+func (v *DeviceView) computeSlotTools() {
+	// 槽工具可能被登记成 SideAny / SideParent / SideChild，三档都要扫。
+	all := append(append(registry.ToolsFor(registry.SideAny),
+		registry.ToolsFor(registry.SideParent)...),
+		registry.ToolsFor(registry.SideChild)...)
+	seen := map[string]bool{}
+	out := make([]registry.Tool, 0, len(all))
+	for _, t := range all {
+		if !t.Slot || seen[t.Name] {
+			continue
+		}
+		seen[t.Name] = true
+		out = append(out, t)
+	}
+	v.slotTools = out
+}
+
+// ───────────────────────── ch 面：划分（§7.7 补二）─────────────────────────
+
+// Real 返回**底层管理器**（落盘/诊断用；不暴露写通道归属的能力之外的东西）。
+//
+// ★ 它是窄口：`*agentIO.IOManager` 但**不被外部当成通道管理者用** ——
+//   划归属只走 `AssignChannel*` / `OrphanChannel`（带实例门禁）。
+func (v *DeviceView) Real() *agentIO.IOManager {
+	if v == nil || v.io == nil {
+		return nil
+	}
+	return v.io.Real()
+}
+
+// channelAssignable 判"本实例能否把通道 name 划给 agentID"。
+//
+// 两条同时成立（缺一即拒）：
+//
+//	① 身份：目标是我自己 / 已归我（幂等重划）/ **是我的子**
+//	② 通道：该通道在本实例的算定输入表里（没授权看不见就谈不上划）
+//
+// ★ ①的"我的子"必须问记录表（`owner.ParentOf`），不让调用方声明、
+//   也不由 device 猜 —— "谁是子"这个事实只有内核唯一来源有。
+func (v *DeviceView) channelAssignable(name, agentID string) bool {
+	if v == nil || name == "" || agentID == "" {
+		return false
+	}
+	// ② 通道必须在算定表里。
+	inTable := false
+	for _, ch := range v.inputs {
+		if ch.Name == name {
+			inTable = true
+			break
+		}
+	}
+	if !inTable {
+		return false
+	}
+	// ① 身份。
+	if agentID == v.agentID {
+		return true
+	}
+	// 幂等：该通道当前已归目标（重划不改变事实）。
+	if ch, ok := v.io.LookupInputChannel(name); ok && ch.Owner == agentID {
+		return true
+	}
+	// 我的子。
+	if v.owner != nil {
+		if _, ok := v.owner.ParentOf(agentID); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// AssignChannel 把通道划给某实例，返回悬空期间积压的事件（调用方负责重投）。
+//
+// 语义与插件启停同构：**入口在 device，状态仍在 ChannelRegistry**。
+// 落盘与通知由登记表的 `SetOnChange` 钩子完成，不由调用方做。
+func (v *DeviceView) AssignChannel(name, agentID string, capacity int) ([]*agentIO.InputEvent, error) {
+	if v == nil || v.io == nil {
+		return nil, fmt.Errorf("device: 视图未装配（io 缺失）")
+	}
+	if agentID == "" {
+		return nil, fmt.Errorf("通道 %q 的接收方不能为空", name)
+	}
+	if !v.channelAssignable(name, agentID) {
+		return nil, fmt.Errorf("通道 %q 不能由本实例划给 %q（不在授权范围）", name, agentID)
+	}
+	reg := v.io.Real().ChannelRegistry()
+	drained, err := reg.AssignAndDrainStash(name, agentID, capacity)
+	if err != nil {
+		return nil, err
+	}
+	v.computeInputs(v.isChild)
+	return drained, nil
+}
+
+// AssignChannelWithCapability 与 AssignChannel 相同，但要求通道具备 wantCap，
+// 且接收方也要具备 agentCap（能力位由**调用方**给 —— device 不持有 agent 能力面）。
+func (v *DeviceView) AssignChannelWithCapability(name, agentID string, capacity int,
+	wantCap, agentCap agentIO.OutputCapability) error {
+	if v == nil || v.io == nil {
+		return fmt.Errorf("device: 视图未装配（io 缺失）")
+	}
+	if agentID == "" {
+		return fmt.Errorf("通道 %q 的接收方不能为空", name)
+	}
+	if wantCap != 0 && agentCap&wantCap != wantCap {
+		return fmt.Errorf("接收方 %q 缺少通道 %q 需要的能力位", agentID, name)
+	}
+	if !v.channelAssignable(name, agentID) {
+		return fmt.Errorf("通道 %q 不能由本实例划给 %q（不在授权范围）", name, agentID)
+	}
+	reg := v.io.Real().ChannelRegistry()
+	if err := reg.AssignWithCapability(name, agentID, capacity, wantCap, agentCap); err != nil {
+		return err
+	}
+	v.computeInputs(v.isChild)
+	return nil
+}
+
+// OrphanChannel 把通道打成悬空（Owner 清空，输入转 stash 不丢）。
+//
+// ★ 只能释放**自己持有**的通道：把别人仍在使用的通道打成悬空，
+//   症状是"对方还在收输入却突然失去归属"（消息时有时无）。
+func (v *DeviceView) OrphanChannel(name string) error {
+	if v == nil || v.io == nil {
+		return fmt.Errorf("device: 视图未装配（io 缺失）")
+	}
+	ch, ok := v.io.LookupInputChannel(name)
+	if !ok {
+		return fmt.Errorf("通道 %q 不在本实例可见范围内", name)
+	}
+	if ch.Owner != "" && ch.Owner != v.agentID {
+		return fmt.Errorf("通道 %q 当前由 %q 持有，不能由本实例释放", name, ch.Owner)
+	}
+	reg := v.io.Real().ChannelRegistry()
+	if err := reg.Orphan(name); err != nil {
+		return err
+	}
+	v.computeInputs(v.isChild)
+	return nil
+}
+
+// ParentOf 在管理者本体上问"某实例的父是谁"（记录表只读面）。
+func (d *Device) ParentOf(agentID string) (string, bool) {
+	if d == nil || d.agentIndex == nil || agentID == "" {
+		return "", false
+	}
+	pid, ok := d.agentIndex.ParentOf(agentID)
+	if !ok || pid == "" {
+		return "", false
+	}
+	return pid, true
+}
+
+// SetAgentIndex 由 agent 模块**推注**记录表只读面（第 6 层 → 第 5 层）。
+func (d *Device) SetAgentIndex(idx kernelapi.AgentIndex) {
+	if d == nil {
+		return
+	}
+	d.agentIndex = idx
+}
+
+// ───────────────────────── 阶段面（虚拟 stagehost）─────────────────────────
+
+// RunStage 跑本实例可见的阶段处理器。
+//
+// ★ 这是"插件级禁用 ⇒ 该插件注册的一切不生效"的**阶段这一块**：
+//   被禁插件的 handler 不参与该实例的任何阶段（内核自身注册的恒跑，
+//   因为 `plugin == ""`）。
+//
+// ★ 过滤发生在 real 的**同一把锁内**（`RunStageFiltered`），不是这里先筛
+//   一遍再交过去 —— 两次加锁之间条目会变（插件正在加载/卸载）。
+func (v *DeviceView) RunStage(stage sdk.Stage, ctx *sdk.StageContext) {
+	if v == nil || v.stages == nil {
+		return
+	}
+	v.stages.RunStage(stage, ctx)
+}
+
+// ───────────────────────── 通道归属恢复（落盘侧）─────────────────────────
+
+// RestoreChannelsOnReady 触发"落盘归属恢复"（就绪后一次）。
+//
+// 视图上也能调：它转给 owner（恢复是**全局**动作，不是"改我这个实例的看法"）。
+func (v *DeviceView) RestoreChannelsOnReady() (int, int) {
+	if v == nil || v.owner == nil {
+		return 0, 0
+	}
+	return v.owner.RestoreChannelsOnReady()
 }
