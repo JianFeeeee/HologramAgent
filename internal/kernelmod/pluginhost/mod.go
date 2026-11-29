@@ -49,7 +49,7 @@ func (Module) Name() string { return "plugin-host" }
 func (Module) Requires() []string {
 	// ★ `FacKernelIO` **不在这里**（§7.5）：本模块是 IOManager 的**产出者**
 	//   （用户裁定：「IOManager 里的设备与通道全部由插件注册 ⇒ 造主与主人
-		//   应当是 plghost」）。列在 Requires 里就是自依赖 —— 装配期会报
+	//   应当是 plghost」）。列在 Requires 里就是自依赖 —— 装配期会报
 	//   "循环依赖或等待环上的模块"，实机当场抓到了。
 	return []string{
 		kernelmod.FacConfig,
