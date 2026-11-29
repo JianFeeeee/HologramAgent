@@ -47,8 +47,12 @@ func (Module) Name() string { return "plugin-host" }
 // agent 相关的 StatusProvider 改为**后补注入**（见
 // agent 模块），插件在 Start 阶段不用它们（唯一的 healthcheck 是 nil-guarded）。
 func (Module) Requires() []string {
+	// ★ `FacKernelIO` **不在这里**（§7.5）：本模块是 IOManager 的**产出者**
+	//   （用户裁定：「IOManager 里的设备与通道全部由插件注册 ⇒ 造主与主人
+		//   应当是 plghost」）。列在 Requires 里就是自依赖 —— 装配期会报
+	//   "循环依赖或等待环上的模块"，实机当场抓到了。
 	return []string{
-		kernelmod.FacConfig, kernelmod.FacKernelIO,
+		kernelmod.FacConfig,
 		kernelmod.FacLLM, kernelmod.FacToolReg,
 		kernelmod.FacLua, kernelmod.FacSupervisor, kernelmod.FacTracker,
 		kernelmod.FacStageHost,
@@ -61,7 +65,15 @@ func (Module) Requires() []string {
 //
 //	plghost 是**插件系统**的事实，归专管插件的模块。stagehost 只做阶段管道。
 func (Module) Provides() []string {
-	return []string{FacPlugins, kernelapi.FacPluginRegistry}
+	return []string{
+		FacPlugins,
+		kernelapi.FacPluginRegistry,
+		// ★ IOManager 由**本模块**产出（§7.5）：它里面的设备与通道全部由插件
+		//   注册 ⇒ 造主与主人应当是 plghost。device / stagehost / migration
+		//   只**消费**它，不创建。
+		kernelapi.FacKernelIO,
+		kernelapi.FacIO,
+	}
 }
 
 func (Module) Init(ks *kstate.State) error {
@@ -93,6 +105,19 @@ func (Module) Init(ks *kstate.State) error {
 		return err
 	}
 	ks.Provide(kernelapi.FacPluginRegistry, pluginReg)
+
+	// ★ IO 由 plghost **自己创建并持有**（§7.5 拆分后的归属）。
+	//
+	// 用户裁定：「IOManager 里的设备与通道全部由插件注册 ⇒ 造主与主人
+	// 应当是 plghost」。所以它由本模块造、由本模块 provide，
+	// device / stagehost / migration 只消费。
+	iom := pluginReg.IOManager()
+	if iom == nil {
+		iom = agentIO.NewIOManager()
+		pluginReg.SetIOManager(iom)
+	}
+	ks.Provide(kernelapi.FacKernelIO, iom)
+	ks.Provide(kernelapi.FacIO, iom)
 
 	if !ks.Has(kernelapi.FacStageHost) {
 		return fmt.Errorf("plugin-host：facility %q 未提供 —— "+

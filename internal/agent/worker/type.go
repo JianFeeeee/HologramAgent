@@ -87,14 +87,19 @@ func workerDescriptor() registry.Descriptor {
 			return nil
 		},
 		Construct: func(host registry.Host, arg map[string]interface{}) (string, error) {
-			m := Of(hostRoot(host))
+			// ★ 载体取回要用 `ensure` 而不是 `Of`：`Of` 只查表，而根主 agent
+			//   的载体在 `Initialize` 里没建（它不是 worker 实例）——
+			//   于是 `Of(root)` 恒 nil ⇒ 建 worker 恒失败
+			//   "宿主不是实例管理器"（实机 e2e 抓到）。
+			//   `ensure` 取回或**创建**，与类型启动路径一致。
+			m := ensure(hostRoot(host))
 			if m == nil {
 				return "", fmt.Errorf("worker: 宿主不是实例管理器")
 			}
 			return m.spawnFromAdmin(arg)
 		},
 		Admin: func(host registry.Host, action string, arg map[string]interface{}) (string, error) {
-			m := Of(hostRoot(host))
+			m := ensure(hostRoot(host))
 			if m == nil {
 				return "", fmt.Errorf("worker: 宿主不是实例管理器")
 			}

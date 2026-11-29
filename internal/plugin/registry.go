@@ -241,6 +241,11 @@ type pluginChannelSet struct {
 
 func NewRegistry() *Registry {
 	return &Registry{
+		// ★ IOManager 由 plghost **创建并持有**（§7.5 用户裁定：
+		//   「IOManager 里的设备与通道全部由插件注册 ⇒ 造主与主人应当是 plghost」）。
+		//   内化在构造函数里而不是等外部 SetIOManager：漏设的后果是
+		//   device 装配期报"IO 是 device 的资源池"却无处可取（实机抓到过）。
+		iom:               agentIO.NewIOManager(),
 		plugins:           make(map[string]sdk.Plugin),
 		factories:         make(map[string]NativeFactory),
 		pluginAutoRestart: make(map[string]bool),

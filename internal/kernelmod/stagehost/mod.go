@@ -30,7 +30,10 @@ type Module struct{}
 
 func (Module) Name() string { return "stage-host" }
 func (Module) Requires() []string {
-	return []string{kernelmod.FacKernelIO, kernelmod.FacLLM}
+	// ★ `FacKernelIO` 已从依赖里删除（§7.5）：plghost 搬走后本模块不再碰 IO
+	//   —— 那一条是历史残留（"只为了 pluginReg.SetIOManager"）。
+	//   留着它会让本模块平白依赖一个自己用不到的设施，并把装配顺序钉死。
+	return []string{kernelmod.FacLLM}
 }
 func (Module) Provides() []string { return []string{kernelmod.FacStageHost} }
 

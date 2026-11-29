@@ -43,6 +43,9 @@ CHUNKS = int(os.environ.get("MOCK_CHUNKS", "8"))   # SSE 分块数：越多，�
 
 # 正则预编译：每条输入都要匹配，模块级编一次。
 _RE_BATCH = re.compile(r"!batch(\d+)")
+_RE_HELP = re.compile(r"!help\s+([a-z]+)")
+_RE_RESN = re.compile(r"!resn\s*(\d+)")
+_RE_MIXN = re.compile(r"!mixn\s*(\d+)")
 _RE_MIXED = re.compile(r"!mixed(\d+)")
 # ★ 定量对比用的批次：工具**慢且可控**。
 #
@@ -157,13 +160,19 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n) or b"{}")
         msgs = body.get("messages") or []
         text = ""
-        for m in reversed(msgs):
+        last_user = -1
+        for i, m in enumerate(msgs):
             if m.get("role") == "user":
                 c = m.get("content")
                 text = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
-                break
+                last_user = i
 
-        has_tool_msg = any(m.get("role") == "tool" for m in msgs)
+        # ★ `has_tool_msg` 判的是「**本轮**是否已经调过工具」，不是「整个历史里
+        #   有没有工具消息」。
+        #
+        # 原来的写法（全历史扫描）在**同一会话第二轮**就永久为 true ⇒ 之后所有
+        # marker 都退化成 `mock-ok:`，e2e 判据全部假红（实测：第一条过后全挂）。
+        has_tool_msg = any(m.get("role") == "tool" for m in msgs[last_user + 1:])
 
         # ---- 故障注入 ----
         if "!err" in text and not has_tool_msg:
@@ -226,6 +235,160 @@ class H(BaseHTTPRequestHandler):
                   "function": {"name": "notify_parent",
                                "arguments": json.dumps({"text": "mock 汇报：子已完成统计"}, ensure_ascii=False)}}
             return self._respond(body, content=None, tool_calls=[tc])
+        # ── 本轮改造的 e2e 判据 marker（§7.1 / §7.2 / §7.7）──
+        #
+        # ★ 为什么这些 marker 必须是**真工具调用**而不是直接回文本：
+        #   判据验的是"参数从 admin_child 一路走到判定"这一段装配链，
+        #   回文本等于跳过整条链，什么都验不到。
+        if not has_tool_msg and _RE_HELP.search(text):
+            typ = _RE_HELP.search(text).group(1)
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child_help", {"type": typ})])
+
+        if "!resn" in text and not has_tool_msg:
+            # 一轮内建 N 个驻留子：判据数"独立 id 个数"与内核 started 行。
+            cnt = max(2, min(int(_RE_RESN.search(text).group(1)), 32))
+            tcs = []
+            for i in range(cnt):
+                tcs.append(mk_tool_call(100 + i, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "rn-%d-%02d" % (int(time.time()) % 10000, i),
+                            # 子的 task_prompt 带 !report ⇒ 子开工第一轮就上行
+                            "task_prompt": "统计一下 !report",
+                            # ★ 划 `agentcli` 而不是 `cli`：cli 一旦划给子，
+                            #   之后所有输入都路由到**子**（通道归属生效的正常
+                            #   表现），主 agent 就再也收不到 `!drain` / `!mixn`
+                            #   —— 清场与后续场景全部失效（实测：剧本自锁）。
+                            "input_chs": "agentcli"}}))
+            return self._respond(body, content=None, tool_calls=tcs)
+
+        if "!mixn" in text and not has_tool_msg:
+            cnt = max(2, min(int(_RE_MIXN.search(text).group(1)), 16))
+            tcs = []
+            for i in range(cnt):
+                typ = ("resident", "worker", "rt")[i % 3]
+                arg = {"id": "mix-%d-%02d" % (int(time.time()) % 10000, i)}
+                if typ == "worker":
+                    # ★ worker 的创建参数是 `task`（不是 task_prompt）：
+                    #   它是**一次性任务**，参数语义与其他两型不同。
+                    arg["task"] = "混合并发探针"
+                elif typ == "rt":
+                    # ★ rt 的键名是 `inputch` / `outputch`（无下划线，且必须成对）。
+                    #   实测三种写法都试过：input_chs 是 resident 的、output_ch 不存在。
+                    arg["task_prompt"] = "混合并发探针"
+                    arg["inputch"] = "cli"
+                    arg["outputch"] = "cli"
+                else:
+                    arg["task_prompt"] = "混合并发探针"
+                    arg["input_chs"] = "cli"
+                tcs.append(mk_tool_call(200 + i, "admin_child",
+                                        {"type": typ, "action": "create", "arg": arg}))
+            return self._respond(body, content=None, tool_calls=tcs)
+
+        if "!drain" in text and not has_tool_msg:
+            # ★ `type` 必须**留空**才是"全部类型"（schema 的 enum 含 ""）；
+            #   传具体类型名只销毁那一型。这里要的是清场。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {"action": "destroy_all",
+                                                "arg": {}})])
+
+        if "!kids" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {"action": "list"})])
+
+        if "!report" in text and not has_tool_msg:
+            # 子侧：开工第一轮就向父上行（判据数并发上行不丢、不串号）。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "reportparent", {"text": "子已完成统计"})])
+
+        if "!ask" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "askparent", {"text": "子请示一个问题"})])
+
+        if "!tierdeny" in text and not has_tool_msg:
+            # §7.1：allowed 与 deny **同时**列同一工具 ⇒ deny 必须压过 allow。
+            tool = text.split("!tierdeny", 1)[1].strip() or "knowledge_list"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "dt-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "探针：调用 " + tool,
+                            "input_chs": "cli",
+                            "allowed_tools": tool,
+                            "deny_tools": tool}})])
+
+        if "!tieradd" in text and not has_tool_msg:
+            # §7.1：allowed 为空（= 不限制）+ add ⇒ add 档必须真的进判定。
+            tool = text.split("!tieradd", 1)[1].strip() or "knowledge_list"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "at-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "探针：调用 " + tool,
+                            "input_chs": "cli",
+                            "add_tools": tool}})])
+
+        if "!plugallow" in text and not has_tool_msg:
+            # §7.2：只允许一个插件可见 ⇒ 它贡献的 skill 才该出现。
+            pl = text.split("!plugallow", 1)[1].strip() or "skillmgr"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "pl-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "探针：调用 skill_list",
+                            "input_chs": "cli",
+                            "allowed_plugins": pl}})])
+
+        if "!plugtogglex" in text and not has_tool_msg:
+            # §7.2 补：插件管理面必须走**实例级**虚拟管理器（带 callerAgent）。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "plugin_list", {})])
+
+        if "!skilllist" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "skill_list", {})])
+
+        if "!admin" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {"action": "list"})])
+
+        if "!chlist" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "input_channels", {})])
+
+        if "!plugtool" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "knowledge_list", {})])
+
+        if "!mkchild" in text and not has_tool_msg:
+            cid = text.split("!mkchild", 1)[1].strip() or ("c-%d" % (int(time.time()) % 1000000))
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": cid, "task_prompt": "驻留子探针",
+                            "input_chs": "cli"}})])
+
+        if "!listchild" in text and not has_tool_msg:
+            # 与判据一致：它数的是 tool=="admin_child" 的 agent_id，
+            # 用来确认这次执行者是**子**而不是主 agent。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {"action": "list"})])
+
+        if "!slot" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "graph_recall", {"query": "probe"})])
+
+        if "!rtable" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "input_channels", {})])
+
+        if "!ota" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "kernel_update", {"apply": False})])
+
+        if "!plota" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "plugin_update", {"name": "knowledge", "apply": False})])
         return self._respond(body, content="mock-ok:" + text[:40])
 
     def _chunk(self, b):
