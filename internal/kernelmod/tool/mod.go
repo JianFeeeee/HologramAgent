@@ -18,7 +18,7 @@
 //
 //	tool-reg   名字 + schema + handler（本模块，FacToolReg）
 //	stage-host 阶段管道（FacStageHost）
-//	tool-exec  按名字取 handler 执行（FacToolExec）
+//	执行        按名字取 handler 跑（device 的能力，`DeviceFace.Execute`）
 //
 // 三者在内核经 `kstate` 协作，谁也不持有谁。
 package tool

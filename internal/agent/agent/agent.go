@@ -227,8 +227,6 @@ type Agent struct {
 	multimodal kernelapi.MultimodalSpace
 	// semanticMu 保护下面这些"装配期挂载、运行期读取"的字段。
 	semanticMu sync.RWMutex
-	// toolExec 是内核工具执行设施（`kernelmod/toolexec` 的实例）。
-	toolExec ToolExecutor
 	// gate 是安全防火墙的数据面闸门。
 	gate kernelapi.SecurityGate
 	// pluginDir 是插件目录（plgreload 用）。
@@ -987,61 +985,6 @@ func (a *Agent) DialTool(ctx context.Context, call ToolCall) (string, bool) {
 	return registry.DispatchTool(registry.ToolCtx{Host: a}, agentAPI.ToolCall{
 		ID: call.ID, Name: call.Name, Arguments: call.Arguments,
 	})
-}
-
-// toolExecutor 返回工具执行设施。
-//
-// ## 为什么可以在这里直接构造（不走挂载点）
-//
-// 设施是**无状态纯逻辑**：它不持有任何 agent/内核数据，宿主每次随
-// 实例句柄传入（见 kernelmod/device 的注释）。所以"1 份实例"与
-// "每次构造"在行为上等价，而后者让基座**不依赖装配顺序**
-// （agent 早于 toolexec 模块构造，运行期取挂载点会有一段 nil 窗口 ——
-// 实测：判据与独立工具全在那个窗口里跑）。
-//
-// ★ 依赖方向：`agent` import `kernelmod/toolexec` 是**成环**的
-//
-//	（toolexec 通过 hostFace 需要 agent 的能力）。所以设施实例由
-//	**装配侧**通过 `AgentConfig.ToolExec` 注入（`kernelmod/agent` 装它）。
-//	未注入 ⇒ 响亮失败（见 RunToolBatch）。
-func (a *Agent) toolExecutor() ToolExecutor {
-	if a == nil {
-		return nil
-	}
-	// ★ 未注入 ⇒ nil，由 `RunToolBatch` 响亮报错。
-	//
-	// 这里刻意**不**提供"内建兜底实现"：那就是第二套执行链，而两套链
-	// 必然漂移（本仓已有实测教训）。需要执行工具的**判据与独立工具**应当
-	// 自己注入设施（import `kernelmod/toolexec` 是合法方向：测试可以 import 任何）。
-	a.semanticMu.RLock()
-	injected := a.toolExec
-	a.semanticMu.RUnlock()
-	if injected != nil {
-		return injected
-	}
-	// ★ 没被显式注入 ⇒ 向**内核按具名设施要**（2026-11-26 压测实测缺陷）。
-	//
-	// 前情：装配点只给**根实例**调了一次 `SetToolExec`，而子实例
-	// （resident / rtchild / worker）由实例管理器造，**没有那一次调用** ⇒
-	// `a.toolExec` 恒 nil ⇒ 子 agent 一调工具就报「工具执行设施未装配」。
-	//
-	// 压测现场：三个驻留子被派活后，9 次工具调用全部未执行，而主 agent
-	// 一切正常 —— 症状是"子 agent 看起来在工作、实际什么工具都调不动"。
-	//
-	// 工具执行设施是**内核组件**（`kernelmod/toolexec` 一份实例，服务全部
-	// agent，实例句柄随调用传入）。各类型 agent 对内核应一致，所以取用
-	// 点是"按设施名要"，不是"装配点逐个塞" —— 后者正是漏掉子实例的原因。
-	return ToolExecOf()
-}
-
-// SetToolExec 挂载工具执行设施（装配期一次）。
-func (a *Agent) SetToolExec(t ToolExecutor) {
-	if a == nil || t == nil {
-		return
-	}
-	a.semanticMu.Lock()
-	a.toolExec = t
-	a.semanticMu.Unlock()
 }
 
 // recordFacts 把本实例的授权事实写进记录表（**幂等**）。

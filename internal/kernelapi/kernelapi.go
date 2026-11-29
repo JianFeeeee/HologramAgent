@@ -97,8 +97,10 @@ const (
 	FacStageHost = "stagehost"
 	// FacToolReg 是**插件工具登记簿**（tool-reg 模块提供）。
 	//
-	// ★ 与 FacToolExec 的分工：本设施持有"名字 + schema + handler"，
-	//   执行设施（FacToolExec）按名字取它来跑。两者都属内核，谁也不持有谁。
+	// ★ 分工：本设施只持有"名字 + schema + handler"（一个空容器）；
+	//   **执行**是 device 的能力（`DeviceFace.Execute`）—— 它按名字取本表
+	//   里的 handler 来跑，并叠加设备/插件授权、并发、超时、脱敏。
+	//   两者都属内核，谁也不持有谁。
 	FacToolReg = "tool.reg"
 	// FacPromptSections 是插件声明的系统提示词段（stage-host 模块提供）。
 	FacPromptSections = "promptsec"
@@ -114,12 +116,6 @@ const (
 	FacSecurity = "security"
 	// FacDevice 是设备/工具数据面（device 模块提供）。
 	FacDevice = "device"
-	// FacToolExec 是**工具执行设施**（tool-exec 模块提供）。
-	//
-	// ★ 它执行的是"不属于任何类型私有"的工具（内核侧登记的 / 插件 / io 设备）。
-	//   类型私有的工具（读图记忆/冷文档/人格）由类型的 agentloop 自己执行，
-	//   不进这里 —— 否则内核就要认识那些类型的私有状态。
-	FacToolExec = "tool-exec"
 	// FacUpdate 是更新子系统的状态面（update 模块提供）。
 	FacUpdate = "update"
 	// FacUpdateCapabilities 是本机升级能力快照（update 模块提供）。

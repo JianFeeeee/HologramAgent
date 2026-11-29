@@ -65,7 +65,12 @@ func (Module) Requires() []string {
 
 // Provides 声明本模块产出的设施。
 //
-// ★ `FacToolExec` 也从本模块产出（用户裁定 2026-11-27）：
+// ★ 执行链**没有独立设施名**（2026-11-30 去名）：
+//
+//	执行链是 device 的**能力**，不是并立的第二个设施。它的入口是
+//	`DeviceFace.Execute`（每实例一份视图）—— 消费方本来就持有面，
+//	不需要另一个设施名去拿同一个东西。
+//
 //
 //	「device 就应该是那个执行工具的模块」
 //
@@ -74,7 +79,7 @@ func (Module) Requires() []string {
 // 工具执行链（路由三步 / 超时 / 并发 / panic 恢复 / 脱敏 / 安全闸）本来就是
 // device 的职责（它是 tool + ch 的抽象），现在归位。
 func (Module) Provides() []string {
-	return []string{kernelmod.FacDevice, kernelapi.FacToolExec}
+	return []string{kernelmod.FacDevice}
 }
 
 func (Module) Init(ks *kstate.State) error {
@@ -105,7 +110,6 @@ func (Module) Init(ks *kstate.State) error {
 
 	dev := NewDevice(iom, pluginReg, tools, NewExecutor(iom, secRT.AsGate(), tools))
 	ks.Provide(kernelapi.FacDevice, dev)
-	ks.Provide(kernelapi.FacToolExec, dev.Executor())
 
 	if busImpl, ok := ks.Require(kernelapi.FacEventBus); ok {
 		if bus, _ := busImpl.(kernelapi.EventBus); bus != nil {

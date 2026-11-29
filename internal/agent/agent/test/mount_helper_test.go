@@ -28,21 +28,23 @@ type faces struct {
 	IO        *agentIO.IOManager
 	StageHost *kit.StageHostType
 	// ToolReg 是**插件工具登记簿**（与阶段管道是两个独立句柄，2026-11-25 拆分）。
-	ToolReg      *kit.ToolRegistry
-	Security     kernelapi.SecurityGate
-	Agents       kernelapi.AgentRegistry
-	PluginReg    kernelapi.PluginHost
-	PluginDir    string
-	LLM          kernelapi.LLMClient
-	Provider     any
-	ProviderMgr  *provider.ProviderManager
-	ToolExec     agent.ToolExecutor
-	ToolDefs     agent.ToolDefsFace
-	ContextStats agent.ContextStats
-	DepParser    func() (bool, string)
-	FusionCfg    any
-	Personality  any
-	PersonaStore any
+	ToolReg     *kit.ToolRegistry
+	Security    kernelapi.SecurityGate
+	Agents      kernelapi.AgentRegistry
+	PluginReg   kernelapi.PluginHost
+	PluginDir   string
+	LLM         kernelapi.LLMClient
+	Provider    any
+	ProviderMgr *provider.ProviderManager
+	// DeviceDeriver 是虚拟设备面的**派生口**（`*device.Device`）：
+	// `MountDeviceFace` 断言 `VirtualDeviceDeriver`，面本身不是派生口。
+	DeviceDeriver any
+	ToolDefs      agent.ToolDefsFace
+	ContextStats  agent.ContextStats
+	DepParser     func() (bool, string)
+	FusionCfg     any
+	Personality   any
+	PersonaStore  any
 }
 
 // mount 把 faces 挂到已构造的实例上。
@@ -54,8 +56,10 @@ func (f faces) mount(a *agent.Agent) *agent.Agent {
 	if f.ToolReg != nil {
 		a.MountToolRegistry(f.ToolReg)
 	}
-	if f.ToolExec != nil {
-		a.SetToolExec(f.ToolExec)
+	if f.DeviceDeriver != nil {
+		if err := a.MountDeviceFace(f.DeviceDeriver); err != nil {
+			panic("mount device face: " + err.Error())
+		}
 	}
 	if f.ToolDefs != nil || f.ContextStats != nil || f.DepParser != nil {
 		a.MountTypeFaces(f.ToolDefs, f.ContextStats, f.DepParser)

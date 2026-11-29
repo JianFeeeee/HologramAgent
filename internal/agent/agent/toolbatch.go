@@ -68,21 +68,31 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 		return out
 	}
 
-	// ── device 层：剩下的整批交给执行链 ──
-	exec := a.toolExecutor()
-	if exec == nil {
-		// 装配缺设施 = 响亮失败。**不静默返回空结果**：那会让调用方以为
-		// 工具跑了但没输出，是"看起来正常工作"的最坏形态。
+	// ── device 层：剩下的整批交给**本实例的面** ──
+	//
+	// ★ 入口是 `DeviceFace.Execute`，不是独立的"执行设施"（2026-11-30 去名）。
+	//
+	// 为什么要经面而不是拿一个全局执行链：
+	//
+	//	面是按 agentID 算定的（插件表 / 通道归属 / 内核族工具都在它那儿）
+	//	执行链要判"这个插件在本实例可见吗" ⇒ 必须在实例语境里跑
+	//
+	// 拿全局执行链的后果是"渲染面裁了、执行面没裁"（本轮实测的缺陷形态），
+	// 而且那个设施名会让人以为存在两条并立的执行路径。
+	face := a.DeviceFaceOf()
+	if face == nil {
+		// 无面 = 装配缺陷（MountSurface 里会挂）或独立使用（无内核）。
+		// 两种都响亮失败：**不静默返回空结果**（那会让调用方以为工具跑了）。
 		for _, i := range restToOut {
 			out[i] = BatchResult{
 				CallID: calls[i].ID, Name: calls[i].Name, Denied: true,
-				Text: "工具执行设施未装配（kernelapi.FacToolExec 缺失）：本次调用未执行",
+				Text: "本实例没有设备面（DeviceFace），工具执行链不可用：本次调用未执行。" +
+					"装配点必须走 MountSurface（它负责挂面）；独立工具请显式提供的面。",
 			}
 		}
 		return out
 	}
-
-	res := exec.Execute(ctx, a, rest)
+	res := face.Execute(ctx, a, rest)
 	for k, idx := range restToOut {
 		if k < len(res) {
 			out[idx] = res[k]
