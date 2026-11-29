@@ -181,17 +181,28 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("resident: 创建工作目录 %s 失败: %w", workDir, err)
 	}
 	tempPath := filepath.Join(workDir, "graph.db")
+	// ★ 七档授权**一个解析点**（`registry.ParseGrantArg`）。
+	//
+	// 手抄键名的后果（本轮实测）：`allowed_plugins` 这类后来才加的参数
+	// 没被任何创建路径读 ⇒ 父声明了、子完全不受限，而创建返回成功。
+	// 参数是模型给的，拼错不会报错，只会**静默不生效** —— 所以只许有一个
+	// 解析点，新增一档只改 grantarg.go。
+	grant := registry.ParseGrantArg(arg)
 	info, err := m.SpawnResident(ResidentOptions{
 		ID:                id,
 		WorkDir:           workDir,
 		TaskPrompt:        strOf(arg, "task_prompt"),
 		InputChs:          inputChs,
-		AllowedOutputs:    splitComma(strOf(arg, "allowed_outputs")),
 		Capacity:          intOf(arg, "capacity"),
 		TempPath:          tempPath,
 		PreferredProvider: strOf(arg, "preferred_provider"),
-		AllowedTools:      splitComma(strOf(arg, "allowed_tools")),
-		DenyTools:         splitComma(strOf(arg, "deny_tools")),
+		AllowedOutputs:    grant.AllowedOutputs,
+		AllowedTools:      grant.AllowedTools,
+		AddTools:          grant.AddTools,
+		DenyTools:         grant.DenyTools,
+		AllowedPlugins:    grant.AllowedPlugins,
+		AddPlugins:        grant.AddPlugins,
+		DenyPlugins:       grant.DenyPlugins,
 	})
 	if err != nil {
 		return "", err
@@ -409,3 +420,11 @@ func residentContextFullText(id string) string {
 //
 // 现在记账落在**真正被调用的那条路径**上（`driver.go` 的 `executeNewTask`）。
 // 判据因此不需要：没有第二个入口可以漏。
+
+func keysOf(m map[string]interface{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

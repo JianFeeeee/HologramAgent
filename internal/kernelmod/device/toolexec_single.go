@@ -129,6 +129,24 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.To
 	// ② 插件工具。
 	if deps.Tools != nil {
 		if tr := deps.Tools.ToolRegistry(); tr != nil {
+			// ★ **实例插件可见性闸**（§7.2 / device 虚拟化）。
+			//
+			// 渲染侧（`computePluginTools`）已经把不可见插件的工具从表里剔掉，
+			// 但模型可以**直接点名**调一个它没见过的工具。没有这道闸，
+			// `deny_plugins:["cli"]` 的实例就变成"看不见、调得了"——
+			// 那是虚拟化最严重的反向形态（授权在渲染面生效、在执行面失效）。
+			//
+			// 同形判定：工具归属的插件必须在本实例的插件表里。
+			// 归属为空（内核自身注册）⇒ 恒可见。
+			owner := tr.ToolPlugin(tc.Name)
+			if owner != "" && !h.PluginVisible(owner) {
+				return toolOutcome{
+					Text: fmt.Sprintf("Tool %s is not available to this agent "+
+						"(its plugin %q is outside this instance's authorized plugin set). "+
+						"Do not retry; use another tool or ask the parent to widen the grant.", tc.Name, owner),
+					Denied: true,
+				}
+			}
 			result, err := tr.ExecuteToolCtx(ctx, tc.Name, tc.Arguments, h.AgentID())
 			if err == nil {
 				return toolOutcome{Text: kit.RenderToolResult(tc.Name, result), Raw: result}

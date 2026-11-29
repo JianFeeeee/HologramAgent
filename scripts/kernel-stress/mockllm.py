@@ -296,6 +296,11 @@ class H(BaseHTTPRequestHandler):
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "admin_child", {"action": "list"})])
 
+        if "点名调" in text and not has_tool_msg:
+            tool = text.split("点名调", 1)[1].strip().split()[0]
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, tool, {"name": "probe", "content": "x"})])
+
         if "!report" in text and not has_tool_msg:
             # 子侧：开工第一轮就向父上行（判据数并发上行不丢、不串号）。
             return self._respond(body, content=None, tool_calls=[
@@ -313,7 +318,7 @@ class H(BaseHTTPRequestHandler):
                     "type": "resident", "action": "create",
                     "arg": {"id": "dt-%d" % (int(time.time()) % 1000000),
                             "task_prompt": "探针：调用 " + tool,
-                            "input_chs": "cli",
+                            "input_chs": "agentcli",
                             "allowed_tools": tool,
                             "deny_tools": tool}})])
 
@@ -325,7 +330,7 @@ class H(BaseHTTPRequestHandler):
                     "type": "resident", "action": "create",
                     "arg": {"id": "at-%d" % (int(time.time()) % 1000000),
                             "task_prompt": "探针：调用 " + tool,
-                            "input_chs": "cli",
+                            "input_chs": "agentcli",
                             "add_tools": tool}})])
 
         if "!plugallow" in text and not has_tool_msg:
@@ -336,7 +341,7 @@ class H(BaseHTTPRequestHandler):
                     "type": "resident", "action": "create",
                     "arg": {"id": "pl-%d" % (int(time.time()) % 1000000),
                             "task_prompt": "探针：调用 skill_list",
-                            "input_chs": "cli",
+                            "input_chs": "agentcli",
                             "allowed_plugins": pl}})])
 
         if "!plugtogglex" in text and not has_tool_msg:
@@ -347,6 +352,22 @@ class H(BaseHTTPRequestHandler):
         if "!skilllist" in text and not has_tool_msg:
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "skill_list", {})])
+
+        if "!exedenied" in text and not has_tool_msg:
+            # ★ 建一个**只允许 skillmgr** 的子（knowledge 被禁），然后
+            #   **在子侧**点名调 knowledge 的工具。
+            #
+            # ★ 必须选一个**确实已加载**的插件工具：判定"工具不存在"与
+            #   判定"插件不可见"是两条不同的拒绝路径，用不存在的工具名
+            #   会让判据假绿（实测踩过：cmd_run 属外部 cmd 插件，未装载）。
+            tool = text.split("!exedenied", 1)[1].strip() or "knowledge_list"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "ex-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "点名调 " + tool,
+                            "input_chs": "agentcli",
+                            "allowed_plugins": "skillmgr"}})])
 
         if "!admin" in text and not has_tool_msg:
             return self._respond(body, content=None, tool_calls=[

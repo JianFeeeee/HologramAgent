@@ -240,11 +240,17 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		AllowedOutputs: opts.AllowedOutputs,
 		// ★ 白/黑名单进 AgentConfig（基座渲染侧要读；原先只存在子载体上，
 		//   于是模型看得见父禁用的工具，执行时才被拒）。
-		AllowedTools: opts.AllowedTools,
-		DenyTools:    opts.DenyTools,
-		KernelSource: parentID, // 子的 L4 只属于父
-		ParentID:     parentID,
-		TaskPrompt:   opts.TaskPrompt,
+		// ★ 七档全部落到 AgentConfig（不是只挑两档）。
+		//   少一档的后果就是§7.1 的第一环断：Facts 里没有 ⇒ 判定看不见。
+		AllowedTools:   opts.AllowedTools,
+		AddTools:       opts.AddTools,
+		DenyTools:      opts.DenyTools,
+		AllowedPlugins: opts.AllowedPlugins,
+		AddPlugins:     opts.AddPlugins,
+		DenyPlugins:    opts.DenyPlugins,
+		KernelSource:   parentID, // 子的 L4 只属于父
+		ParentID:       parentID,
+		TaskPrompt:     opts.TaskPrompt,
 		// ★ 安全运行时必须继承（2026-10-30 补）。
 		//
 		// 驻留子是长期挂着、无人盯的执行体：它自己跑调度器、接自己的输入、

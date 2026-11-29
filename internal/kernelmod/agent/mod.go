@@ -26,6 +26,7 @@ import (
 	"sync"
 
 	agentCore "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
+	agentreg "github.com/JianFeeeee/HologramAgent/internal/agent/agentreg"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	agentRegistry "github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	"github.com/JianFeeeee/HologramAgent/internal/config"
@@ -120,11 +121,32 @@ func (Module) Init(k *kstate.State) error {
 	// 走类型注册表而不是直接 `agent.New(...)`：这样主 agent 与驻留子 / rtchild
 	// 走**同一张表、同一个调用**，而"某类 agent 有没有实例"完全由
 	// "有没有那条 Instantiate 调用"决定。
-	mainAgent, err := buildAgent(k)
+	// ★ 记录表在**本模块**创建并推注（用户裁定 2026-11-27：
+	//   「agent / agent-type / agent-registry 应该合入一个 agent 模块」）。
+	//
+	// 为什么必须在这里而不是独立模块：
+	//
+	//	security（第 1 层）要读 Facts 判工具/输出档位，而它装配时记录表必须已存在。
+	//	若记录表随本模块（第 6 层）才创建，security 装配时它还不在 ⇒ fail-open。
+	//
+	// 解法是**方向反转**：security 在装配期只需要**持有**这张表（判定在运行期），
+	// 所以这里创建后**推注**到低层模块。层序允许 6 → 1/4/5，不允许反向 pull。
+	store := agentreg.New()
+	k.Provide(kernelapi.FacAgentRegistry, store)
+	k.Provide(kernelapi.FacAgentIndex, kernelapi.AgentIndex(store))
+
+	mainAgent, err := buildAgent(k, store)
 	if err != nil {
 		return err
 	}
 	k.Provide(kernelapi.FacAgent, mainAgent)
+
+	// 推注给三个消费方（缺任一条的后果都是"机制在、接线没生效"）：
+	//
+	//	security(1)  判定读 Facts（没它 = 授权档位恒空）
+	//	plghost(4)   GrantOf = Facts ∪ 运行期（没它 = §7.1 的 add/插件三档无效）
+	//	device(5)    ParentOf 判"目标是不是我的子"（没它 = 父划给子被拒）
+	pushAgentIndex(k, store, mainAgent)
 
 	// 插件 SDK 接线（必须在 loadPlugins 之前）。
 	wirePluginSDK(k)
@@ -143,7 +165,7 @@ Answer only from what the tools actually return. If something could not be retri
 
 Reply in natural language, like a person talking: do not enumerate which tools you called, their parameters, or timings unless the user explicitly asks. For how to address the user and what tone to use, see [Persona].`
 
-func buildAgent(k *kstate.State) (*agentCore.Agent, error) {
+func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agent, error) {
 	cfg := k.Cfg
 	cfgReg := k.CfgReg
 	// ★ 能力一律从挂载点按**具名设施**取，再断言到具体/接口类型。
@@ -178,6 +200,12 @@ func buildAgent(k *kstate.State) (*agentCore.Agent, error) {
 		ID:      "main",
 		Cfg:     cfgReg,
 		DataDir: cfg.Daemon.DataDir,
+		// ★ 记录表**构造期**传入（不是事后 SetAgentsRegistry）。
+		//
+		// 这是 §7.1 那一整条链的第一环：`agent.New` 里 `reg.Register(rec)`
+		// 把七档授权事实落表，security / plghost 才有东西可读。
+		// 事后补挂的形态已被实测证否（生产构造点没人补挂 ⇒ 全部走私有表）。
+		Agents: store,
 		// ★ 工作目录由**内核**派生（docs §10：实例目录内核分配，类型只消费）。
 		//
 		// 缺它的后果（实测）：`InstanceDir()` 返回空 ⇒ 上下文 savePath 为空
@@ -558,4 +586,52 @@ func restoreChildren(a *agentCore.Agent) {
 	for _, e := range errs {
 		a.Logf("restore child skipped: %s", e)
 	}
+}
+
+// pushAgentIndex 把记录表**推注**给低层模块（第 6 层 → 1 / 4 / 5）。
+//
+// # 为什么是推注而不是让它们 pull
+//
+// 记录表在本模块（第 6 层）创建，而消费方在第 1/4/5 层。pull 的方向
+// （低层向高层要）违反层序；而三个消费方在装配期只需要**持有**这张表
+// （判定发生在运行期），所以推注在层序上是合法的唯一方向。
+//
+// # 缺任一条的后果（都不是编译错，全是"机制在、接线没生效"）
+//
+//	security  授权档位恒空 ⇒  deny/allow 全部失效（fail-open）
+//	plghost   GrantOf 读不到 Facts ⇒ §7.1 的 add/插件三档无效
+//	device    ParentOf 恒 false ⇒ 父把通道划给自己的子被拒
+//
+// ★ 用**窄接口断言**而不是强类型：本模块不认识那三个包的具体类型
+// （那会让第 6 层反向依赖 1/4/5），只认"你能吃下这张表吗"这一个方法。
+func pushAgentIndex(k *kstate.State, store kernelapi.AgentRegistry, root *agentCore.Agent) {
+	if k == nil || store == nil {
+		return
+	}
+	idx := kernelapi.AgentIndex(store)
+
+	// ① security（第 1 层）：同时拿写面与读面 —— 它要在 CheckOutput 里
+	//    读 Facts，也要在 DeclareOutputs 里写。
+	if impl, ok := k.Require(kernelapi.FacSecurity); ok {
+		if rt, ok := impl.(interface {
+			SetAgentRegistry(kernelapi.AgentRegistry)
+		}); ok {
+			rt.SetAgentRegistry(store)
+		}
+	}
+
+	// ② plghost（第 4 层）：GrantOf 要合成 Facts。
+	if impl, ok := k.Require(kernelapi.FacPluginRegistry); ok {
+		if pr, ok := impl.(interface{ SetAgentIndex(kernelapi.AgentIndex) }); ok {
+			pr.SetAgentIndex(idx)
+		}
+	}
+
+	// ③ device（第 5 层）：ParentOf 判"目标是不是我的子"。
+	if impl, ok := k.Require(kernelapi.FacDevice); ok {
+		if dv, ok := impl.(interface{ SetAgentIndex(kernelapi.AgentIndex) }); ok {
+			dv.SetAgentIndex(idx)
+		}
+	}
+	_ = root
 }

@@ -601,29 +601,8 @@ func New(cfg AgentConfig) *Agent {
 	//   一条记录同时承载输出授权、工具策略、长期档位 —— 清理点只剩 Remove。
 	//
 	// 无记录表（裸 agent 单测）⇒ 跳过：判定侧 fail-open，行为与改造前一致。
-	if reg := a.agentsRegistry(); reg != nil {
-		rec := model.AgentRecord{
-			ID:        string(a.id),
-			ParentID:  a.cfg.ParentID,
-			Lifecycle: "running",
-			Arg:       map[string]interface{}{},
-			Facts: model.AgentFacts{
-				// 七档全写：少写一档的后果是"父声明了、判定看不见"
-				// （§7.1 改造前的实测缺口就是这样：AddTools 与插件三档
-				// 写不进去，于是 declare 完全无效）。
-				AllowedOutputs: a.allowedOutputs,
-				AllowedTools:   a.cfg.AllowedTools,
-				AddTools:       a.cfg.AddTools,
-				DenyTools:      a.cfg.DenyTools,
-				AllowedPlugins: a.cfg.AllowedPlugins,
-				AddPlugins:     a.cfg.AddPlugins,
-				DenyPlugins:    a.cfg.DenyPlugins,
-			},
-		}
-		if err := reg.Register(rec); err != nil {
-			log.Printf("[agent] register agent record %q failed: %v", a.id, err)
-		}
-	}
+	// ★ 登记授权事实（幂等：New 时若有表立即写，没有则等 MountSurface）。
+	a.recordFacts()
 	if g := a.Gate(); g != nil {
 		g.DeclareOutputs(string(a.id), a.allowedOutputs)
 	}
@@ -1063,4 +1042,51 @@ func (a *Agent) SetToolExec(t ToolExecutor) {
 	a.semanticMu.Lock()
 	a.toolExec = t
 	a.semanticMu.Unlock()
+}
+
+// recordFacts 把本实例的授权事实写进记录表（**幂等**）。
+//
+// # 为什么要在两处调（New 与 MountSurface）
+//
+// 记录表可能晚于 `New` 到手：
+//
+//	根实例   装配点 `kernelmod/agent` 把表放进 AgentConfig ⇒ New 时就有
+//	子实例   resident / rtchild / worker 都在 `New` 之后才 `MountSurface`
+//	         （那时才拿到父的记录表）
+//
+// 只在 New 里写 ⇒ 子实例**一条记录都没有** ⇒ 安全判定与 plghost 的
+// `GrantOf = Facts ∪ 运行期` 全部读到空档 ⇒ 父声明的七档完全无效，
+// 而创建返回成功（本轮实测：`allowed_plugins` 落不进表）。
+//
+// 只在 MountSurface 里写 ⇒ 根实例在"New 之后、MountSurface 之前"有一段
+// 没有事实的窗口（判据与独立工具就在那个窗口里跑）。
+//
+// 幂等性：`Register` 是 upsert（按 ID），重复调用只会覆盖同一条记录。
+func (a *Agent) recordFacts() {
+	if a == nil {
+		return
+	}
+	reg := a.agentsRegistry()
+	if reg == nil {
+		return
+	}
+	rec := model.AgentRecord{
+		ID:        string(a.id),
+		ParentID:  a.cfg.ParentID,
+		Lifecycle: "running",
+		Arg:       map[string]interface{}{},
+		Facts: model.AgentFacts{
+			// 七档全写：少写一档的后果是"父声明了、判定看不见"。
+			AllowedOutputs: a.allowedOutputs,
+			AllowedTools:   a.cfg.AllowedTools,
+			AddTools:       a.cfg.AddTools,
+			DenyTools:      a.cfg.DenyTools,
+			AllowedPlugins: a.cfg.AllowedPlugins,
+			AddPlugins:     a.cfg.AddPlugins,
+			DenyPlugins:    a.cfg.DenyPlugins,
+		},
+	}
+	if err := reg.Register(rec); err != nil {
+		log.Printf("[agent] register agent record %q failed: %v", a.id, err)
+	}
 }

@@ -127,6 +127,85 @@ func (a *Agent) MountDeviceFaceFromKernel() error {
 	return a.MountDeviceFace(impl)
 }
 
+// PluginVisible 实现 agentAPI.AgentHandle：某插件对本实例是否可见。
+//
+// ★ 这是**执行面**的同一把尺（渲染面用 `computePluginTools`）：
+//
+//	渲染   DeviceView.computePluginTools → pluginAllowed(归属)
+//	执行   device.dispatch              → h.PluginVisible(归属)
+//
+// 两处必须同源（都问 plghost 的实例插件表），否则会出现
+// "看得见调不了"或"看不见调得了"。后者是本轮修掉的形态。
+//
+// ★ 三级回退（每一级的语义都不同，不能合并）：
+//
+//	① 有面        问面（面的插件视图已按本实例裁过）
+//	② 无面但有内核  **直接问 plghost**（用本实例自己的 agentID）
+//	③ 连内核都没有  true（独立使用 / 单测）
+//
+// ② 是必须的：面是**装配件**（要人挂），而"面没挂"不该让授权门禁静默失效。
+// 本轮实测就是这个形态 —— `MountDeviceFace` 生产零调用 ⇒ 面恒 nil ⇒
+// 执行面门禁恒放行，而判据（自己挂面）全绿。
+func (a *Agent) PluginVisible(plugin string) bool {
+	if a == nil || plugin == "" {
+		return true
+	}
+	// ① 有面：问面。
+	if df := a.DeviceFaceOf(); df != nil {
+		return pluginVisibleVia(df.Plugins(), plugin)
+	}
+	// ② 无面但有内核：**现场派生**一份按本实例裁的插件视图再问。
+	//
+	// ★ 为什么不"直接问 Registry"：Registry 是进程级（全量），
+	//   问它等于问"这台内核装了啥"，而不是"我这个实例看得见啥"。
+	//   实例裁剪的唯一来源是 `VirtualPlugins(agentID, writable)`。
+	if df := a.deriveDeviceFaceFromKernel(); df != nil {
+		return pluginVisibleVia(df.Plugins(), plugin)
+	}
+	// ③ 独立使用：无内核即无"实例授权"这个概念。
+	return true
+}
+
+// deriveDeviceFaceFromKernel 现场派生本实例的设备面（**不缓存**，只做判定用）。
+//
+// ★ 与 `MountDeviceFaceFromKernel` 的分工：
+//
+//	那个   装配期**挂到字段**（之后所有查询读字段，零开销）
+//	这个   判定期**临时派生**（面没挂时的一次性回退）
+//
+// 为什么需要它：面是装配件，而"装配点漏挂"不该让授权门禁静默失效 ——
+// 那会退化成"看得见裁了、执行面放行"（本轮实测的形态）。
+// 派生的代价可接受：它只在"没挂面"这条路径上发生，而正常生产路径有面。
+func (a *Agent) deriveDeviceFaceFromKernel() kernelapi.DeviceFace {
+	ks := kstate.Get()
+	if ks == nil {
+		return nil
+	}
+	impl, ok := ks.Require(kernelapi.FacDevice)
+	if !ok || impl == nil {
+		return nil
+	}
+	der, ok := impl.(kernelapi.VirtualDeviceDeriver)
+	if !ok {
+		return nil
+	}
+	return der.VirtualDevice(string(a.id), a.IsChildAgent(), a.allowedOutputs)
+}
+
+// pluginVisibleVia 在某个插件面上问"这个插件可见吗"。
+//
+// 视图存在但不回答可见性 ⇒ **保守拒绝**（与渲染侧 mergePluginSections 一致）。
+func pluginVisibleVia(pv kernelapi.PluginHost, plugin string) bool {
+	if pv == nil {
+		return true
+	}
+	gate, ok := pv.(kernelapi.PluginVisibleGate)
+	if !ok {
+		return false
+	}
+	return gate.Visible(plugin)
+}
+
 // remountDeviceFace 按当前事实重新挂一次（通知驱动的"重拉"动作）。
 //
 // 入参是**设施实现**（由订阅方在装配期留住），不是 agentID —— 视图按本实例
