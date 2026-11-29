@@ -45,7 +45,11 @@ type Module struct{}
 func (Module) Name() string { return "migration" }
 
 // Requires 只需要配置（读 data_dir）与 kernel-io（日志）。
-func (Module) Requires() []string { return []string{"config", "kernel-io"} }
+func (Module) Requires() []string {
+	// ★ `kernel-io` 已删除（§7.5）：本模块只读 fs + 读 config，
+	//   IO 是那条注释里"日志"的误写 —— 它没有用 IO 的任何东西。
+	return []string{"config"}
+}
 
 func (Module) Provides() []string { return []string{"migration"} }
 
