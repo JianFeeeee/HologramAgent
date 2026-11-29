@@ -102,6 +102,57 @@ func (h *StageHostType) UnregisterPluginStages(pluginName string) int {
 	return removed
 }
 
+// RunStageFiltered 与 RunStage 相同，但在**同一把锁内**按 allowed 筛条目。
+//
+// ★ 为什么必须在这里筛（而不是让调用方先筛一遍再调 RunStage）：
+//   两次加锁之间条目可能变化（插件正在加载/卸载）⇒ 会调到一个刚被摘除的
+//   handler，或漏掉一个刚注册的。本函数只加一次锁、取一次快照、按快照筛。
+//
+// allowed == nil ⇒ 不过滤（等价 RunStage）。
+func (h *StageHostType) RunStageFiltered(stage sdk.Stage, ctx *sdk.StageContext,
+	allowed func(plugin string) bool) {
+	if h == nil {
+		return
+	}
+	if allowed == nil {
+		h.RunStage(stage, ctx)
+		return
+	}
+	h.mu.RLock()
+	raw := h.stages[stage]
+	entries := make([]stageEntry, 0, len(raw))
+	for _, e := range raw {
+		// plugin 为空 ⇒ 内核自身注册的，恒跑（它不属于任何插件）。
+		if e.plugin == "" || allowed(e.plugin) {
+			entries = append(entries, e)
+		}
+	}
+	h.mu.RUnlock()
+	if len(entries) == 0 {
+		return
+	}
+	h.runEntries(stage, ctx, entries)
+}
+
+// PluginsAt 返回某阶段涉及的全部插件名（诊断面用）。
+func (h *StageHostType) PluginsAt(stage sdk.Stage) []string {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	seen := make(map[string]bool, 4)
+	out := make([]string, 0, 4)
+	for _, e := range h.stages[stage] {
+		if e.plugin == "" || seen[e.plugin] {
+			continue
+		}
+		seen[e.plugin] = true
+		out = append(out, e.plugin)
+	}
+	return out
+}
+
 // RunStage 并行调用同阶段所有注册的处理函数。
 //
 // 各 handler 共享 *StageContext，通过其内置 RWMutex 安全读写：
@@ -118,6 +169,11 @@ func (h *StageHostType) RunStage(stage sdk.Stage, ctx *sdk.StageContext) {
 	entries := make([]stageEntry, len(h.stages[stage]))
 	copy(entries, h.stages[stage])
 	h.mu.RUnlock()
+	h.runEntries(stage, ctx, entries)
+}
+
+// runEntries 执行已取好的条目快照（并行 + panic 隔离 + 错误收集）。
+func (h *StageHostType) runEntries(stage sdk.Stage, ctx *sdk.StageContext, entries []stageEntry) {
 	if len(entries) == 0 {
 		return
 	}

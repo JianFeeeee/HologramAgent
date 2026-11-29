@@ -184,6 +184,33 @@ type PluginRuntimeInfo struct {
 	Tools []string `json:"tools,omitempty"`
 }
 
+// SourceVisibility 是插件向内核**提问**的唯一窄口（§7.2）。
+//
+// # 为什么插件需要它
+//
+// 插件自己的内容常常混着多个来源插件：skillmgr 的索引里每条 skill 都可能
+// 属于 cli / seq / 任意插件。而"某插件在这个实例下可见吗"是**内核事实**
+// （plghost 的实例插件表）—— 插件既看不到别的实例，也无权代内核判。
+//
+// 所以只开两个询问口：
+//
+//	PluginsAt(agentID)                  这个实例看得见哪些插件
+//	PluginMgrFor(agentID, writable)     这个实例的插件管理面（写要过门禁）
+//
+// 判定的**唯一实现**仍在 plghost（`Grant.PluginVisible`）。插件只问不判 ——
+// "被约束者不自己判"是本仓的纪律（自己判等于把约束交给被约束方）。
+type SourceVisibility interface {
+	PluginsAt(agentID string) []string
+	PluginMgrFor(agentID string, writable bool) PluginManager
+}
+
+// PluginManagerDeriver 是**装配侧**的派生口（plghost 实现，注入给 SDK）。
+//
+// ★ 与 SourceVisibility 的区别：这个是"造能力的那个对象"，那个是"插件
+//   手里拿到的询问口"。分成两个接口是因为实现方（*plugin.Registry）
+//   必须能自称其一，而插件只该看到后者。
+type PluginManagerDeriver = SourceVisibility
+
 type PluginManager interface {
 	ListLoadedPlugins() []string
 	ListDisabledPlugins() []DisabledPluginInfo
@@ -237,6 +264,9 @@ type PluginSDK struct {
 	logger    *log.Logger
 	pluginMgr PluginManager
 
+	// sourceVis 是查询"某实例看得见哪些插件"的窄口（nil ⇒ 不裁剪）。
+	sourceVis SourceVisibility
+
 	status     StatusAPI
 	supervisor SupervisorAPI
 	adapter    AdapterAPI
@@ -249,6 +279,48 @@ type PluginSDK struct {
 }
 
 func (s *PluginSDK) PluginMgr() PluginManager { return s.pluginMgr }
+
+// PluginsAt 返回某实例可见的插件名（nil sourceVis ⇒ 不裁剪，存量行为）。
+//
+// ★ 空 agentID 同样不裁剪：那是"非实例路径"（内部直调 / 单测），
+//   与 `internal/sdk/caller.go` 里 `CallerAgent` 的空串语义一致。
+func (s *PluginSDK) PluginsAt(agentID string) []string {
+	if s == nil || s.sourceVis == nil || agentID == "" {
+		if s == nil || s.pluginMgr == nil {
+			return nil
+		}
+		return s.pluginMgr.ListLoadedPlugins()
+	}
+	return s.sourceVis.PluginsAt(agentID)
+}
+
+// PluginMgrFor 返回某实例的插件管理面（写操作过门禁）。
+//
+// ★ 与 PluginMgr() 的分工（用户裁定「保留两条道路」）：
+//
+//	PluginMgr()              进程级：这个内核装了什么（只读）
+//	PluginMgrFor(agentID, w) 实例级：启停/重载要过 writable + visible 门禁
+func (s *PluginSDK) PluginMgrFor(agentID string, writable bool) PluginManager {
+	if s == nil || s.sourceVis == nil {
+		return nil
+	}
+	return s.sourceVis.PluginMgrFor(agentID, writable)
+}
+
+// PluginVisibleAt 回答"某插件在某实例下可见吗"（空身份 / 未装配 ⇒ true）。
+//
+// 这是插件**唯一**该用的判定入口：它把问题转给内核，插件不自己算。
+func (s *PluginSDK) PluginVisibleAt(agentID, plugin string) bool {
+	if s == nil || s.sourceVis == nil || agentID == "" || plugin == "" {
+		return true
+	}
+	for _, n := range s.sourceVis.PluginsAt(agentID) {
+		if n == plugin {
+			return true
+		}
+	}
+	return false
+}
 
 // 以下访问器遮蔽公共 SDK 的同名方法，返回内置插件可用的全量接口。
 
@@ -465,6 +537,7 @@ type SDKConfig struct {
 	RegOutputUnreg    OutputChannelUnregistrar
 	RegInput          InputChannelRegistrar
 	PluginMgr         PluginManager
+	SourceVis         SourceVisibility
 	// KernelControl 是内核重启/关机通道（WebUI 用）。nil = 未接该能力。
 	KernelControl KernelControlAPI
 
@@ -533,6 +606,7 @@ func New(name string, cfg SDKConfig) *PluginSDK {
 		events:    newEventsAPI(name, cfg.EventBus, cfg.SecurityRuntime),
 		logger:    log.Default(),
 		pluginMgr: cfg.PluginMgr,
+		sourceVis: cfg.SourceVis,
 
 		status:     cfg.Status,
 		supervisor: cfg.Supervisor,

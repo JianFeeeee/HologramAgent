@@ -26,10 +26,9 @@ import (
 	// （见 kernelmod/core.go）。真正的先后只由 Requires/Provides 决定。
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/agent"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/agentreg"
-	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/agenttype"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/config"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/device"
-	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/iobus"
+	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/kernelbus"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/llm"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/lua"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/migration"

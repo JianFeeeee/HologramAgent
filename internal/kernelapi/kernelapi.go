@@ -31,7 +31,9 @@ import (
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
+	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
 // ───────────────────────── 设施名（挂载点上的键） ─────────────────────────
@@ -521,6 +523,15 @@ type PluginHost interface {
 	LoadOneDir(dir, name string) error
 	LoadSkipping(dir string, skip map[string]bool) error
 	SetLoadAllowlist(names []string)
+
+	// ── 启停 / 禁用（§7.2 补：必须经虚拟管理器，否则子实例能停全局插件）──
+
+	StopPlugin(name string) error
+	StartPlugin(name string) error
+	IsPluginRuntimeStopped(name string) bool
+	DisablePlugin(name, by string) error
+	EnablePlugin(name string) error
+	IsPluginDisabled(name string) bool
 }
 
 // ───────────────────────── 工具 / 阶段 ─────────────────────────
@@ -685,6 +696,13 @@ type AgentIndex interface {
 	Facts(agentID string) (model.AgentFacts, bool)
 	// Present 报告某 agent 是否有记录（存活或已知）。
 	Present(agentID string) bool
+	// ParentOf 返回某 agent 的父（用户裁定 A：**"谁是子"这个事实留在内核
+	// 唯一来源**，不让调用方声明、也不由消费方猜）。
+	//
+	// ok=false 表示：该 agent 无记录，或它是根实例（没有父）。
+	// 调用方必须把这两种情况归一处理 —— "没有父"与"查不到"在这里是同一种
+	// 拒绝理由：**这个目标不由你管辖**。
+	ParentOf(agentID string) (parentID string, ok bool)
 }
 
 // AgentRegistry 是 agent 记录的**写面**（只有实例生命周期写它）。
@@ -717,4 +735,140 @@ func AgentRegistryOf(g SecurityGate) AgentRegistry {
 		return p.Registry()
 	}
 	return nil
+}
+
+// ───────────────────────── 虚拟设备管理器（每实例一份） ─────────────────────────
+//
+// # 它是什么
+//
+// device = **tool + ch 的抽象**，把插件、通道、工具、阶段、执行链收成一个
+// 面向基座的**确定性接口**。每个 agent 实例拿一份（`VirtualDevice` 派生），
+// 于是"每个实例独占一个设备管理器"在代码里字面成立。
+//
+// # 三条纪律（与 plugin.VirtualPlugins / io.VirtualIO 同构）
+//
+//	① real 是唯一事实 —— 视图不复制数据，只持指针
+//	② 算定表在**实例化时**生成一次，查询走查表（O(1)），不每次重算
+//	③ 事实层一行不改 —— 视图是另一个对象
+//
+// ★ 它不是快照：底层变了（插件启停 / 授权变更 / 通道划拨）由
+//   `EventDevicesChanged` 按 agentID 通知，基座重挂一次面、表随之重算。
+type DeviceFace interface {
+	// AgentID 是本视图所属的实例（诊断与审计用）。
+	AgentID() string
+
+	// ── 插件面 ──
+
+	// Plugins 返回本实例视角的虚拟插件管理器（可见性已按授权裁剪）。
+	//
+	// ★ 插件优先于工具：插件不被允许 ⇒ 它注册的一切（工具 / stage /
+	//   通道 / 提示词段 / skill）在该实例都不生效。
+	Plugins() PluginHost
+
+	// ── 出站：设备与通道 ──
+
+	// Tools 返回本实例可见的**设备**工具（已按输出授权过滤）。
+	// 插件工具不在这里（它们经 PluginTools）。
+	Tools() []agentIO.ToolDef
+	// Channels 返回本实例可见的出站设备清单。
+	Channels() []agentIO.ChannelInfo
+	// GetDevice 取本实例可见的设备（未授权 ⇒ nil）。
+	GetDevice(name string) agentIO.Device
+	// OutputAllowed 报告本实例能否向该通道输出。
+	OutputAllowed(channel string) bool
+
+	// ── 入站：通道归属 ──
+
+	// InputChannels 返回本实例可见的入站通道（按 Owner 过滤）。
+	InputChannels() []agentIO.InputChannel
+
+	// ── 入站通道的**划分**（通道的正式管理者在 device）──
+	//
+	// 落盘与通知**不需要调用方做**：登记表的 `SetOnChange` 钩子已经做了
+	// "先落盘、后 publishChannelsChanged"，所以划分走这里就自动获得一致性。
+	AssignChannel(name, agentID string, capacity int) (drained []*agentIO.InputEvent, err error)
+	// AssignChannelWithCapability 是带**能力位校验**的划分（rt 等专型通道用）。
+	//
+	// ★ 两侧能力位由**调用方**给：device 不持有 agent 层级与能力面
+	//   （那是基座的事实）。让 device 去查会多开一个"谁有什么能力"的答案。
+	AssignChannelWithCapability(name, agentID string, capacity int,
+		wantCap, agentCap agentIO.OutputCapability) error
+	// OrphanChannel 把入站通道置为**悬空**（原持有者释放，输入写 stash 等人接回）。
+	OrphanChannel(name string) error
+
+	// ── 工具面（全部算定，按本实例裁剪）──
+
+	// PluginTools 返回本实例可见的**插件工具**声明。
+	//
+	// ★ 为什么由面提供而不是让基座自己 `ToolRegistry().GetToolDefs()`：
+	//   后者是全量表，于是 `deny_plugins:["cli"]` 的实例渲染出来的清单里
+	//   照样有 cli 的工具 —— 模型看得见、调一次被拒一次。
+	PluginTools() []agentIO.ToolDef
+	// ToolDefOf 取某个**本实例可见**的插件工具声明（不可见 / 不存在 ⇒ nil）。
+	ToolDefOf(name string) *agentIO.ToolDef
+	// PluginToolParallelSafe 报告某插件工具能否并发执行（不可见 ⇒ false）。
+	PluginToolParallelSafe(name string) (safe, found bool)
+
+	// KernelToolDefs 返回本实例可见的**内核族工具**（含 childadmin 三件套）。
+	//
+	// ★ 由面按 side 算定：基座不再直连全局 `registry.ToolsFor(side)`，
+	//   否则"本实例该不该看到 secret_* / llm_*"会退化成基座渲染时的临时判断。
+	KernelToolDefs() []KernelToolDef
+
+	// RegisterExtSlot 把一个**槽内工具**交给内核（由被选中为主 agent 的实例调用）。
+	//
+	// ★ 写入口只在 device（它持有真实表），基座经本方法转达 ——
+	//   否则基座与 device 持有同一个 *kit.ToolRegistry 指针 ⇒ 两个写入口。
+	//   `ownerAgentID` 由调用方给出（device 不持有"谁是主 agent"的事实）。
+	RegisterExtSlot(ownerAgentID string, tools []registry.Tool) error
+
+	// SlotTools 返回**本实例可见的槽内工具**（按 side 粗筛，细筛在渲染出口）。
+	SlotTools() []registry.Tool
+
+	// ── 阶段 ──
+
+	// RunStage 跑本实例可见的阶段处理器。
+	//
+	// ★ 这是"插件级禁用 = 该插件注册的一切不生效"的**阶段这一块**：
+	//   被禁插件的 handler 不参与该实例的任何阶段（内核自身注册的恒跑）。
+	RunStage(stage pubsdk.Stage, ctx *pubsdk.StageContext)
+
+	// ── 执行 ──
+
+	// Execute 执行一批工具调用（走完整内核执行链）。
+	//
+	// 实例句柄随调用传入 —— device 服务全部实例，**不持有任何 per-agent
+	// 状态**（那会让主 agent 的设置泄漏给子）。
+	Execute(ctx context.Context, h agentAPI.AgentHandle, calls []agentAPI.ToolCall) []agentAPI.BatchResult
+}
+
+// KernelToolDef 是一条**内核族工具的算定声明**。
+//
+// ★ 交出的是值而不是 `registry.Tool`：后者带 `Handle`（执行体闭包）。
+//   声明与执行是两件事 —— 渲染只需要 name/desc/schema，执行链自己按名字
+//   去 registry 分派。交出带 Handle 的完整项会诱导调用方"顺手执行"。
+type KernelToolDef struct {
+	Name        string
+	Description string
+	Properties  map[string]interface{}
+	Required    []string
+	OutputGate  bool
+}
+
+// VirtualDeviceDeriver 是"按 agentID 派生虚拟 device"的窄契约。
+//
+// ★ 为什么用窄接口而不是让基座断言 `*device.Device`：断言具体类型
+//   就要求基座 import device 包 —— 那正是要消灭的依赖方向。
+type VirtualDeviceDeriver interface {
+	VirtualDevice(agentID string, isChild bool, allowedOutputs []string) DeviceFace
+}
+
+// VirtualPluginDeriver 是"按 agentID 派生虚拟插件管理器"的窄契约。
+type VirtualPluginDeriver interface {
+	VirtualPlugins(agentID string, writable bool) PluginHost
+}
+
+// PluginVisibleGate 回答"某插件对该实例可见吗"（单一方法，便于断言）。
+type PluginVisibleGate interface {
+	Visible(name string) bool
 }

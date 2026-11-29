@@ -105,6 +105,14 @@ type ChannelRegistry struct {
 	// outputTargets 把**输出通道**解析成"目标 agent 的哪个 inputch"。
 	// 这是"输出可寻址到具体 agent"的依据（子→父、父→指定子）。
 	outputTargets map[string]OutputTarget
+
+	// onChange 是**变更钩子**（装配期一次；落盘 + 通知都挂在这里）。
+	//
+	// ★ 为什么钩子挂在登记表而不是让每个调用方自己落盘：划分入口有过好几个
+	//   （rtchild / resident / 基座 / device），各写各的必然漏一处 ——
+	//   漏的后果是"重启回来归属丢了"，而它在运行期完全无症状。
+	onChangeMu sync.Mutex
+	onChange   func()
 }
 
 // OutputTarget 是一个输出通道的投递目标。
@@ -133,7 +141,13 @@ func (r *ChannelRegistry) Register(ch InputChannel) error {
 		return ErrInputChannelNameEmpty
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	unchanged := false
+	defer func() {
+		r.mu.Unlock()
+		if !unchanged {
+			r.fireOnChange()
+		}
+	}()
 	if r.channels == nil {
 		r.channels = make(map[string]InputChannel)
 	}
@@ -173,7 +187,10 @@ func (r *ChannelRegistry) Register(ch InputChannel) error {
 // （InputCh == "" 表示与输出通道同名）。
 func (r *ChannelRegistry) Unregister(name string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer func() {
+		r.mu.Unlock()
+		r.fireOnChange()
+	}()
 	delete(r.channels, name)
 	for out, t := range r.outputTargets {
 		if t.InputCh == name || (t.InputCh == "" && out == name) {
@@ -228,6 +245,32 @@ func (r *ChannelRegistry) AssignWithCapability(name, agentID string, capacity in
 // 登记表仍记录 Plugin（谁注册的）与 Owner（划给了谁）两件事。
 //
 // ★ agentID 非空 ⇒ 同时清掉 Orphaned 标记（有人接手了，就不再悬空）。
+// SetOnChange 设置变更回调（装配期一次；重复设置会替换）。
+func (r *ChannelRegistry) SetOnChange(fn func()) {
+	if r == nil {
+		return
+	}
+	r.onChangeMu.Lock()
+	r.onChange = fn
+	r.onChangeMu.Unlock()
+}
+
+// fireOnChange 触发变更回调（无钩子 ⇒ no-op）。
+//
+// ★ 必须在**锁外**调用：钩子会落盘（IO），持着登记表的锁做 IO 会把
+//   所有通道查询一起堵住。
+func (r *ChannelRegistry) fireOnChange() {
+	if r == nil {
+		return
+	}
+	r.onChangeMu.Lock()
+	fn := r.onChange
+	r.onChangeMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 func (r *ChannelRegistry) Assign(name, agentID string, capacity int) error {
 	_, err := r.AssignAndDrainStash(name, agentID, capacity)
 	return err
@@ -245,7 +288,10 @@ func (r *ChannelRegistry) Assign(name, agentID string, capacity int) error {
 // 悬空期间**不丢输入**（写 stash），也不静默让别人处理。
 func (r *ChannelRegistry) Orphan(name string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer func() {
+		r.mu.Unlock()
+		r.fireOnChange()
+	}()
 	ch, ok := r.channels[name]
 	if !ok {
 		return ErrInputChannelUnknown
@@ -300,6 +346,7 @@ func (r *ChannelRegistry) AssignAndDrainStash(name, agentID string, capacity int
 		delete(r.stash, name)
 	}
 	r.mu.Unlock()
+	r.fireOnChange()
 	return drained, nil
 }
 

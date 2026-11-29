@@ -83,6 +83,23 @@ const (
 	//	plugin:        string，引发变化的插件名（可空）
 	EventPluginsChanged EventType = "plugins_changed"
 
+	// EventDevicesChanged 是"**本实例的设备面需要重建**"的通知。
+	//
+	// 与 `EventPluginsChanged` 的分工：
+	//
+	//	EventPluginsChanged  插件可见面变了（来源：grant / 载入卸载 / 启停）
+	//	EventDevicesChanged  设备面过期了（来源：上面那些 **加上** 通道归属变化）
+	//
+	// 为什么不合并成一个：通道划拨不改"能用哪些插件"，但它确实让算定的
+	// 通道表过期。合成一个会让每次划通道都触发全量插件面重算。
+	//
+	// payload 约定：
+	//
+	//	agent_id:  string，**受影响**的实例（必填 —— 成组发布的意义就在这里）
+	//	reason:    string，"plugins" | "channels" | "grant"
+	//	plugin:    string，引发变化的插件名（可空）
+	EventDevicesChanged EventType = "devices_changed"
+
 	// ★ 已删 `EventMemoryAccess`（"memory_access"）：它描述的消费方是星图前端
 	//   （按真实块 ID 高亮），而星图已不存在。全仓零发布者、零订阅者 ——
 	//   留在总线里只会让下一个人以为「图记忆读写有事件可订」。

@@ -9,7 +9,7 @@ import (
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
-	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/agenttype"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/agent/agenttype"
 	"github.com/JianFeeeee/HologramAgent/internal/security"
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )

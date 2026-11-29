@@ -15,10 +15,7 @@ package agent
 //   是长链（`sdk` 又 import `kernelapi`）—— 放进去实测直接成环。
 //   基座本来就 import 这两样，放这里零代价。
 
-import (
-	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
-	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
-)
+import agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 
 // OverflowKind 是超页处置的**触发形态**。
 //
@@ -58,31 +55,8 @@ type ToolCall = agentAPI.ToolCall
 //   详见 `kernelmod/device/toolexec_batch.go` 的注释。
 //   现在执行链的入参只有 `(ctx, 实例句柄, calls)`。
 
-// BatchResult 是单条工具的执行结果（与入参**同序**返回）。
-type BatchResult struct {
-	CallID string
-	Name   string
-	Text   string
-	Raw    interface{}
-	Denied bool
-
-	// Tool 是这条结果对应工具的**完整声明**（SDK 的 ToolDef）。
-	//
-	// ## 为什么结果必须带声明（用户裁定 2026-11-19）
-	//
-	// 流向：类型 agentloop 过滤出**自己定义的工具**自己执行，其余丢给基座
-	// → 基座 call 内核 → 内核执行 → **把结果 + 声明返给 agentloop**，
-	// agentloop 按结果与声明里的标记处理（NoMemory 等）。
-	//
-	// ToolDef 的字段按「谁懂它的业务含义」分成两半：
-	//
-	//	内核侧（执行用）  PathArgs / NetworkArgs / ParallelSafe / Serial / Timeout
-	//	类型侧（后处理）  NoMemory / Cleaner / ContextPolicy / RecallPolicy
-	//
-	// 声明只在**注册处**存在，而处理只在**类型**里发生。不带回来的后果（实测）：
-	// 类型只能自己去 `stageHost.ToolDef(name)` 再查一遍 —— 那正是
-	// "它必须自己执行、不能交给内核"的病根。
-	//
-	// 零值表示该工具没有任何声明（内核按保守默认处理）。
-	Tool sdk.ToolDef
-}
+// BatchResult 是单条工具的执行结果 —— 别名到叶子契约（只有一份定义）。
+//
+// 它带**工具声明**（`Tool sdk.ToolDef`）的理由见 `internal/agent/api/toolexec.go`
+// 的同名字段注释：类型侧要按声明里的标记做后处理，而声明只在注册处存在。
+type BatchResult = agentAPI.BatchResult

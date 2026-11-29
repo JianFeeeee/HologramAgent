@@ -24,7 +24,7 @@ package device
 import (
 	"context"
 
-	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
+	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
@@ -42,17 +42,16 @@ type ExecDeps struct {
 	Tools    ToolAccess
 }
 
-// AgentHandle 是**实例句柄**——直接复用 agent 包的契约，不另立一份。
+// AgentHandle 是**实例句柄**——直接别名到叶子契约，不另立一份。
 //
-// ★ 为什么不在这里再声明一个接口：两个同形接口会让 `*Agent` 实现其中一个
-//
-//	而不实现另一个，装配期表现为"值类型不匹配"的难查错误（本轮踩过）。
-//	`internal/agent/agent` 是**纯数据类型 + 接口**包，零 kernelmod 依赖，
-//	device import 它是单向的。
-type AgentHandle = agentPkg.AgentHandleFace
+// ★ 为什么别名到 `internal/agent/api`：两个同形接口会让 `*Agent` 实现
+//   其中一个、不实现另一个，装配期表现为"值类型不匹配"的难查错误。
+//   而 `internal/agent/agent`（基座）不能被 device 依赖 —— 那是倒挂，
+//   由 `architecture/test/device_base_independence_test.go` 钉住。
+type AgentHandle = agentAPI.AgentHandle
 
 // Execute 执行一批工具调用，返回与入参**同序**的结果。
-func (x *Executor) Execute(ctx context.Context, h AgentHandle, calls []agentPkg.ToolCall) []agentPkg.BatchResult {
+func (x *Executor) Execute(ctx context.Context, h AgentHandle, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if x == nil || x.deps == nil {
 		return failAll(calls, "工具执行设施未注入依赖（装配错误）：本次调用未执行")
 	}
@@ -63,10 +62,10 @@ func (x *Executor) Execute(ctx context.Context, h AgentHandle, calls []agentPkg.
 }
 
 // failAll 给每条调用一个**响亮**的失败结果（不静默返回空）。
-func failAll(calls []agentPkg.ToolCall, msg string) []agentPkg.BatchResult {
-	out := make([]agentPkg.BatchResult, len(calls))
+func failAll(calls []agentAPI.ToolCall, msg string) []agentAPI.BatchResult {
+	out := make([]agentAPI.BatchResult, len(calls))
 	for i, c := range calls {
-		out[i] = agentPkg.BatchResult{CallID: c.ID, Name: c.Name, Text: msg, Denied: true}
+		out[i] = agentAPI.BatchResult{CallID: c.ID, Name: c.Name, Text: msg, Denied: true}
 	}
 	return out
 }

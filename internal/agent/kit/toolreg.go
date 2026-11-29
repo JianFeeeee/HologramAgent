@@ -260,7 +260,7 @@ func (r *ToolRegistry) UnregisterPluginTools(pluginName string) {
 
 // ExecuteTool 执行工具（无取消语义）。
 func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (ret interface{}, err error) {
-	return r.ExecuteToolCtx(context.Background(), name, args)
+	return r.ExecuteToolCtx(context.Background(), name, args, "")
 }
 
 // ExecuteToolCtx 执行工具，并把 ctx 交给**内核侧的执行体**。
@@ -271,7 +271,49 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 //   - io 设备工具：同样经 goroutine 本地 ctx 下传。
 //
 // handler 本身仍是旧签名；它若不消费 ctx，行为与今天逐字一致。
-func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map[string]interface{}) (ret interface{}, err error) {
+// callerAgentArgKey 是「本次调用的发起实例」的旁路键（§7.2）。
+//
+// ⚠️ 必须与 `internal/sdk/caller.go` 的 `callerAgentArgKey` **逐字一致**：
+// 那里是**读取方**（插件用 `sdk.CallerAgent(args)` 取），这里是**写入方**。
+// 两侧不一致的症状是"过滤静默失效"—— 插件永远读到空串 ⇒ 按不裁剪处理 ⇒
+// 看起来一切正常（本仓在 XSS 消毒与可见性过滤上都栽过这个形态）。
+//
+// ★ 为什么用 args 旁路键而不是加形参：`ToolHandler` 的签名是全仓插件共用的
+//   SDK 契约，为一个内核侧事实改签名会让**所有**插件被迫重编。旁路键与
+//   既有的 `execute_ctx` 同形，且在下发前剥除。
+const callerAgentArgKey = "\x00kernel.caller_agent\x00"
+
+// CallerAgentFromArgs 取出本次调用的发起实例（没有 ⇒ 空串）。
+func CallerAgentFromArgs(args map[string]interface{}) string {
+	if args == nil {
+		return ""
+	}
+	s, _ := args[callerAgentArgKey].(string)
+	return s
+}
+
+// withCallerAgent 把实例身份放进一份**副本**（不改调用方的 map）。
+//
+// 空身份 ⇒ 原样返回：没有实例上下文时不该凭空造一个键出来
+// （插件侧读到空串即按"不裁剪"处理，那是既有契约）。
+func withCallerAgent(args map[string]interface{}, callerAgent string) map[string]interface{} {
+	if callerAgent == "" {
+		return args
+	}
+	out := make(map[string]interface{}, len(args)+1)
+	for k, v := range args {
+		out[k] = v
+	}
+	out[callerAgentArgKey] = callerAgent
+	return out
+}
+
+// stripCallerAgent 在下发前剥掉旁路键（插件不该看到内核内部约定）。
+func stripCallerAgent(args map[string]interface{}) {
+	delete(args, callerAgentArgKey)
+}
+
+func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map[string]interface{}, callerAgent string) (ret interface{}, err error) {
 	if r == nil {
 		return nil, agentIO.ToolNotFound(name)
 	}
@@ -281,6 +323,9 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 			err = fmt.Errorf("tool %s handler panic: %v", name, rec)
 		}
 	}()
+	full := withCallerAgent(args, callerAgent)
+	defer stripCallerAgent(full)
+
 	r.mu.RLock()
 	handler, ok := r.tools[name]
 	r.mu.RUnlock()

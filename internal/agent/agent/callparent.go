@@ -37,6 +37,7 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
@@ -196,5 +197,48 @@ func BuildCallParent(parent *Agent, childID, inboundCh string) CallParentFunc {
 			ScenePolicy:  pubsdk.ScenePolicyNone,
 		})
 		return nil
+	}
+}
+
+// ExecuteCallParent 是 `askparent` / `reportparent` 的**执行体**（基座侧）。
+//
+// # 为什么在基座而不是类型里
+//
+// 上行工具面由基座呈现（`callparent_register.go`），类型不注册、不持有上行
+// 通路 —— 它只在构造实例时经 `InstallCallParent` 把通路装进**子自己**的基座
+// 字段。所以"调用它"这件事也只归基座。
+//
+// # 三类失败必须**各自可辨**
+//
+//	① 不是子（没有父）        ⇒ "你没有上级"，不是"发送失败"
+//	② 通路未装配（装配缺陷）    ⇒ 响亮指出父创建它时必须装
+//	③ 投递失败                ⇒ 原样带出底层错误
+//
+// ★ 三者混成一句"发送失败"会让排查失去方向：①是用法错误、②是装配缺陷、
+//   ③是运行时故障。本仓在"失败伪装成成功"上栽过多次，反向的分不清同样有害。
+func (a *Agent) ExecuteCallParent(level CallLevel, kind CallKind, text string) string {
+	if a == nil {
+		return "callparent: 执行宿主不是 agent（装配错误）"
+	}
+	if strings.TrimSpace(text) == "" {
+		return "callparent: text 不能为空（父看到的是你写的字，不是你的上下文）"
+	}
+	if a.callParent == nil {
+		// ① 先判层级：根实例没有上级 —— 这是**用法错误**，不是装配缺陷。
+		if a.cfg.ParentID == "" {
+			return "callparent: 你是根 agent，没有上级可上报"
+		}
+		return "callparent: 上行通路未装配（父创建本实例时必须调 InstallCallParent）"
+	}
+	if err := a.CallParent(level, kind, text, nil); err != nil {
+		return fmt.Sprintf("callparent: 上报失败: %v", err)
+	}
+	// 成功回执要说清**父那边会怎么看到它** —— 级别不同，响应时机不同。
+	// 模型因此能判断"我现在该不该等"。
+	switch level {
+	case CallLevelInteractive:
+		return "已上报（L3 交互级）：父会尽快处理"
+	default:
+		return "已上报（L1 后台级）：父排空队列时看到"
 	}
 }

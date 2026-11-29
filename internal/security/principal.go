@@ -25,6 +25,8 @@ package security
 import (
 	"strings"
 	"sync"
+
+	"github.com/JianFeeeee/HologramAgent/internal/authz"
 )
 
 // PrincipalKind 是主体**类别**。内核侧固定枚举，不接受自由字符串。
@@ -95,7 +97,14 @@ func (p Principal) IsSubAgent() bool { return p.Kind == KindSubAgent }
 type PrincipalPolicy struct {
 	// AllowTools 是该主体**可用**的工具模式（空 = 不额外限制）。
 	AllowTools []string
-	// DenyTools 是该主体**禁用**的工具模式（优先于 AllowTools）。
+	// AddTools 是**跳出 AllowTools 收窄**的追加档（§7.1）。
+	//
+	// ★ 为什么需要它：AllowTools 非空即"白名单模式"，此后任何没列进去的
+	//   工具都被拒。而"父给子一组工具，再补几个"是常见需求 —— 没有 Add
+	//   就只能把子集全重写一遍，且与建表运算（plghost 的 authz.Table）
+	//   语义不一致（那边是 `(all ∩ allow) ∪ add − deny`）。
+	AddTools []string
+	// DenyTools 是该主体**禁用**的工具模式（优先于 AllowTools 与 AddTools）。
 	DenyTools []string
 	// HardPrivateTools 是**永不外借**的工具模式（如 calendar_ / email_ / memory_）。
 	//
@@ -234,23 +243,30 @@ func (r *Runtime) checkToolForWithProfile(p Principal, profileName, tool string)
 		}
 	}
 
-	// ④ 主体 allow：只要求"至少有一个声明了 allow 的策略命中"。
-	// 若所有策略都没声明 allow，则不做额外限制（沿用全局）。
+	// ④ 主体 allow / add：`allow` 是白名单模式，`add` 跳出它。
+	//
+	// ★ 语义必须与 plghost 的表运算**逐字一致**（`(all ∩ allow) ∪ add − deny`），
+	//   否则"渲染时看得见、执行时被拒"或反之 —— 两处各算一次必然漂移，
+	//   所以两边都走 `internal/authz`。
 	anyAllowDeclared := false
-	allowHit := false
 	for _, pol := range pols {
 		if len(pol.AllowTools) == 0 {
 			continue
 		}
 		anyAllowDeclared = true
-		for _, pat := range pol.AllowTools {
-			if matchTool(pat, tool) {
-				allowHit = true
+	}
+	if anyAllowDeclared {
+		// 逐条策略问 authz.Visible：任一策略可见即通过（与并集语义一致）。
+		visible := false
+		for _, pol := range pols {
+			if authz.Visible(tool, pol.AllowTools, pol.AddTools, nil) {
+				visible = true
+				break
 			}
 		}
-	}
-	if anyAllowDeclared && !allowHit {
-		return deny("tool %q is outside this principal's allowed set", tool)
+		if !visible {
+			return deny("tool %q is outside this principal's allowed set", tool)
+		}
 	}
 	return allowed()
 }

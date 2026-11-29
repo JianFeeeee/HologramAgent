@@ -31,7 +31,13 @@ import (
 
 // factsPolicy 把一条 agent 记录的工具事实转成主体策略（零值 = 未声明）。
 func factsPolicy(f model.AgentFacts) PrincipalPolicy {
-	return PrincipalPolicy{AllowTools: f.AllowedTools, DenyTools: f.DenyTools}
+	// ★ AddTools 必须一并带上：不带 ⇒ 父给子 declare `add_tools:["cmd_*"]`
+	//   在 security 侧完全无效（"add" 档的作用正是"跳出 allow 的收窄"）。
+	return PrincipalPolicy{
+		AllowTools: f.AllowedTools,
+		AddTools:   f.AddTools,
+		DenyTools:  f.DenyTools,
+	}
 }
 
 // declareChildFacts 由父为子声明工具白/黑名单（写记录表）。
@@ -90,7 +96,7 @@ func (r *Runtime) lookup(p Principal) []PrincipalPolicy {
 	var out []PrincipalPolicy
 	// ① 记录表里的父声明事实（§3.2.2：byID 表已删）。
 	if f, ok := r.agentFacts(p.ID); ok {
-		if pol := factsPolicy(f); len(pol.AllowTools) > 0 || len(pol.DenyTools) > 0 {
+		if pol := factsPolicy(f); len(pol.AllowTools) > 0 || len(pol.AddTools) > 0 || len(pol.DenyTools) > 0 {
 			out = append(out, pol)
 		}
 	}
