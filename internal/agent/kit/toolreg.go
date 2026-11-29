@@ -279,8 +279,9 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 // 看起来一切正常（本仓在 XSS 消毒与可见性过滤上都栽过这个形态）。
 //
 // ★ 为什么用 args 旁路键而不是加形参：`ToolHandler` 的签名是全仓插件共用的
-//   SDK 契约，为一个内核侧事实改签名会让**所有**插件被迫重编。旁路键与
-//   既有的 `execute_ctx` 同形，且在下发前剥除。
+//
+//	SDK 契约，为一个内核侧事实改签名会让**所有**插件被迫重编。旁路键与
+//	既有的 `execute_ctx` 同形，且在下发前剥除。
 const callerAgentArgKey = "\x00kernel.caller_agent\x00"
 
 // CallerAgentFromArgs 取出本次调用的发起实例（没有 ⇒ 空串）。
@@ -351,7 +352,10 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 	// 把 ctx 放进**执行栈**而不是 handler 签名：proc 桥在自己的 CallContext
 	// 里用 CurrentExecuteCtx 取它。这样取消能力只在内核内部流动，
 	// 插件作者的 handler 签名与源码一行不变。
-	return handler(withExecuteCtx(ctx, args))
+	// ★ 调用方身份必须在**两个副本都做完之后**再下发：
+	//   `withCallerAgent` 造的是一份新 map（不改调用方的），
+	//   而这里最终交给 handler 的也是新 map —— 所以要先合并再传。
+	return handler(withExecuteCtx(ctx, full))
 }
 
 // ── 执行上下文旁路 ──

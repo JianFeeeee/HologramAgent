@@ -52,6 +52,13 @@ type SkillEntry struct {
 	sk      *plugin.SKILLPlugin
 	path    string
 	enabled bool
+
+	// plugin 是**这条 skill 的来源插件**（空 = 用户直接放的，无归属）。
+	//
+	// ★ 订阅处此前只读 path、把 payload 里的 `from_plugin` **丢了** ——
+	//   于是"禁用插件 P ⇒ 它的 skill 不可见"缺数据基础，只能全量展示。
+	//   本字段是那条缺口的数据底座；判定仍在内核（本插件只问不判）。
+	plugin string
 }
 
 type Plugin struct {
@@ -62,6 +69,12 @@ type Plugin struct {
 	skills map[string]*SkillEntry // name -> entry
 	sdk    *sdk.PluginSDK
 
+	// published 是"本次已声明的段名集合"（按来源分段 ⇒ 多个段）。
+	//
+	// ★ 为什么要记：索引按来源分段后，来源消失（插件卸载）时要能**撤掉**
+	//   对应那段。只记住一个段名（改造前）会让多出来的段永远留在注册表里。
+	published map[string]bool
+
 	unsub func() // skill_detected 订阅注销
 }
 
@@ -70,6 +83,7 @@ func New(name, skillsDir string) *Plugin {
 		name:      name,
 		skillsDir: skillsDir,
 		skills:    map[string]*SkillEntry{},
+		published: map[string]bool{},
 	}
 }
 
@@ -100,7 +114,9 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 		if path == "" {
 			return
 		}
-		if _, err := p.loadOne(path); err != nil {
+		// ★ 归属必须记下来：只读 path 会让"禁插件 ⇒ 它的 skill 不可见"失效。
+		fromPlugin, _ := evt.Payload["from_plugin"].(string)
+		if _, err := p.loadOne(path, fromPlugin); err != nil {
 			log.Printf("[skillmgr] detected skill %s: %v", path, err)
 			return
 		}
@@ -147,7 +163,7 @@ func (p *Plugin) scanExisting() int {
 		if !isNativeSkillPath(path) {
 			continue
 		}
-		if _, err := p.loadOne(path); err != nil {
+		if _, err := p.loadOne(path, ""); err != nil {
 			log.Printf("[skillmgr] scan skip %s: %v", e.Name(), err)
 			continue
 		}
@@ -198,7 +214,7 @@ func fileExists(path string) bool {
 }
 
 // loadOne 从路径加载单个 skill 并入表（幂等：已存在且未变更则跳过）。
-func (p *Plugin) loadOne(path string) (*SkillEntry, error) {
+func (p *Plugin) loadOne(path string, fromPlugin string) (*SkillEntry, error) {
 	sk, err := plugin.LoadSKILL(path)
 	if err != nil {
 		return nil, err
@@ -211,15 +227,22 @@ func (p *Plugin) loadOne(path string) (*SkillEntry, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if old, ok := p.skills[name]; ok {
-		// 幂等：同路径同内容不重复加载
+		// 幂等：同路径同内容不重复加载。
+		//
+		// ★ 但**归属要补记**：启动全扫（scanExisting）先于移交事件到，
+		//   那时还不知道来源（fromPlugin=""）。事件到达时若不补记，
+		//   "禁插件 ⇒ 它的 skill 不可见"仍然失效 —— 归属永远停在空。
 		if old.path == path {
+			if old.plugin == "" && fromPlugin != "" {
+				old.plugin = fromPlugin
+			}
 			return old, nil
 		}
 		// 重名不同路径：拒绝并提示
 		p.mu.Unlock()
 		return nil, fmt.Errorf("skill name conflict: %q already loaded from %s", name, old.path)
 	}
-	entry := &SkillEntry{sk: sk, path: path, enabled: true}
+	entry := &SkillEntry{sk: sk, path: path, enabled: true, plugin: fromPlugin}
 	p.skills[name] = entry
 	return entry, nil
 }
@@ -258,11 +281,44 @@ func (p *Plugin) get(name string) (*SkillEntry, bool) {
 	return e, ok
 }
 
-// skillSectionName 是本插件声明的系统提示词段名。
+// skillSectionPrefix 是索引段的公共前缀（每个来源一段）。
 //
-// 命名规则由 SDK 强制：`<owner>.<名字>`，owner 必须等于插件名。
-// 因此别的插件无法覆盖本段（attempting 会被内核拒绝）。
-const skillSectionName = "skillmgr.skills"
+// ★ 为什么按来源分段：内核**不解析**索引的文本格式（那会让插件的内容格式
+// 变成内核契约）。而"禁了 cli 但 seq 还在"这种需求要求条目级裁剪 ——
+// 分段让**段级剔除等于条目级剔除**，同时内核只认识"段属于哪些来源"。
+const skillSectionSuffix = "skills"
+
+// skillSectionPrefix 返回本插件的段前缀（`<插件名>.skills`）。
+//
+// ★ 不能用常量写死 "skillmgr"：段名的命名规则由 SDK 强制
+//
+//	（`<owner>.<名字>`，owner 必须等于**插件实例名**），而插件实例名
+//	在测试/多实例下可能不同（判据当场抓到："段名必须形如
+//	skillmgr-under-test.<名字>"）。写死会让声明恒失败 ——
+//	而失败只是 log.WARN，模型于是永远看不到技能索引。
+func (p *Plugin) skillSectionPrefix() string { return p.name + "." + skillSectionSuffix }
+
+// skillSectionName 返回某来源的段名（空来源 ⇒ 无归属那段）。
+//
+// 命名规则由 SDK 强制：`<owner>.<名字>`，owner 必须等于插件实例名。
+func (p *Plugin) skillSectionName(source string) string {
+	if source == "" {
+		return p.skillSectionPrefix()
+	}
+	return p.skillSectionPrefix() + "." + source
+}
+
+// pluginTableSet 把插件名列表转成集合（空列表 ⇒ nil，表示"不裁剪"）。
+func pluginTableSet(list []string) map[string]bool {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(list))
+	for _, n := range list {
+		out[n] = true
+	}
+	return out
+}
 
 // skillSectionOrder 让技能索引排在**工具与技能使用说明**区段（100–199）。
 //
@@ -330,17 +386,57 @@ func (p *Plugin) publishIndex() {
 	if api == nil {
 		return
 	}
-	content := p.buildIndex()
-	if err := api.DeclarePromptSection(sdk.PromptSection{
-		Section:  skillSectionName,
-		Owner:    p.name,
-		Order:    skillSectionOrder,
-		Content:  content,
-		Volatile: true, // 内容随 skill 增删/启停变化（诊断用）
-	}); err != nil {
-		// 不静默：声明失败意味着模型看不到任何 skill 索引，
-		// 而 skill_list 仍能列出 —— 这种"工具能列但模型不知道"最难查。
-		log.Printf("[skillmgr] WARN: 系统提示词段声明失败（模型将看不到技能索引）: %v", err)
+	bySource := p.buildIndexBySource()
+	next := make(map[string]bool, len(bySource))
+	for source, content := range bySource {
+		name := p.skillSectionName(source)
+		next[name] = true
+		// ★ SourcePlugins 报"这段属于哪些来源"：内核据此做段级剔除。
+		var sources []string
+		if source != "" {
+			sources = []string{source}
+		}
+		if err := api.DeclarePromptSection(sdk.PromptSection{
+			Section:       name,
+			Owner:         p.name,
+			Order:         skillSectionOrder,
+			Content:       content,
+			Volatile:      true, // 内容随 skill 增删/启停变化（诊断用）
+			SourcePlugins: sources,
+		}); err != nil {
+			// 不静默：声明失败意味着模型看不到任何 skill 索引，
+			// 而 skill_list 仍能列出 —— 这种"工具能列但模型不知道"最难查。
+			log.Printf("[skillmgr] WARN: 系统提示词段声明失败（模型将看不到技能索引）: %v", err)
+		}
+	}
+	// 撤掉本次不再存在的段（来源消失：插件卸载 / skill 全删）。
+	for _, old := range p.publishedSections() {
+		if next[old] {
+			continue
+		}
+		_ = api.RemovePromptSection(old)
+	}
+	p.setPublishedSections(next)
+}
+
+// publishedSections 返回本次已声明的段名（副本）。
+func (p *Plugin) publishedSections() []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	out := make([]string, 0, len(p.published))
+	for n := range p.published {
+		out = append(out, n)
+	}
+	return out
+}
+
+// setPublishedSections 记住本次声明的段名集合。
+func (p *Plugin) setPublishedSections(set map[string]bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.published = make(map[string]bool, len(set))
+	for n := range set {
+		p.published[n] = true
 	}
 }
 
@@ -352,9 +448,14 @@ func (p *Plugin) unpublishIndex() {
 	if p.sdk == nil {
 		return
 	}
-	if api := p.sdk.SystemPrompt(); api != nil {
-		_ = api.RemovePromptSection(skillSectionName)
+	api := p.sdk.SystemPrompt()
+	if api == nil {
+		return
 	}
+	for _, name := range p.publishedSections() {
+		_ = api.RemovePromptSection(name)
+	}
+	p.setPublishedSections(nil)
 }
 
 // truncateDesc truncates a skill description to 80 runes and appends an ellipsis.
@@ -393,4 +494,92 @@ func (p *Plugin) truncateDesc(desc string) string {
 		return desc
 	}
 	return string(r[:maxRunes]) + "..."
+}
+
+// buildIndexBySource 生成**按来源分段**的索引（source → 段正文）。
+//
+// # 为什么按来源分段（不是一次返回一大段）
+//
+// 内核**不解析**索引的文本格式 —— 那会让插件的内容格式变成内核契约。
+// 而"禁了 cli 但 seq 还在"要求条目级裁剪。分段让**段级剔除等于条目级裁剪**，
+// 同时内核只认识"段属于哪些来源"这一件事。
+//
+// 返回的 map：key 是来源插件名（"" = 用户直接放的、无归属），value 是段正文。
+func (p *Plugin) buildIndexBySource() map[string]string {
+	const header = "[Skills] Usage manuals for plugins. Before calling a plugin's tool " +
+		"(or when it fails), read the same-named skill with skill_info(\"skill-name\") " +
+		"and follow it. Never guess from the name."
+
+	groups := map[string][]*SkillEntry{}
+	p.mu.RLock()
+	for _, e := range p.skills {
+		groups[e.plugin] = append(groups[e.plugin], e)
+	}
+	p.mu.RUnlock()
+
+	out := make(map[string]string, len(groups))
+	for source, entries := range groups {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].sk.Name() < entries[j].sk.Name() })
+		var b strings.Builder
+		for _, e := range entries {
+			if !e.enabled {
+				continue
+			}
+			desc := e.sk.Description()
+			if desc == "" || desc == "---" {
+				desc = "(no description)"
+			}
+			desc = p.truncateDesc(desc)
+			fmt.Fprintf(&b, "%s v%s - %s\n", e.sk.Name(), e.sk.Version(), desc)
+		}
+		list := strings.TrimRight(b.String(), "\n")
+		if list == "" {
+			// 没有技能时**不声明**（而不是声明一段只有标题的空段）。
+			continue
+		}
+		out[source] = header + "\n\n" + list
+	}
+	return out
+}
+
+// snapshotForCaller 返回**本实例可见**的 skill 条目（按来源插件裁）。
+//
+// # 为什么只问不判
+//
+// "某插件在这个实例下可见吗"是**内核事实**（plghost 的实例插件表）。
+// 本插件既看不到别的实例，也无权代内核判 —— 自己判等于把约束交给被约束方。
+// 所以这里只做一件事：拿到本实例的插件表，然后用它裁**自己记得的归属**。
+//
+// 空 callerAgent（非实例路径 / 单测）⇒ 不裁剪（存量 fail-open 契约）。
+func (p *Plugin) snapshotForCaller(callerAgent string) []*SkillEntry {
+	if callerAgent == "" || p.sdk == nil {
+		return p.snapshot()
+	}
+	table := pluginTableSet(p.sdk.PluginsAt(callerAgent))
+	if table == nil {
+		return p.snapshot()
+	}
+	all := p.snapshot()
+	out := make([]*SkillEntry, 0, len(all))
+	for _, e := range all {
+		// 无归属（用户直接放的）⇒ 永远可见。
+		if e.plugin != "" && !table[e.plugin] {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// getForCaller 按名字取一条**本实例可见**的 skill（不可见 ⇒ ok=false）。
+//
+// ★ 不可见与不存在必须是同一个回答：区分它们等于确认"这个 skill 存在"，
+// 而那正是实例授权要隐藏的事实。
+func (p *Plugin) getForCaller(name, callerAgent string) (*SkillEntry, bool) {
+	for _, e := range p.snapshotForCaller(callerAgent) {
+		if e.sk.Name() == name {
+			return e, true
+		}
+	}
+	return nil, false
 }

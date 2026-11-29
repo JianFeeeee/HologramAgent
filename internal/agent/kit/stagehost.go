@@ -105,8 +105,9 @@ func (h *StageHostType) UnregisterPluginStages(pluginName string) int {
 // RunStageFiltered 与 RunStage 相同，但在**同一把锁内**按 allowed 筛条目。
 //
 // ★ 为什么必须在这里筛（而不是让调用方先筛一遍再调 RunStage）：
-//   两次加锁之间条目可能变化（插件正在加载/卸载）⇒ 会调到一个刚被摘除的
-//   handler，或漏掉一个刚注册的。本函数只加一次锁、取一次快照、按快照筛。
+//
+//	两次加锁之间条目可能变化（插件正在加载/卸载）⇒ 会调到一个刚被摘除的
+//	handler，或漏掉一个刚注册的。本函数只加一次锁、取一次快照、按快照筛。
 //
 // allowed == nil ⇒ 不过滤（等价 RunStage）。
 func (h *StageHostType) RunStageFiltered(stage sdk.Stage, ctx *sdk.StageContext,

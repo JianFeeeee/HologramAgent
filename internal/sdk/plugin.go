@@ -207,8 +207,9 @@ type SourceVisibility interface {
 // PluginManagerDeriver 是**装配侧**的派生口（plghost 实现，注入给 SDK）。
 //
 // ★ 与 SourceVisibility 的区别：这个是"造能力的那个对象"，那个是"插件
-//   手里拿到的询问口"。分成两个接口是因为实现方（*plugin.Registry）
-//   必须能自称其一，而插件只该看到后者。
+//
+//	手里拿到的询问口"。分成两个接口是因为实现方（*plugin.Registry）
+//	必须能自称其一，而插件只该看到后者。
 type PluginManagerDeriver = SourceVisibility
 
 type PluginManager interface {
@@ -283,7 +284,8 @@ func (s *PluginSDK) PluginMgr() PluginManager { return s.pluginMgr }
 // PluginsAt 返回某实例可见的插件名（nil sourceVis ⇒ 不裁剪，存量行为）。
 //
 // ★ 空 agentID 同样不裁剪：那是"非实例路径"（内部直调 / 单测），
-//   与 `internal/sdk/caller.go` 里 `CallerAgent` 的空串语义一致。
+//
+//	与 `internal/sdk/caller.go` 里 `CallerAgent` 的空串语义一致。
 func (s *PluginSDK) PluginsAt(agentID string) []string {
 	if s == nil || s.sourceVis == nil || agentID == "" {
 		if s == nil || s.pluginMgr == nil {
@@ -367,11 +369,12 @@ func (a promptSectionAdapter) DeclarePromptSection(s pubsdk.PromptSection) error
 		return fmt.Errorf("system prompt registry 未装配")
 	}
 	return a.reg.Declare(promptsec.Section{
-		Section:  s.Section,
-		Owner:    s.Owner,
-		Order:    s.Order,
-		Content:  s.Content,
-		Volatile: s.Volatile,
+		Section:       s.Section,
+		Owner:         s.Owner,
+		Order:         s.Order,
+		SourcePlugins: s.SourcePlugins,
+		Content:       s.Content,
+		Volatile:      s.Volatile,
 	})
 }
 

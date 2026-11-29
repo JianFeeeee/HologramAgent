@@ -375,6 +375,11 @@ func installRTHooks(a *agent.Agent) {
 	// 前者是"这个类型没声明"，后者是"这个类型声明了：我不需要恢复任何东西"。
 	h.Runtime.Restore = func(_ *agent.Agent, _ string) error { return nil }
 	m.A.SetHooks(h)
+
+	// ★ 超页钩子（§7.7 补六）：判定与普通路径共用 `rtWindowPlan`。
+	//   此前裁剪只写在 `buildRTContext` 里直调纯函数 ⇒ 读钩子表的人
+	//   以为 rt 没有超页策略，而它明明有滑窗（只是没挂在钩子上）。
+	installRTOverflow(a)
 }
 
 // ── arg map 读取小工具（rt 自己的管理动作参数） ──

@@ -34,7 +34,9 @@ func (p *Plugin) registerList() {
 			"properties": map[string]interface{}{},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		entries := p.snapshot()
+		// ★ 按调用方身份裁：skill_list 是无参数扫描工具，
+		//   必须知道"哪个实例在调我"才能问可见性（内核本来就有的实例事实）。
+		entries := p.snapshotForCaller(sdk.CallerAgent(args))
 		if len(entries) == 0 {
 			return "当前没有已加载的原生技能。", nil
 		}
@@ -71,7 +73,9 @@ func (p *Plugin) registerInfo() {
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
 		name, _ := args["name"].(string)
-		e, ok := p.get(name)
+		// ★ skill_info / skill_export 也必须按调用方实例裁：
+		//   否则 skill_list 里看不见，但直接点名照样读得到（裁剪成了摆设）。
+		e, ok := p.getForCaller(name, sdk.CallerAgent(args))
 		if !ok {
 			return nil, fmt.Errorf("skill %q not loaded; use skill_list to view available skills", name)
 		}
@@ -145,7 +149,7 @@ func (p *Plugin) registerLoad() {
 		if _, err := os.Stat(path); err != nil {
 			return nil, fmt.Errorf("not found in skills dir: %s", path)
 		}
-		e, err := p.loadOne(path)
+		e, err := p.loadOne(path, "")
 		if err != nil {
 			return nil, err
 		}
@@ -274,7 +278,7 @@ func (p *Plugin) registerCreate() {
 			if err := os.WriteFile(filepath.Join(dir, SkillFileName), []byte(content), 0644); err != nil {
 				return nil, err
 			}
-			e, err := p.loadOne(dir)
+			e, err := p.loadOne(dir, "")
 			if err != nil {
 				return nil, err
 			}
@@ -317,7 +321,7 @@ func (p *Plugin) registerExport() {
 	}, func(args map[string]interface{}) (interface{}, error) {
 		name, _ := args["name"].(string)
 		output, _ := args["output"].(string)
-		e, ok := p.get(name)
+		e, ok := p.getForCaller(name, sdk.CallerAgent(args))
 		if !ok {
 			return nil, fmt.Errorf("skill %q not loaded; use skill_list first", name)
 		}
@@ -369,7 +373,7 @@ func (p *Plugin) registerInstall() {
 			if err := copyDir(dir, dst); err != nil {
 				return nil, fmt.Errorf("copy failed: %w", err)
 			}
-			e, err := p.loadOne(dst)
+			e, err := p.loadOne(dst, "")
 			if err != nil {
 				os.RemoveAll(dst)
 				return nil, fmt.Errorf("installed but load failed: %w", err)
@@ -394,7 +398,7 @@ func (p *Plugin) registerInstall() {
 				os.RemoveAll(dst)
 				return nil, fmt.Errorf("unpack failed: %w", err)
 			}
-			e, err := p.loadOne(dst)
+			e, err := p.loadOne(dst, "")
 			if err != nil {
 				os.RemoveAll(dst)
 				return nil, fmt.Errorf("unpacked %d files but load failed: %w", n, err)

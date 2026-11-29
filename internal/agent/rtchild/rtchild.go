@@ -1414,21 +1414,32 @@ func (m *M) buildRTContext(rc *rtChild, history []agentAPI.Message, input string
 	return rtTrimToWindow(msgs, rc.agent.ContextWindow())
 }
 
-// rtTrimToWindow 把消息序列裁到窗口内：**从最旧的整组开始丢**。
+// rtWindowPlan 是滑窗的**纯判定**（不改入参、不装配）。
 //
-// 「组」= 一条 assistant(tool_calls) 加上紧随其后的全部 tool 消息。
-// 其余消息各自成组。这样裁剪永远不会把 tool_call 和它的结果拆开。
+// # 为什么要把判定与执行分开
 //
-// 保留顺序：
-//  1. msgs[0]（system）永不裁
-//  2. 最后一条（本轮 user 输入）永远保留 —— 它是这一轮要回答的东西
-//  3. 其余按组从旧到新丢，直到总量进窗口
-func rtTrimToWindow(msgs []agentAPI.Message, window int) ([]agentAPI.Message, bool) {
+// 同一套策略有两个入口：
+//
+//	rtTrimToWindow   普通路径（拼上下文时裁）
+//	OverflowHandler  超页钩子（上游报 context_full / 空中断 / 恢复时裁）
+//
+// 两处各写一遍必然漂移 —— 漂移的后果是"钩子裁到的边界与普通路径不同",
+// 于是同一个窗口在两条路径下给出不同结果（配对在一处保住、在另一处被拆）。
+// 所以判定只写一次，两条路径都调它。
+//
+// 返回：
+//
+//	plan  算定后的最终消息序列
+//	drop  丢掉的历史**组数**（0 = 没裁）
+//	kept  保留的消息条数
+//	unsat 滑无可滑（全丢完仍超窗）—— 这是**策略失效**，调用方必须上报父
+func rtWindowPlan(msgs []agentAPI.Message, window int) (plan []agentAPI.Message, drop, kept int, unsat bool) {
 	if len(msgs) <= 2 || window <= 0 {
-		return msgs, false
+		return msgs, 0, len(msgs), false
 	}
 
 	// ① 先按「组」切分（不含首尾两条）。
+	//    组 = 一条 assistant(tool_calls) + 紧随其后的全部 tool 消息。
 	type group struct{ msgs []agentAPI.Message }
 	var groups []group
 	for i := 1; i < len(msgs)-1; i++ {
@@ -1453,7 +1464,6 @@ func rtTrimToWindow(msgs []agentAPI.Message, window int) ([]agentAPI.Message, bo
 			total += rtMsgTokens(m)
 		}
 	}
-	drop := 0
 	for drop < len(groups) && total > window {
 		for _, m := range groups[drop].msgs {
 			total -= rtMsgTokens(m)
@@ -1461,9 +1471,9 @@ func rtTrimToWindow(msgs []agentAPI.Message, window int) ([]agentAPI.Message, bo
 		drop++
 	}
 	// ★ 滑无可滑：所有历史组都丢完了仍然超窗（system + 本轮输入自己就装不下）。
-	//   这是**策略失效**，不是"暂时超一点" —— 必须让调用方上报父，
+	//   这是**策略失效**，不是"暂时超一点" —— 调用方必须上报父，
 	//   而不是把这份超窗请求原样发出去等上游 400（此前就是那样静默失效的）。
-	unsatisfiable := drop == len(groups) && total > window
+	unsat = drop == len(groups) && total > window
 
 	// ③ 组装：system + 剩余组 + 本轮输入。
 	out := make([]agentAPI.Message, 0, len(msgs)-drop)
@@ -1472,7 +1482,18 @@ func rtTrimToWindow(msgs []agentAPI.Message, window int) ([]agentAPI.Message, bo
 		out = append(out, g.msgs...)
 	}
 	out = append(out, msgs[len(msgs)-1])
-	return out, unsatisfiable
+	return out, drop, len(out), unsat
+}
+
+// rtTrimToWindow 把消息序列裁到窗口内（滑窗执行体，判定见 rtWindowPlan）。
+//
+// 保留顺序：
+//  1. msgs[0]（system）永不裁
+//  2. 最后一条（本轮 user 输入）永远保留 —— 它是这一轮要回答的东西
+//  3. 其余按组从旧到新丢，直到总量进窗口
+func rtTrimToWindow(msgs []agentAPI.Message, window int) ([]agentAPI.Message, bool) {
+	plan, _, _, unsat := rtWindowPlan(msgs, window)
+	return plan, unsat
 }
 
 // rtReportContextFull 是 rt 的 **overflow 上报**（滑无可滑时）。

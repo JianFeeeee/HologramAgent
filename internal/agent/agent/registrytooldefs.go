@@ -8,73 +8,118 @@ package agent
 import (
 	"strings"
 
-	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 )
 
-// RegistryToolDefs 渲染注册表里的工具（按**本 agent 的侧别**过滤）。
+// RegistryToolDefs 渲染本实例可见的工具 schema（**经虚拟设备面取**）。
+//
+// # 为什么必须经面（plan-new §三 的"逃逸"收口）
+//
+// 改造前这里直接调全局 `registry.ToolsFor(side)`，只按"我是父还是子"一个
+// 维度过滤 —— 于是内核族工具成了逃逸口：表是静态全局的，"本实例该不该看到它"
+// 由基座临时判。而 device 是**唯一内化层**（持有 tool+ch 的真实表），
+// 三张算定表都在它那里。
+//
+// 现在：
+//
+//	pluginTools  ← 面向工具表（`PluginTools`，已按插件归属 ∩ 实例插件表裁）
+//	kernelTools  ← 内核族工具（`KernelToolDefs`，按 side 算定 + admin 现算 schema）
+//	slotTools    ← 槽内工具（`SlotTools`，owner 是 agent id，细筛在渲染出口）
+//
+// 无面 ⇒ 退回全局表（`DeviceFaceOf() == nil` 是**明确定义的状态**：
+// 单测 / 独立工具 / 裁剪版内核）。这条兜底必须保留，否则那些路径下
+// 内核族工具整块消失（本仓实测过"工具表从 104 掉到 44 而无任何报错"）。
 func (a *Agent) RegistryToolDefs() []interface{} {
+	if a == nil {
+		return nil
+	}
 	side := registry.SideParent
-	if a != nil && a.IsChildAgent() {
+	if a.IsChildAgent() {
 		side = registry.SideChild
 	}
-	tools := registry.ToolsFor(side)
-	out := make([]interface{}, 0, len(tools)+3)
-	// ★ `admin_child` 三件套的声明是**每轮现算**的（type/action 枚举来自类型表，
-	//   而类型可被插件在轮与轮之间注册/撤销）。表里只放执行体，schema 在这里取。
-	freshAdmin := map[string]registry.ToolDef{}
-	if side == registry.SideParent {
-		for _, d := range ChildAdminToolDefs() {
-			freshAdmin[d.Name] = d
+
+	out := make([]interface{}, 0, 64)
+	seen := make(map[string]bool, 64)
+
+	df := a.DeviceFaceOf()
+	if df != nil {
+		// ① 内核族工具（面已按 side 算定，admin 三件套的 schema 也在面里现算）。
+		for _, t := range df.KernelToolDefs() {
+			if seen[t.Name] || !a.toolGateAllows(t.Name) {
+				continue
+			}
+			seen[t.Name] = true
+			out = append(out, schemaOf(t.Name, t.Description, t.Properties, t.Required))
+		}
+		// ② 槽内工具（owner 是 agent id，这里不按 owner 裁 —— 细筛在渲染出口）。
+		for _, st := range df.SlotTools() {
+			if seen[st.Name] || !a.toolGateAllows(st.Name) {
+				continue
+			}
+			seen[st.Name] = true
+			out = append(out, schemaOf(st.Name, st.Description, st.Properties, st.Required))
+		}
+	} else {
+		// 兜底：全局静态表（含每轮现算的 admin 三件套 schema）。
+		freshAdmin := map[string]registry.ToolDef{}
+		if side == registry.SideParent {
+			for _, d := range ChildAdminToolDefs() {
+				freshAdmin[d.Name] = d
+			}
+		}
+		for _, t := range registry.ToolsFor(side) {
+			if seen[t.Name] || !a.toolGateAllows(t.Name) {
+				continue
+			}
+			seen[t.Name] = true
+			if fd, ok := freshAdmin[t.Name]; ok {
+				t.Description, t.Properties, t.Required = fd.Description, fd.Properties, fd.Required
+			}
+			out = append(out, schemaOf(t.Name, t.Description, t.Properties, t.Required))
 		}
 	}
-	// ★ 内核族工具的**运行期门控**（原先在 `KernelToolDefs` / `SecretToolDefs`
-	//   两个独立渲染函数里）。现在声明只在登记表这一处，门控也跟着搬来 ——
-	//   否则会出现"两个渲染源都出同一个工具名"⇒ 上游 400
-	//   （`Tool names must be unique`，实测真内核 112 条里 7 个重复）。
-	//
-	// 门控是**能力是否已装配**的事实：
-	//
-	//	llm_*            需要 LLM 句柄（裸实例/未装配 ⇒ 不该出现）
-	//	plgreload/get_*  需要插件登记表
-	//	secret_*         需要变量库
-	debFace := a
-	gate := func(name string) bool {
-		if debFace == nil {
-			return true
-		}
-		switch name {
-		case "llm_list_sources", "llm_set_source":
-			return debFace.llm != nil
-		case "plgreload", "get_plugin_tools":
-			return debFace.pluginRegForStatus() != nil
-		case "secret_submit", "secret_list", "secret_forget":
-			return debFace.SecretStore() != nil
-		}
-		return true
-	}
-	for _, t := range tools {
-		if !gate(t.Name) {
-			continue
-		}
-		if fd, ok := freshAdmin[t.Name]; ok {
-			t.Description, t.Properties, t.Required = fd.Description, fd.Properties, fd.Required
-		}
-		out = append(out, map[string]interface{}{
-			"type": "function",
-			"function": map[string]interface{}{
-				"name":        t.Name,
-				"description": t.Description,
-				"parameters": map[string]interface{}{
-					"type":       "object",
-					"properties": t.Properties,
-					"required":   t.Required,
-				},
-			},
-		})
-	}
-	_ = agentAPI.ToolCall{}
 	return out
+}
+
+// schemaOf 把一份工具声明渲染成 OpenAI 的 function schema。
+func schemaOf(name, desc string, props map[string]interface{}, required []string) interface{} {
+	return map[string]interface{}{
+		"type": "function",
+		"function": map[string]interface{}{
+			"name":        name,
+			"description": desc,
+			"parameters": map[string]interface{}{
+				"type":       "object",
+				"properties": props,
+				"required":   required,
+			},
+		},
+	}
+}
+
+// toolGateAllows 是内核族工具的**运行期门控**（能力是否已装配的事实）。
+//
+//	llm_*            需要 LLM 句柄（裸实例/未装配 ⇒ 不该出现）
+//	plgreload/get_*  需要插件登记表
+//	secret_*         需要变量库
+//
+// ★ 为什么这门控留在基座而不是面：device 不持有"本实例有没有 llm 句柄"
+//
+//	这类**基座层级**的设施事实。分工是：面按 side 算"有哪些"，
+//	基座按设施算"这一条能不能用"。两处判的维度不同，不是两次同判。
+func (a *Agent) toolGateAllows(name string) bool {
+	if a == nil {
+		return false
+	}
+	switch name {
+	case "llm_list_sources", "llm_set_source":
+		return a.llm != nil
+	case "plgreload", "get_plugin_tools":
+		return a.pluginRegForStatus() != nil
+	case "secret_submit", "secret_list", "secret_forget":
+		return a.SecretStore() != nil
+	}
+	return true
 }
 
 // outputSendPrefix 是动态生成的输出门工具名前缀。

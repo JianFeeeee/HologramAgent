@@ -5,6 +5,7 @@ import (
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	agentProvider "github.com/JianFeeeee/HologramAgent/internal/agent/provider"
+	"github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	luapkg "github.com/JianFeeeee/HologramAgent/internal/lua"
@@ -16,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/JianFeeeee/HologramAgent/internal/events"
@@ -71,6 +73,22 @@ func (Module) Init(ks *kstate.State) error {
 	// 现在：本模块是 plghost 的**唯一创建者**；依赖它的模块（device / agent）
 	// 只从设施取，不创建。
 	pluginReg := plugin.NewRegistry()
+
+	// ★ 内核级启动配置注入（§7.6）。
+	//
+	// 改造前这两项写成插件的**包级全局**：
+	//
+	//	cli.DefaultSocket = ks.CLISocket
+	//	webui.SetListenOverride(resolveWebUIOverride(...))
+	//
+	// 代价：stagehost（内核模块）必须 import 两个具体插件 ⇒ 分层倒挂；
+	// 且多实例下包级全局必然串味。现在由**专管插件的本模块**注入，
+	// 插件从自己的 factory cfg 读（见 plugin.Registry.readConfig 的合并）。
+	pluginReg.SetKernelConfig(map[string]string{
+		plugin.KernelCfgCLISocket: ks.CLISocket,
+		plugin.KernelCfgWebUIAddr: resolveWebUIOverride(ks.CfgReg, ks.HTTPAddr),
+	})
+
 	if err := wirePluginRegistry(ks, pluginReg); err != nil {
 		return err
 	}
@@ -532,4 +550,25 @@ func wirePluginRegistry(ks *kstate.State, reg *plugin.Registry) error {
 	reg.SetDataDir(ks.DataDir)
 	reg.SetAPIRegistrar(func(name string) error { return nil })
 	return nil
+}
+
+// resolveWebUIOverride 解析 webui 监听地址的覆盖值，空串表示不覆盖。
+//
+// 优先级：CLI --webui > 核心配置 webui.listen_addr（仅当被改成非内置默认值）。
+// 两者都不给时由 webui 插件自己的 settings["addr"] 决定。
+//
+// 为什么不写成"内核在插件加载前 Set 插件 settings['addr']"：那时
+// config_webui 表还没建（表只在插件注册 def 时创建），PluginSettings.Set 的
+// INSERT 会失败而错误被忽略，随后插件 Start 里 RegisterDef 才建表并写入默认
+// :8080 —— 于是 CLI --webui 与 webui.listen_addr **一直是死配置**。
+func resolveWebUIOverride(cfgReg *config.ConfigRegistry, httpAddr string) string {
+	if strings.TrimSpace(httpAddr) != "" {
+		return strings.TrimSpace(httpAddr)
+	}
+	// webui.listen_addr 的播种默认值就是 ":8080"；与默认值相同视为"未配置"，
+	// 否则会把用户在设置页里改过的插件 addr 顶掉。
+	if v := strings.TrimSpace(cfgReg.GetString("webui.listen_addr", ":8080")); v != "" && v != ":8080" {
+		return v
+	}
+	return ""
 }

@@ -36,8 +36,8 @@ package device
 
 import (
 	"context"
-	"strings"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -138,7 +138,8 @@ func (v *DeviceView) Tools() []agentIO.ToolDef {
 // ToolRegistry 返回**算定期用的真实工具表**（内部接口，不暴露给外部）。
 //
 // ★ 刻意不作为 `DeviceFace` 的方法：那正是 plan-new §三 的"逃逸" ——
-//   基座拿到全量指针就能绕过面自己渲染。外部只能看 `PluginTools()`。
+//
+//	基座拿到全量指针就能绕过面自己渲染。外部只能看 `PluginTools()`。
 func (v *DeviceView) ToolRegistry() *kit.ToolRegistry {
 	if v == nil {
 		return nil
@@ -398,10 +399,11 @@ func (v *DeviceView) KernelToolDefs() []kernelapi.KernelToolDef {
 // computeKernelTools 算定本实例的内核族工具（一次）。
 //
 // ★ 只按 **side** 算，不判"能力是否已装配" —— 与
-//   `AssignChannelWithCapability` 不收 agentCap 同一条纪律：
-//   device 不持有 agent 层级的设施事实（没有 llm 句柄、没有变量库）。
 //
-//   分工：device 按 side 算"有哪些"，基座按设施算"这一条能不能用"。
+//	`AssignChannelWithCapability` 不收 agentCap 同一条纪律：
+//	device 不持有 agent 层级的设施事实（没有 llm 句柄、没有变量库）。
+//
+//	分工：device 按 side 算"有哪些"，基座按设施算"这一条能不能用"。
 func (v *DeviceView) computeKernelTools() {
 	side := registry.SideParent
 	if v.isChild {
@@ -470,7 +472,8 @@ func (d *Device) RegisterExtSlot(ownerAgentID string, tools []registry.Tool) err
 // RegisterExtSlot 在**视图**上的形态：转给管理者本体。
 //
 // ★ 注册是**全局写**（改真实工具表），不是"改我这个实例的看法" ——
-//   所以只能转到 owner。视图上直接写会造出"每实例一张表"的错觉。
+//
+//	所以只能转到 owner。视图上直接写会造出"每实例一张表"的错觉。
 func (v *DeviceView) RegisterExtSlot(ownerAgentID string, tools []registry.Tool) error {
 	if v == nil || v.owner == nil {
 		return fmt.Errorf("device: 视图没有 owner（装配缺陷）")
@@ -481,9 +484,10 @@ func (v *DeviceView) RegisterExtSlot(ownerAgentID string, tools []registry.Tool)
 // SlotTools 返回**本实例可见的槽内工具**（算定切片）。
 //
 // ★ **不按 owner 裁**：槽工具的 Owner 是**交出口的 agent id**，不是插件名。
-//   拿 agent id 去查插件表必然查不到 ⇒ 槽工具全部消失（实测过）。
-//   细筛在渲染出口（`FilterToolDefsForRender` 的三档），那才是
-//   「创建参数划定暴露范围」的落点。
+//
+//	拿 agent id 去查插件表必然查不到 ⇒ 槽工具全部消失（实测过）。
+//	细筛在渲染出口（`FilterToolDefsForRender` 的三档），那才是
+//	「创建参数划定暴露范围」的落点。
 func (v *DeviceView) SlotTools() []registry.Tool {
 	if v == nil {
 		return nil
@@ -517,7 +521,8 @@ func (v *DeviceView) computeSlotTools() {
 // Real 返回**底层管理器**（落盘/诊断用；不暴露写通道归属的能力之外的东西）。
 //
 // ★ 它是窄口：`*agentIO.IOManager` 但**不被外部当成通道管理者用** ——
-//   划归属只走 `AssignChannel*` / `OrphanChannel`（带实例门禁）。
+//
+//	划归属只走 `AssignChannel*` / `OrphanChannel`（带实例门禁）。
 func (v *DeviceView) Real() *agentIO.IOManager {
 	if v == nil || v.io == nil {
 		return nil
@@ -533,7 +538,8 @@ func (v *DeviceView) Real() *agentIO.IOManager {
 //	② 通道：该通道在本实例的算定输入表里（没授权看不见就谈不上划）
 //
 // ★ ①的"我的子"必须问记录表（`owner.ParentOf`），不让调用方声明、
-//   也不由 device 猜 —— "谁是子"这个事实只有内核唯一来源有。
+//
+//	也不由 device 猜 —— "谁是子"这个事实只有内核唯一来源有。
 func (v *DeviceView) channelAssignable(name, agentID string) bool {
 	if v == nil || name == "" || agentID == "" {
 		return false
@@ -616,7 +622,8 @@ func (v *DeviceView) AssignChannelWithCapability(name, agentID string, capacity 
 // OrphanChannel 把通道打成悬空（Owner 清空，输入转 stash 不丢）。
 //
 // ★ 只能释放**自己持有**的通道：把别人仍在使用的通道打成悬空，
-//   症状是"对方还在收输入却突然失去归属"（消息时有时无）。
+//
+//	症状是"对方还在收输入却突然失去归属"（消息时有时无）。
 func (v *DeviceView) OrphanChannel(name string) error {
 	if v == nil || v.io == nil {
 		return fmt.Errorf("device: 视图未装配（io 缺失）")
@@ -661,11 +668,13 @@ func (d *Device) SetAgentIndex(idx kernelapi.AgentIndex) {
 // RunStage 跑本实例可见的阶段处理器。
 //
 // ★ 这是"插件级禁用 ⇒ 该插件注册的一切不生效"的**阶段这一块**：
-//   被禁插件的 handler 不参与该实例的任何阶段（内核自身注册的恒跑，
-//   因为 `plugin == ""`）。
+//
+//	被禁插件的 handler 不参与该实例的任何阶段（内核自身注册的恒跑，
+//	因为 `plugin == ""`）。
 //
 // ★ 过滤发生在 real 的**同一把锁内**（`RunStageFiltered`），不是这里先筛
-//   一遍再交过去 —— 两次加锁之间条目会变（插件正在加载/卸载）。
+//
+//	一遍再交过去 —— 两次加锁之间条目会变（插件正在加载/卸载）。
 func (v *DeviceView) RunStage(stage sdk.Stage, ctx *sdk.StageContext) {
 	if v == nil || v.stages == nil {
 		return

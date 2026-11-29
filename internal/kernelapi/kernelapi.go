@@ -752,7 +752,8 @@ func AgentRegistryOf(g SecurityGate) AgentRegistry {
 //	③ 事实层一行不改 —— 视图是另一个对象
 //
 // ★ 它不是快照：底层变了（插件启停 / 授权变更 / 通道划拨）由
-//   `EventDevicesChanged` 按 agentID 通知，基座重挂一次面、表随之重算。
+//
+//	`EventDevicesChanged` 按 agentID 通知，基座重挂一次面、表随之重算。
 type DeviceFace interface {
 	// AgentID 是本视图所属的实例（诊断与审计用）。
 	AgentID() string
@@ -845,8 +846,9 @@ type DeviceFace interface {
 // KernelToolDef 是一条**内核族工具的算定声明**。
 //
 // ★ 交出的是值而不是 `registry.Tool`：后者带 `Handle`（执行体闭包）。
-//   声明与执行是两件事 —— 渲染只需要 name/desc/schema，执行链自己按名字
-//   去 registry 分派。交出带 Handle 的完整项会诱导调用方"顺手执行"。
+//
+//	声明与执行是两件事 —— 渲染只需要 name/desc/schema，执行链自己按名字
+//	去 registry 分派。交出带 Handle 的完整项会诱导调用方"顺手执行"。
 type KernelToolDef struct {
 	Name        string
 	Description string
@@ -858,7 +860,8 @@ type KernelToolDef struct {
 // VirtualDeviceDeriver 是"按 agentID 派生虚拟 device"的窄契约。
 //
 // ★ 为什么用窄接口而不是让基座断言 `*device.Device`：断言具体类型
-//   就要求基座 import device 包 —— 那正是要消灭的依赖方向。
+//
+//	就要求基座 import device 包 —— 那正是要消灭的依赖方向。
 type VirtualDeviceDeriver interface {
 	VirtualDevice(agentID string, isChild bool, allowedOutputs []string) DeviceFace
 }
