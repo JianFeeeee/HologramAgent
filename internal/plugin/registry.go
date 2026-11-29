@@ -258,9 +258,26 @@ func NewRegistry() *Registry {
 	}
 }
 
+// SetIOManager 注入设备与通道管理器 —— **只在自身还没有时**生效。
+//
+// # 为什么是"只补不换"（§7.5）
+//
+// plghost 现在**自己创建** IOManager（见 NewRegistry）。外部再调它就会把
+// 已注册的通道/设备整批换掉 —— 症状是"插件注册过的通道莫名消失"，
+// 而装配日志一切正常（本仓最怕的静默降级形态）。
+//
+// 保留这个入口而不是删掉：独立使用 / 裁剪版内核可能先造 IO 再交给 plghost
+// （那时 `r.iom` 还是 nil，补进去是对的）。语义因此收窄成"**首次注入**"。
 func (r *Registry) SetIOManager(iom *agentIO.IOManager) {
+	if r == nil || iom == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.iom != nil {
+		// 已有主人：不换。换掉的代价是通道/设备表整批丢失，且无任何报错。
+		return
+	}
 	r.iom = iom
 }
 

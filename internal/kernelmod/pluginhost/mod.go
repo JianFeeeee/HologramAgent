@@ -539,11 +539,9 @@ func wirePluginRegistry(ks *kstate.State, reg *plugin.Registry) error {
 	if reg == nil {
 		return fmt.Errorf("plugin-host：plghost 为 nil")
 	}
-	if impl, ok := ks.Require(kernelapi.FacKernelIO); ok {
-		if iom, _ := impl.(*agentIO.IOManager); iom != nil {
-			reg.SetIOManager(iom)
-		}
-	}
+	// ★ 不再从 ks 取 IO 塞给 reg（§7.5）：plghost 自己造 IO 并 provide，
+	//   这里拿到的就是它自己那一份 —— 取回来再 Set 回去是绕圈，
+	//   而 `SetIOManager` 现在是"只补不换"，所以这行本来就无事可做。
 	if impl, ok := ks.Require(kernelapi.FacEventBus); ok {
 		if bus, _ := impl.(kernelapi.EventBus); bus != nil {
 			reg.SetEventBus(bus)
