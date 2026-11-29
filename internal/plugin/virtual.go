@@ -194,8 +194,9 @@ func (v *virtualHost) VirtualList() []string {
 //	③ 转给 real 做真正的动作
 //
 // ★ 为什么写门禁必须存在：改造前 `sdk.PluginMgr()` 注入的是**裸 Registry**
-//   ⇒ 子实例能停掉全局插件。重载有门禁、启停没有，而启停的影响面更大
-//   （停掉一个插件 = 它注册的工具/通道/stage 全部对**所有**实例失效）。
+//
+//	⇒ 子实例能停掉全局插件。重载有门禁、启停没有，而启停的影响面更大
+//	（停掉一个插件 = 它注册的工具/通道/stage 全部对**所有**实例失效）。
 func (v *virtualHost) gateWrite(name, action string) error {
 	if v == nil || v.real == nil {
 		return fmt.Errorf("插件管理面未装配")

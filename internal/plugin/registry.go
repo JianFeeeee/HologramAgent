@@ -2560,8 +2560,9 @@ func (r *Registry) kernelCfgLocked(key string) string {
 // grantFromFacts 把实例的**声明事实**转成 Grant。
 //
 // ★ 为什么要有这一步：`admin_child` 的七档参数写进记录表（AgentFacts），
-//   而 plghost 的 grants map 只由运行期 SetGrant 写。不合成的话
-//   "给子 declare add_tools" 在 plghost 侧完全无效（表里没有）。
+//
+//	而 plghost 的 grants map 只由运行期 SetGrant 写。不合成的话
+//	"给子 declare add_tools" 在 plghost 侧完全无效（表里没有）。
 func grantFromFacts(f model.AgentFacts) Grant {
 	return Grant{
 		AllowPlugins: f.AllowedPlugins,
@@ -2576,8 +2577,9 @@ func grantFromFacts(f model.AgentFacts) Grant {
 // mergeGrants 合并两份声明（**并集**语义：任一处允许即允许）。
 //
 // ★ 为什么不是"后者覆盖前者"：记录表是**创建时**的静态事实，运行期
-//   SetGrant 是**后来**的放宽/收紧。覆盖会让先声明后收紧的情况丢掉收紧，
-//   反过来会让先收紧后放宽的情况丢掉放宽。逐档取并集是唯一不丢信息的选择。
+//
+//	SetGrant 是**后来**的放宽/收紧。覆盖会让先声明后收紧的情况丢掉收紧，
+//	反过来会让先收紧后放宽的情况丢掉放宽。逐档取并集是唯一不丢信息的选择。
 func mergeGrants(a, b Grant) Grant {
 	return Grant{
 		AllowPlugins: append(append([]string{}, a.AllowPlugins...), b.AllowPlugins...),

@@ -21,8 +21,11 @@ import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
-// DefaultSocket 由 main.go 在 Load() 前设置，覆盖默认 socket 路径。
-var DefaultSocket string
+// 曾经的 `var DefaultSocket` 已删（§7.6）。
+//
+// 它由 stagehost 在插件加载前赋值 ⇒ 内核模块必须 import 本插件（分层倒挂），
+// 且多实例下包级全局必然串味。现在 plghost 把 `kernel.cli_socket` 注进
+// factory cfg，下面从 config 读。
 
 const (
 	cliSource  = "cli"
@@ -32,7 +35,8 @@ const (
 func init() {
 	plugin.RegisterPluginMeta("cli", "CLI", "CLI")
 	plugin.RegisterFactory("cli", func(name string, config map[string]interface{}) (sdk.Plugin, error) {
-		sock := DefaultSocket
+		// ★ 内核注入的 socket 路径优先（§7.6：启动参数覆盖磁盘配置）。
+		sock, _ := config[plugin.KernelCfgCLISocket].(string)
 		if sock == "" {
 			dataDir, ok := config["data_dir"].(string)
 			if !ok {

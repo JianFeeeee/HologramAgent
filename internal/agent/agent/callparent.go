@@ -37,9 +37,9 @@ package agent
 
 import (
 	"fmt"
-	"strings"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
+	"strings"
 )
 
 // CallLevel 是子 → 父上报的**中断级别**（复用内核既有的 L1..L3 阶梯）。
@@ -215,7 +215,8 @@ func BuildCallParent(parent *Agent, childID, inboundCh string) CallParentFunc {
 //	③ 投递失败                ⇒ 原样带出底层错误
 //
 // ★ 三者混成一句"发送失败"会让排查失去方向：①是用法错误、②是装配缺陷、
-//   ③是运行时故障。本仓在"失败伪装成成功"上栽过多次，反向的分不清同样有害。
+//
+//	③是运行时故障。本仓在"失败伪装成成功"上栽过多次，反向的分不清同样有害。
 func (a *Agent) ExecuteCallParent(level CallLevel, kind CallKind, text string) string {
 	if a == nil {
 		return "callparent: 执行宿主不是 agent（装配错误）"

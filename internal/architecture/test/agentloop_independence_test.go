@@ -124,7 +124,7 @@ func TestTypeDepsExcludeMainAgent(t *testing.T) {
 		mod + "/internal/agent/resident",
 		mod + "/internal/agent/rtchild",
 		mod + "/internal/agent/worker",
-		mod + "/internal/kernelmod/agenttype",
+		mod + "/internal/kernelmod/agent/agenttype",
 	}
 	// 主 agent 的实现包：这些只能被 mainagent 自己 import。
 	forbidden := []string{

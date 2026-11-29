@@ -18,15 +18,10 @@ package stagehost
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
-	"strings"
-
-	"github.com/JianFeeeee/HologramAgent/internal/config"
 
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
-	cli "github.com/JianFeeeee/HologramAgent/internal/plugins/cli"
-	webui "github.com/JianFeeeee/HologramAgent/internal/plugins/webui"
 	"github.com/JianFeeeee/HologramAgent/internal/promptsec"
 )
 
@@ -63,35 +58,20 @@ func (Module) Init(ks *kstate.State) error {
 
 	ks.Provide(kernelapi.FacStageHost, stageHost)
 
-	// ★ 这两行必须在插件 Start（loadPlugins）**之前**设置：
-	// CLI 插件的 unix socket 路径，与 webui 的监听地址覆盖。
+	// ★ 插件读的配置**不在这里写**（§7.6）。
 	//
-	// 归入本模块的理由：它们都是**插件读的配置**，与插件系统同生共死。
-	// （原先它们在 main 里紧邻 loadPlugins —— 声明式下"同模块"是等价保证。）
-	cli.DefaultSocket = ks.CLISocket
-	webui.SetListenOverride(resolveWebUIOverride(ks.CfgReg, ks.HTTPAddr))
+	// 改造前这两行是：
+	//
+	//	cli.DefaultSocket = ks.CLISocket
+	//	webui.SetListenOverride(resolveWebUIOverride(ks.CfgReg, ks.HTTPAddr))
+	//
+	// 它们的代价：本模块必须 import 两个具体插件 ⇒ **内核模块依赖插件**
+	// （分层倒挂），而且多实例下包级全局必然串味。
+	//
+	// 现在由 `kernelmod/pluginhost` 装配期注入
+	// （`plugin.Registry.SetKernelConfig`），插件从自己的 factory cfg 读。
+	// 内核模块对 `internal/plugins/` 的 import 归零。
 	return nil
-}
-
-// resolveWebUIOverride 解析 webui 监听地址的覆盖值，空串表示不覆盖。
-//
-// 优先级：CLI --webui > 核心配置 webui.listen_addr（仅当被改成非内置默认值）。
-// 两者都不给时由 webui 插件自己的 settings["addr"] 决定。
-//
-// 为什么不写成"内核在插件加载前 Set 插件 settings['addr']"：那时
-// config_webui 表还没建（表只在插件注册 def 时创建），PluginSettings.Set 的
-// INSERT 会失败而错误被忽略，随后插件 Start 里 RegisterDef 才建表并写入默认
-// :8080 —— 于是 CLI --webui 与 webui.listen_addr **一直是死配置**。
-func resolveWebUIOverride(cfgReg *config.ConfigRegistry, httpAddr string) string {
-	if strings.TrimSpace(httpAddr) != "" {
-		return strings.TrimSpace(httpAddr)
-	}
-	// webui.listen_addr 的播种默认值就是 ":8080"；与默认值相同视为"未配置"，
-	// 否则会把用户在设置页里改过的插件 addr 顶掉。
-	if v := strings.TrimSpace(cfgReg.GetString("webui.listen_addr", ":8080")); v != "" && v != ":8080" {
-		return v
-	}
-	return ""
 }
 
 func init() { kernelmod.Register(Module{}) }

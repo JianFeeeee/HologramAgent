@@ -21,7 +21,13 @@ import (
 func init() {
 	plugin.RegisterPluginMeta("webui", "Web 控制台", "WebUI")
 	plugin.RegisterFactory("webui", func(name string, config map[string]interface{}) (sdk.Plugin, error) {
-		return New(name), nil
+		// ★ 监听地址覆盖从**内核注入的配置**读（§7.6），不再写包级全局。
+		//
+		// 改造前：stagehost 调 `webui.SetListenOverride(addr)` ⇒ 内核模块必须
+		// import 这个插件（分层倒挂），且多实例互相污染。
+		// 现在：plghost 把 `kernel.webui_addr` 注进 factory cfg，插件自己读。
+		addr, _ := config[plugin.KernelCfgWebUIAddr].(string)
+		return NewWithOverride(name, addr), nil
 	})
 }
 
@@ -37,6 +43,9 @@ type Plugin struct {
 	// 共用一份计数会把两边的增量算错（串号）。
 	llmShownMu sync.Mutex
 	llmShown   map[string][2]int // agentID → [正文已推送, 思维链已推送]
+
+	// listenOverride 是本实例的监听地址覆盖（装配期注入，§7.6）。
+	listenOverride string
 }
 
 func New(name string) *Plugin {
@@ -45,6 +54,13 @@ func New(name string) *Plugin {
 		mux:      http.NewServeMux(),
 		llmShown: map[string][2]int{},
 	}
+}
+
+// NewWithOverride 造一个带监听地址覆盖的实例（工厂用，§7.6）。
+func NewWithOverride(name, addr string) *Plugin {
+	p := New(name)
+	p.listenOverride = strings.TrimSpace(addr)
+	return p
 }
 
 func randomSecret(n int) string {
@@ -66,34 +82,33 @@ var webDataDir string
 // handleChatFile 落盘、handleUploads 下载共用；参考 qq 插件 files_dir 收文件设计。
 var uploadsDir string
 
-// listenOverride 是内核在插件加载前给出的监听地址覆盖（CLI --webui，
-// 或核心配置 webui.listen_addr 被显式改成非默认值）。
+// listenOverride 是**本实例**的监听地址覆盖（来自工厂 cfg，§7.6）。
 //
-// 为什么需要这个旁路：内核曾在插件加载前写 settings["addr"]，但那时
-// config_<name> 表还没建，PluginSettings.Set 的 INSERT 会失败且错误被忽略；
-// 随后 plugin Start 里 RegisterDef 才建表并写入默认值 :8080。结果是
-// CLI --webui 与 webui.listen_addr **一直是死配置**。这里改为插件自己
-// 接受一个显式覆盖值，优先级高于 settings["addr"]（后者是 Web 设置页的持久值）。
-var listenOverride string
-
-// SetListenOverride 设置监听地址覆盖（空值表示不覆盖）。
-// 由 cmd/homed 在插件加载前调用，见 resolveWebUIOverride。
+// # 为什么从包级全局改成实例字段
 //
-// 测试也用它在加载内置插件前把地址指到 127.0.0.1:0：
-// 否则测试会绑生产端口 :8080，与线上实例互相抢（见 integration_test.go）。
-func SetListenOverride(addr string) {
-	listenOverride = strings.TrimSpace(addr)
+// 改造前是 `var listenOverride string` + `SetListenOverride()`：
+// 内核模块（stagehost）必须 import 本插件才能写它 —— 那是分层倒挂；
+// 而且多实例下后创建的那个会把前一个的值顶掉（互相污染）。
+//
+// 现在由 plghost 在装配期把 `kernel.webui_addr` 注进工厂 cfg，
+// 插件从自己的配置里读 —— 内核模块对 internal/plugins 的 import 归零。
+func (p *Plugin) resolveAddr(setting string) string {
+	return resolveListenAddr(setting, p.listenOverride)
 }
 
-// resolveListenAddr 决定最终监听地址：覆盖值 > 插件设置 > 内置默认。
-// 抽成纯函数是为了能被单测直接钉住优先级。
-func resolveListenAddr(setting string) string {
+// resolveListenAddr 是纯判定（优先级：覆盖值 > 插件设置 > 内置默认）。
+//
+// ★ 抽成纯函数是为了能被单测直接钉住优先级；生产路径经
+//
+//	`(*Plugin).resolveAddr` 调它（判据必须走生产路径，否则删掉那条
+//	调用它仍然绿 —— 本仓踩过这种假判据）。
+func resolveListenAddr(setting, override string) string {
 	addr := ":8080"
 	if setting != "" {
 		addr = setting
 	}
-	if listenOverride != "" {
-		addr = listenOverride
+	if override != "" {
+		addr = strings.TrimSpace(override)
 	}
 	return addr
 }
@@ -193,7 +208,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 			addr = s2
 		}
 	}
-	addr = resolveListenAddr(addr)
+	addr = p.resolveAddr(addr)
 
 	// 能力位 7 = CapText|CapFile|CapImage；旧值 1 仅文本，agent 无法向 webui 发文件/图片
 	// 入站通道：webui（控制台对话）与 http（外部 HTTP 注入），都由本插件注入输入。

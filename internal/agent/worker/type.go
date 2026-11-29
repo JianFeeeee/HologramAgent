@@ -31,6 +31,7 @@ import (
 
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 )
 
@@ -73,6 +74,15 @@ func workerDescriptor() registry.Descriptor {
 			h := a.Hooks()
 			// 工作式子是一次性执行体：不跨重启保留上下文（明确策略）。
 			h.Runtime.Restore = func(_ *agent.Agent, _ string) error { return nil }
+
+			// 上下文策略（§7.7 补六）：worker 是**任务执行体**，
+			// 中段是"我已经做过什么" ⇒ 折叠而不是丢弃（见 compress.go）。
+			h.ContextBudget = func(_ *agent.Agent, b kit.TokenBudget) int {
+				// 整窗型：没有动态上下文（不裁人格/记忆），预算就是模型窗口
+				// 本身，只受硬上限约束（与 resident/rt 同一档）。
+				return b.MaxContext
+			}
+			h.OverflowHandler = workerOverflow
 			a.SetHooks(h)
 			return nil
 		},

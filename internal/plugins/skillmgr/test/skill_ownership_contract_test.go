@@ -76,6 +76,12 @@ func (p *visProbe) PluginsAt(agentID string) []string {
 	return out
 }
 
+// PluginMgrFor 满足 SourceVisibility 的第二半：本轮不验实例级写门禁
+// （那条由 plugin/test 的 engine 判据钉），返回 nil 即"本判据不用管理面"。
+func (p *visProbe) PluginMgrFor(agentID string, writable bool) sdkpkg.PluginManager {
+	return nil
+}
+
 func (p *visProbe) wasAsked(agentID string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -117,10 +123,10 @@ func newHarness(t *testing.T, dir string, probe *visProbe) *harness {
 	bus := events.NewBus()
 	p := skillmgr.New("skillmgr-under-test", dir)
 	s := sdkpkg.New("skillmgr-under-test", sdkpkg.SDKConfig{
-		RegTool:          tools.RegisterTool,
-		PromptSections:   reg,
-		EventBus:         bus,
-		SourceVisibility: probe,
+		RegTool:        tools.RegisterTool,
+		PromptSections: reg,
+		EventBus:       bus,
+		SourceVis:      probe,
 	})
 	if err := p.Start(s); err != nil {
 		t.Fatalf("Start: %v", err)

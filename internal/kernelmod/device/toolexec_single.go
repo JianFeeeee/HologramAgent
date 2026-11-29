@@ -16,7 +16,7 @@ import (
 	"runtime/debug"
 	"time"
 
-	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
+	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
@@ -29,7 +29,7 @@ const (
 	maxToolTimeout = 10 * time.Minute
 )
 
-// toolOutcome 是单条执行的内部结果（对外的 agentPkg.BatchResult 由它填充）。
+// toolOutcome 是单条执行的内部结果（对外的 agentAPI.BatchResult 由它填充）。
 type toolOutcome struct {
 	Text   string
 	Raw    interface{}
@@ -37,7 +37,7 @@ type toolOutcome struct {
 }
 
 // executeOne 执行单条工具调用。
-func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentPkg.ToolCall) toolOutcome {
+func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) toolOutcome {
 	// ① 参数不可用（被 max_tokens 截断 / JSON 写坏）：不要拿残缺参数去调工具。
 	if msg, ok := tc.Arguments["__arg_error"].(string); ok && msg != "" {
 		logTool(h.AgentID(), "tool %s skipped: arguments unusable (truncated or malformed)", tc.Name)
@@ -64,7 +64,7 @@ func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentPkg.
 }
 
 // executeWithBounds 是"真正执行 + 全部边界处理"的那一层。
-func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentPkg.ToolCall) (out toolOutcome) {
+func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (out toolOutcome) {
 	// ⑦ 出向脱敏 / 入向审查：放在 defer 里覆盖**全部**出口（含 panic）。
 	defer func() {
 		if r := recover(); r != nil {
@@ -115,7 +115,7 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, tc ag
 //	③ io.ExecuteToolCtx        通道/设备工具
 //
 // ★ 未命中任何一处 ⇒ 响亮报错并给出可执行指引（不静默成功）。
-func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentPkg.ToolCall) toolOutcome {
+func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) toolOutcome {
 	// ① 注册表（谁拥有能力谁登记）。
 	//
 	// ★ 走 `kit` 的注册表执行体，**不回调基座**：路由在 2026-11-27 之后是

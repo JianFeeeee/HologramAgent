@@ -22,7 +22,7 @@ package device
 
 import (
 	"fmt"
-	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
+	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"strings"
 	"time"
 
@@ -31,7 +31,7 @@ import (
 )
 
 // guardDeclaredArgs 按工具声明判路径与网络。
-func guardDeclaredArgs(deps *ExecDeps, h AgentHandle, tc agentPkg.ToolCall) (toolOutcome, bool) {
+func guardDeclaredArgs(deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (toolOutcome, bool) {
 	def := toolDefOf(deps, tc.Name)
 
 	// 网络闸：**先判**（它是更粗的判定，不依赖具体地址，理由更直接）。

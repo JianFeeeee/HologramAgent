@@ -36,6 +36,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
 	"github.com/JianFeeeee/HologramAgent/internal/promptsec"
 )
 
@@ -241,7 +243,10 @@ func (m *Module) renderSystemPrompt(memContext string) string {
 		all = append(all, renderableSection{order: k.order, name: k.section, content: k.content})
 	}
 	// 插件声明的段：**基座给的读取面**（类型不碰 kstate）。
-	for _, s := range m.a.PromptSections() {
+	//
+	// ★ 先按本实例插件表裁，再参与排序：被禁插件的段不该出现在模型面前
+	//   （工具侧已经裁了，渲染侧不裁就成"看得见、调不了"）。
+	for _, s := range mergePluginSections(m.a.PromptSections(), m.pluginVisibleGate()) {
 		if strings.TrimSpace(s.Content) == "" {
 			continue
 		}
@@ -274,3 +279,67 @@ type renderableSection struct {
 
 // 编译期确认：内核用的段类型与 registry 的段类型同源，避免两处各自演化。
 var _ = promptsec.Section{}
+
+// ───────────────────────── 渲染侧按实例插件表裁剪（§7.2）─────────────────────────
+
+// mergePluginSections 按**本实例的插件可见性**剔除插件段。
+//
+// # 为什么裁剪必须在这里（而且必须是生产与判据共用的同一入口）
+//
+// 过滤写了但没人接——本仓头号缺陷形态。这条判据最初就写成假判据：
+// 它只调纯判定函数，删掉生产路径的调用它仍然是绿的。现在生产路径与判据
+// 共用 `mergePluginSections` 这一个入口，删调用即红。
+//
+// # 语义（三条，都是刻意的）
+//
+//	段无 SourcePlugins    ⇒ **恒渲染**（内核/用户声明的段不受实例授权影响）
+//	段有来源且**任一**不可见 ⇒ 剔除（段是最小可裁单位，内核不解析正文格式）
+//	gate 为 nil 但有来源   ⇒ **保守剔除**（装配缺陷不该静默降级成"不裁剪"）
+func mergePluginSections(sections []model.PromptSection,
+	gate kernelapi.PluginVisibleGate) []model.PromptSection {
+	out := make([]model.PromptSection, 0, len(sections))
+	for _, s := range sections {
+		if len(s.SourcePlugins) == 0 {
+			out = append(out, s)
+			continue
+		}
+		if gate == nil {
+			continue
+		}
+		visible := true
+		for _, p := range s.SourcePlugins {
+			if !gate.Visible(p) {
+				visible = false
+				break
+			}
+		}
+		if visible {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// pluginVisibleGate 返回本实例的插件可见性闸门（未装配 ⇒ nil）。
+//
+// ★ nil 的语义由 `mergePluginSections` 定义：有来源的段保守剔除。
+//
+//	"未装配"不等于"什么都可见"—— 那样插件的实例授权在渲染面上就失效了。
+func (m *Module) pluginVisibleGate() kernelapi.PluginVisibleGate {
+	if m == nil || m.a == nil {
+		return nil
+	}
+	df := m.a.DeviceFaceOf()
+	if df == nil {
+		return nil
+	}
+	pv := df.Plugins()
+	if pv == nil {
+		return nil
+	}
+	gate, ok := pv.(kernelapi.PluginVisibleGate)
+	if !ok {
+		return nil
+	}
+	return gate
+}

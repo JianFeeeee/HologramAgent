@@ -32,18 +32,18 @@ import (
 	"context"
 	"sync"
 
-	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
+	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
 // runBatch 执行一批工具（并发或串行），返回同序结果。
-func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, calls []agentPkg.ToolCall) []agentPkg.BatchResult {
+func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if len(calls) == 0 {
 		return nil
 	}
 
-	results := make([]agentPkg.BatchResult, len(calls))
+	results := make([]agentAPI.BatchResult, len(calls))
 	if !batchParallelSafe(calls, deps) {
 		for i := range calls {
 			results[i] = runOne(ctx, deps, h, calls[i])
@@ -64,8 +64,8 @@ func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, calls []agentP
 }
 
 // runOne 执行单条工具调用。
-func runOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentPkg.ToolCall) agentPkg.BatchResult {
-	res := agentPkg.BatchResult{CallID: tc.ID, Name: tc.Name}
+func runOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) agentAPI.BatchResult {
+	res := agentAPI.BatchResult{CallID: tc.ID, Name: tc.Name}
 
 	// ① 工具声明（标记随结果返回，内核不解释业务含义）。
 	res.Tool = toolDefOf(deps, tc.Name)
@@ -125,7 +125,7 @@ func runOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentPkg.Tool
 }
 
 // runStage 跑一个工具阶段（阶段归基座：它要填实例身份、走内核驱动入口）。
-func runStage(h AgentHandle, stage sdk.Stage, tc agentPkg.ToolCall, result *sdk.ToolResult) (bool, *sdk.StageContext) {
+func runStage(h AgentHandle, stage sdk.Stage, tc agentAPI.ToolCall, result *sdk.ToolResult) (bool, *sdk.StageContext) {
 	if h == nil {
 		return false, nil
 	}
@@ -133,7 +133,7 @@ func runStage(h AgentHandle, stage sdk.Stage, tc agentPkg.ToolCall, result *sdk.
 }
 
 // batchParallelSafe 判这批工具能否并发（全部由**工具声明**决定）。
-func batchParallelSafe(calls []agentPkg.ToolCall, deps *ExecDeps) bool {
+func batchParallelSafe(calls []agentAPI.ToolCall, deps *ExecDeps) bool {
 	if len(calls) <= 1 {
 		return false
 	}

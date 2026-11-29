@@ -258,7 +258,8 @@ func (r *ChannelRegistry) SetOnChange(fn func()) {
 // fireOnChange 触发变更回调（无钩子 ⇒ no-op）。
 //
 // ★ 必须在**锁外**调用：钩子会落盘（IO），持着登记表的锁做 IO 会把
-//   所有通道查询一起堵住。
+//
+//	所有通道查询一起堵住。
 func (r *ChannelRegistry) fireOnChange() {
 	if r == nil {
 		return

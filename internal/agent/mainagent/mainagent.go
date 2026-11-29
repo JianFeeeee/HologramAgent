@@ -127,22 +127,6 @@ func New(cfg agent.AgentConfig) (*agent.Agent, error) {
 	carriers.Store(a, pre)
 	h := a.Hooks()
 
-	// ── 槽位 5：上下文管理（主 agent = **策略裁剪型**，本包实现）──
-	//
-	// ★ overflow 的三件（写在这里而不是 standard）：阈值 1.25、恢复预算 2、
-	//   "frame/水页"判定、剔除顺序、记账 —— 全是**主 agent 自己的上下文哲学**。
-	//   驻留子整窗不裁、rt 滑窗，它们一条都用不上。
-	if h.ContextBudget == nil {
-		h.ContextBudget = ContextBudgetRelevance
-	}
-	h.OverflowHandler = func(a *agent.Agent, frame any, req agent.OverflowRequest) (bool, int) {
-		f, ok := frame.(*TaskFrame)
-		if !ok || f == nil {
-			return false, 0
-		}
-		return enforceOverflowMain(a, f, req)
-	}
-
 	// ── 已删：Loop 槽位（docs §0.3）──
 	//   基座不认识帧，所以没有"驱动一帧"的槽位。本类型的循环在
 	//   Runtime.Start 里自己起（见 runtime_main.go 的 StartMainRuntime），
@@ -169,10 +153,6 @@ func New(cfg agent.AgentConfig) (*agent.Agent, error) {
 
 	a.SetHooks(h)
 
-	// 缺槽位 ⇒ 响亮装配错误（基座不静默降级）。
-	if err := a.Validate(); err != nil {
-		return nil, err
-	}
 	// ★ **不在这里调 Initialize**（2026-11-25）：
 	// 它由 `registry.Instantiate` 统一在 construct 之后调，与其余三个
 	// 内置类型、插件类型同一条路径。主 agent 没有第二条装配路径。
@@ -207,6 +187,30 @@ func InitRuntime(a *agent.Agent) error {
 		return fmt.Errorf("main: nil base")
 	}
 	mm := Wrap(a)
+
+	// ── 槽位 5：上下文管理（主 agent = **策略裁剪型**，本包实现）──
+	//
+	// ★ 装在这里而不是 `New`（2026-11-28）：四个内置类型统一在
+	//   `Initialize` 里装上下文钩子。改造前 main 是唯一在 `New()` 里装的，
+	//   于是只跑 `Initialize` 的装配点读到的策略全是 nil —— 那正是本仓
+	//   "机制存在、接线没生效"的形态（判据当场抓到 rt/worker 缺失的那批
+	//   是同一类问题）。
+	//
+	// overflow 的三件（阈值 1.25、恢复预算 2、"frame/水页"判定、剔除顺序、
+	// 记账）全是**主 agent 自己的上下文哲学**。驻留子整窗不裁、rt 滑窗、
+	// worker 折叠中段，它们一条都用不上。
+	h := a.Hooks()
+	if h.ContextBudget == nil {
+		h.ContextBudget = ContextBudgetRelevance
+	}
+	h.OverflowHandler = func(a *agent.Agent, frame any, req agent.OverflowRequest) (bool, int) {
+		f, ok := frame.(*TaskFrame)
+		if !ok || f == nil {
+			return false, 0
+		}
+		return enforceOverflowMain(a, f, req)
+	}
+	a.SetHooks(h)
 	cfg := a.Config()
 	// ★ 内核侧实例管理器（管理本内核下全部子 agent）。
 	//
