@@ -121,14 +121,13 @@ func (a *Agent) runPluginStages(stage sdk.Stage, ctx *sdk.StageContext) {
 	}
 	// 兜底：无面 = 独立使用（单测 / 独立工具 / 裁剪版内核）。
 	// 这是**明确定义的状态**，不是降级（与 pluginToolDefs 的同一条兜底同义）。
-	host := a.stageHost
-	if host == nil {
-		host = StageHostOf()
+	//
+	// ★ 兜底也**不问父**：经 `StageHostOf()` 直接取内核设施。
+	//   基座不再持有 stageHost 字段 —— 那个字段是"父子传全量句柄"的载体，
+	//   而它一旦存在就必然有人从旁路用它（本轮实测三次）。
+	if host := StageHostOf(); host != nil {
+		host.RunStage(stage, ctx)
 	}
-	if host == nil {
-		return
-	}
-	host.RunStage(stage, ctx)
 }
 
 // RunKernelDrivenStage 是**内核工具执行链**驱动工具阶段的入口。
@@ -223,35 +222,29 @@ func StageHostOf() *kit.StageHostType {
 	return nil
 }
 
-// StageHost 返回基座**持有**的阶段管道（未装配 ⇒ nil）。
-func (a *Agent) StageHost() *kit.StageHostType {
-	if a == nil {
+// ★ `ToolRegistry()` / `MountToolRegistry()` / `a.toolReg` 已删（2026-11-30）。
+//
+// 它们是"父子之间传全量工具表"的那条路：子握着父的全量表 ⇒ 任何一处
+// 顺手用它，实例授权就静默失效（本轮实测三次：工具表 / 阶段 / 并发判定）。
+//
+// 现在基座只有一个来源 —— **虚拟设备面**（`DeviceFace.PluginTools()` 等）。
+// 无面时的兜底是 `ToolRegistryOf()`（直接问内核设施，**不经父**）。
+
+// ToolDefCleanerOf 取某工具声明的**结果清洗器**（全量表；无 ⇒ nil）。
+//
+// ★ 它与"能不能用"无关：本函数只回答"注册时声明了什么养护逻辑"。
+//
+//	可见性由执行链在执行前判 —— 能走到"处理结果"这一步，说明已经被允许。
+//
+// 为什么需要这个导出：子实例不再持有工具表句柄（父子之间不传全量句柄），
+// 但它们的**结果清洗**仍要问注册事实。走内核设施取是唯一不引入旁路的方式。
+func ToolDefCleanerOf(name string) func(string) string {
+	if name == "" {
 		return nil
 	}
-	return a.stageHost
-}
-
-// ToolRegistry 返回**插件工具登记簿**（装配期由内核注入，未注入 ⇒ nil）。
-//
-// ★ 与 `StageHost()` 的分工（用户裁定 2026-11-25）：
-//
-//	stageHost   阶段管道（RegisterStage / RunStage）—— 跑的是"某一轮的前后动作"
-//	toolReg     工具登记与执行 —— 持有的是"一个可被模型调用的名字 + schema"
-//
-// 两者此前塞在同一个类型里，于是"工具表由谁产"永远讲不清。
-func (a *Agent) ToolRegistry() *kit.ToolRegistry {
-	if a == nil {
+	tr := ToolRegistryOf()
+	if tr == nil {
 		return nil
 	}
-	return a.toolReg
-}
-
-// MountToolRegistry 把插件工具登记簿挂到本实例（装配期一次）。
-func (a *Agent) MountToolRegistry(tr *kit.ToolRegistry) {
-	if a == nil {
-		return
-	}
-	a.semanticMu.Lock()
-	a.toolReg = tr
-	a.semanticMu.Unlock()
+	return tr.ToolDefCleaner(name)
 }

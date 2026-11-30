@@ -368,6 +368,25 @@ func (v *DeviceView) ToolDefOf(name string) *agentIO.ToolDef {
 	return &td
 }
 
+// ToolOwnerOf 取某个**本实例可见**工具的归属插件名（不可见 / 无归属 ⇒ 空）。
+//
+// ★ 先查算定索引（可见性），再问真实表的归属 —— 顺序不能反：
+//
+//	直接问表会把被禁插件的归属答出来（等于确认它存在）。
+//
+// ★ 槽内工具（SlotTools）的"归属"是交出它的 **agent id**，不是插件名，
+//
+//	所以它们同样走这条路径返回空（它们是内核族，不算插件工具）。
+func (v *DeviceView) ToolOwnerOf(name string) string {
+	if v == nil || name == "" || v.sourceTools == nil {
+		return ""
+	}
+	if _, ok := v.pluginToolIndex[name]; !ok {
+		return ""
+	}
+	return v.sourceTools.ToolPlugin(name)
+}
+
 // PluginToolParallelSafe 报告某插件工具能否并发执行（不可见 ⇒ false）。
 func (v *DeviceView) PluginToolParallelSafe(name string) (safe, found bool) {
 	if v == nil || v.sourceTools == nil {

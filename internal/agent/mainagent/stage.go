@@ -3,8 +3,6 @@ package mainagent
 import (
 	"fmt"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
-	"log"
-	"runtime/debug"
 
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
@@ -26,33 +24,18 @@ func (m *Module) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 	return m.runStageDefault(stage, ctx)
 }
 
-// runStageDefault 是标准阶段执行（由 hooks 注册）。
+// runStageDefault 是标准阶段执行 —— **转给基座入口**（它已走虚拟面）。
+//
+// ★ 这里曾经直调 `m.stageHostNow().RunStage(...)`（全量管道）：
+//
+//	绕过了 `DeviceView.RunStage` ⇒ 禁插件的钩子照样跑，而且与基座那条
+//	入口形成两条语义不同的路径（一条按实例裁、一条不裁）。
+//	现在只有一份实现，就在基座里。
 func (m *Module) runStageDefault(stage sdk.Stage, ctx *sdk.StageContext) bool {
-	// 通道从 stage ctx 上取（由发起方写入）——内核不持有"当前通道"。
-	ch := ""
-	if ctx != nil && ctx.Extra != nil {
-		ch, _ = ctx.Extra["output_channel"].(string)
-	}
-	payload := map[string]interface{}{
-		"phase":   string(stage),
-		"channel": ch,
-	}
-	if ctx != nil && len(ctx.ToolCalls) > 0 {
-		payload["tool"] = ctx.ToolCalls[0].Name
-	}
-	if m.stageHostNow() == nil {
+	if m == nil || m.a == nil || ctx == nil {
 		return false
 	}
-	ctx.Phase = stage
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[agent] stage %q plugin panic: %v\n%s", stage, r, debug.Stack())
-			}
-		}()
-		m.stageHostNow().RunStage(stage, ctx)
-	}()
-	return ctx.Response != nil
+	return m.a.RunStage(stage, ctx)
 }
 
 func (m *Module) stageCtxFromInput(input, userID, groupID string) *sdk.StageContext {

@@ -25,7 +25,6 @@ package agent
 import (
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
-	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	agentProvider "github.com/JianFeeeee/HologramAgent/internal/agent/provider"
 	"github.com/JianFeeeee/HologramAgent/internal/artifacts"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
@@ -242,7 +241,18 @@ func (a *Agent) MultimodalStatus() (ok bool, provider, reason string) {
 // ★ 子实例的差别（docs §9.6 硬边界 2）：子只继承 `LLM` 设施句柄，
 // **不继承** `Provider` / `ProviderManager` —— 源表是内核的东西，
 // 各 agent 靠自己的 ID 分开记账与选源。
-func (a *Agent) MountSurface(io *agentIO.IOManager, stageHost *kit.StageHostType,
+// # 为什么不再接收 stageHost / toolReg（2026-11-30）
+//
+// 它们曾经由**父**传给子（`child.MountSurface(childIO, m.A.StageHost(), …)`）。
+// 那让子握着父的**全量**句柄 —— 而 device 已经按 agentID 派生了虚拟视图，
+// 基座的读取路径应当只认面。传全量句柄的后果是双份事实：
+//
+//	面（按实例裁）  与  父的句柄（全量）  同时存在
+//	⇒ 任何一处顺手用后者，授权就静默失效（本轮实测了三次：工具表、阶段、并发判定）
+//
+// 所以：**父子之间不再传递任何全量句柄**。基座需要兜底时自己去设施取
+// （`StageHostOf()` / `ToolRegistryOf()`），而那条兜底只在无面时生效。
+func (a *Agent) MountSurface(io *agentIO.IOManager,
 	gate kernelapi.SecurityGate, agents kernelapi.AgentRegistry,
 	pluginDir string, llm kernelapi.LLMClient) {
 	if a == nil {
@@ -252,9 +262,6 @@ func (a *Agent) MountSurface(io *agentIO.IOManager, stageHost *kit.StageHostType
 	defer a.semanticMu.Unlock()
 	if io != nil {
 		a.io = io
-	}
-	if stageHost != nil {
-		a.stageHost = stageHost
 	}
 	if gate != nil {
 		a.gate = gate

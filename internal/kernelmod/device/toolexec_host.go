@@ -51,3 +51,20 @@ type CancelRegistry interface {
 	// CancelAll 取消某实例的全部在跑工具（停机时）。
 	CancelAll(agentID string)
 }
+
+// ── IOAccess / SecurityAccess / ToolAccess 的具体实现 ──
+//
+// ★ 它们在 `mod.go` 里跟着 `Runtime` 一起被删过一次（2026-11-30 整理时
+//   误删）：那三个 struct 是执行链的**设施注入形态**，与 Runtime 无关。
+
+type ioAccess struct{ m *agentIO.IOManager }
+
+func (a ioAccess) IO() *agentIO.IOManager { return a.m }
+
+type securityAccess struct{ g kernelapi.SecurityGate }
+
+func (a securityAccess) SecurityGate() kernelapi.SecurityGate { return a.g }
+
+type toolAccess struct{ r *kit.ToolRegistry }
+
+func (a toolAccess) ToolRegistry() *kit.ToolRegistry { return a.r }

@@ -20,6 +20,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/provider"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	"time"
 )
 
@@ -27,7 +28,8 @@ import (
 type faces struct {
 	IO        *agentIO.IOManager
 	StageHost *kit.StageHostType
-	// ToolReg 是**插件工具登记簿**（与阶段管道是两个独立句柄，2026-11-25 拆分）。
+	// ToolReg 是**插件工具登记簿**：装进 kstate 的 FacToolReg。
+	// 基座的兜底经 `ToolRegistryOf()` 取它 —— 父子之间**不再传句柄**。
 	ToolReg     *kit.ToolRegistry
 	Security    kernelapi.SecurityGate
 	Agents      kernelapi.AgentRegistry
@@ -52,9 +54,9 @@ func (f faces) mount(a *agent.Agent) *agent.Agent {
 	if a == nil {
 		return nil
 	}
-	a.MountSurface(f.IO, f.StageHost, f.Security, f.Agents, f.PluginDir, f.LLM)
+	a.MountSurface(f.IO, f.Security, f.Agents, f.PluginDir, f.LLM)
 	if f.ToolReg != nil {
-		a.MountToolRegistry(f.ToolReg)
+		installFacToolReg(f.ToolReg)
 	}
 	if f.DeviceDeriver != nil {
 		if err := a.MountDeviceFace(f.DeviceDeriver); err != nil {
@@ -83,4 +85,21 @@ func (c *testCfg) GetDuration(key string, def time.Duration) time.Duration {
 		return c.distill
 	}
 	return def
+}
+
+// installFacToolReg 把工具表装进 kstate（基座的无面兜底从那里取）。
+//
+// ★ 为什么不是 `a.MountToolRegistry(...)`：那个入口已删（2026-11-30）——
+//
+//	"父子之间传全量句柄"是授权静默失效的根源。基座需要工具表时自己去
+//	设施取（`ToolRegistryOf()`），与"谁是父"无关。
+func installFacToolReg(tr *kit.ToolRegistry) {
+	ks := kstate.Get()
+	if ks == nil {
+		ks = kstate.New()
+	}
+	if _, ok := ks.Require(kernelapi.FacToolReg); ok {
+		return // 已装（Provide 拒绝覆盖：同一进程内保持同一份）
+	}
+	ks.Provide(kernelapi.FacToolReg, tr)
 }

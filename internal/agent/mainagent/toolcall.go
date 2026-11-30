@@ -36,7 +36,7 @@ const (
 // 不静默接受：写错单位（如 "130" 少了 s）是最容易犯的错，
 // 让它默默变成 60s 会让人以为"声明没生效"却查不出原因。
 func (m *Module) resolveToolTimeout(toolName string, args map[string]interface{}) time.Duration {
-	if m.stageHostNow() == nil {
+	if !m.hasPluginSurface() {
 		return defaultToolTimeout
 	}
 	def := m.toolRegNow().ToolDef(toolName)
@@ -85,7 +85,7 @@ func (m *Module) resolveToolTimeout(toolName string, args map[string]interface{}
 
 // resolveToolTimeoutDeclared 只取静态声明（保留给需要区分来源的调用方）。
 func (m *Module) resolveToolTimeoutDeclared(toolName string) time.Duration {
-	if m.stageHostNow() == nil {
+	if !m.hasPluginSurface() {
 		return defaultToolTimeout
 	}
 	def := m.toolRegNow().ToolDef(toolName)

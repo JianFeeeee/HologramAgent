@@ -44,7 +44,15 @@ func toolDefHarness(t *testing.T, defs ...sdk.ToolDef) *agent.Agent {
 			t.Fatalf("RegisterTool(%s): %v", d.Name, err)
 		}
 	}
-	a := faces{Security: security.NewDisabledRuntime().AsGate(), StageHost: sh, ToolReg: tr}.mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "tooldef"}))
+	// ★ 必须给**面**（2026-11-30）：插件工具现在只经面渲染。
+	//   无面时 `pluginToolDefs()` 的兜底虽然是全量表，但并发位要走
+	//   `PluginToolParallelSafe`（面方法）—— 无面就拿不到 found。
+	a := faces{
+		Security:      security.NewDisabledRuntime().AsGate(),
+		StageHost:     sh,
+		ToolReg:       tr,
+		DeviceDeriver: deviceFaceFor(t, tr, security.NewDisabledRuntime().AsGate()),
+	}.mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "tooldef"}))
 	t.Cleanup(a.Stop)
 	return a
 }
@@ -139,10 +147,22 @@ func TestUnregisteredPluginToolsLeaveNoTrace(t *testing.T) {
 	if err := tr.RegisterTool("keep_tool", sdk.ToolDef{Name: "keep_tool", Plugin: "other"}, noop); err != nil {
 		t.Fatalf("RegisterTool: %v", err)
 	}
-	a := faces{Security: security.NewDisabledRuntime().AsGate(), ToolReg: tr}.mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "tooldef"}))
+	// ★ 面必须在**摘除之前**派生：面是**算定快照**（确定性要求），
+	//   摘除之后那一份仍然记得"acme 的工具当时可见"，于是判据读到的是
+	//   旧快照 —— 而生产上摘除会经 `EventDevicesChanged` 重挂面。
+	//
+	//   本判据要验的是"摘除**之后重新派生**的面里没有它"，
+	//   所以这里显式重派生一次（与生产通知链的最终效果一致）。
+	deriver := deviceFaceFor(t, tr, security.NewDisabledRuntime().AsGate())
+	a := faces{Security: security.NewDisabledRuntime().AsGate(), ToolReg: tr, DeviceDeriver: deriver}.
+		mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "tooldef"}))
 	t.Cleanup(a.Stop)
 
 	tr.UnregisterPluginTools("acme")
+	// 摘除后重挂面（生产由 EventDevicesChanged 驱动，这里显式做同一动作）。
+	if err := a.MountDeviceFace(deriver); err != nil {
+		t.Fatalf("重挂面: %v", err)
+	}
 
 	names := map[string]bool{}
 	for _, d := range a.ToolDefinitions() {

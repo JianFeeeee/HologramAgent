@@ -8,7 +8,7 @@ package mainagent
 //
 //	记忆整理面   indexer / tracker / coldcontextStore / social / textMem
 //	嵌入与多模态 embedder / multimodalSpace / embeddingProvider
-//	插件面       pluginReg / pluginDir / stageHost / pluginHealth
+//	插件面       pluginReg / pluginDir / pluginHealth
 //	媒体与人格   personality / personaStore / pendingMedia* / noMergeMarkers
 //	预算记账     toolResultWarnTokens / toolResultReporter
 //	运行期       startTime / thinkingEnabled
@@ -51,7 +51,6 @@ type state struct {
 
 	pluginReg    kernelapi.PluginHost
 	pluginDir    string
-	stageHost    *kit.StageHostType
 	pluginHealth *kit.PluginHealthTracker
 
 	personality        *agentPkg.Personality

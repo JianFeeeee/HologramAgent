@@ -101,7 +101,9 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	}
 
 	// ★ 基座的面：直接问基座要（它是挂载点，不是配置字段）。
-	st.stageHost = m.a.StageHost()
+	//   ⚠️ `st.stageHost` 已删（2026-11-30）：它装的是**全量**阶段管道，
+	//   而实例裁剪发生在虚拟面上。需要判"有没有插件面"时用
+	//   `m.hasPluginSurface()`；需要跑阶段时用 `m.a.RunStage(...)`。
 	st.pluginReg = m.a.PluginHost()
 	st.pluginDir = m.a.PluginDirPath()
 	// ★ 主 agent 私有值由**本类型**装配（不经 AgentConfig，docs §2 结论）。

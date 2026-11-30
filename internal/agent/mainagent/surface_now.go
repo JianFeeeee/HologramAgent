@@ -16,28 +16,45 @@ package mainagent
 // 不值得为它引入"快照 + 失效"这套东西。
 
 import (
+	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 )
 
-// stageHostNow 返回阶段管道（未挂载 ⇒ nil）。
-func (m *Module) stageHostNow() *kit.StageHostType {
+// hasPluginSurface 报告**本实例有没有插件面**（阶段/工具/插件都从它来）。
+//
+// ★ 这里曾经是 `stageHostNow() *kit.StageHostType` —— 它直接返回**全量**
+//
+//	阶段管道，于是 10 处调用点各自 `if m.stageHostNow() != nil { … }`，
+//	把"按实例裁"这条纪律漏在了每一个调用点上。
+//
+// 现在只有一个判定：面在不在。**真正的阶段执行**由基座 `RunStage`
+// 统一走面（`DeviceView.RunStage`）—— 调用点不再碰管道本体。
+func (m *Module) hasPluginSurface() bool {
 	if m == nil || m.a == nil {
-		return nil
+		return false
 	}
-	return m.a.StageHost()
+	return m.a.DeviceFaceOf() != nil
 }
 
-// toolRegNow 返回**插件工具登记簿**（未挂载 ⇒ nil）。
+// toolRegNow 返回**注册事实**（工具表，全量）。
 //
-// ★ 与 `stageHostNow()` 是两件事（用户裁定 2026-11-25）：
+// ★ 它与"本实例可见的工具"是两件事（2026-11-30 澄清）：
 //
-//	工具登记与阶段管道此前塞在同一个类型里。
+//	可见性（渲染 / 执行 / 并发判定）  → 走**面**（`PluginToolDef` 等）
+//	注册事实（归属 / 清洗器 / NoMemory / 注销）→ 走本函数
+//
+// 为什么"注册事实"仍读全量表：那些问题的答案与"谁能用"无关 ——
+// 归属是"谁登记了它"、清洗器是"声明了什么养护逻辑"。插件未加载时
+// 表里也查不到，所以不存在"泄露被禁插件"的问题（被禁 ≠ 未注册，
+// 而调用方在这条路上都不做可见性判断）。
+//
+// ⚠️ 不许用它做"这个工具能不能用"的判断 —— 那是面的活。
 func (m *Module) toolRegNow() *kit.ToolRegistry {
 	if m == nil || m.a == nil {
 		return nil
 	}
-	return m.a.ToolRegistry()
+	return agent.ToolRegistryOf()
 }
 
 // pluginRegNow 返回插件注册表读面（未挂载 ⇒ nil）。

@@ -48,7 +48,7 @@ func TestFactsRecordedWhenRegistryArrivesAfterNew(t *testing.T) {
 
 	// ② 表在构造之后才到（父把它挂上来）。
 	reg := agentreg.New()
-	a.MountSurface(nil, nil, nil, reg, "", nil)
+	a.MountSurface(nil, nil, reg, "", nil)
 
 	// ③ 七档必须已在表里。
 	facts, ok := reg.Facts("late-probe")

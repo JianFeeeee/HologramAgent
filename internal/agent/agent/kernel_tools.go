@@ -171,12 +171,10 @@ func (a *Agent) ExecuteGetPluginTools(pluginName string) string {
 	var items []item
 	seen := map[string]bool{}
 
-	// ① 插件工具。
-	if tr := a.ToolRegistry(); tr != nil {
-		for _, td := range tr.GetToolDefs() {
-			items = append(items, item{td.Name, td.Plugin, td.Description})
-			seen[td.Name] = true
-		}
+	// ① 插件工具（经面：本实例可见的那些，含归属）。
+	for _, td := range a.pluginToolDefs() {
+		items = append(items, item{td.Name, a.pluginOwnerOf(td.Name), td.Description})
+		seen[td.Name] = true
 	}
 	// ② io / 设备工具。
 	if ioM := a.IO(); ioM != nil {

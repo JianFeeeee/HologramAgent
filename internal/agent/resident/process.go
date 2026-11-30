@@ -83,10 +83,10 @@ func isContinuationPlaceholder(m agentAPI.Message) bool {
 // Cleaner 未注册或 RPC 失败时回退原文（清洗是计算层优化，不能因此丢内容）；
 // 返回空串时也回退——空串会让查询向量退化成零向量，裁剪就失去判据。
 func (m *M) toolOutputForQuery(toolName, raw string) string {
-	if m.A.ToolRegistry() == nil {
-		return raw
-	}
-	cleaner := m.A.ToolRegistry().ToolDefCleaner(toolName)
+	// ★ 工具的**清洗器**是注册事实（全量表里有），不是"可见性"。
+	//   可见性已由执行链在调用前判过（本函数只处理"结果已拿到"的情形），
+	//   所以这里读全量表是正当的：它只回答"这个工具声明的清洗器是什么"。
+	cleaner := agent.ToolDefCleanerOf(toolName)
 	if cleaner == nil {
 		// ★ 可见性（2026-10-27）：cleaner 缺失时必须**说出来**。
 		// 此前这里静默回退原文，于是"召回 query 是 tool 原始 map[...] 字符串"

@@ -93,7 +93,7 @@ func (m *Module) toolOwnerOf(name string) string {
 	if o := registry.OwnerOf(name); o != "" {
 		return o
 	}
-	if m.st != nil && m.stageHostNow() != nil {
+	if m.st != nil && m.hasPluginSurface() {
 		return m.toolRegNow().ToolPlugin(name)
 	}
 	return ""

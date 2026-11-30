@@ -27,18 +27,15 @@ package device
 import (
 	"fmt"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
-	"github.com/JianFeeeee/HologramAgent/internal/security"
 	"log"
-	"sort"
 
-	"github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/events"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
-	sec "github.com/JianFeeeee/HologramAgent/internal/security"
+	"github.com/JianFeeeee/HologramAgent/internal/security"
 )
 
 // Module 提供设备/工具数据面。
@@ -140,81 +137,15 @@ func (Module) Init(ks *kstate.State) error {
 
 func init() { kernelmod.Register(Module{}) }
 
-// Runtime 是 device 数据面。
-type Runtime struct {
-	host api.ToolHost
-	sec  *sec.Runtime
-}
-
-// New 构造 device 数据面。
-func New(host api.ToolHost, s *sec.Runtime) *Runtime {
-	return &Runtime{host: host, sec: s}
-}
-
-// Security 返回安全运行时（只读，供过境用；不是变量库本身）。
-func (r *Runtime) Security() *sec.Runtime {
-	if r == nil {
-		return nil
-	}
-	return r.sec
-}
-
-// Secured 报告安全审查是否真的生效（状态面用）。
-func (r *Runtime) Secured() bool { return r != nil && r.sec != nil && r.sec.Enabled() }
-
-// Tools 返回全部工具定义（按名字排序，便于人读与稳定输出）。
-func (r *Runtime) Tools() []api.ToolDefinition {
-	if r == nil || r.host == nil {
-		return nil
-	}
-	out := r.host.ToolDefinitions()
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-// ToolCount 返回工具数。
-func (r *Runtime) ToolCount() int { return len(r.Tools()) }
-
-// Execute 执行一次工具调用，并对**返回值**做出向边界处理。
+// ★ `Runtime` / `New` 已删（2026-11-30）。
 //
-// ★ 这是 device 的执行入口，但**不是**安全审查的唯一位置：
-//   - 参数校验 / 工具授权 / 设备授权 / 超时 / panic 恢复 → ToolHost（agent/core）
-//   - 明文 → 别名（出向）、别名 → 明文（执行前回填） → agent 的 stage 管道
-//   - 返回值清洗（入向）→ 本函数与 agent 的 defer 双保险
+// 它们是"内核把数据面推给 agent"那个方向的产物：
 //
-// 为什么入向要在两处都做：agent 的 defer 覆盖全部 return 出口（含 panic），
-// 而本函数覆盖"经 device 的调用"。少一处就可能有一条路径不洗。
-func (r *Runtime) Execute(name string, args map[string]interface{}) (string, error) {
-	if r == nil || r.host == nil {
-		return "", fmt.Errorf("device: tool host is not mounted")
-	}
-	out, err := r.host.ExecuteTool(name, args)
-	if err != nil {
-		return out, err
-	}
-	if r.sec != nil {
-		cleaned, n := r.sec.ScrubInbound(sec.Inspection{
-			Direction: sec.DirectionInbound,
-			Stage:     "tool_result",
-			Tool:      name,
-		}, out)
-		if n > 0 {
-			return cleaned, nil
-		}
-	}
-	return out, nil
-}
-
-// ── 设施访问的薄适配（把 concrete 类型包成执行链的窄接口） ──
-
-type ioAccess struct{ m *agentIO.IOManager }
-
-func (a ioAccess) IO() *agentIO.IOManager { return a.m }
-
-type securityAccess struct{ g kernelapi.SecurityGate }
-
-func (a securityAccess) SecurityGate() kernelapi.SecurityGate { return a.g }
-
-type toolAccess struct{ r *kit.ToolRegistry }
-
-func (a toolAccess) ToolRegistry() *kit.ToolRegistry { return a.r }
+//	Runtime.host api.ToolHost   ← device 反过来问基座"你的工具定义是什么"
+//	Runtime.Execute             ← 再转回基座执行
+//
+// 那条路与现在的形态正好相反：device 持有真实表（工具/通道/插件/阶段），
+// 基座从它**拉**虚拟视图。"推"的方向留着就是第二条执行路径 ——
+// 而它绕过了实例裁剪（`ToolHost.ToolDefinitions()` 是全量）。
+//
+// 生产零调用、判据零调用。留着只会让人以为还有一条入口。

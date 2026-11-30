@@ -117,15 +117,6 @@ type Agent struct {
 
 	// stageHost 是**基座持有**的阶段管道与插件工具表（装配期由内核注入）。
 	//
-	// ★ 为什么基座持有：工具表渲染、参数 schema 校验、并发判据、阶段执行
-	//   都要查它。它是**内核设施**（FacStageHost），不是某个类型的状态。
-	stageHost *kit.StageHostType
-
-	// toolReg 是**插件工具登记簿**（独立设施，与阶段管道分开，2026-11-25 拆）。
-	//
-	// ★ 为什么基座持有：公有面渲染、参数 schema 校验、并发判据都要查它。
-	//   它是内核设施（FacToolReg），不是某个类型的状态。
-	toolReg *kit.ToolRegistry
 
 	// rtOut 是 rt 输出通道状态（基座持有，类型只交文本）。
 	//
