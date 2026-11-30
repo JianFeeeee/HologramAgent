@@ -84,13 +84,43 @@ func (a *Agent) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 	return ctx.Response != nil
 }
 
-// runPluginStages 把阶段转给**插件面**（外部能力）。
+// runPluginStages 把阶段转给**本实例的虚拟阶段管道**（外部能力）。
 //
 // ★ 两条调用路径共用它：`RunStage`（类型驱动）与 `RunKernelDrivenStage`
 //
 //	（内核工具链驱动）。插件面不该因为有两条入口就各写一份 —— 那会让
 //	"插件在工具阶段收不到事件"只在其中一条路上发生。
+//
+// # 为什么必须走面（2026-11-30）
+//
+// device 向下持有三样东西，并按 agentID 派生虚拟视图：
+//
+//	plugins  → VirtualPlugins(agentID, writable)  → virtualHost
+//	stages   → VirtualStageHost(agentID, allowed) → 按插件表裁的阶段
+//	io/tools → VirtualDevice(agentID, …)          → DeviceView
+//
+// 而基座此前直接调 `a.stageHost.RunStage`（**全量**）—— `VirtualStageHost`
+// 零调用方。后果与插件工具那条旁路完全同型：
+//
+//	禁了 cli ⇒ 它的工具看不见了（渲染面裁了）
+//	         ⇒ 但它的 on_input / before_toolcall 钩子**照样跑**（阶段面没裁）
+//
+// 现在：有面走面（`DeviceView.RunStage` → `VirtualStageHost.RunStageFiltered`，
+// 过滤发生在 real 的同一把锁内）；无面（独立使用 / 裁剪版内核）才退回全量。
 func (a *Agent) runPluginStages(stage sdk.Stage, ctx *sdk.StageContext) {
+	// ★ panic 隔离覆盖两条路径：插件 handler 崩了不该带走本实例的循环。
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[agent] stage %q plugin panic: %v\n%s", stage, r, debug.Stack())
+		}
+	}()
+
+	if df := a.DeviceFaceOf(); df != nil {
+		df.RunStage(stage, ctx)
+		return
+	}
+	// 兜底：无面 = 独立使用（单测 / 独立工具 / 裁剪版内核）。
+	// 这是**明确定义的状态**，不是降级（与 pluginToolDefs 的同一条兜底同义）。
 	host := a.stageHost
 	if host == nil {
 		host = StageHostOf()
@@ -98,14 +128,7 @@ func (a *Agent) runPluginStages(stage sdk.Stage, ctx *sdk.StageContext) {
 	if host == nil {
 		return
 	}
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[agent] stage %q plugin panic: %v\n%s", stage, r, debug.Stack())
-			}
-		}()
-		host.RunStage(stage, ctx)
-	}()
+	host.RunStage(stage, ctx)
 }
 
 // RunKernelDrivenStage 是**内核工具执行链**驱动工具阶段的入口。

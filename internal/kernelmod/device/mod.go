@@ -60,6 +60,10 @@ func (Module) Requires() []string {
 		kernelmod.FacSecurity,       // 安全闸（工具授权 / 路径 / 网络 / 审查）
 		kernelapi.FacPluginRegistry, // plghost（插件可见性）
 		kernelmod.FacToolReg,        // 插件工具表
+		// ★ FacStageHost（2026-11-30 补）：device 是"tool + ch + **stage** + plugin"
+		//   四合一的内化层，虚拟阶段管道也由它派生。
+		//   不声明就会读到 nil（运行期报"未提供"，而不是图把它排后面）。
+		kernelmod.FacStageHost,
 	}
 }
 
@@ -108,7 +112,14 @@ func (Module) Init(ks *kstate.State) error {
 		return fmt.Errorf("device module: facility %q 未提供", kernelapi.FacToolReg)
 	}
 
-	dev := NewDevice(iom, pluginReg, tools, NewExecutor(iom, secRT.AsGate(), tools))
+	// ★ 阶段管道也从设施取（第 3 层 stage-host 已 provide）。
+	//   漏传的后果见 NewDevice 的注释：所有插件阶段钩子静默不触发。
+	stages, ok := kernelmod.MustValueAny(ks, kernelapi.FacStageHost).(*kit.StageHostType)
+	if !ok || stages == nil {
+		return fmt.Errorf("device module: facility %q 未提供 —— 阶段管道是 device 的虚拟化对象之一", kernelapi.FacStageHost)
+	}
+
+	dev := NewDevice(iom, pluginReg, tools, stages, NewExecutor(iom, secRT.AsGate(), tools))
 	ks.Provide(kernelapi.FacDevice, dev)
 
 	if busImpl, ok := ks.Require(kernelapi.FacEventBus); ok {
