@@ -284,10 +284,9 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	}
 	// ★ 面：子实例继承父的 IO 面（共享通道登记表 + 父视图回退）、阶段管道、
 	//   安全闸、记录表。**不继承** Provider/ProviderManager（docs §9.6 硬边界 2）。
-	child.MountSurface(childIO, m.A.StageHost(), m.A.Gate(), m.A.AgentsRegistry(), "", m.A.LLM())
+	child.MountSurface(childIO, m.A.Gate(), m.A.AgentsRegistry(), "", m.A.LLM())
 	// ★ 插件工具登记簿**继承父的**：工具是同一个内核的（归属不变），
 	//   子只在自己的 io 上看到自己那条通道的工具。
-	child.MountToolRegistry(m.A.ToolRegistry())
 	child.SetSystemPrompt(m.A.SystemPrompt())
 	child.SetPreferredProvider(firstNonEmpty(opts.PreferredProvider, m.A.PreferredProvider()))
 	child.SetHooks(h)

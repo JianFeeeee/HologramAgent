@@ -168,9 +168,11 @@ func (a *Agent) toolDefOf(name string) sdk.ToolDef {
 	if a == nil {
 		return sdk.ToolDef{}
 	}
-	if tr := a.ToolRegistry(); tr != nil {
-		if d := tr.ToolDef(name); d != nil {
-			return *d
+	// ① 插件工具：经面（不可见的工具不返回声明 —— 那等于确认它存在）。
+	if d := a.pluginToolDef(name); d != nil {
+		return sdk.ToolDef{
+			Name: d.Name, Description: d.Description, Parameters: d.Parameters,
+			ParallelSafe: d.ParallelSafe, Plugin: a.pluginOwnerOf(name),
 		}
 	}
 	if t, ok := registry.LookupTool(name); ok {

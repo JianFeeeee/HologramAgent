@@ -806,6 +806,11 @@ type DeviceFace interface {
 	PluginTools() []agentIO.ToolDef
 	// ToolDefOf 取某个**本实例可见**的插件工具声明（不可见 / 不存在 ⇒ nil）。
 	ToolDefOf(name string) *agentIO.ToolDef
+	// ToolOwnerOf 取某个**本实例可见**工具的归属插件名（不可见 / 无归属 ⇒ 空）。
+	//
+	// ★ 归属是"谁登记了它"，可见性是"本实例能不能用" —— 两件事。
+	//   面先判可见性再报归属：报告被禁插件的归属等于确认"它存在"。
+	ToolOwnerOf(name string) string
 	// PluginToolParallelSafe 报告某插件工具能否并发执行（不可见 ⇒ false）。
 	PluginToolParallelSafe(name string) (safe, found bool)
 

@@ -33,7 +33,7 @@ func (a *Agent) GetKernelStatus() *KernelStatus {
 
 	ks := collectKernelStatus(
 		time.Now(), string(a.id), providerName, sourceCount,
-		a.toolReg, a.io, a.pluginRegForStatus(),
+		ToolRegistryOf(), a.io, a.pluginRegForStatus(),
 	)
 	ks.Usage = a.usageStatusSnapshot()
 

@@ -83,7 +83,7 @@ func isContinuationPlaceholder(m agentAPI.Message) bool {
 // Cleaner 未注册或 RPC 失败时回退原文（清洗是计算层优化，不能因此丢内容）；
 // 返回空串时也回退——空串会让查询向量退化成零向量，裁剪就失去判据。
 func (m *Module) toolOutputForQuery(toolName, raw string) string {
-	if m.stageHostNow() == nil {
+	if !m.hasPluginSurface() {
 		return raw
 	}
 	cleaner := m.toolRegNow().ToolDefCleaner(toolName)

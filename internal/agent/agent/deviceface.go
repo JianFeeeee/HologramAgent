@@ -274,6 +274,21 @@ func (a *Agent) pluginToolDef(name string) *agentIO.ToolDef {
 	}
 }
 
+// pluginOwnerOf 取某插件工具的**归属插件名**（经面；不可见 / 无归属 ⇒ 空）。
+//
+// ★ 走面而不是读全量表：面的 `ToolOwnerOf` 先判可见性再报归属。
+//
+//	直接问全量表会把被禁插件的归属答出来 —— 那等于确认"它存在"。
+func (a *Agent) pluginOwnerOf(name string) string {
+	if a == nil || name == "" {
+		return ""
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.ToolOwnerOf(name)
+	}
+	return ""
+}
+
 // pluginToolParallelSafe 报插件工具能否并发（有面走面，没面走存量）。
 func (a *Agent) pluginToolParallelSafe(name string) (bool, bool) {
 	if a == nil {

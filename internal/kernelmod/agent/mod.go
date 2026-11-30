@@ -27,7 +27,6 @@ import (
 
 	agentCore "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	agentreg "github.com/JianFeeeee/HologramAgent/internal/agent/agentreg"
-	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	agentRegistry "github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	"github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
@@ -90,8 +89,8 @@ func (Module) Requires() []string {
 		// 实测：工具表从 104 掉到 44（少了全部插件工具），而没有任何报错，
 		// 所有单元判据都是绿的。
 		//
-		// 缺它时无法在运行期"响亮失败" —— `MountToolRegistry(nil)` 是个
-		// 合法调用（未挂载 = nil 是明确定义的状态）。所以只能靠图声明保证。
+		// 缺它时无法在运行期"响亮失败" —— `ToolRegistryOf()` 返回 nil
+		// 是明确定义的状态（无内核 = 独立使用）。所以只能靠图声明保证。
 		kernelmod.FacToolReg,
 	}
 }
@@ -175,8 +174,9 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	provider, _ := providerMgr.Default(), true
 	iom := kernelmod.MustValue[*agentIO.IOManager](k, kernelapi.FacIO)
 	pluginReg := kernelmod.MustValue[*plugin.Registry](k, kernelapi.FacPluginRegistry)
-	// StageHost 在挂载点里存 any（kstate 不持有模块类型），取用处断言回具体类型。
-	stageHost, _ := kernelmod.MustValueAny(k, kernelapi.FacStageHost).(*kit.StageHostType)
+	// ★ StageHost **不在这里取**：本模块不再把全量阶段管道交给基座
+	//   （父子之间不传全量句柄，见 MountSurface 的注释）。
+	//   基座需要兜底时自己经 `StageHostOf()` 取，而正常路径走虚拟面。
 	var evBus kernelapi.EventBus
 	if impl, ok := k.Require(kernelapi.FacEventBus); ok {
 		evBus, _ = impl.(kernelapi.EventBus)
@@ -257,18 +257,16 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	//     MountSemantic     句→向量的计算（FacEmbedder / FacMultimodal）
 	//     MountSemanticOps  名字能否落库 / 文本→三元组（artifacts 契约的两个实现）
 	// ★ 面：IO / 阶段管道 / 安全闸 / 记录表 / 插件表 / LLM 设施。
-	agent.MountSurface(iom, stageHost, secRT.AsGate(), agentregOf(k), cfg.Plugin.Dir, llmClientOf(k))
-	// ★ **插件工具登记簿**（独立设施，2026-11-25 拆分）。
+	agent.MountSurface(iom, secRT.AsGate(), agentregOf(k), cfg.Plugin.Dir, llmClientOf(k))
+	// ★ **插件工具登记簿不再是"挂到基座"的东西**（2026-11-30 去名）。
 	//
-	// 缺这一句的后果（本轮实测）：登记簿本身是好的（60 个插件工具全都
-	// 经 SetToolRegistrar 注册成功），但 `a.toolReg` 恒为 nil ⇒
-	// `PublicToolDefs()` 少掉整个插件来源 ⇒ 工具表从 104 掉到 44，
-	// 而所有判据都是绿的（判据自己 mount 了句柄）。
+	// 它在 plghost 的工厂里注册（`reg.SetToolRegistrar`），基座需要时自己去
+	// 设施取（`ToolRegistryOf()`）或经虚拟面拿（`PluginTools()`）。
+	// 父子之间**不传句柄** —— 传了就会有人从旁路用它（本轮实测三次）。
 	//
-	// 这是"新增挂载入口但没接进装配点"的第二次（第一次是
+	// 历史教训（保留）：曾经"新增挂载入口但没接进装配点"（第一次是
 	// `IOManager.StartOutputDispatch`）。共用一句教训：
 	// **凡是有 Mount* 的方法，装配点必须有一行对应的调用。**
-	agent.MountToolRegistry(kernelmod.MustValue[*kit.ToolRegistry](k, kernelapi.FacToolReg))
 	// ★ 模型源：只有根/主 agent 持源表（docs §9.6 硬边界 2；子只继承 LLM 句柄）。
 	agent.MountProviders(provider, providerMgr)
 

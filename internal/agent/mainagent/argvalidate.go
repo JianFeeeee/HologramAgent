@@ -231,10 +231,9 @@ func (m *Module) validateArgsAgainstSchema(tc agentAPI.ToolCall) *sdk.ToolError 
 	if m == nil || m.a == nil {
 		return nil
 	}
-	if tr := m.a.ToolRegistry(); tr != nil {
-		if def := tr.ToolDef(tc.Name); def != nil {
-			return validateToolArgs(tc.Arguments, def.Parameters)
-		}
+	// ① 插件工具：经面（不可见的工具不返回 schema ⇒ 放行；它调不到）
+	if def := m.a.PluginToolDef(tc.Name); def != nil {
+		return validateToolArgs(tc.Arguments, def.Parameters)
 	}
 	if io := m.a.IO(); io != nil {
 		if def, ok := io.ToolDefOf(tc.Name); ok {
@@ -264,10 +263,8 @@ func (m *Module) ToolParallelSafe(name string) bool {
 	// 后者每次调用**拷贝整个 ToolDef**（含 2 个 map 与 Cleaner 函数指针），
 	// 而本函数在每批并发判据里对每个工具各调一次 —— 1000 并发就是 1000 次
 	// 拷贝。语义完全等价（两者都算 ParallelSafe && !Serial），只是不拷贝。
-	if tr := m.a.ToolRegistry(); tr != nil {
-		if safe, ok := tr.ConcurrencySafeOf(name); ok {
-			return safe
-		}
+	if safe, ok := m.a.PluginToolParallelSafe(name); ok {
+		return safe
 	}
 	if ioM := m.a.IO(); ioM != nil {
 		if def, ok := ioM.ToolDefOf(name); ok {

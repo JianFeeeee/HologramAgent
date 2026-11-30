@@ -112,7 +112,7 @@ type archiveStats struct {
 // 两处都必须查：只查一处会让另一半工具在蒸馏侧享受不到自己的声明，
 // 而那正是「机制 ≠ 接线」的经典形态（生产里两条路径各查各的，漂移了没人发现）。
 func (m *Module) toolDeclaresNoMemory(name string) bool {
-	if m.stageHostNow() != nil {
+	if m.hasPluginSurface() {
 		if v, found := m.toolRegNow().NoMemoryOf(name); found {
 			return v
 		}

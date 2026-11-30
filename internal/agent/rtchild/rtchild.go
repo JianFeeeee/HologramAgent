@@ -659,8 +659,7 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		// ★ 能力面（docs §8.1.1）：rt 能承接文本与实时流。
 		AgentCap: agentIO.CapText | agentIO.CapRT,
 	})
-	carrier.MountSurface(childIO, m.A.StageHost(), m.A.Gate(), m.A.AgentsRegistry(), "", m.A.LLM())
-	carrier.MountToolRegistry(m.A.ToolRegistry())
+	carrier.MountSurface(childIO, m.A.Gate(), m.A.AgentsRegistry(), "", m.A.LLM())
 	// ★ 父声明类（系统提示词素材 / 优先模型源）：装配期写入，运行期只读。
 	carrier.SetSystemPrompt(sysPrompt)
 	carrier.SetPreferredProvider(agent.FirstNonEmpty(opts.PreferredProvider, m.A.PreferredProvider()))

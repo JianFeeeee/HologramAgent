@@ -80,11 +80,13 @@ func (a *Agent) PublicToolDefs() []interface{} {
 		}
 	}
 
-	// ③ 插件工具：住在 `ToolRegistry`（插件注册进来的工具，与阶段管道无关）。
-	if tr := a.ToolRegistry(); tr != nil {
-		for _, td := range tr.GetToolDefs() {
-			tools = append(tools, llmToolSchema(td.Name, td.Description, cleanParamsOf(td.Parameters)))
-		}
+	// ③ 插件工具：**经虚拟设备面取**（本实例可见的那些）。
+	//
+	// ★ 这里曾经读 `a.ToolRegistry()`（全量表）—— 于是 `deny_plugins:["cli"]`
+	//   的实例渲染出来的清单里照样有 cli 的工具：模型看得见、调一次被拒一次。
+	//   面已按"工具归属 ∩ 本实例插件表"算定过，是唯一该用的来源。
+	for _, td := range a.pluginToolDefs() {
+		tools = append(tools, llmToolSchema(td.Name, td.Description, cleanParamsOf(td.Parameters)))
 	}
 
 	// ④ registry 表（按本 agent 的侧别渲染）。

@@ -18,7 +18,7 @@ func (m *Module) autoReloadPlugins() {
 			continue
 		}
 		log.Printf("[agent] auto-reloading unhealthy plugin: %s", name)
-		if m.stageHostNow() != nil {
+		if m.hasPluginSurface() {
 			m.toolRegNow().UnregisterPluginTools(name)
 		}
 		if err := m.pluginRegNow().ReloadOne(name); err != nil {
@@ -63,7 +63,7 @@ var builtinToolOwner = map[string]string{
 }
 
 func (m *Module) ResolveToolPlugin(name string) string {
-	if m.stageHostNow() != nil {
+	if m.hasPluginSurface() {
 		if plugin := m.toolRegNow().ToolPlugin(name); plugin != "" {
 			return plugin
 		}
@@ -103,7 +103,7 @@ func (m *Module) isRegisteredPlugin(name string) bool {
 			}
 		}
 	}
-	if m.stageHostNow() != nil {
+	if m.hasPluginSurface() {
 		for _, d := range m.toolRegNow().GetToolDefs() {
 			p := d.Plugin
 			if p == "" {
