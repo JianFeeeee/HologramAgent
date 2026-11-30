@@ -30,7 +30,7 @@ func deviceFaceFor(t *testing.T, tr *kit.ToolRegistry, gate kernelapi.SecurityGa
 	t.Helper()
 	iom := agentIO.NewIOManager()
 	plg := plugin.NewRegistry()
-	dev := device.NewDevice(iom, plg, tr, device.NewExecutor(iom, gate, tr))
+	dev := device.NewDevice(iom, plg, tr, kit.NewStageHost(), device.NewExecutor(iom, gate, tr))
 	if v := dev.VirtualDevice("contract-agent", false, nil); v == nil {
 		t.Fatal("VirtualDevice 返回 nil")
 	}

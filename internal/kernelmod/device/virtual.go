@@ -261,8 +261,20 @@ type Device struct {
 }
 
 // NewDevice 构造 device 管理者（装配期一次）。
-func NewDevice(io *agentIO.IOManager, plugins kernelapi.PluginHost, tools *kit.ToolRegistry, exe *Executor) *Device {
-	return &Device{io: io, plugins: plugins, tools: tools, exe: exe}
+// NewDevice 构造管理者本体（**装配与判据共用**）。
+//
+// ★ `stages` 必须给（2026-11-30 修）：device 向下持有三样东西，并按 agentID
+//
+//	派生虚拟视图 —— 插件管理器 / **阶段管道** / 设备与工具。
+//	漏传 stages 的后果不是编译错，而是 `VirtualStageHost` 恒 nil ⇒
+//	`DeviceView.RunStage` **静默空转** ⇒ 所有插件阶段钩子全不触发
+//	（实测：`on_input` / `before_toolcall` 一条都不跑，而没有任何报错）。
+//
+//	这与 `NewExecutor` 漏传 deps 是同一类错误：设施缺了不是"降级"，是
+//	"静默什么都不做"—— 所以签名里必须有它，装配点漏传就编译不过。
+func NewDevice(io *agentIO.IOManager, plugins kernelapi.PluginHost,
+	tools *kit.ToolRegistry, stages *kit.StageHostType, exe *Executor) *Device {
+	return &Device{io: io, plugins: plugins, tools: tools, stages: stages, exe: exe}
 }
 
 // Tools 返回**全量**设备工具（管理面/状态用；实例视角请走 VirtualDevice）。

@@ -609,10 +609,13 @@ type SyncState interface {
 // （只 import stdlib），所以这里不需要再抽一层（多一层只会多一份漂移风险）。
 type IO = agentIO.IOManager
 
-// DeviceSurface / DeviceMounter 是设备数据面的契约（声明在 agent/api，
+// ToolHost 是 device 需要的"工具定义与执行"窄面（声明在 agent/api，
 // 因为那边的类型必须先于 agent 存在，避免 import 环）。
-type DeviceSurface = agentAPI.DeviceSurface
-type DeviceMounter = agentAPI.DeviceMounter
+//
+// ★ `DeviceSurface` / `DeviceMounter` 已删（2026-11-30）：
+//
+//	它们是"内核把数据面推给 agent"那个方向的残留（`MountDevice` 零调用），
+//	而现在方向是**拉** —— agent 从 `FacDevice` 取自己的虚拟视图。
 type ToolHost = agentAPI.ToolHost
 
 // ───────────────────────── 取用辅助 ─────────────────────────

@@ -32,34 +32,3 @@ type ToolHost interface {
 	// ExecuteTool 执行一个工具调用（已含参数校验、授权闸、超时、脱敏）。
 	ExecuteTool(name string, args map[string]interface{}) (string, error)
 }
-
-// DeviceSurface 是 device 数据面暴露给内核的最小面（KernelState.Device 的类型）。
-//
-// 只放"别的模块真的要读"的东西：诊断与状态面用工具清单与数量；
-// 执行只经 Agent（安全闸门在那边），**不**从这里暴露任意执行入口。
-type DeviceSurface interface {
-	Tools() []ToolDefinition
-	ToolCount() int
-}
-
-// DeviceMounter 是"能把数据面挂到自己身上"的最小面。
-//
-// ## 为什么需要它（2026-11-04）
-//
-// `kstate.State.Agent` 存 `any`（挂载点不能依赖 agent/core，否则成环）。
-// 消费方要调 `MountDevice` 就必须断言回具体类型 —— 但 device 模块断言成
-// `*agentCore.Agent` 会让 device 依赖 core 的全部实现细节，而它真正需要
-// 的只有这一个方法。
-//
-// 用一个单方法接口把需求显式化：
-//
-//	· device 只依赖 api.DeviceMounter（叶子包，零环）
-//	· core 的 *Agent 天然实现它（方法名与签名一致）
-//	· 谁想提供"可挂载数据面的宿主"，实现这一个方法即可
-//
-// ★ 与 ToolHost 的分工：ToolHost 是**执行面**（工具定义与执行），
-// DeviceMounter 是**装配面**（挂上数据面）。两者用途不同，不合并。
-type DeviceMounter interface {
-	// MountDevice 挂载工具/通道数据面（装配期调用一次）。
-	MountDevice(d DeviceSurface)
-}
