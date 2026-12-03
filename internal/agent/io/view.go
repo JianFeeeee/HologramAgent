@@ -41,14 +41,36 @@ type IOView struct {
 	agentID string
 	// seeAll 表示可见全部通道（根实例 / 诊断面）。
 	seeAll bool
-	// allowed 是输出授权（空 = 完整授权）。
+	// allowed 是输出授权的**静态副本**（独立使用/单测用；空 = 完整授权）。
+	//
+	// ★ 生产路径**不用它**（2026-12-03，用户裁定 device_facts）：
+	//   授权事实只有一份（`AgentFacts.AllowedOutputs`，security 持有），
+	//   判定只有一处（`security.CheckOutput`）。device 用 `allowedFn` 把
+	//   闸门注进来，视图不再自己比字段 —— 两份副本必然漂移。
 	allowed []string
+
+	// allowedFn 是**授权判定委托**（生产由 device 注入 security 闸门的闭包）。
+	//
+	// nil ⇒ 退回 `allowed` 字段比较（单测/独立工具，行为与改造前一致）。
+	allowedFn func(channel string) bool
 }
 
 // VirtualIO 返回某实例视角的虚拟 IO 管理器。
 //
 // 与 `Registry.VirtualPlugins` 同一签名形态：多次调用返回新对象（只两个字段，
 // 无快照），所以设备增删/授权变更**立刻**反映出来。
+// SetAllowedFunc 注入授权判定委托（装配期一次；nil = 退回静态副本比较）。
+//
+// ★ 这是"事实搬进 device、判定留 security"的接线口：device 知道 agentID
+//
+//	与闸门，security 知道授权事实 —— 视图只负责"问一句"。
+func (v *IOView) SetAllowedFunc(fn func(channel string) bool) {
+	if v == nil {
+		return
+	}
+	v.allowedFn = fn
+}
+
 func (m *IOManager) VirtualIO(agentID string, seeAll bool, allowedOutputs []string) *IOView {
 	if m == nil {
 		return nil
@@ -76,6 +98,11 @@ func (v *IOView) OutputAllowed(channel string) bool {
 	if v == nil {
 		return false
 	}
+	// ★ 生产路径：判定委托给注入的闸门闭包（唯一实现）。
+	if v.allowedFn != nil {
+		return v.allowedFn(channel)
+	}
+	// 独立使用：静态副本比较（空 = 完整授权）。
 	if len(v.allowed) == 0 {
 		return true
 	}

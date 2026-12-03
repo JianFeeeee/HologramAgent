@@ -123,7 +123,7 @@ func (Module) Init(ks *kstate.State) error {
 		return fmt.Errorf("device module: facility %q 未提供 —— 阶段管道是 device 的虚拟化对象之一", kernelapi.FacStageHost)
 	}
 
-	dev := NewDevice(iom, pluginReg, tools, stages, NewExecutor(iom, secRT.AsGate(), tools))
+	dev := NewDevice(iom, pluginReg, tools, stages, NewExecutor(iom, secRT.AsGate(), tools), secRT.AsGate())
 	ks.Provide(kernelapi.FacDevice, dev)
 
 	// ★ 通知链接线（plan-new §四，2026-11-30 补）：机制写了但此前生产零调用 ——
