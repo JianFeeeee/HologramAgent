@@ -16,6 +16,7 @@ package test
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/agentreg"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/provider"
@@ -54,12 +55,22 @@ func (f faces) mount(a *agent.Agent) *agent.Agent {
 	if a == nil {
 		return nil
 	}
-	a.MountSurface(f.IO, f.Security, f.Agents, f.PluginDir, f.LLM)
+	agents := f.Agents
+	if agents == nil {
+		agents = agentreg.New() // 生产必有记录表；判据没给时补一张（身份门禁要 ParentOf）
+	}
+	a.MountSurface(f.IO, f.Security, agents, f.PluginDir, f.LLM)
 	if f.ToolReg != nil {
 		installFacToolReg(f.ToolReg)
 	}
-	if f.DeviceDeriver != nil {
-		if err := a.MountDeviceFace(f.DeviceDeriver); err != nil {
+	deriver := f.DeviceDeriver
+	if deriver == nil && f.IO != nil {
+		// 生产里 MountSurface 必挂面；判据只给 IO 时补一个同形面，
+		// 否则基座走"无面"分支，与生产行为不同形。
+		deriver = deviceFaceOverIO(nil, f.IO, f.ToolReg, f.Security, agents, string(a.ID()))
+	}
+	if deriver != nil {
+		if err := a.MountDeviceFace(deriver); err != nil {
 			panic("mount device face: " + err.Error())
 		}
 	}

@@ -43,7 +43,7 @@ func (m *Module) InterceptLoop() {
 	// "分拣归类型的投递口"的落点。
 	for {
 		select {
-		case evt := <-m.a.IO().InputChan():
+		case evt := <-m.a.InputQueue():
 			if !m.isInterruptInput(evt) {
 				// 无标签 = 排队输入。rt 没有队列（它的输入走 rtSlot），
 				// 这里如实记账并丢弃，不假装处理。
@@ -97,7 +97,7 @@ func (m *Module) handleInterruptEvent(evt *agentIO.InputEvent) {
 		// 只数 sched.queue 会得到 0，配额随之失效（实测过）。
 		pending := 0
 		if m.a.IO() != nil {
-			pending = m.a.IO().PendingInputs()
+			pending = m.a.PendingInputCount()
 		}
 		n := m.sched.ArmStop(pending)
 		log.Printf("[agent] stop requested by %s/%s (queued=%d will be short-circuited at pre-action)",
@@ -519,7 +519,7 @@ func (m *Module) pruneDeclared(evt *agentIO.InputEvent) bool {
 		return p == pubsdk.ContextPolicyPrune
 	}
 	if m.a.IO() != nil {
-		if chDef, ok := m.a.IO().GetInputChannelDef(evt.Source); ok {
+		if chDef, ok := m.a.ChannelDefOf(evt.Source); ok {
 			return chDef.ContextPolicy == pubsdk.ContextPolicyPrune
 		}
 	}
@@ -542,7 +542,7 @@ func (m *Module) RecallDeclared(evt *agentIO.InputEvent) bool {
 		return p != pubsdk.RecallPolicyNone
 	}
 	if m.a.IO() != nil {
-		if chDef, ok := m.a.IO().GetInputChannelDef(evt.Source); ok && chDef.RecallPolicy != "" {
+		if chDef, ok := m.a.ChannelDefOf(evt.Source); ok && chDef.RecallPolicy != "" {
 			return chDef.RecallPolicy != pubsdk.RecallPolicyNone
 		}
 	}
@@ -562,12 +562,12 @@ func (m *Module) cleanInputFor(evt *agentIO.InputEvent, input string) string {
 		return input
 	}
 	if name, ok := evt.Payload["cleaner_name"].(string); ok && name != "" {
-		if chDef, ok := m.a.IO().GetInputChannelDef(name); ok && chDef.Cleaner != nil {
+		if chDef, ok := m.a.ChannelDefOf(name); ok && chDef.Cleaner != nil {
 			return chDef.Cleaner(input)
 		}
 		log.Printf("[agent] injection declared cleaner_name=%q but no Cleaner was registered for that channel, falling back", name)
 	}
-	if chDef, ok := m.a.IO().GetInputChannelDef(evt.Source); ok && chDef.Cleaner != nil {
+	if chDef, ok := m.a.ChannelDefOf(evt.Source); ok && chDef.Cleaner != nil {
 		return chDef.Cleaner(input)
 	}
 	return input

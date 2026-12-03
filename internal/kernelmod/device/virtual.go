@@ -541,10 +541,15 @@ func (v *DeviceView) SlotTools() []registry.Tool {
 
 // computeSlotTools 算定本实例可见的槽内工具（一次）。
 func (v *DeviceView) computeSlotTools() {
-	// 槽工具可能被登记成 SideAny / SideParent / SideChild，三档都要扫。
-	all := append(append(registry.ToolsFor(registry.SideAny),
-		registry.ToolsFor(registry.SideParent)...),
-		registry.ToolsFor(registry.SideChild)...)
+	// ★ 必须按**本实例的 side** 裁（父看 SideAny+SideParent，子看 SideAny+SideChild）。
+	//   此前三档全扫 ⇒ 声明 SideChild 的槽工具（"交给子用的能力"）在
+	//   注册者自己（父）的工具表里也出现 —— 同一能力两套名字。
+	//   真缺陷（判据 TestExtSlotToolsObeyChildAllowDeny 抓到）。
+	side := registry.SideParent
+	if v.isChild {
+		side = registry.SideChild
+	}
+	all := registry.ToolsFor(side)
 	seen := map[string]bool{}
 	out := make([]registry.Tool, 0, len(all))
 	for _, t := range all {
@@ -740,3 +745,170 @@ var (
 	_ kernelapi.VirtualDeviceDeriver = (*Device)(nil)
 	_ kernelapi.DeviceFace           = (*DeviceView)(nil)
 )
+
+// ── 入站通道登记（写入口只在 device）──
+//
+// ★ 为什么基座/类型不许直连 `ChannelRegistry()`：
+//
+//	登记表是 device 持有的那张事实表的写面。任何一处直连都能绕开
+//	① 归属门禁（谁的通道）② 落盘钩子 ③ 变更通知。三条里漏一条就是
+//	"通道莫名消失 / 输入悄悄落到别人手里而日志一切正常"。
+//
+// 所以写动作全部经面，面里判身份、判归属，然后才动登记表。
+
+// RegisterInbound 登记一条归本实例所有的入站通道。
+func (v *DeviceView) RegisterInbound(ch agentIO.InputChannel) error {
+	if v == nil || v.io == nil {
+		return fmt.Errorf("device: 视图未装配（io 缺失）")
+	}
+	if ch.Name == "" {
+		return fmt.Errorf("device: 入站通道名不能为空")
+	}
+	// 归属只能是本实例（登记别人的通道不属于"登记"，那是划分）。
+	if ch.Owner != "" && ch.Owner != v.agentID {
+		return fmt.Errorf("通道 %q 不能登记给 %q（本实例是 %q）", ch.Name, ch.Owner, v.agentID)
+	}
+	ch.Owner = v.agentID
+	if err := v.io.Real().ChannelRegistry().Register(ch); err != nil {
+		return err
+	}
+	v.computeInputs(v.isChild)
+	return nil
+}
+
+// UnregisterInbound 注销一条入站通道（只允许注销本实例持有的）。
+func (v *DeviceView) UnregisterInbound(name string) error {
+	if v == nil || v.io == nil {
+		return fmt.Errorf("device: 视图未装配（io 缺失）")
+	}
+	if name == "" {
+		return fmt.Errorf("device: 入站通道名不能为空")
+	}
+	ch, ok := v.io.LookupInputChannel(name)
+	if !ok {
+		return fmt.Errorf("通道 %q 不在本实例可见范围内", name)
+	}
+	if ch.Owner != "" && ch.Owner != v.agentID {
+		return fmt.Errorf("通道 %q 当前由 %q 持有，不能由本实例注销", name, ch.Owner)
+	}
+	v.io.Real().ChannelRegistry().Unregister(name)
+	v.computeInputs(v.isChild)
+	return nil
+}
+
+// InputChannelDef 取某条可见入站通道的策略。
+func (v *DeviceView) InputChannelDef(name string) (agentIO.ChannelDef, bool) {
+	if v == nil || v.io == nil {
+		return agentIO.ChannelDef{}, false
+	}
+	return v.io.GetInputChannelDef(name)
+}
+
+// ── ★ 为什么这里**没有** InputChan / PendingInputs / InjectInputTo / ConsumeToolBlocks ──
+//
+// 那五样是**实例本地的队列**（每个 agent 一个 `NewIOManager()`：自己的 inputCh、
+// 自己的 outputCh），而 device 持有的是**共享**登记表与设备表。
+// 把队列塞进面会让子的 `InputChan()` 读到**内核**那条队列 ——
+// 子就读到父的输入了。它们属于基座对 `a.io` 的取用，不属于面。
+
+// GetChannelCapabilities 返回某输出通道的能力位（不可见 ⇒ 0）。
+func (v *DeviceView) GetChannelCapabilities(channel string) agentIO.OutputCapability {
+	if v == nil {
+		return 0
+	}
+	dev := v.GetDevice(channel)
+	if dev == nil {
+		return 0
+	}
+	return v.io.GetChannelCapabilities(channel)
+}
+
+// ReturnEvents 把事件**退回**到它们自己的输入通道（空 channel ⇒ 逐条按 Source）。
+//
+// ★ 这是"任务没人接"的唯一收口。原先调用方直连 `IO().ChannelRegistry()`
+// 自己做，于是"通道已不存在"的留痕与终态分散在几个类型里各写一遍。
+func (v *DeviceView) ReturnEvents(events []*agentIO.InputEvent, channel string) (int, int) {
+	if v == nil || v.io == nil {
+		return 0, len(events)
+	}
+	reg := v.io.Real().ChannelRegistry()
+	if reg == nil {
+		return 0, len(events)
+	}
+	moved, failed := 0, 0
+	for _, evt := range events {
+		if evt == nil {
+			continue
+		}
+		target := channel
+		if target == "" && evt != nil {
+			target = evt.Source
+		}
+		if !v.visibleInput(target) {
+			failed++
+			continue
+		}
+		if err := reg.Stash(target, []*agentIO.InputEvent{evt}); err != nil {
+			failed++
+			continue
+		}
+		moved++
+	}
+	return moved, failed
+}
+
+// visibleInput 报告某入站通道是否在本实例的算定输入表里。
+func (v *DeviceView) visibleInput(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, ch := range v.inputs {
+		if ch.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// InputChannel 取单条可见入站通道（不可见 ⇒ ok=false）。
+func (v *DeviceView) InputChannel(name string) (agentIO.InputChannel, bool) {
+	if v == nil || v.io == nil {
+		return agentIO.InputChannel{}, false
+	}
+	return v.io.LookupInputChannel(name)
+}
+
+// RestoreChannel 回滚专用：把通道恢复到"我改之前的样子"。
+//
+// 门禁：只有当前归属是**我的子**（或我自己）才允许 —— 即"我刚划出去，现在撤销"。
+// owner=="" ⇒ 置悬空；否则按原归属重划。
+func (v *DeviceView) RestoreChannel(name, owner string, capacity int) error {
+	if v == nil || v.io == nil {
+		return fmt.Errorf("device: 视图未装配（io 缺失）")
+	}
+	ch, ok := v.io.LookupInputChannel(name)
+	if !ok {
+		return fmt.Errorf("通道 %q 不在本实例可见范围内", name)
+	}
+	// 只能撤销"我自己划出去的"：当前归属是本人或我的子。
+	if ch.Owner != v.agentID {
+		if v.owner == nil || ch.Owner == "" {
+			return fmt.Errorf("通道 %q 当前不归本实例管辖，不能恢复", name)
+		}
+		if _, ok := v.owner.ParentOf(ch.Owner); !ok {
+			return fmt.Errorf("通道 %q 当前由 %q 持有（不是本实例的子），不能恢复", name, ch.Owner)
+		}
+	}
+	reg := v.io.Real().ChannelRegistry()
+	if owner == "" {
+		if err := reg.Orphan(name); err != nil {
+			return err
+		}
+	} else {
+		if err := reg.Assign(name, owner, capacity); err != nil {
+			return err
+		}
+	}
+	v.computeInputs(v.isChild)
+	return nil
+}

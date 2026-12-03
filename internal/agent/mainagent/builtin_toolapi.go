@@ -35,10 +35,8 @@ func (p builtinProvider) Defs() []sdk.BuiltinToolDef {
 	}
 	// 先算出"插件/设备侧已有的名字"，剩下的才是内核内置的。
 	external := map[string]bool{}
-	if p.m.a.IO() != nil {
-		for _, d := range p.m.a.IO().GetAllTools() {
-			external[d.Name] = true
-		}
+	for _, d := range p.m.a.DeviceTools() {
+		external[d.Name] = true
 	}
 	if agent.ToolRegistryOf() != nil {
 		for _, d := range agent.ToolRegistryOf().GetToolDefs() {

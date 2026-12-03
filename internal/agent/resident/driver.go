@@ -53,7 +53,7 @@ func (m *M) SchedulerLoop() {
 		t, f, kind := m.sched.NextRef()
 		if kind == sched.NextNone {
 			select {
-			case evt := <-m.A.IO().InputChan():
+			case evt := <-m.A.InputQueue():
 				if !m.sched.Enqueue(sched.NewInputTask(evt)) {
 					m.A.EmitSkippedReply(evt, "queue_full")
 				}
@@ -84,7 +84,7 @@ func (m *M) SchedulerLoop() {
 func (m *M) pumpInbox() {
 	for m.sched.HasRoom() {
 		select {
-		case evt := <-m.A.IO().InputChan():
+		case evt := <-m.A.InputQueue():
 			if !m.sched.Enqueue(sched.NewInputTask(evt)) {
 				m.sched.NoteBackpressure()
 				m.A.EmitSkippedReply(evt, "queue_full")

@@ -138,7 +138,10 @@ func TestReturnPendingReportsGoneChannel(t *testing.T) {
 func TestChildCannotReturnToAnotherAgent(t *testing.T) {
 	iom := agentIO.NewIOManager()
 	reg := iom.ChannelRegistry()
-	_ = reg.Register(agentIO.InputChannel{Name: "qq", Plugin: "qq"})
+	// ★ 通道必须**划给这个子**：子只看得见自己持有的通道（Owner 裁剪）。
+	//   判据原先造"未分配通道 + 子"，那是生产里不会出现的形态
+	//   （未分配通道由根兜底持有），退回必然被拒 —— 判据在验一个假前提。
+	_ = reg.Register(agentIO.InputChannel{Name: "qq", Plugin: "qq", Owner: "kid"})
 	child := faces{IO: iom}.mount(newMainAgent(t, agent.AgentConfig{
 		TypeName: agent.TypeNameMain, ID: "kid", ParentID: "return-probe",
 	}))

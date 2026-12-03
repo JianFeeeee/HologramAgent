@@ -40,7 +40,7 @@ func (m *M) InterceptLoop() {
 	}()
 	for {
 		select {
-		case evt := <-m.A.IO().InputChan():
+		case evt := <-m.A.InputQueue():
 			m.dispatchRTInput(evt)
 		case <-m.A.Ctx().Done():
 			return

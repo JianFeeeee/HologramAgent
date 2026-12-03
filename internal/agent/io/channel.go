@@ -181,19 +181,11 @@ type IOManager struct {
 	nextReqID  int64
 	channelReg *ChannelRegistry
 
-	// parent 是"上级 IOManager"（驻留子的轻量内核指向父的内核）。
+	// ★ `parent *IOManager` 字段已删（2026-11-30，用户裁定"全部删除"）。
 	//
-	// 为什么需要：**输出通道在 io 层就是 Device**，而它们是由插件登记在**父**的
-	// io 上的。驻留子有自己的 IOManager（自己的输入入口、自己的 outputCh），
-	// 若只看自己那张空表，`output_send__<通道>` 会被判"通道不存在或不可用"，
-	// `output_list_channels` 是空的，`output_send__*` 工具也不会生成
-	// —— 现场表现就是"驻留子不会说话/不会发消息"（联调实录：父侧通道装载完整、
-	// 子侧 childIO 空壳）。
-	//
-	// 用**实时回退**而不是创建时复制快照：设备会随资源生灭（远程设备上线/掉线
-	// 以分钟计），复制出来的表转瞬就过期。授权由各自的 AllowedOutputs 白名单把关，
-	// 回退只解决"看得见"，不解决"能不能用"。
-	parent *IOManager
+	// 它曾是"子看得见父的一切"的两条口子之一（另一条是共享 ChannelRegistry）。
+	// 子需要看见输出通道时，走的是**自己的虚拟设备面** —— device 按 agentID
+	// 派生、按 `allowedOutputs` 算定。那个面上有的才是它真能用的。
 
 	// priorityClamp 是**注入侧的授权夹取**（由装配点注入安全闸门）。
 	//
@@ -287,29 +279,18 @@ func (m *IOManager) pushLocal(evt *InputEvent) {
 	m.inputCh <- evt
 }
 
-// SetParentIO 设置上级 IOManager（nil 表示无上级，行为与以前完全一致）。
-// 见 parent 字段的说明：用于驻留子继承父的输出通道/设备视图。
-func (m *IOManager) SetParentIO(p *IOManager) {
-	m.mu.Lock()
-	m.parent = p
-	m.mu.Unlock()
-}
-
-// lookupDevice 查设备：自己的登记优先，其次回退到上级。
+// lookupDevice 查设备：**只看自己的登记表**。
 //
-// 先在自己锁内取快照再查上级，**不跨锁调用**（避免锁序问题）。
+// ★ 「父回退」已删（2026-11-30，用户裁定"全部删除"）。
+//
+//	它让子看见父的**全部**设备（ListChannels 并入、GetDevice 穿透、
+//	ExecuteTool 穿透），于是"输出授权"只剩最后一道执行闸 —— 模型看得见
+//	一堆必然被拒的通道。可见性现在只有一条来源：该实例的虚拟设备面
+//	（device 按 allowedOutputs 算定）。
 func (m *IOManager) lookupDevice(name string) Device {
 	m.mu.RLock()
-	dev, ok := m.devices[name]
-	parent := m.parent
-	m.mu.RUnlock()
-	if ok {
-		return dev
-	}
-	if parent != nil {
-		return parent.GetDevice(name)
-	}
-	return nil
+	defer m.mu.RUnlock()
+	return m.devices[name]
 }
 
 func (m *IOManager) UnregisterDevice(name string) {
@@ -811,17 +792,13 @@ func (m *IOManager) AssignInputChannel(name, agentID string, capacity int) error
 	return nil
 }
 
-// SetChannelRegistry 注入一份**共享的**登记表（根 agent 与驻留子共用同一份）。
-func (m *IOManager) SetChannelRegistry(r *ChannelRegistry) {
-	if r == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.channelReg = r
-}
+// ★ `SetChannelRegistry` 已删（2026-11-30，用户裁定"全部删除"）。
+//
+// 它让子实例与父**共用同一份**入站通道登记表 ⇒ 子看得见所有通道，
+// "Owner 归属"这套隔离形同虚设（plan.md §3「ioch 迁移」点名的那一条）。
+//
+// 现在每个 IOManager 自带一份私有登记表；跨实例看通道只经虚拟设备面。
 
-// ChannelRegistry 返回底层登记表（只读用途；可直接读 Views）。
 func (m *IOManager) ChannelRegistry() *ChannelRegistry { return m.channelReg }
 
 // InputChannels 返回全部已注册 inputch（按名字排序）。
@@ -912,23 +889,11 @@ func (m *IOManager) ExecuteToolCtx(ctx context.Context, name string, args map[st
 	m.mu.RUnlock()
 
 	if len(candidates) == 0 {
-		// 自己没这个设备工具 → 看上级（驻留子的设备工具都在父的 io 上）。
+		// ★ 父回退已删（2026-11-30，用户裁定"全部删除"）。
 		//
-		// ⚠️ 父的**执行失败**不得被吞成「工具不存在」：那会让 on_error 的
-		// retry 失效（本该重试的失败被判为工具没了，整组被跳过）。
-		// 因此只把父的「确实不存在」继续向上传递，其余错误如实上抛。
-		m.mu.RLock()
-		parent := m.parent
-		m.mu.RUnlock()
-		if parent != nil {
-			ret, err := parent.ExecuteToolCtx(ctx, name, args)
-			if err == nil {
-				return ret, nil
-			}
-			if !IsToolNotFound(err) {
-				return nil, err
-			}
-		}
+		// 子需要执行设备工具时，设备在**它自己的虚拟面**上（由 device 按
+		// allowedOutputs 算定）。执行链会先把面里可见的设备工具交给它，
+		// 走不到这里；走到这里就是"这个工具本实例确实没有"。
 		return nil, ToolNotFound(name)
 	}
 	defer func() {
@@ -965,11 +930,12 @@ func (m *IOManager) ListChannels() []ChannelInfo {
 	for name, dev := range m.devices {
 		own[name] = dev
 	}
-	parent := m.parent
 	m.mu.RUnlock()
 
-	// 自己的登记优先（子侧可覆盖/屏蔽同名通道），随后并入上级的可见通道。
-	// 去重按**名字**：同名即视为同一个通道，不重复列举。
+	// ★ 并入上级可见通道那一段已删（2026-11-30，用户裁定"全部删除"）。
+	//   它让子的 `ListChannels()` 看见**父的全部**设备 —— 于是"输出授权"
+	//   在可见面上完全失效（模型看见一堆必然被拒的通道）。
+	//   子该看见什么，由它自己的虚拟设备面（`DeviceFace.Channels()`）回答。
 	seen := make(map[string]bool, len(own))
 	var list []ChannelInfo
 	appendDev := func(dev Device) {
@@ -987,15 +953,6 @@ func (m *IOManager) ListChannels() []ChannelInfo {
 	}
 	for _, dev := range own {
 		appendDev(dev)
-	}
-	if parent != nil {
-		for _, ch := range parent.ListChannels() {
-			if seen[ch.Name] {
-				continue
-			}
-			seen[ch.Name] = true
-			list = append(list, ch)
-		}
 	}
 	return list
 }

@@ -35,9 +35,7 @@ import (
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/onnx"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/pluginhost"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/security"
-	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/stagehost"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/supervisor"
-	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/tool"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/tracker"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/update"
 )

@@ -33,17 +33,21 @@ import (
 	"strings"
 
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 )
 
 // RegisterExtSlot 把一组槽内工具交给内核（主 agent 的 Initialize 调它）。
 //
-// 登记进**同一张工具表**：于是它们在工具面里出现、被 `DispatchTool` 分派、
-// 受同一个安全闸与并发判据约束 —— 与插件工具没有任何区别。
-// 调用它们也只走 `RunToolBatch`（工具调用的**唯一**入口），不另开路径。
+// ★ 基座**不写表**：写入口只有一个 —— `DeviceFace.RegisterExtSlot`
 //
-// ★ 归属记成本 agent 的 id：槽内工具是"它交出来的能力"，
+//	（2026-11-30，用户裁定"槽工具移入 device 管理"）。
 //
-//	而不是内核自带的（`Owner: "core"`）。
+// 此前这里自己调 `registry.RegisterToolReplace`，于是"谁持有工具表"又
+// 变成两个答案（基座 + device），而 device 那份算定快照根本不知道表变了
+// —— 症状是"槽工具注册成功，但对外清单里没有它"。
+//
+// 归属由**本实例 id** 给（device 不持有"谁是主 agent"的层级事实）。
 func (a *Agent) RegisterExtSlot(tools []registry.Tool) error {
 	if a == nil {
 		return fmt.Errorf("agent: RegisterExtSlot 需要非 nil 的 agent")
@@ -55,17 +59,47 @@ func (a *Agent) RegisterExtSlot(tools []registry.Tool) error {
 		if t.Handle == nil {
 			return fmt.Errorf("agent %s: 槽内工具 %q 缺处理钩子（注册时必须交出逻辑）", a.id, t.Name)
 		}
-		t.Owner = string(a.id)
-		// ★ 标记为槽工具：执行走内核设施，归属只用于溯源与暴露范围。
-		t.Slot = true
-		// ★ 同名槽内工具**覆盖**：多个主 agent 实例（测试 / 探针 / 重启）
-		//   交的是**同一能力**（graph_recall 就是主 agent 的图记忆召回）。
-		//   "后注册者赢"是这里唯一合理的语义 —— 拒绝会让"第二个实例起不来"，
-		//   而它们本来就不该并存（一个内核一个主 agent）。
-		if err := registry.RegisterToolReplace(t); err != nil {
-			return fmt.Errorf("agent %s: 注册槽内工具 %q 失败: %w", a.id, t.Name, err)
-		}
+	}
+	// ★ 槽工具注册是**全局写**（改真实工具表），不是"改我这个实例的看法"，
+	//   所以它不需要**实例面** —— 需要的是 device 本体（FacDevice 设施）。
+	//
+	//   此前它经面写入，于是"Initialize 早于 MountSurface 挂面"这个装配顺序
+	//   逼出一个 pendingExtSlots 缓冲（打补丁）。现在直接问设施，顺序无关。
+	reg, err := a.slotRegistrar()
+	if err != nil {
+		return err
+	}
+	if reg == nil {
+		// 无内核（单测/独立工具）：没有表可写，明确定义的状态。
+		a.Logf("RegisterExtSlot: 无内核设施，%d 个槽工具未进表（独立使用可忽略）", len(tools))
+		return nil
+	}
+	if err := reg.RegisterExtSlot(string(a.id), tools); err != nil {
+		return fmt.Errorf("agent %s: 槽内工具注册失败: %w", a.id, err)
 	}
 	a.Logf("registered %d extension slot tool(s)", len(tools))
 	return nil
+}
+
+// slotRegistrar 取 device 本体的槽工具写入口（未装配 ⇒ nil）。
+//
+// ★ 它是**内核设施**（FacDevice），与实例身份无关 —— 槽工具是全局能力。
+func (a *Agent) slotRegistrar() (interface {
+	RegisterExtSlot(ownerAgentID string, tools []registry.Tool) error
+}, error) {
+	ks := kstate.Get()
+	if ks == nil {
+		return nil, nil
+	}
+	impl, ok := ks.Require(kernelapi.FacDevice)
+	if !ok || impl == nil {
+		return nil, errDeviceFaceUnwired
+	}
+	reg, ok := impl.(interface {
+		RegisterExtSlot(ownerAgentID string, tools []registry.Tool) error
+	})
+	if !ok {
+		return nil, errDeviceFaceWrongContract
+	}
+	return reg, nil
 }

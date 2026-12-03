@@ -351,7 +351,7 @@ func (m *Module) sceneSuppressed(evt *agentIO.InputEvent) bool {
 		return p == pubsdk.ScenePolicyNone
 	}
 	if m.a.IO() != nil {
-		if chDef, ok := m.a.IO().GetInputChannelDef(evt.Source); ok && chDef.ScenePolicy != "" {
+		if chDef, ok := m.a.ChannelDefOf(evt.Source); ok && chDef.ScenePolicy != "" {
 			return chDef.ScenePolicy == pubsdk.ScenePolicyNone
 		}
 	}

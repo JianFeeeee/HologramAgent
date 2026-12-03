@@ -80,10 +80,9 @@ func (a *Agent) SetRTOutputChannel(name string) error {
 	// 缓存指针会一直指向死设备，症状是"插件重启后 rt 再也说不出话"）。
 	if a.rtOut.pump == nil {
 		a.rtOut.pump = kit.NewOutputPump(name, func() agentIO.Device {
-			if a.IO() == nil {
-				return nil
-			}
-			return a.IO().GetDevice(name)
+			// ★ 经面取设备（本实例可见的那个）：插件重启后设备是新对象，
+			//   面每次现算，所以拿到的永远是最新那个。
+			return a.visibleDevice(name)
 		})
 	}
 	return nil

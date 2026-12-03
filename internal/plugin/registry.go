@@ -18,6 +18,7 @@ import (
 	"time"
 
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	agentProvider "github.com/JianFeeeee/HologramAgent/internal/agent/provider"
 	internalConfig "github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/events"
@@ -102,8 +103,13 @@ type Registry struct {
 	pluginAutoRestart map[string]bool
 	sdkRefs           map[string]*sdk.PluginSDK
 
-	iom   *agentIO.IOManager
-	evBus kernelapi.EventBus
+	// ★ plghost 是插件服务端：插件注册进来的**事实表**都由它内建并持有
+	//   （IOManager / ToolRegistry / StageHost），对外只暴露虚拟管理器对象。
+	//   device 持有那些虚拟对象、面向它们裁表；plghost 自己是唯一主人。
+	iom    *agentIO.IOManager
+	tools  *kit.ToolRegistry
+	stages *kit.StageHostType
+	evBus  kernelapi.EventBus
 	// CAS 已淘汰（块自带负载）。本注册表不保留媒体存储字段：
 	// 留着会诱导后来者再接线，走回头路。媒体字节走 sdk.Memory().MediaBytes。
 	mgr     *agentProvider.ProviderManager
@@ -241,11 +247,11 @@ type pluginChannelSet struct {
 
 func NewRegistry() *Registry {
 	return &Registry{
-		// ★ IOManager 由 plghost **创建并持有**（§7.5 用户裁定：
-		//   「IOManager 里的设备与通道全部由插件注册 ⇒ 造主与主人应当是 plghost」）。
-		//   内化在构造函数里而不是等外部 SetIOManager：漏设的后果是
-		//   device 装配期报"IO 是 device 的资源池"却无处可取（实机抓到过）。
-		iom:               agentIO.NewIOManager(),
+		// ★ 工具表 + 阶段管道由 plghost **内建**（插件注册进来 ⇒ 它是主人）。
+		//   IOManager 归 device，由 device Init 时注入（晚绑定：插件 KernelComplete
+		//   之后才加载，那时 device 已就位）。
+		tools:             kit.NewToolRegistry(),
+		stages:            kit.NewStageHost(),
 		plugins:           make(map[string]sdk.Plugin),
 		factories:         make(map[string]NativeFactory),
 		pluginAutoRestart: make(map[string]bool),
@@ -842,15 +848,15 @@ func (r *Registry) snapshotDeps() sdkDeps {
 		mgr:            r.mgr,
 		lua:            r.lua,
 		baseKey:        r.baseKey,
-		regTool:        r.regTool,
-		regStage:       r.regStage,
+		regTool:        r.toolRegistrar(),
+		regStage:       r.stageRegistrar(),
 		regAPI:         r.regAPI,
 		status:         r.status,
 		multimodal:     r.multimodal,
 		sup:            r.sup,
 		trk:            r.trk,
 		cfg:            r.cfg,
-		stageHost:      r.stageHost,
+		stageHost:      r.stageSource(),
 		kernelCtl:      r.kernelCtl,
 		secretStore:    r.secretStore,
 		securityRT:     r.securityRT,
@@ -863,6 +869,47 @@ func (r *Registry) snapshotDeps() sdkDeps {
 // 给 buildSDK 里的**闭包**用：闭包在插件 Start 期间才被调用，那时不能持锁
 // （会跨用户代码），所以每次都取一次新快照 —— 语义与原来的 r.iom 裸读一致，
 // 只是变成有序读。
+// toolRegistrar 返回本 plghost 的工具注册函数（工具表归 plghost 内建）。
+func (r *Registry) toolRegistrar() sdk.ToolRegistrar {
+	if r == nil || r.tools == nil {
+		return nil
+	}
+	return r.tools.RegisterTool
+}
+
+// stageRegistrar 返回本 plghost 的阶段注册函数（阶段管道归 plghost 内建）。
+func (r *Registry) stageRegistrar() sdk.StageRegistrar {
+	if r == nil || r.stages == nil {
+		return nil
+	}
+	return r.stages.RegisterStage
+}
+
+// stageSource 返回 SDK 的 ToolSource —— 那是**工具表**（名字/schema/handler），
+// 不是阶段管道。历史上 SDK 把"工具查询/执行"叫 stageHost，名字沿用。
+func (r *Registry) stageSource() sdk.ToolSource {
+	if r == nil {
+		return nil
+	}
+	return r.tools
+}
+
+// ToolRegistry 返回本 plghost 内建的工具表（device 从中取工具面裁表）。
+func (r *Registry) ToolRegistry() *kit.ToolRegistry {
+	if r == nil {
+		return nil
+	}
+	return r.tools
+}
+
+// StageHost 返回本 plghost 内建的阶段管道（device 派生虚拟 stagehost）。
+func (r *Registry) StageHost() *kit.StageHostType {
+	if r == nil {
+		return nil
+	}
+	return r.stages
+}
+
 func (r *Registry) ioManagerOrNil() *agentIO.IOManager {
 	r.mu.RLock()
 	iom := r.iom
@@ -890,6 +937,15 @@ func (r *Registry) toolCleanerOrNil() PluginToolCleaner {
 	r.mu.RLock()
 	tc := r.toolCleaner
 	r.mu.RUnlock()
+	if tc != nil {
+		return tc
+	}
+	// 默认：工具表本身实现 PluginToolCleaner（NoMemory/Cleaner 声明）。
+	if r != nil {
+		if cl, ok := any(r.tools).(PluginToolCleaner); ok {
+			return cl
+		}
+	}
 	return tc
 }
 

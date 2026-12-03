@@ -36,3 +36,33 @@ func deviceFaceFor(t *testing.T, tr *kit.ToolRegistry, gate kernelapi.SecurityGa
 	}
 	return dev
 }
+
+// deviceFaceOverIO 在**给定**的 IOManager 上造一个真实派生口。
+//
+// ★ 判据已经造好 io 与通道时用它：device 与 io 必须是**同一份**事实，
+//
+//	否则"判据里登记的通道"与"面看见的通道"是两个世界。
+//
+// idx 传给插件面与 device（ParentOf），让身份门禁走真记录表。
+// t 可为 nil（被 faces.mount 自动调用时）。
+func deviceFaceOverIO(t *testing.T, iom *agentIO.IOManager, tr *kit.ToolRegistry,
+	gate kernelapi.SecurityGate, idx kernelapi.AgentIndex, agentID string) *device.Device {
+	if t != nil {
+		t.Helper()
+	}
+	if tr == nil {
+		tr = kit.NewToolRegistry()
+	}
+	plg := plugin.NewRegistry()
+	if idx != nil {
+		plg.SetAgentIndex(idx)
+	}
+	dev := device.NewDevice(iom, plg, tr, kit.NewStageHost(), device.NewExecutor(iom, gate, tr))
+	if idx != nil {
+		dev.SetAgentIndex(idx)
+	}
+	if v := dev.VirtualDevice(agentID, false, nil); v == nil && t != nil {
+		t.Fatal("VirtualDevice 返回 nil")
+	}
+	return dev
+}

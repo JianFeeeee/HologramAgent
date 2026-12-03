@@ -114,12 +114,9 @@ func (a *Agent) ReturnPending(events []*agentIO.InputEvent, target ReturnTarget)
 // 通道已不存在的条目必须：① 留痕 ② 给同步调用方终态。
 // 只丢不留痕是禁止的（"这条消息为什么没人回"永远查不出来）。
 func (a *Agent) returnToChannels(events []*agentIO.InputEvent, channel string) (int, string, error) {
-	var reg *agentIO.ChannelRegistry
-	if io := a.IO(); io != nil {
-		reg = io.ChannelRegistry()
-	}
-	if reg == nil {
-		return 0, "", fmt.Errorf("return: 无通道登记表，无法退回任务")
+	df := a.DeviceFaceOf()
+	if df == nil {
+		return 0, "", fmt.Errorf("return: 无设备面，无法退回任务（装配点必须调 MountDeviceFace）")
 	}
 
 	moved, failed := 0, 0
@@ -144,8 +141,10 @@ func (a *Agent) returnToChannels(events []*agentIO.InputEvent, channel string) (
 			a.EmitSkippedReply(evt, "return_no_channel")
 			continue
 		}
-		if err := reg.Stash(ch, []*agentIO.InputEvent{evt}); err != nil {
-			// 通道已不存在（插件卸载等）：给终态，不让调用方挂死。
+		// ★ 退回经面（`ReturnEvents`）：它按本实例的算定输入表判可见性，
+		//   再交给登记表 stash。原先这里直连 `ChannelRegistry().Stash`，
+		//   于是"往我一个看不见的通道里退货"也能成功。
+		if m, _ := df.ReturnEvents([]*agentIO.InputEvent{evt}, ch); m == 0 {
 			failed++
 			a.EmitSkippedReply(evt, "return_channel_gone")
 			continue

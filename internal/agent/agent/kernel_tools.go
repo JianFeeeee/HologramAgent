@@ -176,9 +176,9 @@ func (a *Agent) ExecuteGetPluginTools(pluginName string) string {
 		items = append(items, item{td.Name, a.pluginOwnerOf(td.Name), td.Description})
 		seen[td.Name] = true
 	}
-	// ② io / 设备工具。
-	if ioM := a.IO(); ioM != nil {
-		for _, td := range ioM.GetAllTools() {
+	// ② io / 设备工具：经面（本实例可见的那些）。
+	if df := a.DeviceFaceOf(); df != nil {
+		for _, td := range df.Tools() {
 			if seen[td.Name] {
 				continue
 			}

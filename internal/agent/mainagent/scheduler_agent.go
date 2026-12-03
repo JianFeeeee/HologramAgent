@@ -134,7 +134,7 @@ func (m *Module) SchedulerLoop() {
 		if kind == sched.NextNone {
 			// 无待办：阻塞等新输入、新中断（wake）或退出。
 			select {
-			case evt := <-m.a.IO().InputChan():
+			case evt := <-m.a.InputQueue():
 				if !m.sched.Enqueue(sched.NewInputTask(evt)) {
 					m.a.EmitSkippedReply(evt, "queue_full")
 				}
@@ -165,7 +165,7 @@ func (m *Module) SchedulerLoop() {
 func (m *Module) pumpInbox() {
 	for m.sched.HasRoom() {
 		select {
-		case evt := <-m.a.IO().InputChan():
+		case evt := <-m.a.InputQueue():
 			// 返回值必须处理：静默丢弃会让同步调用方永久挂起（回执路径 E）。
 			if !m.sched.Enqueue(sched.NewInputTask(evt)) {
 				m.sched.NoteBackpressure()

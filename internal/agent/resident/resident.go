@@ -178,31 +178,25 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	//    数据全在主 agent 那边，权限与只读隔离在工具的闭包里实现。
 	//    ⇒ 这里没有 OpenReadOnly / OpenLight / temp 库 / handle。
 
-	// ② 划入 inputch（登记表里记归属）。
-	if reg := m.A.IO().ChannelRegistry(); reg != nil {
-		for _, ch := range opts.InputChs {
-			if err := reg.Assign(ch, opts.ID, opts.Capacity); err != nil {
-				return ResidentInfo{}, fmt.Errorf("划入 inputch %s: %w", ch, err)
-			}
-		}
-	}
-
-	// ③ 子的 io：**独立**的 IOManager（自己的输入通道入口），但共享通道登记表，
-	// 并把父的 io 挂成"上级"——**输出通道（io 里的 Device）由插件登记在父的 io 上**，
-	// 子若不继承这张视图，`output_send__<通道>` 一律被判"通道不存在或不可用"、
-	// `output_list_channels` 为空、连 `output_send__*` 工具都不会生成
-	// （现场联调：父侧通道装载完整、子侧 childIO 空壳）。
-	// 回退是实时的（设备随资源生灭），授权仍由 opts.AllowedOutputs 白名单把关。
+	// ③ 子的 io：**只作队列**（自己的 inputCh / outputCh）。
+	//
+	// ★ 不再共享父的登记表、不再把父挂成上级（2026-11-30，用户裁定"全部删除"）。
+	//
+	//	那两条正是"子看得见父的一切"的口子：共享登记表 ⇒ 子看得见**所有**
+	//	入站通道（Owner 隔离形同虚设）；父回退 ⇒ 子的 ListChannels 并入父的
+	//	全部设备。可见性现在只有一条来源 —— 子自己的虚拟设备面
+	//	（由 device 按 agentID 派生，按 Owner / 输出授权裁）。
 	childIO := agentIO.NewIOManager()
-	if reg := m.A.IO().ChannelRegistry(); reg != nil {
-		childIO.SetChannelRegistry(reg)
-	}
-	childIO.SetParentIO(m.A.IO())
 
 	parentID := string(m.A.ID())
 	child := agent.New(agent.AgentConfig{
 		ID:       types.AgentID(opts.ID),
 		TypeName: string(kindResident),
+		// ★ 子必须继承**内核数据目录**：它的 `WorkDirOf` 要靠它派生工作目录，
+		//   而"子自己建孙"（admin_child 在子侧调用）需要工作目录。
+		//   不传 ⇒ `DataDir()` 为空 ⇒ `WorkDirOf` 返回 "" ⇒ 孙建不了
+		//   （真内核 e2e 抓到：resident: 内核未分配工作目录）。
+		DataDir: m.A.DataDir(),
 		// ★ 能力面（docs §8.1.1）：驻留子承接文本。
 		AgentCap: agentIO.CapText,
 		// SystemPrompt 必须**继承父的**：
@@ -285,6 +279,19 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	// ★ 面：子实例继承父的 IO 面（共享通道登记表 + 父视图回退）、阶段管道、
 	//   安全闸、记录表。**不继承** Provider/ProviderManager（docs §9.6 硬边界 2）。
 	child.MountSurface(childIO, m.A.Gate(), m.A.AgentsRegistry(), "", m.A.LLM())
+
+	// ★ 划入 inputch **必须在 child.MountSurface 之后**（plan.md 硬约束）：
+	//   MountSurface 里 recordFacts 把子的记录写进表，而 `AssignChannel` 的
+	//   身份门禁要用 `ParentOf(childID)` 判"这是不是我的子"。划在它之前
+	//   ⇒ 门禁查不到记录 ⇒ "不在授权范围"（真内核 e2e 抓到）。
+	if df := m.A.DeviceFaceOf(); df != nil {
+		for _, ch := range opts.InputChs {
+			if _, err := df.AssignChannel(ch, opts.ID, opts.Capacity); err != nil {
+				return ResidentInfo{}, fmt.Errorf("划入 inputch %s: %w", ch, err)
+			}
+		}
+	}
+
 	// ★ 插件工具登记簿**继承父的**：工具是同一个内核的（归属不变），
 	//   子只在自己的 io 上看到自己那条通道的工具。
 	child.SetSystemPrompt(m.A.SystemPrompt())
@@ -339,8 +346,8 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		if registered {
 			return
 		}
-		if reg := m.A.IO().ChannelRegistry(); reg != nil {
-			reg.Unregister(inboundChannelName(opts.ID))
+		if df := m.A.DeviceFaceOf(); df != nil {
+			_ = df.UnregisterInbound(inboundChannelName(opts.ID))
 		}
 	}()
 	// ★ 上行通路：父一次性把"怎么投给父"装进子的基座（用户裁定 2026-11-18）。
@@ -384,7 +391,7 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		// 不是输出设备。后果（实测）：每次流式增量都打
 		// `[io] no output device "child/z9" ... dropped`，用户在界面上
 		// 看不到驻留子说话，而子以为自己已经说了。
-		child.IO().InjectInputTo(m.residentParentSource(), m.residentTaskOutputChannel(opts), "text",
+		child.InjectInput(m.residentParentSource(), m.residentTaskOutputChannel(opts), "text",
 			map[string]interface{}{"content": opts.TaskPrompt})
 	}
 	registered = true
@@ -409,9 +416,9 @@ func inboundChannelName(childID string) string { return "child/" + childID }
 
 func (m *M) residentInboundChannel(childID string) string {
 	ch := inboundChannelName(childID)
-	if reg := m.A.IO().ChannelRegistry(); reg != nil {
-		// 归属父自己：它是父的入站 inputch。
-		_ = reg.Register(agentIO.InputChannel{Name: ch, Plugin: "resident", Owner: string(m.A.ID())})
+	if df := m.A.DeviceFaceOf(); df != nil {
+		// 归属父自己：它是父的入站 inputch（面的 RegisterInbound 会把它写成本实例）。
+		_ = df.RegisterInbound(agentIO.InputChannel{Name: ch, Plugin: "resident"})
 	}
 	return ch
 }
@@ -694,7 +701,7 @@ func (m *M) SendToResident(id, text string) error {
 		ch = rc.inputChs[0]
 	}
 	// 来源 = 父；子的 KernelSource 是父 ⇒ 在子的阶梯上这是合法的 L4。
-	rc.agent.IO().InjectInterruptTextOpts(string(m.A.ID()), ch, text,
+	rc.agent.InjectInterrupt(string(m.A.ID()), ch, text,
 		agentIO.InjectOptions{Priority: "L4"})
 	return nil
 }
@@ -1036,10 +1043,10 @@ func (m *M) residentTaskOutputChannel(opts ResidentOptions) string {
 			return ch
 		}
 	}
-	if m.A == nil || m.A.IO() == nil {
+	if m.A == nil {
 		return ""
 	}
-	for _, ch := range m.A.IO().ListChannels() {
+	for _, ch := range m.A.VisibleChannels() {
 		if ch.Type == agentIO.DeviceOutput || ch.Type == agentIO.DeviceIO {
 			return ch.Name
 		}
