@@ -53,7 +53,6 @@ func (Module) Name() string { return "device" }
 // 现在方向是**拉**：agent 从 `FacDevice` 取自己的虚拟设备管理器。
 func (Module) Requires() []string {
 	return []string{
-		kernelmod.FacKernelIO,       // IOManager（tool 面 + ch 面）
 		kernelmod.FacSecurity,       // 安全闸（工具授权 / 路径 / 网络 / 审查）
 		kernelapi.FacPluginRegistry, // plghost（插件可见性）
 		kernelmod.FacToolReg,        // 插件工具表
@@ -80,16 +79,20 @@ func (Module) Requires() []string {
 // 工具执行链（路由三步 / 超时 / 并发 / panic 恢复 / 脱敏 / 安全闸）本来就是
 // device 的职责（它是 tool + ch 的抽象），现在归位。
 func (Module) Provides() []string {
-	return []string{kernelmod.FacDevice}
+	return []string{
+		kernelmod.FacDevice,
+		// ★ IOManager 归 device：本模块造它并提供 SDK 契约的 kernel-io。
+		//   pluginhost 不再提供；插件 KernelComplete 后才加载，晚绑定拿到它。
+		kernelapi.FacKernelIO,
+		kernelapi.FacIO,
+	}
 }
 
 func (Module) Init(ks *kstate.State) error {
 	// 四件设施：缺任何一件都响亮失败（不静默降级 —— 那会变成
 	// "看起来装好了但没有闸门/没有工具表"）。
-	iom, ok := kernelmod.MustValueAny(ks, kernelapi.FacKernelIO).(*agentIO.IOManager)
-	if !ok || iom == nil {
-		return fmt.Errorf("device module: facility %q 未提供（IO 是 device 的资源池）", kernelapi.FacKernelIO)
-	}
+	// ★ IOManager 由本模块创建并持有（归 device）；注入 plghost 供插件 SDK 晚绑定。
+	iom := agentIO.NewIOManager()
 	secImpl, ok := ks.Require(kernelapi.FacSecurity)
 	if !ok || secImpl == nil {
 		// 安全模块必须已装配（配置关闭时是 Disabled Runtime，**不是** nil）。
@@ -103,6 +106,10 @@ func (Module) Init(ks *kstate.State) error {
 		return fmt.Errorf("device module: facility %q 未提供 —— plugin-host 必须先生成", kernelapi.FacPluginRegistry)
 	}
 	pluginReg, _ := regImpl.(*plugin.Registry)
+	// ★ 把 device 造的 IO 注入 plghost（SDK 的 regOutput/regInput 晚绑定读它）。
+	pluginReg.SetIOManager(iom)
+	ks.Provide(kernelapi.FacKernelIO, iom)
+	ks.Provide(kernelapi.FacIO, iom)
 
 	tools, ok := kernelmod.MustValueAny(ks, kernelapi.FacToolReg).(*kit.ToolRegistry)
 	if !ok || tools == nil {
@@ -118,6 +125,36 @@ func (Module) Init(ks *kstate.State) error {
 
 	dev := NewDevice(iom, pluginReg, tools, stages, NewExecutor(iom, secRT.AsGate(), tools))
 	ks.Provide(kernelapi.FacDevice, dev)
+
+	// ★ 通知链接线（plan-new §四，2026-11-30 补）：机制写了但此前生产零调用 ——
+	//   `SubscribeDeviceFace` 定义了没人调、插件变化没人订阅、通道变化没钩子。
+	//   结果：面是**死快照**，底层变了永不更新（判据只能手动重挂掩盖它）。
+	//
+	//   三件事都在这里一次接好（device 是这些事实的主人）：
+	//   ① 注入事件总线（发 EventDevicesChanged 用）
+	//   ② 订阅 plghost 的 EventPluginsChanged（授权/插件变化 → 按 agentID 分组通知）
+	//   ③ 通道登记表的 onChange：先落盘后通知（通道归属变化 → 全体实例重拉面）
+	if busImpl, ok := ks.Require(kernelapi.FacEventBus); ok {
+		if bus, _ := busImpl.(kernelapi.EventBus); bus != nil {
+			dev.SetEventBus(bus)
+			dev.SubscribePluginsChanged(bus)
+		}
+	}
+	if reg := iom.ChannelRegistry(); reg != nil {
+		// 登记"归属恢复"任务，等 tools_ready（插件把通道注册完）再执行。
+		dev.SetPendingRestore(ks.DataDir, reg)
+		reg.SetOnChange(func() {
+			// ★ 恢复完成前**不落盘**（启动期插件注册会触发 onChange，
+			//   那会把"还没恢复归属的空表"写盘覆盖旧 Owner），
+			//   但仍要**通知面重建** —— 插件注册的 cli/webui 通道正是此刻
+			//   才出现，父的面若在这条通知里不重算，inputs 永远是空的
+			//   （真内核 e2e: admin_child 划 inputch cli 报"不在授权范围"）。
+			if dev.restoreDone.Load() {
+				_ = SaveChannels(ks.DataDir, reg)
+			}
+			dev.publishChannelsChanged()
+		})
+	}
 
 	if busImpl, ok := ks.Require(kernelapi.FacEventBus); ok {
 		if bus, _ := busImpl.(kernelapi.EventBus); bus != nil {

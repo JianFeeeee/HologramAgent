@@ -7,10 +7,10 @@ package api
 // 依赖图上有两个方向的需求：
 //
 //	internal/kernelmod/device → kernelboot → internal/agent/agent
-//	internal/agent/agent       → 需要满足 device 的 ToolHost 接口
+//	internal/agent/agent       → 需要 shared 的工具定义投影类型
 //
-// 如果接口定义在 kernelmod/device，agent/core 就得 import 它 ⇒ **循环**。
-// 所以契约下沉到 agent/api（core 早已依赖它，而它不依赖任何内核模块）。
+// 如果类型定义在 kernelmod/device，agent/core 就得 import 它 ⇒ **循环**。
+// 所以投影类型下沉到 agent/api（core 早已依赖它，而它不依赖任何内核模块）。
 
 // ToolDefinition 是工具定义的数据面投影（与具体 schema 表示解耦）。
 type ToolDefinition struct {
@@ -22,13 +22,10 @@ type ToolDefinition struct {
 	Timeout string
 }
 
-// ToolHost 是 device 需要 agent 提供的那部分能力。
+// ★ `ToolHost` 接口已删（2026-11-30）。
 //
-// ★ 用接口而不是具体类型：第 2 步把工具实现迁进 device 时，agent 只需
-// 继续满足这个接口，双方都不必互相 import。
-type ToolHost interface {
-	// ToolDefinitions 返回当前 agent 可见的工具定义（含运行期门控）。
-	ToolDefinitions() []ToolDefinition
-	// ExecuteTool 执行一个工具调用（已含参数校验、授权闸、超时、脱敏）。
-	ExecuteTool(name string, args map[string]interface{}) (string, error)
-}
+// 它唯一的消费者是 `device.Runtime`（"内核把数据面推给 agent"那个方向的
+// 产物），而那个类型本身已删 —— 于是这个接口变成"零消费者契约"。
+//
+// 基座的方法 **保留**（`ToolDefinitions` / `ExecuteTool` 是真实行为，
+// 有自己的判据），只是不再以一个没人实现的接口形式存在。

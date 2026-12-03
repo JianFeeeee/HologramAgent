@@ -91,7 +91,7 @@ func offloadNotice(count int, residentID string) string {
 func (m *Module) drainInboxToQueue() {
 	for {
 		select {
-		case evt := <-m.Agent().IO().InputChan():
+		case evt := <-m.Agent().InputQueue():
 			if !m.sched.Enqueue(sched.NewInputTask(evt)) {
 				// 队列满：放不进去。不能丢，也不能阻塞（我们是后台 goroutine，
 				// 阻塞会把这个循环永远卡住）——给同步调用方一个终态后丢弃，

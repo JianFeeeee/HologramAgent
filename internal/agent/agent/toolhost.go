@@ -43,9 +43,11 @@ func (a *Agent) ToolParallelSafe(name string) bool {
 	if safe, found := a.pluginToolParallelSafe(name); found {
 		return safe
 	}
-	if ioM := a.IO(); ioM != nil {
-		if def, ok := ioM.ToolDefOf(name); ok {
-			return def.ParallelSafe && !def.Serial
+	if df := a.DeviceFaceOf(); df != nil {
+		for _, def := range df.Tools() {
+			if def.Name == name {
+				return def.ParallelSafe && !def.Serial
+			}
 		}
 	}
 	if def, ok := registry.LookupTool(name); ok {

@@ -370,3 +370,142 @@ func (a *Agent) SubscribeDeviceFace(bus kernelapi.EventBus) func() {
 	}
 	return unsub
 }
+
+// VisibleChannels 返回本实例可见的出站设备清单（经面；无面 ⇒ 空）。
+//
+// ★ 导出是因为类型侧也要它（选默认输出通道），而类型不许持有 IO 句柄。
+//
+// ★ 不许退回 `a.IO().ListChannels()`：那份是**全局**设备表，
+//
+//	于是父收窄了子的输出授权、模型照样看见一堆必然被拒的通道。
+func (a *Agent) VisibleChannels() []agentIO.ChannelInfo {
+	if a == nil {
+		return nil
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.Channels()
+	}
+	return nil
+}
+
+// channelCapabilitiesOf 取某通道的能力位（经面；无面 ⇒ 0）。
+func (a *Agent) channelCapabilitiesOf(name string) agentIO.OutputCapability {
+	if a == nil || name == "" {
+		return 0
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.GetChannelCapabilities(name)
+	}
+	return 0
+}
+
+// DeviceTools 返回本实例可见的**设备工具**（经面；无面 ⇒ nil）。
+func (a *Agent) DeviceTools() []agentIO.ToolDef {
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.Tools()
+	}
+	return nil
+}
+
+// visibleDevices 返回本实例可见的设备（经面取单个）。
+func (a *Agent) visibleDevice(name string) agentIO.Device {
+	if a == nil || name == "" {
+		return nil
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.GetDevice(name)
+	}
+	return nil
+}
+
+// ── 实例本地队列的取用（唯一来源是 `a.io`，**不**经面）──
+//
+// ★ 这五样**不**走设备面，理由见 `device/virtual.go` 的注释：
+//   队列是每实例一份（`NewIOManager()` 各自 inputCh/outputCh），
+//   而面持有的是**共享**登记表与设备表。把队列塞进面会让子读到内核那条队列，
+//   也就是读到父的输入。
+//
+// 所以它们是基座对 `a.io` 的取用 —— 但**类型不许**直接 `a.IO()`：
+// 那会把整份 IOManager（含设备表、通道登记表）交出去。这里只开放五个窄动作。
+
+// InputQueue 返回本实例的输入队列（未装配 ⇒ nil，读 nil 通道永远阻塞）。
+func (a *Agent) InputQueue() <-chan *agentIO.InputEvent {
+	if a == nil || a.io == nil {
+		return nil
+	}
+	return a.io.InputChan()
+}
+
+// SelfInputChan 见 agent.go（与输入队列并列的第二条来源）。
+
+// PendingInputCount 返回本实例待处理输入条数（未装配 ⇒ 0）。
+func (a *Agent) PendingInputCount() int {
+	if a == nil || a.io == nil {
+		return 0
+	}
+	return a.io.PendingInputs()
+}
+
+// ChannelDefOf 取本实例可见入站通道的策略（不可见 / 未装配 ⇒ ok=false）。
+func (a *Agent) ChannelDefOf(name string) (agentIO.ChannelDef, bool) {
+	if a == nil {
+		return agentIO.ChannelDef{}, false
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.InputChannelDef(name)
+	}
+	if a.io == nil {
+		return agentIO.ChannelDef{}, false
+	}
+	return a.io.GetInputChannelDef(name)
+}
+
+// TakeToolBlocks 取走本实例上一批工具执行留下的原始内容块（未装配 ⇒ nil）。
+func (a *Agent) TakeToolBlocks() []interface{} {
+	if a == nil || a.io == nil {
+		return nil
+	}
+	return a.io.ConsumeToolBlocks()
+}
+
+// InjectInput 向本实例队列注入一条输入（未装配 ⇒ 静默不注入）。
+func (a *Agent) InjectInput(source, outputChannel, eventType string, payload map[string]interface{}) {
+	if a == nil || a.io == nil {
+		return
+	}
+	a.io.InjectInputTo(source, outputChannel, eventType, payload)
+}
+
+// InjectInterrupt 注入一条中断文本（未装配 ⇒ 静默不注入）。
+func (a *Agent) InjectInterrupt(source, channel, text string, opts agentIO.InjectOptions) {
+	if a == nil || a.io == nil {
+		return
+	}
+	a.io.InjectInterruptTextOpts(source, channel, text, opts)
+}
+
+// ChannelOf 取本实例可见的**入站通道**（经面；不可见 / 无面 ⇒ ok=false）。
+//
+// ★ 不可见时返回 false 而不是"去问全局表"：对看不见的通道报告任何属性，
+//
+//	等于把"它存在、归谁"泄露给不该看见它的实例。
+func (a *Agent) ChannelOf(name string) (agentIO.InputChannel, bool) {
+	if a == nil || name == "" {
+		return agentIO.InputChannel{}, false
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.InputChannel(name)
+	}
+	return agentIO.InputChannel{}, false
+}
+
+// InputChannelsOf 返回本实例可见的入站通道（经面算定；无面 ⇒ nil）。
+func (a *Agent) InputChannelsOf() []agentIO.InputChannel {
+	if a == nil {
+		return nil
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.InputChannels()
+	}
+	return nil
+}

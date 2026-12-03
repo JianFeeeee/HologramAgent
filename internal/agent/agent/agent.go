@@ -300,6 +300,10 @@ type Agent struct {
 	// deviceMu 保护 deviceFace（挂载是装配期动作，读取来自运行期热路径）。
 	deviceMu sync.RWMutex
 
+	// deviceFaceUnsub 是 `SubscribeDeviceFace` 返回的退订函数（Stop 时调用）。
+	// 与面本身分开：面可以重挂多次，订阅只有一次。
+	deviceFaceUnsub func()
+
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**
 	// （由 gate 按 agentID 持有，见 security_profile.go 的 securityScope）。
 	//
@@ -695,6 +699,15 @@ func (a *Agent) startOnceBody() {
 }
 
 func (a *Agent) Stop() {
+	// ★ 退订"设备面重建"通知：面没了就不该再收 EventDevicesChanged
+	//   （否则销毁后的实例还被通知重挂，留一个没人用的面）。
+	a.deviceMu.Lock()
+	unsub := a.deviceFaceUnsub
+	a.deviceFaceUnsub = nil
+	a.deviceMu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
 	// 父退出**必须**销毁全部驻留子（设计 §10 硬约束：子不得比父活得久、不留孤儿）。
 	if a.hooks.Runtime.Stop != nil {
 		a.hooks.Runtime.Stop(a)

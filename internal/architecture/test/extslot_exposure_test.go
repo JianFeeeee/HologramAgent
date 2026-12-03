@@ -22,7 +22,12 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/device"
+	"github.com/JianFeeeee/HologramAgent/internal/kstate"
+	"github.com/JianFeeeee/HologramAgent/internal/plugin"
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )
 
@@ -34,6 +39,7 @@ import (
 //	而"哪个子看得见"由它自己的 `AllowedTools` / `DenyTools` 决定。
 func TestExtSlotToolsObeyChildAllowDeny(t *testing.T) {
 	iom := io.NewIOManager()
+	installDeviceFacility(t, iom)
 	root := newTypedAgent(t, agent.AgentConfig{ID: types.AgentID("root"), TypeName: agent.TypeNameMain}, iom)
 	t.Cleanup(root.Stop)
 
@@ -41,6 +47,9 @@ func TestExtSlotToolsObeyChildAllowDeny(t *testing.T) {
 	if err := root.RegisterExtSlot([]registry.Tool{{
 		Name:        "graph_recall",
 		Description: "recall",
+		// ★ 判据 ④ 要求"注册者自己看不见"——那依赖 Side 声明（只在子侧渲染）。
+		//   不写它，判据 ④ 验的是一个它自己没造出来的前提。
+		Side: registry.SideChild,
 		Handle: func(c registry.ToolCtx, tc agentAPI.ToolCall) string {
 			return `{"ok":true}`
 		},
@@ -105,6 +114,22 @@ func hasToolNamed(a *agent.Agent, name string) bool {
 }
 
 // newTypedAgent 走**类型表的 Construct** 造实例（渲染面在那里装上）。
+// installDeviceFacility 装一份真实的 device 设施（判据环境没有内核装配）。
+//
+// ★ 槽工具注册走 `FacDevice`（全局写，与实例身份无关）—— 所以判据必须
+//
+//	提供这个设施，否则注册被"无内核"分支跳过，判据会假红。
+func installDeviceFacility(t *testing.T, iom *io.IOManager) {
+	t.Helper()
+	ks := kstate.New()
+	tr := kit.NewToolRegistry()
+	dev := device.NewDevice(iom, plugin.NewRegistry(), tr, kit.NewStageHost(),
+		device.NewExecutor(iom, nil, tr))
+	ks.Provide(kernelapi.FacDevice, dev)
+	ks.Provide(kernelapi.FacToolReg, tr)
+	kstate.Mount(ks)
+}
+
 func newTypedAgent(t *testing.T, cfg agent.AgentConfig, iom *io.IOManager) *agent.Agent {
 	t.Helper()
 	d, ok := registry.Lookup(cfg.TypeName)

@@ -609,14 +609,11 @@ type SyncState interface {
 // （只 import stdlib），所以这里不需要再抽一层（多一层只会多一份漂移风险）。
 type IO = agentIO.IOManager
 
-// ToolHost 是 device 需要的"工具定义与执行"窄面（声明在 agent/api，
-// 因为那边的类型必须先于 agent 存在，避免 import 环）。
+// ★ `ToolHost` 别名已删（2026-11-30）—— 它唯一的使用者是 `device.Runtime`，
+// 而那个类型本身也已删（"内核把数据面推给 agent"那个方向的产物）。
+// 现在 device 持有真实表，基座从 `FacDevice` 拉自己的虚拟视图。
 //
-// ★ `DeviceSurface` / `DeviceMounter` 已删（2026-11-30）：
-//
-//	它们是"内核把数据面推给 agent"那个方向的残留（`MountDevice` 零调用），
-//	而现在方向是**拉** —— agent 从 `FacDevice` 取自己的虚拟视图。
-type ToolHost = agentAPI.ToolHost
+// 同理已删：`DeviceSurface` / `DeviceMounter`（`MountDevice` 零调用）。
 
 // ───────────────────────── 取用辅助 ─────────────────────────
 
@@ -795,6 +792,35 @@ type DeviceFace interface {
 		wantCap, agentCap agentIO.OutputCapability) error
 	// OrphanChannel 把入站通道置为**悬空**（原持有者释放，输入写 stash 等人接回）。
 	OrphanChannel(name string) error
+	// RestoreChannel 是**回滚专用**：把通道归属恢复到"我改之前的样子"。
+	//
+	// ★ 为什么不能复用 AssignChannel / OrphanChannel：那两个是**授权授予**
+	//   （只能给本人或我的子），而回滚是**撤销我刚做的授予**、恢复到原状
+	//   （原归属可能是任何实例）。用授予语义做回滚必然被身份门禁拒 ——
+	//   真缺陷（判据 TestSpawnFailureLeavesNoHalfClaim 抓到）。
+	//
+	// 门禁是精确的：**只有"当前归属是我的子（或我）"才允许恢复** ——
+	//   即"我刚把它划出去"，此刻撤销是正当的。别人持有的通道仍拒。
+	RestoreChannel(name, owner string, capacity int) error
+
+	// RegisterInbound 登记一条**归本实例所有**的入站通道。
+	//
+	// ★ 通道登记表的唯一写入口在 device（它持有登记表）。基座与类型都不碰
+	//   `ChannelRegistry()` —— 那条直连让每个调用点各自绕开归属门禁。
+	RegisterInbound(ch agentIO.InputChannel) error
+	// UnregisterInbound 注销一条入站通道（只能注销本实例持有的）。
+	UnregisterInbound(name string) error
+
+	// InputChannelDef 取某条**本实例可见**入站通道的策略（NoMemory / Cleaner /
+	// ContextPolicy / ScenePolicy）。不可见 ⇒ ok=false。
+	InputChannelDef(name string) (agentIO.ChannelDef, bool)
+	// InputChannel 取单条**本实例可见**的入站通道（不可见 ⇒ ok=false）。
+	InputChannel(name string) (agentIO.InputChannel, bool)
+
+	// GetChannelCapabilities 取某输出通道的能力位（不可见 ⇒ 0）。
+	GetChannelCapabilities(channel string) agentIO.OutputCapability
+	// ReturnEvents 把事件退回各自的输入通道（返回 moved / failed）。
+	ReturnEvents(events []*agentIO.InputEvent, channel string) (int, int)
 
 	// ── 工具面（全部算定，按本实例裁剪）──
 

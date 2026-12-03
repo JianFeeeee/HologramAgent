@@ -177,9 +177,35 @@ agentIO.IOManager   设备表 + 通道登记表
 Executor            工具执行链（路由 / 安全闸 / 超时 / 取消 / 清洗）
 ```
 
+**device 向下持有 plugins / stages / io+tools / exe 四样**（`NewDevice(io,
+plugins, tools, stages, exe)`，五个参数里 io 自带 tools 的归属表）。
+
+#### 3.1.1 基座**不持有**任何全量句柄（2026-11-30）
+
+| 曾经存在 | 后果 | 现在 |
+| --- | --- | --- |
+| `Agent.MountToolRegistry(parent.ToolRegistry())` | 子握父的全量表 ⇒ 三处旁路（渲染 / schema 校验 / 并发判定）静默绕过实例授权 | **删**（含 `ToolRegistry()` / `MountToolRegistry()` / `a.toolReg` 字段） |
+| `MountSurface(childIO, parent.StageHost(), …)` | 同上，阶段钩子对禁插件实例照样触发 | **删**（含 `StageHost()` / `a.stageHost` 字段 / `mainagent.st.stageHost`） |
+| `Agent.ToolHost()` 接口 | 零消费者（执行链收的是 `agentAPI.AgentHandle`） | **删** |
+| `device.Runtime` + `api.ToolHost` | "内核把数据面推给 agent"的方向残留，`ToolDefinitions()` 是**全量** | **删** |
+
+三条纪律：
+
+1. **可见性只经面**：`pluginToolDefs()` / `pluginToolDef()` /
+   `pluginToolParallelSafe()` / `pluginOwnerOf()` 全走 `DeviceFace`。
+2. **无面兜底也不问父**：`StageHostOf()` / `ToolRegistryOf()` 直接取内核
+   设施（`Func` 形式，不带任何 agent 参数）；`ks == nil` 才是"独立使用"。
+3. **"注册事实"与"可见性"分开**：归属 / 清洗器 / NoMemory / 注销 读全量表
+   （`toolRegNow()`），但那条路上**不做**可见性判断 —— 谁把这些答案当
+   "能不能用"，谁就又开了一条旁路。
+
+验收口径（都可失败）：`grep -c 'MountToolRegistry\|StageHost()'` 在子实例
+构造里为 0；禁用插件后 `PublicToolDefs()` 里不含它的工具（走真 `Initialize`
+的行为判据，不是 grep）。
+
 ### 3.2 它对外只暴露一个面
 
-`kernelapi.DeviceFace`（12 个方法，实测 `go doc ./internal/kernelapi DeviceFace`）：
+`kernelapi.DeviceFace`（19 个方法，实测 `go doc ./internal/kernelapi DeviceFace`）：
 
 ```go
 AgentID() string
@@ -189,9 +215,14 @@ Channels() []agentIO.ChannelInfo                       // 出站通道（算定�
 GetDevice(name) agentIO.Device
 OutputAllowed(channel) bool                            // 查算定索引
 InputChannels() []agentIO.InputChannel                 // 入站通道（算定）
+AssignChannel / AssignChannelWithCapability / OrphanChannel   // ★ 通道划分（§7.7）
 PluginTools() []agentIO.ToolDef                        // ★ 插件工具（算定）
 ToolDefOf(name) *agentIO.ToolDef                       // ★ O(1)
+ToolOwnerOf(name) string                               // ★ 归属（不在表里 ⇒ ""）
 PluginToolParallelSafe(name) (safe, found bool)         // ★
+KernelToolDefs() []sdk.ToolDef                         // ★ 内核族工具（算定）
+RegisterExtSlot(owner string, tools []registry.Tool) error // ★ 槽内工具唯一写入口
+SlotTools() []registry.Tool                            // ★ 不按 owner 裁
 RunStage(stage pubsdk.Stage, ctx *pubsdk.StageContext)  // ★ 按实例插件表过滤
 Execute(ctx, agentAPI.AgentHandle, []agentAPI.ToolCall) []agentAPI.BatchResult
 ```
@@ -241,11 +272,14 @@ DeviceView{
 
 | 位置 | 实例 |
 | --- | --- |
-| `kernelmod/agent/mod.go:307` | 根实例 |
-| `kernelmod/agent/agenttype/construct.go:88` | 插件类型 |
-| `resident/resident.go:288` | 驻留子 |
-| `rtchild/rtchild.go:657` | rt 子 |
-| `worker/instance.go:66` | 工作式子 |
+| `kernelmod/agent/mod.go` | 根实例 |
+| `kernelmod/agent/agenttype/construct.go` | 插件类型 |
+| `resident/resident.go` | 驻留子 |
+| `rtchild/rtchild.go` | rt 子 |
+| `worker/instance.go` | 工作式子 |
+
+★ 五个点各自派生**自己那份**面（`VirtualDevice(childID, isChild, allowedOutputs)`），
+父子之间**不传**任何面/句柄（§3.1.1）。
 
 两条路径：
 
@@ -1187,8 +1221,9 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 1. **`allowed_outputs` 是否搬进 device**
    现在两个来源：`AgentFacts.AllowedOutputs`（security 的 `CheckOutput` 读）
    与 `DeviceView.computeChannels`（用 `allowedOutputs` 裁）。
-2. **`FacToolExec` 与 `FacDevice` 是否合并去名**
-   device 同时 Provides 两个；`DeviceFace.Execute` 已存在 ⇒ `FacToolExec` 可能可去名，
+2. ~~**`FacToolExec` 与 `FacDevice` 是否合并去名**~~ —— **已裁定（用户）：删 `FacToolExec`**
+   （commit `cd2bb587`）。执行链只留 `DeviceFace.Execute` 一条路。
+   历史描述（保留）：device 同时 Provides 两个；`DeviceFace.Execute` 已存在 ⇒ `FacToolExec` 可能可去名，
    但判据与独立工具在用。
 3. **内置插件 panic 是否纳入**（§7.3）。
 
@@ -1213,6 +1248,9 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 | 判据 | 文件 | 断言 |
 | --- | --- | --- |
 | `TestStageRunsOnlyAllowedPlugins` | `agent/kit/test/` | 三档语义 + 摘除后彻底消失 |
+| `TestUnregisteredPluginToolsLeaveNoTrace` | `agent/agent/test/` | 插件摘除后工具从**对外清单**消失，且不误删别家 |
+| `TestSerialOverridesParallelSafeInToolDefinitions` | `agent/agent/test/` | `Serial` 优先于 `ParallelSafe`（对外投影上） |
+| `TestInvisiblePluginToolIsDeniedAtExecution` | `agent/agent/test/` | 禁插件实例点名调工具 ⇒ `Denied`（执行面门禁） |
 | `TestStagePluginsAtReportsOwners` | 同上 | 归属去重、不含空 plugin |
 | `TestPluginsChangedGroupsByAgentID` | `device/` | N 受波及 ⇒ N 条 |
 | `TestPluginsChangedRespectsExplicitTarget` | 同上 | 指名 ⇒ 1 条 |
@@ -1355,6 +1393,8 @@ KCLI_KEY=<key> python3 scripts/kernel-stress/e2e-structure.py <DATA>/cli.sock
 5. **凡有 `Mount*` 的方法，装配点必须有一行对应调用** —— 本仓踩过四次
    （`StartOutputDispatch`、`MountToolRegistry`、`FacToolReg` 漏声明、`MountDeviceFace`）。
    漏掉的表现都是"编译过、判据绿、运行期静默少一块"。
+   **推论（2026-11-30）**：`Mount*` 越多、越容易漏；所以"父子之间传全量句柄"
+   这类 `Mount*` 一律删掉 —— 不留可选入口，就不会漏接。
 6. **文档 ≠ 事实**。`docs/zh/*.md` 是设计意图，判定现状只能用 codegraph 与实测命令。
 
 ---

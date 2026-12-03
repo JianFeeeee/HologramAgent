@@ -386,7 +386,7 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 		noMemory = v
 	}
 	if !noMemory && m.A.IO() != nil {
-		if chDef, ok := m.A.IO().GetInputChannelDef(evt.Source); ok && chDef.NoMemory {
+		if chDef, ok := m.A.ChannelDefOf(evt.Source); ok && chDef.NoMemory {
 			noMemory = true
 		}
 	}
@@ -431,7 +431,7 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 	// 计算层用的清洗文本（不改原文）：通道 Cleaner 提取语义内容后用于向量化/提关键词
 	cleanInput := input
 	if m.A.IO() != nil {
-		if chDef, ok := m.A.IO().GetInputChannelDef(evt.Source); ok && chDef.Cleaner != nil {
+		if chDef, ok := m.A.ChannelDefOf(evt.Source); ok && chDef.Cleaner != nil {
 			cleanInput = chDef.Cleaner(input)
 		}
 	}
@@ -1211,7 +1211,7 @@ func (m *M) stepToolAfter(f *ResidentFrame) Outcome {
 	// 返回 200，模型回答「我没有看到图片」而内核以为注入成功。改走回退链。
 	toolMsg := agentAPI.Message{Role: "tool", ToolCallID: tc.ID, Content: result}
 	var mediaMsg *agentAPI.Message
-	if rawBlocks := m.A.IO().ConsumeToolBlocks(); len(rawBlocks) > 0 {
+	if rawBlocks := m.A.TakeToolBlocks(); len(rawBlocks) > 0 {
 		var blocks []agentAPI.ContentBlock
 		for _, b := range rawBlocks {
 			if cb, ok := b.(pubsdk.ContentBlock); ok {

@@ -42,10 +42,12 @@ type rtHarness struct {
 func newRTHarness(t *testing.T) *rtHarness {
 	t.Helper()
 	iom := io.NewIOManager()
-	a := faces{Security: security.NewDisabledRuntime().AsGate(), IO: iom}.mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "parent"}))
-
+	// ★ 通道必须在 mount **之前**登记：面是算定快照（确定性要求），
+	//   生产靠 EventDevicesChanged 重拉补这个间隙；判据没有事件总线，
+	//   所以先登记再挂面 —— 与生产收敛后的状态一致。
 	iom.RegisterInputChannel("rt-in", io.ChannelDef{Realtime: true})
 	iom.RegisterInputChannel("rt-out", io.ChannelDef{Realtime: true})
+	a := faces{Security: security.NewDisabledRuntime().AsGate(), IO: iom}.mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "parent"}))
 
 	t.Cleanup(a.Stop)
 	return &rtHarness{agent: a, iom: iom, reg: iom.ChannelRegistry()}
@@ -112,12 +114,11 @@ func TestSpawnRTChildClaimsBothChannels(t *testing.T) {
 // 走到回滚路径（input 已经划上了）。
 func TestSpawnFailureLeavesNoHalfClaim(t *testing.T) {
 	iom := io.NewIOManager()
-	a := faces{Security: security.NewDisabledRuntime().AsGate(), IO: iom}.mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "parent"}))
-	defer a.Stop()
-
 	iom.RegisterInputChannel("rt-in", io.ChannelDef{Realtime: true})
 	// ★ output 故意不声明 Realtime。
 	iom.RegisterInputChannel("rt-out", io.ChannelDef{})
+	a := faces{Security: security.NewDisabledRuntime().AsGate(), IO: iom}.mount(newMainAgent(t, agent.AgentConfig{TypeName: agent.TypeNameMain, ID: "parent"}))
+	defer a.Stop()
 	reg := iom.ChannelRegistry()
 
 	// 先让 input 有个非空原归属，这样"恢复原状"与"归还为未分配"可区分。

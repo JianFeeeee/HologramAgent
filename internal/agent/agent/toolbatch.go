@@ -25,6 +25,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
@@ -58,6 +59,20 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 	rest := make([]ToolCall, 0, len(calls))
 	for i, c := range calls {
 		if a.ownsTool(c.Name) {
+			// ★ 基座**转交前**的 side 授权（用户裁定：拦截点是基座转交，不是
+			//   工具实现自己管自己）。
+			//
+			//   基座登记的工具带 `Side` 声明（`SideParent` = 只有父侧可调）。
+			//   此前这道判定只在渲染面（`computeKernelTools`）做过，执行面
+			//   照跑 ⇒ 子能点名调 `admin_child` 建孙（真内核 e2e 抓到）。
+			//
+			//   放在这里而不是 `ExecuteAdminChild` 里：基座握着实例身份
+			//   （`IsChildAgent`），转交点才是唯一的**结构**收口；放进工具
+			//   实现就是"被约束者自己判"。
+			if denied, text := a.toolSideDenied(c.Name, c.Arguments); denied {
+				out[i] = BatchResult{CallID: c.ID, Name: c.Name, Denied: true, Text: text}
+				continue
+			}
 			out[i] = a.runOwnTool(ctx, c)
 			continue
 		}
@@ -197,4 +212,35 @@ func stageDeniedText(ctx *sdk.StageContext, tool string) string {
 		return "工具 " + tool + " 被阶段钩子拦下：" + ctx.Errors[0]
 	}
 	return "工具 " + tool + " 被阶段钩子拦下"
+}
+
+// toolSideDenied 判"这条基座工具能不能给本实例调用"（按 Side 声明）。
+//
+// 返回 (true, 理由) ⇒ 拒绝。Side 未声明 / SideAny ⇒ 放行。
+func (a *Agent) toolSideDenied(name string, args map[string]interface{}) (bool, string) {
+	t, ok := registry.LookupTool(name)
+	if !ok || t.Side == registry.SideAny {
+		return false, ""
+	}
+	side := registry.SideParent
+	if a.IsChildAgent() {
+		side = registry.SideChild
+	}
+	if t.Side == side {
+		return false, ""
+	}
+	// ★ 子对 `admin_child` 的**只读动作**仍然合法：列/查自己的下级（恒为空）
+	//   是"视图正确"的证据，e2e 正是用它确认执行者是子（`!listchild`）。
+	//   真该禁的是**管理动作**（create / destroy / restart）——
+	//   那才是"子建孙"那条越权路径。
+	if a.IsChildAgent() && t.Side == registry.SideParent && name == "admin_child" {
+		if act, _ := args["action"].(string); act == registry.ActionList || act == registry.ActionInspect {
+			return false, ""
+		}
+	}
+	where := "父"
+	if side == registry.SideChild {
+		where = "子"
+	}
+	return true, fmt.Sprintf("工具 %s 不在本实例（%s侧）的可见范围内：它是另一侧的内核工具，不执行。", name, where)
 }

@@ -305,6 +305,51 @@ func (a *Agent) MountSurface(io *agentIO.IOManager,
 	if err := a.MountDeviceFaceFromKernel(); err != nil {
 		a.Logf("mount device face: %v", err)
 	}
+
+	// ★ 面是**算定快照**：底层变了必须重拉，否则它永远停在建面那一刻。
+	//   订阅 `EventDevicesChanged`（device 按 agentID 分组发）在这里一次接好 ——
+	//   与挂面同一个装配点，结构上不可能只挂面不订阅。
+	//   `SubscribeDeviceFace` 内部会**立刻重拉一次**（补订阅前的间隙：插件
+	//   注册 inputch 早于本实例装配），所以下面那次挂面不是唯一来源。
+	a.subscribeDeviceFaceFromKernel()
+}
+
+// subscribeDeviceFaceFromKernel 订阅"我的面需要重建"的通知（装配期一次）。
+//
+// ★ 总线来自内核设施（`FacEventBus`），不经装配点传 —— 与 `MountDeviceFaceFromKernel`
+//
+//	同一形态：基座是内核模块，取设施是本职；类型包仍然只调 `MountSurface`。
+//	无内核 / 无总线（单测 / 裁剪版）⇒ 不订阅，面保持装配期那一份。
+func (a *Agent) subscribeDeviceFaceFromKernel() {
+	if a == nil {
+		return
+	}
+	ks := kstate.Get()
+	if ks == nil {
+		return
+	}
+	impl, ok := ks.Require(kernelapi.FacEventBus)
+	if !ok || impl == nil {
+		return
+	}
+	bus, _ := impl.(kernelapi.EventBus)
+	if bus == nil {
+		return
+	}
+	// ★ 幂等检查与赋值都要持锁，但**不能在锁内调 SubscribeDeviceFace**：
+	//   它内部会立即重拉一次（MountDeviceFaceFromKernel → MountDeviceFace），
+	//   而 MountDeviceFace 也拿 deviceMu —— 同一把锁重入会自死锁（真机抓到：
+	//   启动卡在 agent Init，永远到不了 layer 5 / KernelComplete）。
+	a.deviceMu.RLock()
+	already := a.deviceFaceUnsub != nil
+	a.deviceMu.RUnlock()
+	if already {
+		return
+	}
+	unsub := a.SubscribeDeviceFace(bus) // ← 锁外：允许它重挂面
+	a.deviceMu.Lock()
+	a.deviceFaceUnsub = unsub
+	a.deviceMu.Unlock()
 }
 
 // MountProviders 挂载**模型源**（只有主 agent 与需要独立选源的根实例用）。

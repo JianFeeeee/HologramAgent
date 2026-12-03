@@ -102,7 +102,7 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	//
 	// 未授权（父收窄了子的输出能力）就不生成 —— 模型看不到它，自然不会调。
 	for _, ch := range a.outputSendChannels() {
-		capStr := a.IO().GetChannelCapabilities(ch.Name).String()
+		capStr := a.channelCapabilitiesOf(ch.Name).String()
 		desc := ch.Description
 		if desc == "" {
 			desc = ch.Name + " 输出通道"
@@ -206,11 +206,11 @@ var _ = agentIO.ToolDef{}
 //
 // 未授权就不生成工具 —— 模型看不到它，自然不会调（设计与 §4.4/R2 一致）。
 func (a *Agent) outputSendChannels() []agentIO.ChannelInfo {
-	if a == nil || a.IO() == nil {
+	if a == nil {
 		return nil
 	}
 	var out []agentIO.ChannelInfo
-	for _, ch := range a.IO().ListChannels() {
+	for _, ch := range a.VisibleChannels() {
 		if ch.Type != agentIO.DeviceOutput && ch.Type != agentIO.DeviceIO {
 			continue
 		}

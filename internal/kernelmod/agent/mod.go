@@ -557,7 +557,16 @@ func mountRestoreOnReady(k *kstate.State, agent *agentCore.Agent) {
 	}
 	var once sync.Once
 	bus.Subscribe(events.EventToolsReady, func(*events.Event) {
-		once.Do(func() { restoreChildren(agent) })
+		once.Do(func() {
+			// ★ 通道归属恢复先于子实例恢复：子建面时要看到恢复后的归属。
+			//   `RestoreChannelsOnReady` 只执行一次，随后打开落盘闸门。
+			if dv, ok := kernelmod.MustValueAny(k, kernelapi.FacDevice).(interface {
+				RestoreChannelsOnReady() (int, int)
+			}); ok && dv != nil {
+				dv.RestoreChannelsOnReady()
+			}
+			restoreChildren(agent)
+		})
 	})
 }
 

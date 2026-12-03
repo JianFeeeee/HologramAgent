@@ -117,14 +117,14 @@ func (m *M) AssignRealtime(target *agent.Agent, name string) error {
 	if target.IO() == nil {
 		return fmt.Errorf("rt 通道划拨：本 agent 没有 io")
 	}
-	reg := m.A.IO().ChannelRegistry()
-	if reg == nil {
-		return fmt.Errorf("rt 通道划拨：通道登记表不可用")
+	df := m.A.DeviceFaceOf()
+	if df == nil {
+		return fmt.Errorf("rt 通道划拨：设备面未装配")
 	}
 	// ★ 两侧**能力位对称比较**（docs §8.1.1）：本函数不认识 "rtchild" 这个词，
 	//   只问"通道能不能承载 CapRT"与"这个 agent 的能力面有没有 CapRT"。
 	//   Capacity=0：rt 通道没有队列容量这个概念（见本函数文档末段）。
-	return reg.AssignWithCapability(name, string(target.ID()), 0,
+	return df.AssignChannelWithCapability(name, string(target.ID()), 0,
 		agentIO.CapRT, target.AgentCapabilities())
 }
 
@@ -585,14 +585,10 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 	//
 	// 这里只做"不能划给自己"的防御：若 Owner 已经是本 agent 自己，
 	// 说明这个通道被主 agent 当普通通道占着，划走会静默改变它的路由语义。
-	if reg := m.A.IO().ChannelRegistry(); reg != nil {
-		if ch, ok := reg.Lookup(opts.Input); ok && ch.Owner != "" && ch.Owner == string(m.A.ID()) {
-			return "", fmt.Errorf("rt 通道划拨：inputch %q 归属于主 agent 自身，"+
-				"主 agent 不持有 rt 能力，不能作为 rt 通道的持有方", opts.Input)
-		}
-		if ch, ok := reg.Lookup(opts.Output); ok && ch.Owner != "" && ch.Owner == string(m.A.ID()) {
-			return "", fmt.Errorf("rt 通道划拨：outputch %q 归属于主 agent 自身，"+
-				"主 agent 不持有 rt 能力，不能作为 rt 通道的持有方", opts.Output)
+	for _, n := range []string{opts.Input, opts.Output} {
+		if ch, ok := m.A.ChannelOf(n); ok && ch.Owner != "" && ch.Owner == string(m.A.ID()) {
+			return "", fmt.Errorf("rt 通道划拨：%q 归属于主 agent 自身，"+
+				"主 agent 不持有 rt 能力，不能作为 rt 通道的持有方", n)
 		}
 	}
 
@@ -606,11 +602,9 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 
 	// ② 独立的 IOManager：与驻留子同款——自己的输入入口 + 共享通道登记表
 	//    + 父视图回退（否则 output_send__* 与设备工具全都不可见）。
+	// ★ 只作队列：不共享父的登记表、不挂父回退（2026-11-30，用户裁定"全部删除"）。
+	//   可见性只经子自己的设备面。
 	childIO := agentIO.NewIOManager()
-	if reg := m.A.IO().ChannelRegistry(); reg != nil {
-		childIO.SetChannelRegistry(reg)
-	}
-	childIO.SetParentIO(m.A.IO())
 
 	sysPrompt := opts.SystemPrompt
 	if strings.TrimSpace(sysPrompt) == "" {
@@ -630,6 +624,7 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		// 这是"两个地方各拼一次名字"的典型故障（与 resident 的 inboundChannelName 同型）。
 		ID:       types.AgentID(opts.ID),
 		TypeName: kindRT,
+		DataDir:  m.A.DataDir(),
 		// ★ 只继承设施句柄（理由同驻留子）：类型不持有源表。
 		// rt 可以有自己更快的源；留空继承父的（父再留空 ⇒ 总默认源）。
 		//
@@ -737,11 +732,9 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 	// 兜底给主 agent —— 而主 agent **不持有 rt 能力**（用户裁定），
 	// 那等于把一条 rt 通道静默变成主 agent 的普通通道。
 	prevOwner := map[string]string{}
-	if reg := m.A.IO().ChannelRegistry(); reg != nil {
-		for _, n := range []string{opts.Input, opts.Output} {
-			if ch, ok := reg.Lookup(n); ok {
-				prevOwner[n] = ch.Owner
-			}
+	for _, n := range []string{opts.Input, opts.Output} {
+		if ch, ok := m.A.ChannelOf(n); ok {
+			prevOwner[n] = ch.Owner
 		}
 	}
 	// rollback 是**唯一**的失败回滚点：通道归属恢复 + 图记忆句柄释放。
@@ -749,12 +742,14 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 	// ★ 失败出口统一回滚（两个 AssignRealtime、declareChildPolicy、children.Add）。
 	// 图记忆不再需要回滚：子 agent 不持有任何库句柄。
 	rollback := func() {
-		reg := m.A.IO().ChannelRegistry()
-		if reg == nil {
+		df := m.A.DeviceFaceOf()
+		if df == nil {
 			return
 		}
 		for n, owner := range prevOwner {
-			_ = reg.Assign(n, owner, 0)
+			// ★ 用**回滚专用**入口：恢复原状（原归属可能是任何实例），
+			//   而不是"授予"（只能给本人/我的子）——见 RestoreChannel 的注释。
+			_ = df.RestoreChannel(n, owner, 0)
 		}
 		// ★ 入站通道也要撤：它在划拨**之前**就登记了（notifyParent 闭包要用），
 		// 而登记表按 name 全局唯一 —— 不放这里，每次创建失败都留一条
@@ -763,7 +758,7 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		// 实测形态（判据 TestSpawnFailureLeavesNoResidue/通道不存在 抓到）：
 		// 通道不存在时 AssignRealtime 失败 → rollback → 入站登记残留。
 		// 这与 StopRTChildren 漏注销是同一类缺陷（只是发生在创建侧）。
-		reg.Unregister(rtInboundCh)
+		_ = df.UnregisterInbound(rtInboundCh)
 	}
 
 	if err := m.AssignRealtime(carrier, opts.Input); err != nil {
@@ -876,11 +871,8 @@ func (m *M) rtStopDeps() child.StopDeps {
 	return child.StopDeps{
 		RevokePolicy: m.A.RevokeChildPolicy,
 		UnregisterInbound: func(ch string) {
-			if m.A.IO() == nil {
-				return
-			}
-			if reg := m.A.IO().ChannelRegistry(); reg != nil {
-				reg.Unregister(ch)
+			if df := m.A.DeviceFaceOf(); df != nil {
+				_ = df.UnregisterInbound(ch)
 			}
 		},
 	}
@@ -1775,15 +1767,8 @@ const rtTranscriptDefaultLimit int = 40
 // 它就无从修正 —— 会反复重试同一个错名字（本仓有过"4 次 files_write 失败"
 // 的先例）。直接列出可选值，一次就能改对。
 func (m *M) listRTChannels() string {
-	if m.A.IO() == nil {
-		return ""
-	}
-	reg := m.A.IO().ChannelRegistry()
-	if reg == nil {
-		return ""
-	}
 	var names []string
-	for _, ch := range reg.List() {
+	for _, ch := range m.A.InputChannelsOf() {
 		if ch.Capabilities.Supports(agentIO.CapRT) {
 			owner := ch.Owner
 			if owner == "" {

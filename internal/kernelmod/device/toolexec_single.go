@@ -126,6 +126,14 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.To
 	// ★ 调用方身份同时下传：skillmgr 一类插件要按**发起实例**裁剪内容，
 	//   而它自己看不到别的实例（`h.AgentID()` 是内核本来就有的实例事实）。
 
+	// ★ 内核族工具的 side 门禁**不在这里**（用户裁定）：
+	//
+	//   基座登记的工具（`registry` 有 Handle）走基座分支（`RunToolBatch`
+	//   的 ② 层），根本到不了 device 执行链。拦截点是基座**转交前**
+	//   （`toolbatch.go` 的 `toolSideDenied`）—— 那里握着实例身份。
+	//
+	//   放这里等于给一条到不了的路径加判定，看着有闸、实际不生效。
+
 	// ② 插件工具。
 	if deps.Tools != nil {
 		if tr := deps.Tools.ToolRegistry(); tr != nil {

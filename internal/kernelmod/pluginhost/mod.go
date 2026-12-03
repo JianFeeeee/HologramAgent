@@ -2,8 +2,6 @@ package pluginhost
 
 import (
 	"fmt"
-	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
-	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	agentProvider "github.com/JianFeeeee/HologramAgent/internal/agent/provider"
 	"github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
@@ -47,15 +45,13 @@ func (Module) Name() string { return "plugin-host" }
 // agent 相关的 StatusProvider 改为**后补注入**（见
 // agent 模块），插件在 Start 阶段不用它们（唯一的 healthcheck 是 nil-guarded）。
 func (Module) Requires() []string {
-	// ★ `FacKernelIO` **不在这里**（§7.5）：本模块是 IOManager 的**产出者**
-	//   （用户裁定：「IOManager 里的设备与通道全部由插件注册 ⇒ 造主与主人
-	//   应当是 plghost」）。列在 Requires 里就是自依赖 —— 装配期会报
-	//   "循环依赖或等待环上的模块"，实机当场抓到了。
+	// ★ 工具表 / 阶段管道现在由 plghost **内建**（本模块提供 FacToolReg /
+	//   FacStageHost），不再 Require —— 列进去就是自依赖。
+	//   IOManager 归 device（第 5 层），本模块也不碰 kernel-io。
 	return []string{
 		kernelmod.FacConfig,
-		kernelmod.FacLLM, kernelmod.FacToolReg,
+		kernelmod.FacLLM,
 		kernelmod.FacLua, kernelmod.FacSupervisor, kernelmod.FacTracker,
-		kernelmod.FacStageHost,
 	}
 }
 
@@ -68,11 +64,11 @@ func (Module) Provides() []string {
 	return []string{
 		FacPlugins,
 		kernelapi.FacPluginRegistry,
-		// ★ IOManager 由**本模块**产出（§7.5）：它里面的设备与通道全部由插件
-		//   注册 ⇒ 造主与主人应当是 plghost。device / stagehost / migration
-		//   只**消费**它，不创建。
-		kernelapi.FacKernelIO,
-		kernelapi.FacIO,
+		// ★ 插件注册进来的三样事实都由 plghost 内建并对外提供设施名：
+		//   工具表 + 阶段管道（本模块内建），IOManager 由 device 造后注入。
+		//   对外只暴露虚拟插件管理器对象，device 面向它裁表。
+		kernelapi.FacToolReg,
+		kernelapi.FacStageHost,
 	}
 }
 
@@ -105,24 +101,15 @@ func (Module) Init(ks *kstate.State) error {
 		return err
 	}
 	ks.Provide(kernelapi.FacPluginRegistry, pluginReg)
+	// ★ 工具表 + 阶段管道由 plghost 内建（插件注册进来的事实），对外提供设施名。
+	//   device 第 5 层从这两个设施取，用虚拟插件管理器裁出每实例的视角。
+	ks.Provide(kernelapi.FacToolReg, pluginReg.ToolRegistry())
+	ks.Provide(kernelapi.FacStageHost, pluginReg.StageHost())
 
-	// ★ IO 由 plghost **自己创建并持有**（§7.5 拆分后的归属）。
-	//
-	// 用户裁定：「IOManager 里的设备与通道全部由插件注册 ⇒ 造主与主人
-	// 应当是 plghost」。所以它由本模块造、由本模块 provide，
-	// device / stagehost / migration 只消费。
-	iom := pluginReg.IOManager()
-	if iom == nil {
-		iom = agentIO.NewIOManager()
-		pluginReg.SetIOManager(iom)
-	}
-	ks.Provide(kernelapi.FacKernelIO, iom)
-	ks.Provide(kernelapi.FacIO, iom)
+	// ★ IOManager 归 device（第 5 层）：device 造它、provide kernel-io，
+	//   并在 Init 期注入 plghost 供 SDK 的 regOutput/regInput 晚绑定。
+	//   插件在 KernelComplete 后才加载，那时 IO 已就位。
 
-	if !ks.Has(kernelapi.FacStageHost) {
-		return fmt.Errorf("plugin-host：facility %q 未提供 —— "+
-			"stage-host 模块必须先完成（插件加载的硬前置）", kernelapi.FacStageHost)
-	}
 	if ks.Cfg == nil {
 		return fmt.Errorf("plugin-host：ks.Cfg 为 nil —— config 模块必须先完成")
 	}
@@ -419,23 +406,6 @@ func injectBaseDeps(ks *kstate.State) {
 			reg.SetSecurityRuntime(secRT)
 		}
 	}
-	// 插件工具视图来自 **FacToolReg**（工具登记簿），不是 FacStageHost。
-	//
-	// ★ 2026-11-26 修：stagehost 已按用户裁定拆开 —— 它只剩阶段管道
-	//   （RegisterStage/RunStage），工具登记搬到独立的 `kit.ToolRegistry`，
-	//   由 `kernelmod/tool` 用 `FacToolReg` 提供。
-	//
-	//   此前这里仍按 `sdk.ToolSource` 断言 `FacStageHost` ⇒ 必然失败 ⇒
-	//   日志里那条 "未实现 sdk.ToolSource —— 插件工具将不可见" 不是偶发告警，
-	//   而是**拆分后漏改的接线**：插件的工具表会一直是空的。
-	if impl, ok := ks.Require(kernelapi.FacToolReg); ok {
-		if ts, ok := impl.(sdk.ToolSource); ok && ts != nil {
-			reg.SetStageHost(ts)
-		} else {
-			log.Printf("[plugin-host] WARNING: facility %q 未实现 sdk.ToolSource —— 插件工具将不可见", kernelapi.FacToolReg)
-		}
-	}
-
 }
 
 // formGroups 是三形态分流结果。
@@ -552,17 +522,9 @@ func wirePluginRegistry(ks *kstate.State, reg *plugin.Registry) error {
 			reg.SetProviderManager(pm)
 		}
 	}
-	if impl, ok := ks.Require(kernelapi.FacToolReg); ok {
-		if tr, _ := impl.(*kit.ToolRegistry); tr != nil {
-			reg.SetToolRegistrar(tr.RegisterTool)
-			reg.SetToolCleaner(tr)
-		}
-	}
-	if impl, ok := ks.Require(kernelapi.FacStageHost); ok {
-		if sh, _ := impl.(*kit.StageHostType); sh != nil {
-			reg.SetStageRegistrar(sh.RegisterStage)
-		}
-	}
+	// ★ 工具注册器 / 阶段注册器 / ToolSource 现在由 plghost **内建**
+	//   （见 plugin.Registry.snapshotDeps），不再从设施注入 —— 那两个设施
+	//   只是 device 的取用名，插件自身不需要经过 kstate 中转。
 	if impl, ok := ks.Require(kernelapi.FacMultimodal); ok {
 		if mm, _ := impl.(kernelapi.MultimodalSpace); mm != nil {
 			reg.SetMultimodal(mm)

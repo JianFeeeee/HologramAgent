@@ -32,17 +32,15 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int) (*workerEn
 	//
 	// 为什么仍要给 io（worker 不接通道）：`output_send__*` 都要经它；
 	// 而"不接通道"的意思是**不划 inputch**，不是没有 io。
+	// ★ 只作队列：worker 不接通道，可见性经它自己的设备面。
 	childIO := agentIO.NewIOManager()
-	if reg := parent.IO().ChannelRegistry(); reg != nil {
-		childIO.SetChannelRegistry(reg)
-	}
-	childIO.SetParentIO(parent.IO())
 
 	ctx, cancel := context.WithCancel(parent.Ctx())
 
 	a := agent.New(agent.AgentConfig{
 		ID:       types.AgentID(id),
 		TypeName: TypeName,
+		DataDir:  parent.DataDir(),
 		// ★ 能力面（docs §8.1.1）：工作式子承接文本。
 		AgentCap: agentIO.CapText,
 		// 提示词由**本类型**渲染（§ 渲染归类型）：worker 有自己的一套
