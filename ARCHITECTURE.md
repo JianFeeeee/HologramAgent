@@ -23,30 +23,47 @@ export GOPATH=/var/tmp/gop GOCACHE=/var/tmp/goc ONNXRUNTIME_DIR=/opt/onnxruntime
 
 ---
 
-## 一、装配：16 个模块 / 7 层
+## 一、装配：14 个模块 / 6 层
 
 ```text
-第 0 层（4，可并行）  config · kernel-bus · tool-reg · update
+第 0 层（3，可并行）  config · kernel-bus · update
 第 1 层（7，可并行）  lua · migration · multimodal · onnx-parser · security · supervisor · tracker
 第 2 层（1）          llm
-第 3 层（1）          stage-host
-第 4 层（1）          plugin-host        ← plghost 的创建者
-第 5 层（1）          device             ← 内化层（本文第三节）
-第 6 层（1）          agent              ← 基座 + 类型构造 + 记录表
+第 3 层（1）          plugin-host        ← plghost 的创建者（工具表 + 阶段管道 + SDK + proc）
+第 4 层（1）          device             ← 内化层（本文第三节）；IOManager 的主人
+第 5 层（1）          agent              ← 基座 + 类型构造 + 记录表
 ```
 
 **取数**：
 
 ```bash
 go run ./cmd/homed-depgraph -print
-# → 16 个模块，7 层
+# → 14 个模块，6 层
 ```
 
 **与真内核一致**（启动日志实测）：
 
 ```text
-[homed] kernel assembly complete: 7 layers / 16 modules (peak concurrency 4, previously 17 serial steps)
+[homed] kernel assembly complete: 6 layers / 14 modules (peak concurrency 4, previously 17 serial steps)
 ```
+
+### 一·补二、工具表与阶段管道合入 plghost（2026-12-03 用户裁定）
+
+`tool-reg` 与 `stage-host` **两个模块已删除**。理由是归属而不是省事：
+
+> 「plghost 是面向插件服务端，负责 sdk、proc 等脏活累活，为双方提供干净的面；
+> 它对 device 提供的是**虚拟插件管理器对象**，device 内部的 IOManager 是面向这个
+> 虚拟对象工作的。」
+
+所以**插件注册进来的一切事实**（插件表 / 授权表 / 工具表 / 阶段管道）都由 plghost
+内建并持有，对外只暴露**虚拟插件管理器对象**（`VirtualPlugins(agentID)`，含插件、
+工具、阶段三维可见性）。device 持有该对象 + IOManager，面向它裁表，对外只暴露
+**虚拟 device 对象**（`DeviceView`，每实例一份）—— 基座只持这一个字段，
+于是每个实例都觉得自己独占一个 device。
+
+**IOManager 归 device**（设计 §"device 接管 IOManager"）：device 创建它、provide
+`kernel-io`/`FacIO`，Init 时注入 plghost 供 SDK 的 `regOutput`/`regInput` 晚绑定
+（插件在 `KernelComplete` 之后才加载，晚绑定成立，故 device↔pluginhost 无环）。
 
 ### 各模块的设施
 
@@ -54,7 +71,6 @@ go run ./cmd/homed-depgraph -print
 | --- | --- | --- | --- |
 | `kernelmod/config` | `config` | `FacConfig` | 配置中心（SQLite + 加密 codec） |
 | `kernelmod/kernelbus` | `kernel-bus` | `FacEventBusRaw` | 只做裸总线（§7.5 拆分后的另一半） |
-| `kernelmod/tool` | `tool-reg` | `FacToolReg` | 空的 `kit.ToolRegistry` 容器 |
 | `kernelmod/update` | `update` | `FacUpdate` 等 | 内核/插件升级 |
 | `kernelmod/lua` | `lua` | `FacLua` | Lua VM |
 | `kernelmod/migration` | `migration` | `FacMigrationPreflight` | 启动期数据迁移 |
@@ -64,9 +80,8 @@ go run ./cmd/homed-depgraph -print
 | `kernelmod/supervisor` | `supervisor` | `FacSupervisor` | 进程守护 |
 | `kernelmod/tracker` | `tracker` | `FacTracker` | 变更追踪 + 写前归档 |
 | `kernelmod/llm` | `llm` | `FacLLM` / `FacLLMClient` | 重试/回退/活动源 |
-| `kernelmod/stagehost` | `stage-host` | `FacStageHost` / `FacPromptSections` | **只做**阶段管道 + 提示词段 |
-| `kernelmod/pluginhost` | `plugin-host` | `FacPluginRegistry` / `FacPluginCatalog` / `FacPluginScheduler` / `FacPluginHostReady` / **`FacKernelIO`** | **plghost 在此创建**；**IOManager 也由 plghost 创建并持有**（见下） |
-| `kernelmod/device` | `device` | `FacDevice` / `FacToolExec` | 全文重点 |
+| `kernelmod/pluginhost` | `plugin-host` | `FacPluginRegistry` / `FacPluginCatalog` / `FacPluginScheduler` / `FacPluginHostReady` / **`FacToolReg`** / **`FacStageHost`** / `FacPromptSections` | **plghost 在此创建**；工具表 + 阶段管道由它内建并 provide |
+| `kernelmod/device` | `device` | `FacDevice` / **`FacKernelIO`** / **`FacIO`** | 全文重点；**IOManager 的主人** |
 | `kernelmod/agent` | `agent` | `FacAgent` / `FacAgentTypeHost` / `FacAgentRegistry` / `FacAgentIndex` | 三合一（见 §一·补） |
 
 > `kernelmod/all` **不是模块**，它只 import 各模块触发 `init()` 注册。
@@ -170,15 +185,17 @@ kernelmod/device/toolexec_exec.go type AgentHandle     = agentAPI.AgentHandle
 ### 3.1 它持有什么（真实事实，唯一）
 
 ```text
-plugin.Registry     插件清单 + grants（Grant 表运算）
-kit.ToolRegistry    工具名 + schema + handler
-kit.StageHostType   阶段条目（每条带 plugin 归属）
-agentIO.IOManager   设备表 + 通道登记表
+agentIO.IOManager   设备表 + 通道登记表      ← device **创建并持有**（它才是主人）
 Executor            工具执行链（路由 / 安全闸 / 超时 / 取消 / 清洗）
+kernelapi.SecurityGate  输出授权判定点（唯一实现）
 ```
 
-**device 向下持有 plugins / stages / io+tools / exe 四样**（`NewDevice(io,
-plugins, tools, stages, exe)`，五个参数里 io 自带 tools 的归属表）。
+**device 向下持有 io / plugins / tools / stages / exe / gate 六样**
+（`NewDevice(io, plugins, tools, stages, exe, gate)`）。
+
+★ `plugins` / `tools` / `stages` 三样**不是 device 创建**的：它们由 plghost
+内建并持有（插件注册进来的事实），device 拿到的是 plghost 的**虚拟插件管理器
+对象**与它产出的工具表/阶段管道，面向它们裁出每实例视角。
 
 #### 3.1.1 基座**不持有**任何全量句柄（2026-11-30）
 
@@ -690,15 +707,18 @@ FacEventBusRaw        裸事件总线     ← 消费方：只有 security
 共同点只是"都不依赖任何模块"，而模块名（`kernel-api`）读不出它提供什么 ——
 而模块名就是本仓的装配协议。
 
-**拆完后的形态**（用户裁定：拆分是对的，并且 IOManager 归 plghost）：
+**拆完后的形态**（2026-12-03 订正归属）：
 
 | 谁 | 提供 | 为什么 |
 | --- | --- | --- |
 | `kernelmod/kernelbus`（第 0 层） | `FacEventBusRaw` | 只做裸总线；security 劫持后注册代理面 |
-| **plghost**（由 pluginhost 注册设施） | `FacKernelIO` / `FacIO` | **IOManager 里的设备与通道全部由插件注册** ⇒ 造主与主人应当是 plghost |
+| **device**（第 4 层） | `FacKernelIO` / `FacIO` | **IOManager 归 device**（设计 §"device 接管 IOManager"：devices=出站设备表、channelReg=入站通道表，两者都在 IOManager 上）。device 创建它并提供设施名，Init 时注入 plghost 供 SDK 晚绑定。 |
 
-⇒ plghost 对外提供**统一的虚拟化对象**（插件面 + io 面），device 取用而不创建。
-`kernelio` 这个模块**不再存在**（它只有 20 行创建代码）。
+⇒ plghost 对外提供**虚拟插件管理器对象**（插件/工具/阶段三维），device 持有它 +
+IOManager，对外提供**虚拟 device 对象**。`kernelio` 这个模块**不再存在**。
+
+⚠️ 2026-12-03 之前本文写"IOManager 造主应当是 plghost"——那是错的，与设计
+（device 接管 IOManager）矛盾。已按 `device_facts` 订正。
 
 **拆的过程中清掉三处历史残留依赖**（都只出现在 `Requires` 里、代码零使用）：
 
@@ -1218,9 +1238,11 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 
 ### 7.7 待裁定（不许自己定）
 
-1. **`allowed_outputs` 是否搬进 device**
-   现在两个来源：`AgentFacts.AllowedOutputs`（security 的 `CheckOutput` 读）
-   与 `DeviceView.computeChannels`（用 `allowedOutputs` 裁）。
+1. ~~**`allowed_outputs` 是否搬进 device**~~ —— **已裁定（用户 2026-12-03）：
+   事实搬进 device，判定留 security 一处**（commit `29a32bf4`）。
+   `AgentFacts.AllowedOutputs` 是唯一事实；`security.CheckOutput` 是唯一判定。
+   `DeviceView.OutputAllowed` / `Channels` / `GetDevice` 全部问闸门；
+   `IOView` 用 `SetAllowedFunc` 注入闸门闭包，不再持有授权副本。
 2. ~~**`FacToolExec` 与 `FacDevice` 是否合并去名**~~ —— **已裁定（用户）：删 `FacToolExec`**
    （commit `cd2bb587`）。执行链只留 `DeviceFace.Execute` 一条路。
    历史描述（保留）：device 同时 Provides 两个；`DeviceFace.Execute` 已存在 ⇒ `FacToolExec` 可能可去名，
