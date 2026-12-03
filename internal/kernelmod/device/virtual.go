@@ -80,6 +80,8 @@ type DeviceView struct {
 
 	// sourceTools 是算定期用的真实工具表（只被 re-compute 用，不对外）。
 	sourceTools *kit.ToolRegistry
+	// gate 是安全闸门（输出授权判定点，见 Device.gate 的注释）。
+	gate kernelapi.SecurityGate
 }
 
 // VirtualDevice 返回某实例视角的虚拟设备管理器。
@@ -103,8 +105,18 @@ func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []st
 	// 插件视图的写权限只给主 agent（它是唯一调 admin_child 的实例）。
 	var iov *agentIO.IOView
 	if d.io != nil {
-		iov = d.io.VirtualIO(agentID, !isChild, allowedOutputs)
+		// ★ 不把授权副本传给视图（device_facts，用户裁定 2026-12-03）：
+		//   授权**事实**只有一份（`AgentFacts.AllowedOutputs`，由 security 持有），
+		//   **判定**只有一处（`security.CheckOutput`，由本视图的 gate 调用）。
+		//   再传一份 `allowed` 副本就是第二个答案 —— 改一处另一处不跟。
+		iov = d.io.VirtualIO(agentID, !isChild, nil)
+		// ★ 判定委托给闸门（唯一实现）：视图不再持有授权副本。
+		if d.gate != nil && agentID != "" {
+			g, aid := d.gate, agentID
+			iov.SetAllowedFunc(func(ch string) bool { return g.CheckOutput(aid, ch).Allowed })
+		}
 	}
+	_ = allowedOutputs
 	v := &DeviceView{
 		io:          iov,
 		plugins:     d.virtualPlugins(agentID),
@@ -112,6 +124,7 @@ func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []st
 		owner:       d,
 		isChild:     isChild,
 		sourceTools: d.tools,
+		gate:        d.gate,
 	}
 	// 阶段管道视图：按本实例的插件表过滤条目（与工具/通道同一把尺）。
 	if pv := v.plugins; pv != nil {
@@ -177,7 +190,20 @@ func (v *DeviceView) Channels() []agentIO.ChannelInfo {
 	if v == nil || v.io == nil {
 		return nil
 	}
-	return v.io.ListChannels()
+	all := v.io.ListChannels()
+	if v.gate == nil || v.agentID == "" {
+		return all
+	}
+	// ★ 按**闸门**过滤（唯一判定点，见 OutputAllowed 的注释）。
+	//   `IOView.ListChannels` 会按它自己那份 `allowed` 副本再筛一次 ——
+	//   那份是同一事实的第二个答案，这里以闸门为准重筛。
+	out := make([]agentIO.ChannelInfo, 0, len(all))
+	for _, ch := range all {
+		if v.gate.CheckOutput(v.agentID, ch.Name).Allowed {
+			out = append(out, ch)
+		}
+	}
+	return out
 }
 
 // InputChannels 返回本实例可见的入站通道清单（按 Owner 过滤）。
@@ -190,7 +216,11 @@ func (v *DeviceView) InputChannels() []agentIO.InputChannel {
 
 // GetDevice 取本实例可见的设备（未授权 ⇒ nil）。
 func (v *DeviceView) GetDevice(name string) agentIO.Device {
-	if v == nil || v.io == nil {
+	if v == nil || v.io == nil || name == "" {
+		return nil
+	}
+	// ★ 过闸门（唯一判定点）：视图不再持有授权副本，所以这里显式判。
+	if v.gate != nil && v.agentID != "" && !v.gate.CheckOutput(v.agentID, name).Allowed {
 		return nil
 	}
 	return v.io.GetDevice(name)
@@ -198,7 +228,18 @@ func (v *DeviceView) GetDevice(name string) agentIO.Device {
 
 // OutputAllowed 报告本实例能否向该通道输出。
 func (v *DeviceView) OutputAllowed(channel string) bool {
-	if v == nil || v.io == nil {
+	if v == nil {
+		return false
+	}
+	// ★ 唯一判定点：安全闸门（它读 `AgentFacts.AllowedOutputs`）。
+	//
+	//   此前这里比 `IOView.allowed`（device 自己存的一份副本）——
+	//   于是"授权"有两个答案，改一处另一处不跟。搬进 device 的含义就是
+	//   把这个判定收成一处：device 问闸门，别处不再自己比。
+	if v.gate != nil && v.agentID != "" {
+		return v.gate.CheckOutput(v.agentID, channel).Allowed
+	}
+	if v.io == nil {
 		return false
 	}
 	return v.io.OutputAllowed(channel)
@@ -253,6 +294,16 @@ type Device struct {
 	// nil = 未装配（单测/裁剪版）⇒ 身份门禁退化为"只认本人与幂等重划"。
 	agentIndex kernelapi.AgentIndex
 
+	// gate 是安全闸门（输出授权的**唯一判定点**，2026-12-03 搬进 device）。
+	//
+	// ★ 为什么在这里：`allowed_outputs` 原先有两个判定实现 ——
+	//   `security.CheckOutput`（读 AgentFacts）与 `IOView.OutputAllowed`
+	//   （比自己的 `allowed` 字段）。两份实现必然漂移，而"哪一份说了算"
+	//   讲不清。现在 device 的算定表**问闸门**，闸门是唯一答案。
+	//
+	// nil = 未装配（单测/裁剪版）⇒ 退化为"完整授权"（与 fail-open 契约一致）。
+	gate kernelapi.SecurityGate
+
 	// restoreDone 标记"落盘归属已恢复完毕"。
 	//
 	// ★ 在它变 true 之前，`SetOnChange` 钩子**拒绝落盘**（见 mod.go 的注释）：
@@ -273,8 +324,9 @@ type Device struct {
 //	这与 `NewExecutor` 漏传 deps 是同一类错误：设施缺了不是"降级"，是
 //	"静默什么都不做"—— 所以签名里必须有它，装配点漏传就编译不过。
 func NewDevice(io *agentIO.IOManager, plugins kernelapi.PluginHost,
-	tools *kit.ToolRegistry, stages *kit.StageHostType, exe *Executor) *Device {
-	return &Device{io: io, plugins: plugins, tools: tools, stages: stages, exe: exe}
+	tools *kit.ToolRegistry, stages *kit.StageHostType, exe *Executor,
+	gate kernelapi.SecurityGate) *Device {
+	return &Device{io: io, plugins: plugins, tools: tools, stages: stages, exe: exe, gate: gate}
 }
 
 // Tools 返回**全量**设备工具（管理面/状态用；实例视角请走 VirtualDevice）。
@@ -332,10 +384,11 @@ func (v *DeviceView) computePluginTools() {
 
 // computeChannels 算定本实例可见的出站设备（已按输出授权裁）。
 func (v *DeviceView) computeChannels() {
-	if v == nil || v.io == nil {
+	if v == nil {
 		return
 	}
-	v.channels = v.io.ListChannels()
+	// 算定表 = 本实例可见的通道（已按闸门裁，见 Channels）。
+	v.channels = v.Channels()
 }
 
 // computeInputs 算定本实例可见的入站通道（已按 Owner 裁）。
