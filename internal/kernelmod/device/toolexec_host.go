@@ -22,22 +22,14 @@ package device
 import (
 	"context"
 
-	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 )
 
-// IOAccess 是设备与通道（device 自己的资源池）。
-type IOAccess interface {
-	// IO 返回内核唯一的 IOManager —— **只给不需要实例裁剪的动作**
-	// （落盘/诊断/登记表接线）。
-	//
-	// ★ 执行设备工具**必须用调用方传进来的 IOView**（`Execute` 的 view 参数），
-	//   不许用它：这是全局表，模型点名调一个渲染面没给的设备工具照样命中。
-	//   详见 `Executor.Execute` 的注释（实测过：自派生视图少了闸门接线，
-	//   静默退回"完整授权"）。
-	IO() *agentIO.IOManager
-}
+// ★ `IOAccess` 已删（2026-12-04）：它暴露的是**全局** IOManager，而执行链
+// 第③步（设备工具）必须用调用方传进来的实例 `IOView`（见 `Executor.Execute`）。
+// 改完之后它零读取 —— 留着就是一条"顺手能拿到全局表"的现成旁路，
+// 与本轮删掉的 `Agent.IO()` 同形。
 
 // SecurityAccess 是安全闸门（工具授权 / 路径 / 网络 / 产出物 / 内容审查）。
 type SecurityAccess interface {
@@ -58,14 +50,10 @@ type CancelRegistry interface {
 	CancelAll(agentID string)
 }
 
-// ── IOAccess / SecurityAccess / ToolAccess 的具体实现 ──
+// ── SecurityAccess / ToolAccess 的具体实现 ──
 //
 // ★ 它们在 `mod.go` 里跟着 `Runtime` 一起被删过一次（2026-11-30 整理时
 //   误删）：那三个 struct 是执行链的**设施注入形态**，与 Runtime 无关。
-
-type ioAccess struct{ m *agentIO.IOManager }
-
-func (a ioAccess) IO() *agentIO.IOManager { return a.m }
 
 type securityAccess struct{ g kernelapi.SecurityGate }
 

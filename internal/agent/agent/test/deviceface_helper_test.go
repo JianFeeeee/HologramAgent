@@ -30,7 +30,7 @@ func deviceFaceFor(t *testing.T, tr *kit.ToolRegistry, gate kernelapi.SecurityGa
 	t.Helper()
 	iom := agentIO.NewIOManager()
 	plg := plugin.NewRegistry()
-	dev := device.NewDevice(iom, plg, tr, kit.NewStageHost(), device.NewExecutor(iom, gate, tr), gate)
+	dev := device.NewDevice(iom, plg, tr, kit.NewStageHost(), device.NewExecutor(gate, tr), gate)
 	if v := dev.VirtualDevice("contract-agent", false, nil); v == nil {
 		t.Fatal("VirtualDevice 返回 nil")
 	}
@@ -57,7 +57,7 @@ func deviceFaceOverIO(t *testing.T, iom *agentIO.IOManager, tr *kit.ToolRegistry
 	if idx != nil {
 		plg.SetAgentIndex(idx)
 	}
-	dev := device.NewDevice(iom, plg, tr, kit.NewStageHost(), device.NewExecutor(iom, gate, tr), gate)
+	dev := device.NewDevice(iom, plg, tr, kit.NewStageHost(), device.NewExecutor(gate, tr), gate)
 	if idx != nil {
 		dev.SetAgentIndex(idx)
 	}
