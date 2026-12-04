@@ -32,7 +32,7 @@ import (
 func newChanRegistry(t *testing.T) *agentIO.ChannelRegistry {
 	t.Helper()
 	reg := agentIO.NewChannelRegistry()
-	if err := reg.Register(agentIO.InputChannel{Name: "qq", Plugin: "qq"}); err != nil {
+	if err := reg.Register(agentIO.InputChannel{Name: "qq"}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	return reg

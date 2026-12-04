@@ -418,7 +418,7 @@ func (m *M) residentInboundChannel(childID string) string {
 	ch := inboundChannelName(childID)
 	if df := m.A.DeviceFaceOf(); df != nil {
 		// 归属父自己：它是父的入站 inputch（面的 RegisterInbound 会把它写成本实例）。
-		_ = df.RegisterInbound(agentIO.InputChannel{Name: ch, Plugin: "resident"})
+		_ = df.RegisterInbound(agentIO.InputChannel{Name: ch})
 	}
 	return ch
 }

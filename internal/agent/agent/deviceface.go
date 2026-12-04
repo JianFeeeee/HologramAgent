@@ -150,9 +150,9 @@ func (a *Agent) PluginVisible(plugin string) bool {
 	if a == nil || plugin == "" {
 		return true
 	}
-	// ① 有面：问面。
+	// ① 有面：问面（面只回答"可见吗"，不交出管理器本体）。
 	if df := a.DeviceFaceOf(); df != nil {
-		return pluginVisibleVia(df.Plugins(), plugin)
+		return df.PluginVisible(plugin)
 	}
 	// ② 无面但有内核：**现场派生**一份按本实例裁的插件视图再问。
 	//
@@ -160,7 +160,7 @@ func (a *Agent) PluginVisible(plugin string) bool {
 	//   问它等于问"这台内核装了啥"，而不是"我这个实例看得见啥"。
 	//   实例裁剪的唯一来源是 `VirtualPlugins(agentID, writable)`。
 	if df := a.deriveDeviceFaceFromKernel(); df != nil {
-		return pluginVisibleVia(df.Plugins(), plugin)
+		return df.PluginVisible(plugin)
 	}
 	// ③ 独立使用：无内核即无"实例授权"这个概念。
 	return true

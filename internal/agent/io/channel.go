@@ -744,20 +744,15 @@ func (m *IOManager) PendingInputs() int {
 	return len(m.inputCh)
 }
 
-// RegisterInputChannel 注册一个 inputch（不带插件归属，兼容旧调用）。
+// RegisterInputChannel 注册一个 inputch。
 //
-// inputch 是**最基本的输入路由单位**；一个插件可以注册多个。
-// 新代码请用 RegisterInputChannelFrom 以便登记归属插件（可追溯）。
-func (m *IOManager) RegisterInputChannel(name string, def ChannelDef) {
-	_ = m.RegisterInputChannelFrom("", name, def)
-}
-
-// RegisterInputChannelFrom 注册一个 inputch 并登记归属插件。
-func (m *IOManager) RegisterInputChannelFrom(plugin, name string, def ChannelDef) error {
-	if err := m.channelReg.Register(InputChannel{Name: name, Plugin: plugin, Def: def}); err != nil {
-		return err
-	}
-	return nil
+// ★ **不带插件归属**（2026-12-03，用户裁定）：IOManager 只存通道本身，
+//
+//	"这条通道是哪个插件注册的"是 plghost 的事实（`pluginChannels`）。
+//	原先的 `RegisterInputChannelFrom(plugin, ...)` 已删 —— 那是把插件
+//	逻辑嵌进 IO 层，而 IO 只该面向虚拟插件管理器做高层抽象。
+func (m *IOManager) RegisterInputChannel(name string, def ChannelDef) error {
+	return m.channelReg.Register(InputChannel{Name: name, Def: def})
 }
 
 // UnregisterInputChannel 注销一个 inputch。

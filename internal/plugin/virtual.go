@@ -225,7 +225,27 @@ func (v *virtualHost) gateWrite(name, action string) error {
 }
 
 // Visible 报告某插件对本实例是否可见（实现 kernelapi.PluginVisibleGate）。
+// PluginOfChannel 转发到真实 Registry（归属是全局事实，不按实例裁）。
+func (v *virtualHost) PluginOfChannel(channel string) string {
+	if v == nil || v.real == nil {
+		return ""
+	}
+	return v.real.PluginOfChannel(channel)
+}
+
 func (v *virtualHost) Visible(name string) bool { return v.visible(name) }
+
+// ChannelDecls 转发到真实 Registry（声明是插件注册的全局事实，不按实例裁）。
+//
+// ★ device 经本方法**拉**声明，自己往 IOManager 建表 —— 这是 plghost → device
+//
+//	的唯一数据流方向，plghost 不碰 IOManager。
+func (v *virtualHost) ChannelDecls() []kernelapi.ChannelDecl {
+	if v == nil || v.real == nil {
+		return nil
+	}
+	return v.real.ChannelDecls()
+}
 
 // StopPlugin 停掉插件运行时（不卸载）。
 func (v *virtualHost) StopPlugin(name string) error {

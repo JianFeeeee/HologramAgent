@@ -211,7 +211,17 @@ func (v *DeviceView) InputChannels() []agentIO.InputChannel {
 	if v == nil || v.io == nil {
 		return nil
 	}
-	return v.io.InputChannels()
+	all := v.io.InputChannels()
+	// ★ 填 `Plugin` 归属（2026-12-03）：IOManager 只存通道本身，"谁注册的"
+	//   是 plghost 的事实。device 握着虚拟插件管理器对象，**在这里补一次**——
+	//   于是上层（基座/类型/状态面）只读字段，不必穿过 device 去够 plghost。
+	if v.plugins == nil {
+		return all
+	}
+	for i := range all {
+		all[i].Plugin = v.plugins.PluginOfChannel(all[i].Name)
+	}
+	return all
 }
 
 // GetDevice 取本实例可见的设备（未授权 ⇒ nil）。
@@ -398,6 +408,28 @@ func (v *DeviceView) computeInputs(isChild bool) {
 	}
 	// IOView 已按 Owner/seeAll 过滤（根实例看得见未分配通道，子只看自己的）。
 	v.inputs = v.io.InputChannels()
+}
+
+// Visible 实现 kernelapi.PluginVisibleGate（与 PluginVisible 同一判定）。
+func (v *DeviceView) Visible(name string) bool { return v.PluginVisible(name) }
+
+// PluginVisible 报告某插件是否在本实例的授权范围内（唯一判定点）。
+//
+// ★ 这是 `Plugins()` 删除后（2026-12-03）面的对应方法：面只回答
+//
+//	"可见吗"，不交出管理器本体。
+func (v *DeviceView) PluginVisible(name string) bool {
+	if v == nil {
+		return true
+	}
+	if v.plugins == nil {
+		return true // 未装配插件视图 ⇒ 不裁（与 fail-open 契约一致）
+	}
+	gate, ok := v.plugins.(kernelapi.PluginVisibleGate)
+	if !ok {
+		return true
+	}
+	return gate.Visible(name)
 }
 
 // PluginTools 返回本实例可见的插件工具声明（算定切片，调用方不得修改）。
