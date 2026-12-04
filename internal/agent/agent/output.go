@@ -395,7 +395,10 @@ type    — 载荷类型（必填），枚举值见下方
 }
 
 func (a *Agent) ExecuteOutputListChannels() string {
-	channels := a.io.ListChannels()
+	// ★ 经**面**列本实例可见的通道（2026-12-03）：`a.io.ListChannels()` 是
+	//   全局表 —— 子/受限实例会看见它用不了的通道。面的 `Channels()` 已按
+	//   输出授权裁过，与本实例"能发出什么"是同一份答案。
+	channels := a.VisibleChannels()
 	if len(channels) == 0 {
 		return "没有可用通道"
 	}

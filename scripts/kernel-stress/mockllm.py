@@ -403,6 +403,35 @@ class H(BaseHTTPRequestHandler):
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "input_channels", {})])
 
+        # ---- IO 通道声明链路（2026-12-03 IOManager 去插件化）----
+        #
+        # 这组指令验的是：plghost 只记**声明**，device 经虚拟插件管理器建表。
+        # 表建对了 ⇒ 通道能被列举、能被划给子、能被发出去。
+        if "!outch" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "output_list_channels", {})])
+
+        if "!inchall" in text and not has_tool_msg:
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "input_channels", {"view": "all"})])
+
+        if "!inchdetail" in text and not has_tool_msg:
+            ch = text.split("!inchdetail", 1)[1].strip() or "cli"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "input_channels", {"view": "detail", "name": ch})])
+
+        if "!plugtoolsof" in text and not has_tool_msg:
+            pl = text.split("!plugtoolsof", 1)[1].strip() or "knowledge"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "get_plugin_tools", {"plugin_name": pl})])
+
+        if "!outsend" in text and not has_tool_msg:
+            # 走**出站设备**（device 从声明建出来的那个）：能发出 ⇒ 表建对了。
+            ch = text.split("!outsend", 1)[1].strip().split()[0] or "cli"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "output_send__" + ch,
+                             {"payload": "e2e-io-probe", "type": "text"})])
+
         if "!ota" in text and not has_tool_msg:
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "kernel_update", {"apply": False})])

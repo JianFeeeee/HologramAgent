@@ -83,6 +83,11 @@ func (g gateAdapter) DeclareOutputs(agentID string, outputs []string) {
 
 func (g gateAdapter) ReleaseOutputs(agentID string) { g.rt.ReleaseOutputs(agentID) }
 
+// ScrubLog 转发到 Runtime（日志脱敏的唯一入口，见 logscrub.go）。
+func (g gateAdapter) ScrubLog(text, where string) string {
+	return g.rt.ScrubLog(text, where)
+}
+
 func (g gateAdapter) CheckOutput(agentID string, channel string) model.Decision {
 	return g.rt.CheckOutput(agentID, channel)
 }
