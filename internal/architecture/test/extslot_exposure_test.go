@@ -124,7 +124,7 @@ func installDeviceFacility(t *testing.T, iom *io.IOManager) {
 	ks := kstate.New()
 	tr := kit.NewToolRegistry()
 	dev := device.NewDevice(iom, plugin.NewRegistry(), tr, kit.NewStageHost(),
-		device.NewExecutor(iom, nil, tr), nil)
+		device.NewExecutor(nil, tr), nil)
 	ks.Provide(kernelapi.FacDevice, dev)
 	ks.Provide(kernelapi.FacToolReg, tr)
 	kstate.Mount(ks)

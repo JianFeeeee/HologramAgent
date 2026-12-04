@@ -13,7 +13,7 @@ package device
 //	security   → 工具授权 / 路径 / 网络 / 产出物审查
 //	stageHost  → 工具阶段（on_toolcall / before / after）
 //	toolReg    → 插件工具表（含 ParallelSafe 声明）
-//	io         → 设备与通道工具
+//	（设备工具不在这里注入：由调用方传实例视图，见 Execute 的 view 参数）
 //	tracker    → 写前归档
 //
 // # per-agent 状态仍然没有
@@ -36,8 +36,10 @@ type Executor struct {
 }
 
 // ExecDeps 是执行链需要的内核设施（装配期注入）。
+//
+// ★ 没有 IO：设备工具走**调用方传入的实例视图**（`Execute` 的 view 参数），
+// 执行链不持有全局设备表 —— 那正是"渲染面裁了、执行面没裁"的来源。
 type ExecDeps struct {
-	IO       IOAccess
 	Security SecurityAccess
 	Tools    ToolAccess
 }
@@ -89,11 +91,8 @@ func failAll(calls []agentAPI.ToolCall, msg string) []agentAPI.BatchResult {
 // 三个参数就是执行链需要的全部设施 —— 没有"宿主"，因为它不再是执行链的
 // 依赖（见本文件头的说明）。生产装配由 `Module.Init` 从 kstate 取这三个；
 // 判据自己当装配侧时直接传受控实现。
-func NewExecutor(io *agentIO.IOManager, gate kernelapi.SecurityGate, tools *kit.ToolRegistry) *Executor {
+func NewExecutor(gate kernelapi.SecurityGate, tools *kit.ToolRegistry) *Executor {
 	d := &ExecDeps{}
-	if io != nil {
-		d.IO = ioAccess{io}
-	}
 	if gate != nil {
 		d.Security = securityAccess{gate}
 	}
