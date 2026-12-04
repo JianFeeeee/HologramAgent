@@ -83,65 +83,22 @@ jobs:
           fi
           echo "测试归拢: 源码目录零 _test.go"
 
-      # ── 包依赖门（构建期静态分析，不属于 go test）──
+      # ── 依赖图由 kernelboot 在编译期算好并存成 depgraph.bin ──
       #
-      # 原先这些约束写在 go test 里用 `go list -deps` / AST 扫全仓源码，
-      # 那是工具链的职责，不是模块输入→输出判据。现移到独立步骤。
-      - name: 包依赖门（kstate 为叶子 / 底层包不反向依赖装配器）
-        run: |
-          set -euo pipefail
-          M=github.com/JianFeeeee/HologramAgent
-          # ★ 包名随重构更新（2026-11-26）：`internal/agent/core` 已随
-          #   「内核解耦 + agent 模块化」拆掉 —— 基座改为 `internal/agent/agent`，
-          #   各类型各自成包（mainagent / resident / rtchild）。
-          #   旧名字留在表里会让 `go list -deps` 对一个不存在的包失败，
-          #   整道门直接红（实测 CI 就是在这里卡的），而它想守的约束
-          #   **一条都没在检**。
-          forbidden_pairs="
-            internal/agent/agent|internal/kernelboot
-            internal/plugin|internal/kernelboot
-            internal/sdk|internal/kernelboot
-            internal/security|internal/kernelboot
-            internal/kstate|internal/agent/agent
-            internal/kstate|internal/kernelboot
-            internal/kstate|internal/kernelmod
-            internal/kstate|cmd
-          "
-          fail=0
-          # ★ while 用**重定向**而非管道：管道会起子 shell，
-          #   里面置的 fail=1 传不出来（门会静默变绿）。
-          # ★ IFS='|' 必须设：不设的话整行都读进 pkg，
-          #   go list 会拿到 "core|internal/kernelboot" 这种不存在的包。
-          while IFS='|' read -r pkg bad; do
-            pkg=$(echo "$pkg" | xargs)
-            bad=$(echo "$bad" | xargs)
-            [ -z "$pkg" ] && continue
-            deps=$(go list -deps "$M/$pkg" 2>/dev/null || true)
-            if [ -z "$deps" ]; then
-              echo "::error::go list -deps $M/$pkg 失败"
-              exit 1
-            fi
-            if [ "$bad" = cmd ]; then
-              hit=$(echo "$deps" | grep -c "^$M/cmd" || true)
-            else
-              hit=$(echo "$deps" | grep -cx "$M/$bad" || true)
-            fi
-            if [ "$hit" -ne 0 ]; then
-              echo "::error::$pkg 反向依赖了 $bad —— 分层退化"
-              fail=1
-            fi
-          done <<< "$forbidden_pairs"
-          # 显式断言基座包能编译（它反向依赖 kstate ⇒ 环不存在）
-          #
-          # ★ 2026-11-26：原为 `internal/agent/core`，该包已随重构拆掉。
-          #   不改成新包名的后果是这道门**永远不会真的检查**：
-          #   `go build` 一个不存在的包失败 ⇒ 固定报「core 无法编译」并 exit 1，
-          #   看起来像分层退化，实际只是包名过期。
-          if ! go build "$M/internal/agent/agent"; then
-            echo "::error::基座包 internal/agent/agent 无法编译（kstate 叶子性可能已破）"
-            exit 1
-          fi
-          exit $fail
+      # ★ 这里原先有一道 shell 静态门（`go list -deps` 扫 8 对"禁止反向依赖"）。
+      #   已删（2026-12-04，用户裁定）：依赖图的**唯一权威**是模块声明
+      #   （`Module.Requires()` / `Provides()`）——
+      #
+      #     cmd/homed-depgraph 编译期跑 kernelboot.Build ⇒ BFS 分层 ⇒ depgraph.bin
+      #     图内含每个模块的 Layer（层号编译期定死），并做**双重 hash**：
+      #       ① 图内自校验  防文件损坏
+      #       ② 内嵌 hash   防"改了 Requires 但图没重生成"⇒ 拒绝启动
+      #     cmd/homed 运行期 PlanFromGraph 读回，不重算
+      #
+      #   所以：分层/环/缺失这三件事在**装配期与制品校验**就已闭合，
+      #   手写第二张 go-list 图既重复又更弱（`.Imports` 只取直接 import）。
+      #   改模块 = 改 Requires/Provides + 重生成图，hash 不匹配会响亮拒绝启动。
+
 
       # ── gofmt 门 ──
       #
