@@ -400,17 +400,3 @@ func (v *virtualHost) PluginsAt(agentID string) []string {
 	}
 	return v.real.PluginsAt(agentID)
 }
-
-// LoadAllowlistIsSet 报告某个虚拟管理器**底层**是否真的设了进程级白名单。
-//
-// ★ 导出它只为一条判据服务：`SetLoadAllowlist` 的签名没有 error，
-//
-//	所以"它到底透传了没有"无法从返回值观测 —— 只能从底层状态看。
-//	这不是给生产用的口子（写面仍然只有 `Registry.SetLoadAllowlist` 一个）。
-func LoadAllowlistIsSet(h kernelapi.PluginHost) bool {
-	v, ok := h.(*virtualHost)
-	if !ok || v == nil {
-		return false
-	}
-	return v.loadAllowlistIsSet()
-}

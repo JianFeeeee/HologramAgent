@@ -189,16 +189,6 @@ func (d *Device) registerSub(agentID string) {
 	d.subsMu.Unlock()
 }
 
-// UnregisterDeviceSub 注销一个实例（实例销毁时调）。
-//
-// ★ 不注销的后果：已消失实例仍会被通知 ⇒ 每条通知都在为一个不存在的面
-// 算表（浪费），而订阅方（基座）收到后找不到对应实例只能丢弃（噪声）。
-func UnregisterDeviceSub(d kernelapi.DeviceFace, agentID string) {
-	if dv, ok := d.(*DeviceView); ok && dv != nil && dv.owner != nil {
-		dv.owner.unregisterSub(agentID)
-	}
-}
-
 func (d *Device) unregisterSub(agentID string) {
 	if d == nil || agentID == "" {
 		return

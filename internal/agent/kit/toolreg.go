@@ -283,15 +283,6 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 //	既有的 `execute_ctx` 同形，且在下发前剥除。
 const callerAgentArgKey = "\x00kernel.caller_agent\x00"
 
-// CallerAgentFromArgs 取出本次调用的发起实例（没有 ⇒ 空串）。
-func CallerAgentFromArgs(args map[string]interface{}) string {
-	if args == nil {
-		return ""
-	}
-	s, _ := args[callerAgentArgKey].(string)
-	return s
-}
-
 // withCallerAgent 把实例身份放进一份**副本**（不改调用方的 map）。
 //
 // 空身份 ⇒ 原样返回：没有实例上下文时不该凭空造一个键出来

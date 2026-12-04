@@ -280,7 +280,7 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	//   安全闸、记录表。**不继承** Provider/ProviderManager（docs §9.6 硬边界 2）。
 	child.MountSurface(childIO, m.A.Gate(), m.A.AgentsRegistry(), "", m.A.LLM())
 
-	// ★ 划入 inputch **必须在 child.MountSurface 之后**（plan.md 硬约束）：
+	// ★ 划入 inputch **必须在 child.MountSurface 之后**（硬约束，实测踩过）：
 	//   MountSurface 里 recordFacts 把子的记录写进表，而 `AssignChannel` 的
 	//   身份门禁要用 `ParentOf(childID)` 判"这是不是我的子"。划在它之前
 	//   ⇒ 门禁查不到记录 ⇒ "不在授权范围"（真内核 e2e 抓到）。
