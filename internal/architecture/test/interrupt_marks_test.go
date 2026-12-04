@@ -6,44 +6,14 @@ package test
 // 「插件类型中的中断相关字段是标记，由基座直接透传，进入 agentloop 依照标记
 //   进行处理，而不是硬编码」。
 //
-// 判据分两层：
-//
-//	① 透传层：标记原样到达各类型（基座/内核不解释、不改写）
-//	② 解释层：解释函数只在**类型自己的包**里，共享包一份都没有
+// 判据（行为层）：标记键在 IO 契约里登记、注入/透传时不改写。
+// 解释层的方法集反射判据已删（用户裁定：钉接口长相属于过度测试）。
 
 import (
-	"reflect"
 	"testing"
 
-	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 )
-
-// readPkg 读一个包目录下全部非测试源码（拼接）。
-// readPkg 已删除（2026-11-25）：本文件的判据全部改为 `reflect` / 行为观测，
-// 不再读源码文本。
-
-// TestSharedPackagesDoNotInterpretInterruptMarks：基座不解释标记。
-//
-// ★ 黑盒（2026-11-25 改写）：`reflect` 查 `*agent.Agent` 的**方法集**，
-//
-//	不读任何源码文本。
-//
-// 「解释」的可观测形态是**导出能力**：基座若把标记翻成调度级别，必然出现
-// 一个可调用的解析入口（`InterruptLevel` / `ParseInterruptLevel` 之类）。
-// 内联字符串索引在编译期不留痕迹 —— 而它也不是"共享包替所有类型预定了解释"，
-// 真正要拦的是**能力**：基座给类型一个"标记 → 级别"的函数，类型就会用它，
-// 加第五种类型时就要回来改基座。
-func TestSharedPackagesDoNotInterpretInterruptMarks(t *testing.T) {
-	typ := reflect.TypeOf(&agent.Agent{})
-	for _, banned := range []string{
-		"InterruptLevel", "ParseInterruptLevel", "LevelOf", "InterruptPriority",
-	} {
-		if _, ok := typ.MethodByName(banned); ok {
-			t.Fatalf("★ 基座方法集里出现了 %q —— 解释函数必须归类型自己的包", banned)
-		}
-	}
-}
 
 // TestMarkContractLivesInIO：标记的**叫法**只有一处契约（键名 + 取值）。
 //

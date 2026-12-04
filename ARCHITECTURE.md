@@ -1370,17 +1370,48 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 
 ## 八、判据总表
 
-### 结构层（`internal/architecture/test/`）
+### 结构约束：由**编译期图制品**守，不用测试守（2026-12-04 裁定）
 
-| 判据 | 断言 |
-| --- | --- |
-| `TestDeviceDoesNotDependOnAgentBase` | device 闭包不含 `agent/agent` |
-| `TestAgentBaseDoesNotDependOnDeviceModule` | 基座闭包不含 `kernelmod/device` |
-| `TestExecContractLivesInLeafPackage` | `agent/api` 闭包无本仓内部包 |
-| `TestDeviceFaceExposesPluginToolSurface` | 面有 `PluginTools`/`ToolDefOf`/`PluginToolParallelSafe`；**且不许暴露整张 `ToolRegistry`** |
-| `TestDeviceFaceExposesStageFiltering` | 面有 `RunStage` |
-| `TestPluginVisibleGateIsNarrow` | `PluginVisibleGate` 只有 1 个方法 |
-| `TestTypeDepsExcludeMainAgent` | 四个类型包闭包不含主 agent 实现包 |
+模块依赖图的**唯一权威**是 `Module.Requires()/Provides()`：
+
+```
+cmd/homed-depgraph  编译期 kernelboot.Build ⇒ BFS 分层 ⇒ depgraph.bin
+                    图内含每模块 Layer（层号编译期定死）+ 双重 hash：
+                      ① 图内自校验        防文件损坏
+                      ② 内嵌 hash 绑定二进制  防"改了 Requires 但图没重生成" ⇒ 拒绝启动
+cmd/homed           运行期 PlanFromGraph 读回，不重算
+```
+
+`Build` 自己验**环**与**设施缺失**（`UnresolvableError{Missing, Cycle}`，
+实测造环得 `循环依赖或等待环上的模块: [a b]`）。所以以下原先写在
+`architecture/test/` 的判据**已删**（用户裁定：用 `go list` 手写第二张图既
+重复又更弱 —— `.Imports` 只取直接 import，实测漏包）：
+
+- `invariants_test.go`（8）：`TestKernelloopKnowsNoAgent` / `TestSecurityDoesNotImportAgent` /
+  `TestAgentHasNoImplementationImports` / `TestKnownUnfinishedImportsAreListed` /
+  `TestHooksHasExactlyFourSlots` / `TestRuntimeHooksSlotSet` /
+  `TestSurfaceHasFiveAccessors` / `TestBlockIDsAgree`
+- `device_base_independence_test.go`（3）、`agentloop_independence_test.go`（3）、
+  `agent_base_independence_test.go`（2）、`agent_types_registered_test.go`（3）
+
+同理删除**反射钉接口长相**的判据（加个字段/方法就要改判据，纯属过度约束）：
+`agent_capability_test.go`（4）、`device_tool_surface_test.go`（3）、
+`interrupt_marks_test.go` 的 `TestSharedPackagesDoNotInterpretInterruptMarks`、
+`virtual_host_surface_contract_test.go`（4）、`facade_boundary_test.go`（1）。
+
+CI 里那道 `go list -deps` 扫 8 对"禁止反向依赖"的 shell 门也删了。
+
+**诚实记录**：其中 4 对约束在编译期抓不到（反向不成环 —— 实测）：
+
+```
+agent/agent → kernelboot     plugin → kernelboot
+sdk → kernelboot             kstate → cmd
+```
+
+`kernelboot` 是装配器（不是模块），模块图管不到它。用户裁定：**不设门**，
+靠代码评审遵守。`kernelmod` / `pluginhost` / `update` 合法 import kernelboot
+（它们实现 `Module` / 用 `Scheduler`），所以"禁止任何人 import kernelboot"
+本身也是错的规则。
 
 ### 行为层
 
