@@ -33,7 +33,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"runtime/debug"
 	"sync"
 
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
@@ -314,16 +313,14 @@ func stripCallerAgent(args map[string]interface{}) {
 	delete(args, callerAgentArgKey)
 }
 
-func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map[string]interface{}, callerAgent string) (ret interface{}, err error) {
+func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map[string]interface{}, callerAgent string) (interface{}, error) {
 	if r == nil {
 		return nil, agentIO.ToolNotFound(name)
 	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			log.Printf("[stage] tool %s handler panic: %v\n%s", name, rec, debug.Stack())
-			err = fmt.Errorf("tool %s handler panic: %v", name, rec)
-		}
-	}()
+	// ★ 不 catch handler 的 panic（用户裁定 2026-12-04）：
+	//   「内置插件永远不崩溃，崩溃就说明没有达到上线标准」。
+	//   捕获 = 插件带着损坏的内部状态继续服务（工具/通道还在表里），
+	//   比崩溃更危险。让它穿出去，在上层响亮报错。
 	full := withCallerAgent(args, callerAgent)
 	defer stripCallerAgent(full)
 

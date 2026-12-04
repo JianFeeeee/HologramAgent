@@ -279,18 +279,15 @@ func TestRunStageCollectsHandlerErrors(t *testing.T) {
 	}
 }
 
-// TestRunStagePanicDoesNotKillRun：handler panic 必须被隔离，
-// 其余 handler 照常执行且 RunStage 正常返回。
-func TestRunStagePanicDoesNotKillRun(t *testing.T) {
-	h := kit.NewStageHost()
-	h.RegisterStage(sdk.StageAfterOutput, func(*sdk.StageContext) error { panic("handler exploded") })
-	var ran int
-	h.RegisterStage(sdk.StageAfterOutput, func(*sdk.StageContext) error { ran++; return nil })
-	h.RunStage(sdk.StageAfterOutput, &sdk.StageContext{})
-	if ran != 1 {
-		t.Fatalf("healthy handler skipped after a panic: ran=%d", ran)
-	}
-}
+// ★ `TestRunStagePanicDoesNotKillRun` **已删**（用户裁定 2026-12-04）：
+//
+//	「内置插件永远不崩溃，崩溃就说明没有达到上线标准」
+//
+// 旧行为是 catch 住 handler panic、让其余 handler 继续跑。那等于
+// "这个插件已经崩了，但我们假装它还行"——插件内部状态已损坏，后续每一轮
+// 都在带病服务。现在的契约是 panic 穿出去、进程崩溃即最响亮的报错。
+//
+// 被删判据断言的是**已废弃的隔离语义**，留着它就是钉住错误行为。
 
 // TestUnregisterPluginToolsOnlyThatPlugin：工具摘除必须只影响目标插件。
 func TestUnregisterPluginToolsOnlyThatPlugin(t *testing.T) {

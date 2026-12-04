@@ -772,11 +772,30 @@ rg -n "ParentOf" internal/                    # 记录表的子关系读口
 
 ★ 第一版门禁就是后者（只检查通道、不检查目标）—— 判据当场抓到。
 
-### 7.3 内置插件 panic 不走 `detachPlugin`
+### 7.3 内置插件 panic —— **不适用**（用户裁定 2026-12-04）
 
-proc 插件崩溃有完整链（摘工具/stage/通道/反代 + 健康计数 + 退避重启）。
-内置插件（同进程）只有 `registry.go:1494` 在 `Stop` 的 goroutine 里 `recover()`
-—— 运行期 panic 会把工具/通道/stage 留在表里。
+> 「内置插件永远不崩溃，崩溃就说明没有达到上线标准」
+
+这条原先是"待实现"：说内置插件 panic 后注册面留在表里，该像 proc 插件一样
+走 `detachPlugin`。裁定之后它不再是缺口 —— **兜底本身才是问题**：
+catch 一个 panic 等于让插件带着损坏的内部状态继续服务，比崩溃更危险。
+
+已删除 6 处插件回调路径的 `recover()`（commit 见下）：
+
+| 位置 | 原来 catch 的是什么 |
+| --- | --- |
+| `kit/toolreg.go:ExecuteToolCtx` | 插件工具 handler panic → 转成 `err` 返回 |
+| `kit/stagehost.go:runEntries` | stage handler panic → 只留日志，其余 handler 继续 |
+| `plugin/registry.go:Shutdown` | 插件 `Stop()` panic → 只留日志，继续停别的 |
+| `io/channel.go:ExecuteToolCtx` | 设备 `Execute` panic → 转成 `err` 返回 |
+| `agenttype/callbacks.go:startLoop` | 插件类型 `Loop` panic → 只留日志 |
+| `device/toolexec_single.go:executeWithBounds` | 执行链总兜底 → 转成 `ToolError` |
+
+★ 第 6 条最关键：前 5 条拆掉后，只要它还在，panic 就会被转成一条
+"看起来正常的工具失败结果"，兜底等于复活。删除它之后 panic 才真正穿到进程边界。
+
+**判据**：删掉 ``TestRunStagePanicDoesNotKillRun``（断言的是已废弃的隔离语义）。
+**变异验证**：注册一个 panic 的 stage handler ⇒ 进程崩（实测栈穿到 `runEntries`）。
 
 ### 7.4 崩溃路径零判据
 
@@ -1343,7 +1362,9 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
    （commit `cd2bb587`）。执行链只留 `DeviceFace.Execute` 一条路。
    历史描述（保留）：device 同时 Provides 两个；`DeviceFace.Execute` 已存在 ⇒ `FacToolExec` 可能可去名，
    但判据与独立工具在用。
-3. **内置插件 panic 是否纳入**（§7.3）。
+3. ~~**内置插件 panic 是否纳入**~~ —— **已裁定（用户 2026-12-04）：
+   不适用**。内置插件零崩溃是上线标准；兜底（`recover()`）已从 6 处插件
+   回调路径删除，panic 直接穿到进程边界。详见 §7.3。
 
 ---
 
