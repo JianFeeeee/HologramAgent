@@ -13,7 +13,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"runtime/debug"
 	"time"
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
@@ -65,15 +64,14 @@ func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentI
 
 // executeWithBounds 是"真正执行 + 全部边界处理"的那一层。
 func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) (out toolOutcome) {
-	// ⑦ 出向脱敏 / 入向审查：放在 defer 里覆盖**全部**出口（含 panic）。
+	// ⑦ 出向脱敏 / 入向审查：放在 defer 里覆盖全部正常出口。
+	//
+	// ★ 不 catch panic（用户裁定 2026-12-04）：
+	//   「内置插件永远不崩溃，崩溃就说明没有达到上线标准」。
+	//   旧兜底把 panic 转成 ToolError 返回 —— 那等于"工具崩了，模型看到一条
+	//   像正常失败的结果，插件带着损坏状态继续被调"。让它穿出去，进程崩溃
+	//   本身就是最响亮的报错。日志脱敏与内容审查仍覆盖正常返回。
 	defer func() {
-		if r := recover(); r != nil {
-			stack := debug.Stack()
-			logTool(h.AgentID(), "tool %s panic: %v\n%s", tc.Name, r, stack)
-			te := kit.NewToolError("panic", "", fmt.Sprintf("Tool %s panicked: %v", tc.Name, r),
-				"This is a tool-side fault, not an argument problem. Do not retry with the same input; pick another tool or tell the user.")
-			out = toolOutcome{Text: te.Error(), Raw: te}
-		}
 		if out.Text == "" {
 			return
 		}

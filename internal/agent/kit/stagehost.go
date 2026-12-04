@@ -173,7 +173,12 @@ func (h *StageHostType) RunStage(stage sdk.Stage, ctx *sdk.StageContext) {
 	h.runEntries(stage, ctx, entries)
 }
 
-// runEntries 执行已取好的条目快照（并行 + panic 隔离 + 错误收集）。
+// runEntries 执行已取好的条目快照（并行 + 错误收集）。
+//
+// ★ **不隔离 panic**（用户裁定 2026-12-04）：「内置插件永远不崩溃，崩溃就
+// 说明没有达到上线标准」。handler 在独立 goroutine 里跑，panic 会直接带崩
+// 进程 —— 这正是要的效果：崩溃本身就是最响亮的报错，而不是留一个"状态已
+// 损坏但还在服务"的插件。
 func (h *StageHostType) runEntries(stage sdk.Stage, ctx *sdk.StageContext, entries []stageEntry) {
 	if len(entries) == 0 {
 		return
@@ -185,11 +190,7 @@ func (h *StageHostType) runEntries(stage sdk.Stage, ctx *sdk.StageContext, entri
 		wg.Add(1)
 		go func(fn sdk.StageHandler) {
 			defer wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					log.Printf("[stage] handler panic: %v", r)
-				}
-			}()
+			// ★ 不 catch handler panic（用户裁定：内置插件零崩溃是上线标准）。
 			if err := fn(ctx); err != nil {
 				errCh <- err
 			}

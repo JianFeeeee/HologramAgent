@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -891,12 +890,7 @@ func (m *IOManager) ExecuteToolCtx(ctx context.Context, name string, args map[st
 		// 走不到这里；走到这里就是"这个工具本实例确实没有"。
 		return nil, ToolNotFound(name)
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("[io] tool %s execute panic: %v\n%s", name, r, debug.Stack())
-			err = fmt.Errorf("tool %s execute panic: %v", name, r)
-		}
-	}()
+	// ★ 不 catch 设备执行的 panic（用户裁定：内置插件零崩溃是上线标准）。
 	return candidates[0].dev.Execute(name, bindExecCtx(ctx, args))
 }
 

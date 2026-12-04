@@ -1721,18 +1721,16 @@ func (r *Registry) StopAll() {
 	r.mu.Unlock()
 
 	// 并行停：每个插件一个 goroutine，等全部完成。
-	// 单个插件 panic 不带崩整个关停（那会让剩下的插件全停不掉），
-	// 也不静默吞掉（留下日志）。
+	//
+	// ★ 不 catch Stop 的 panic（用户裁定 2026-12-04）：
+	//   「内置插件永远不崩溃，崩溃就说明没有达到上线标准」。
+	//   旧行为是 catch 住只留一行日志 —— 那等于"Stop 崩了的插件带着没释放的
+	//   资源继续活在表里"。让它崩：Stop 都是进程退出路径，崩溃本身就是响亮报错。
 	var wg sync.WaitGroup
 	for _, t := range stoppers {
 		wg.Add(1)
 		go func(tg stopTarget) {
 			defer wg.Done()
-			defer func() {
-				if rec := recover(); rec != nil {
-					log.Printf("[plugin] stop %s panic: %v", tg.plugin.Name(), rec)
-				}
-			}()
 			// stop handler（解绑通道等）必须先于 Stop：见 runStopHandlers 注释。
 			if tg.sdkRef != nil {
 				tg.sdkRef.RunStopHandlers()

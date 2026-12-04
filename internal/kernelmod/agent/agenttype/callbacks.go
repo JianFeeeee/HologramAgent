@@ -12,7 +12,6 @@ package agenttype
 
 import (
 	"context"
-	"log"
 
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 
@@ -67,14 +66,8 @@ func startLoop(def pubsdk.AgentTypeDef, a *agent.Agent) {
 		return
 	}
 	queue := def.Spec.Scheduler == pubsdk.SchedulerStandard
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[agenttype] %s loop panic: %v", a.ID(), r)
-			}
-		}()
-		runLoop(def, a, queue)
-	}()
+	// ★ 不 catch Loop 的 panic（用户裁定：内置插件零崩溃是上线标准）。
+	go runLoop(def, a, queue)
 }
 
 // runLoop 是**这一种类型的** agentloop（阻塞流水线）。
