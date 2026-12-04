@@ -93,7 +93,6 @@ func (e *workerEntry) Dispose() string {
 func newWorkerEntry(id string, a any, m *M, parentID string, ioM *agentIO.IOManager, ctx context.Context, cancel context.CancelFunc) *workerEntry {
 	base := &child.Child{
 		LogIdentity: child.LogIdentity{ID: id},
-		IO:          ioM,
 		Ctx:         ctx,
 		Cancel:      cancel,
 		ParentID:    parentID,

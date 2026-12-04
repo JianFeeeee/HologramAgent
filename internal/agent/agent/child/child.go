@@ -35,8 +35,6 @@ import (
 	"errors"
 	"log"
 	"sync"
-
-	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 )
 
 // Kind 是子 agent 的类型标签。
@@ -83,8 +81,11 @@ type Child struct {
 	// Kind 是本实例的类型标签（Add 时由 Entry.Kind() 写入）。
 	LogIdentity
 
-	// IO 是本子自己的 IOManager（独立输入入口 + 共享通道登记表 + 父视图回退）。
-	IO *agentIO.IOManager
+	// ★ 2026-12-04 删除 `IO` 字段。
+	//
+	// 它**零读取**（全仓 grep：只有 4 处写入），却是一条现成的旁路：
+	// 谁拿到 Child 就能拿到那个实例的 IOManager 本体。子实例的设施一律
+	// 经它自己的 `*agent.Agent`（面 / 窄口）取，登记表只留"身份与生命周期"。
 
 	// Ctx / Cancel 是本子**自己的**取消域。
 	//

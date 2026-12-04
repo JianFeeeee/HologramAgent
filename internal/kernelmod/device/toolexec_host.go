@@ -29,7 +29,13 @@ import (
 
 // IOAccess 是设备与通道（device 自己的资源池）。
 type IOAccess interface {
-	// IO 返回内核唯一的 IOManager（设备表 + 通道登记表）。
+	// IO 返回内核唯一的 IOManager —— **只给不需要实例裁剪的动作**
+	// （落盘/诊断/登记表接线）。
+	//
+	// ★ 执行设备工具**必须用调用方传进来的 IOView**（`Execute` 的 view 参数），
+	//   不许用它：这是全局表，模型点名调一个渲染面没给的设备工具照样命中。
+	//   详见 `Executor.Execute` 的注释（实测过：自派生视图少了闸门接线，
+	//   静默退回"完整授权"）。
 	IO() *agentIO.IOManager
 }
 

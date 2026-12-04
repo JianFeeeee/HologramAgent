@@ -192,6 +192,23 @@ func (v *IOView) ExecuteToolCtx(ctx context.Context, name string, args map[strin
 	return v.real.ExecuteToolCtx(ctx, name, args)
 }
 
+// DeviceOfTool 报告某工具是否由**本实例可见**的设备提供，并给出设备名。
+//
+// ★ 与 `real.DeviceOfTool` 的差别就是"可见"二字：不可见通道提供的工具
+//
+//	对调用方而言**不存在**（它调不到，详见 ExecuteToolCtx 的授权闸）。
+//	执行链用它决定要不要再查 `device/<id>` 那道细闸。
+func (v *IOView) DeviceOfTool(name string) (string, bool) {
+	ch, ok := v.channelOfTool(name)
+	if !ok {
+		return "", false
+	}
+	if !v.OutputAllowed(ch) {
+		return "", false
+	}
+	return ch, true
+}
+
 // channelOfTool 反查某设备工具属于哪条通道（找不到 ⇒ ok=false）。
 //
 // ★ 找不到即放行：设备工具可能由不声明通道的 device 提供（诊断类），

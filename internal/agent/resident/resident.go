@@ -302,7 +302,6 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		Child: &childpkg.Child{
 			ID:   opts.ID,
 			Kind: childpkg.KindResident,
-			IO:   childIO,
 			// 驻留子的 ctx 用**子自己载体的**（它已 Start，有自己的调度循环）。
 			// 与 rt 不同：rt 的 carrier 不 Start，ctx 由骨架单独派生。
 			Ctx:      child.Ctx(),

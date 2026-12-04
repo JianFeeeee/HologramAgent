@@ -296,6 +296,22 @@ class H(BaseHTTPRequestHandler):
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "admin_child", {"action": "list"})])
 
+        if "建孙探针" in text and not has_tool_msg:
+            # 子侧：点名调 admin_child(create) —— 必须被 side 门禁拒掉。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "grand-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "孙探针",
+                            "input_chs": "agentcli"}})])
+
+        if "点名调 output_send__" in text and not has_tool_msg:
+            # 子侧：点名调一个**出站通道**（用来验 allowed_outputs 收窄）。
+            ch = text.split("点名调 output_send__", 1)[1].strip().split()[0]
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "output_send__" + ch,
+                             {"payload": "narrow-probe", "type": "text"})])
+
         if "点名调" in text and not has_tool_msg:
             tool = text.split("点名调", 1)[1].strip().split()[0]
             return self._respond(body, content=None, tool_calls=[
@@ -431,6 +447,59 @@ class H(BaseHTTPRequestHandler):
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "output_send__" + ch,
                              {"payload": "e2e-io-probe", "type": "text"})])
+
+        # ---- 机制边界（2026-12-04 补：这轮改动缺的判据场景）----
+
+        if "!disable" in text and not has_tool_msg:
+            # 插件禁用 ⇒ 它注册的通道必须从 device 的表里**摘除**（不留死通道）。
+            pl = text.split("!disable", 1)[1].strip() or "remotedevice"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "plugin_disable", {"name": pl})])
+
+        if "!enable" in text and not has_tool_msg:
+            pl = text.split("!enable", 1)[1].strip() or "remotedevice"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "plugin_enable", {"name": pl})])
+
+        if "!subchild" in text and not has_tool_msg:
+            # 子**不能建孙**：先由主 agent 建一个子，子开工后自己调
+            # admin_child(create) —— 那次必须被基座转交前拒掉。
+            #
+            # ★ 判据要点：拒绝理由必须是「父侧的管理动作」/「另一侧」，
+            #   不是「工具不存在」（后者说明渲染面裁了、执行面靠"找不到"兜底，
+            #   是两条完全不同的路径）。孙更不能被真建出来。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "sc-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "建孙探针：调用 admin_child 创建 grand-x",
+                            "input_chs": "agentcli"}})])
+
+        if "!narrowout" in text and not has_tool_msg:
+            # allowed_outputs 收窄：子只被授权 webui ⇒ 它的 output_send__cli 必须被拒。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "no-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "点名调 output_send__cli",
+                            "input_chs": "agentcli",
+                            "allowed_outputs": "webui"}})])
+
+        if "!devprobe" in text and not has_tool_msg:
+            # ★ 设备工具的执行面门禁（2026-12-04）：子只授权 webui ⇒
+            #   `devicedetect`（属 devicectl 通道）必须在**执行面**被拒。
+            #   渲染面早就裁掉了它；此前执行链拿全局设备表照样命中（遗留口子）。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "resident", "action": "create",
+                    "arg": {"id": "dev-%d" % (int(time.time()) % 1000000),
+                            "task_prompt": "点名调 devicedetect",
+                            "input_chs": "agentcli",
+                            "allowed_outputs": "webui"}})])
+        if "!slotchild" in text and not has_tool_msg:
+            # 槽工具按 side 裁：SideChild 的槽工具**父侧看不见**（注册者自己也看不见）。
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "graph_recall", {"query": "probe"})])
 
         if "!ota" in text and not has_tool_msg:
             return self._respond(body, content=None, tool_calls=[

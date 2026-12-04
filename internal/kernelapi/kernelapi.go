@@ -575,6 +575,14 @@ type ChannelDecl struct {
 	Def agentIO.ChannelDef
 	// Handler 是出站通道的执行体（入站为 nil）。
 	Handler func(args map[string]interface{}) (interface{}, error)
+	// Dev 是**完整设备声明**（RegisterChannel 交出的 agentIO.Device）。
+	//
+	// ★ 为什么声明里可以带 Device：它是插件**交出的能力描述**（名/类型/
+	//   工具表/执行体），不是"对内核表的引用"。plghost 收下它记进声明，
+	//   device 拿它建表 —— 插件仍然不碰 IOManager。
+	//
+	// 非 nil ⇒ device 直接把该对象注册进设备表（Handler/OutputCaps 无效）。
+	Dev agentIO.Device
 }
 
 // ───────────────────────── 工具 / 阶段 ─────────────────────────

@@ -114,8 +114,11 @@ func (m *M) AssignRealtime(target *agent.Agent, name string) error {
 	if m == nil || target == nil {
 		return fmt.Errorf("rt 通道划拨：agent 为空")
 	}
-	if target.IO() == nil {
-		return fmt.Errorf("rt 通道划拨：本 agent 没有 io")
+	// ★ 存在性检查用窄口 `InputQueue()`（不是已删的 IO()，也不是面）：
+	//   AssignRealtime 只划归属、不改可见性，判的只是"目标已装配可收输入"。
+	//   判面会在无内核的判据构造里误红（那里按设计不挂面）。
+	if target.InputQueue() == nil {
+		return fmt.Errorf("rt 通道划拨：目标 agent 没有输入队列（未装配）")
 	}
 	df := m.A.DeviceFaceOf()
 	if df == nil {
@@ -705,7 +708,6 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		Child: &child.Child{
 			ID:     opts.ID,
 			Kind:   child.KindRT,
-			IO:     childIO,
 			Ctx:    ctx,
 			Cancel: cancel,
 			// 入站通道：回调里投递用；Stop 时由骨架注销（单数/复数共用同一段）。

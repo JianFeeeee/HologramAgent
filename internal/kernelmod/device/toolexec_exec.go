@@ -52,14 +52,27 @@ type ExecDeps struct {
 type AgentHandle = agentAPI.AgentHandle
 
 // Execute 执行一批工具调用，返回与入参**同序**的结果。
-func (x *Executor) Execute(ctx context.Context, h AgentHandle, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
+//
+// view 是**调用方实例的 IO 视图**（由 `DeviceView.Execute` 传自己的 v.io）。
+//
+// ★ 为什么视图由调用方给、而不是执行链自己派生：
+//
+//	面即边界。执行链是**进程级**设施，它不知道该实例的授权事实该怎么裁；
+//	自派生一份视图的后果实测过 —— `VirtualIO(agentID, !isChild, nil)` 少了
+//	`SetAllowedFunc`，视图退回"空副本 = 完整授权"，于是"未授权"与"未限制"
+//	同形，门禁静默失效（子实例点名调 devicedetect 照样执行成功）。
+//	传进来的视图已经过 device 的闸门接线，能执行什么与看得见什么是同一件事。
+//
+// view 为 nil（无内核的判据/独立工具）⇒ 不做设备工具裁剪，与改造前一致。
+func (x *Executor) Execute(ctx context.Context, h AgentHandle,
+	view *agentIO.IOView, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if x == nil || x.deps == nil {
 		return failAll(calls, "工具执行设施未注入依赖（装配错误）：本次调用未执行")
 	}
 	if h == nil {
 		return failAll(calls, "工具执行缺少实例句柄（装配错误）：本次调用未执行")
 	}
-	return runBatch(ctx, x.deps, h, calls)
+	return runBatch(ctx, x.deps, h, view, calls)
 }
 
 // failAll 给每条调用一个**响亮**的失败结果（不静默返回空）。

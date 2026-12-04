@@ -60,7 +60,7 @@ func TestInvisiblePluginToolIsDeniedAtExecution(t *testing.T) {
 	deps := &ExecDeps{Tools: toolAccess{tr}}
 	h := &visHandle{id: "agent-x", hidden: map[string]bool{"cli": true}}
 
-	out := dispatch(t.Context(), deps, h, agentAPI.ToolCall{Name: "cmd_run"})
+	out := dispatch(t.Context(), deps, h, nil, agentAPI.ToolCall{Name: "cmd_run"})
 	if called {
 		t.Fatal("★ 不可见插件的工具被执行了 —— 渲染面裁了、执行面没裁" +
 			"（deny_plugins 形同虚设：看不见但调得了）")
@@ -90,7 +90,7 @@ func TestVisiblePluginToolStillRuns(t *testing.T) {
 	deps := &ExecDeps{Tools: toolAccess{tr}}
 	h := &visHandle{id: "agent-x"} // 无 hidden ⇒ 全可见
 
-	out := dispatch(t.Context(), deps, h, agentAPI.ToolCall{Name: "cmd_run"})
+	out := dispatch(t.Context(), deps, h, nil, agentAPI.ToolCall{Name: "cmd_run"})
 	if out.Denied {
 		t.Fatalf("★ 可见插件的工具被拒了 —— 门禁写成了死闸（插件工具全废）: %q", out.Text)
 	}
@@ -113,7 +113,7 @@ func TestOwnerlessToolAlwaysRuns(t *testing.T) {
 	deps := &ExecDeps{Tools: toolAccess{tr}}
 	h := &visHandle{id: "agent-x", hidden: map[string]bool{"cli": true}}
 
-	out := dispatch(t.Context(), deps, h, agentAPI.ToolCall{Name: "kernel_tool"})
+	out := dispatch(t.Context(), deps, h, nil, agentAPI.ToolCall{Name: "kernel_tool"})
 	if out.Denied {
 		t.Fatalf("★ 无归属工具被当成插件工具裁掉了（内核族会整块消失）: %q", out.Text)
 	}

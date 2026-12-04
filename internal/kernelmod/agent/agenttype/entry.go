@@ -30,7 +30,6 @@ func newEntry(def pubsdk.AgentTypeDef, a *agent.Agent, id string) *pluginChild {
 	return &pluginChild{
 		base: &child.Child{
 			LogIdentity: child.LogIdentity{ID: id, Kind: child.Kind(def.Type)},
-			IO:          a.IO(),
 			Ctx:         ctx,
 			Cancel:      cancel,
 			ParentID:    a.ParentSource(),

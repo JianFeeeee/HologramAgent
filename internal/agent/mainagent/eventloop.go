@@ -96,9 +96,7 @@ func (m *Module) handleInterruptEvent(evt *agentIO.InputEvent) {
 		// 调度器多在半路忙当前任务，其余消息还没被 pumpInbox 搬进队列，
 		// 只数 sched.queue 会得到 0，配额随之失效（实测过）。
 		pending := 0
-		if m.a.IO() != nil {
-			pending = m.a.PendingInputCount()
-		}
+		pending = m.a.PendingInputCount()
 		n := m.sched.ArmStop(pending)
 		log.Printf("[agent] stop requested by %s/%s (queued=%d will be short-circuited at pre-action)",
 			evt.Source, evt.OutputChannel, n)
@@ -518,10 +516,8 @@ func (m *Module) pruneDeclared(evt *agentIO.InputEvent) bool {
 	if p, ok := evt.Payload["context_policy"].(string); ok && p != "" {
 		return p == pubsdk.ContextPolicyPrune
 	}
-	if m.a.IO() != nil {
-		if chDef, ok := m.a.ChannelDefOf(evt.Source); ok {
-			return chDef.ContextPolicy == pubsdk.ContextPolicyPrune
-		}
+	if chDef, ok := m.a.ChannelDefOf(evt.Source); ok {
+		return chDef.ContextPolicy == pubsdk.ContextPolicyPrune
 	}
 	return false
 }
@@ -541,10 +537,8 @@ func (m *Module) RecallDeclared(evt *agentIO.InputEvent) bool {
 	if p, ok := evt.Payload["recall_policy"].(string); ok && p != "" {
 		return p != pubsdk.RecallPolicyNone
 	}
-	if m.a.IO() != nil {
-		if chDef, ok := m.a.ChannelDefOf(evt.Source); ok && chDef.RecallPolicy != "" {
-			return chDef.RecallPolicy != pubsdk.RecallPolicyNone
-		}
+	if chDef, ok := m.a.ChannelDefOf(evt.Source); ok && chDef.RecallPolicy != "" {
+		return chDef.RecallPolicy != pubsdk.RecallPolicyNone
 	}
 	return true
 }
@@ -558,9 +552,6 @@ func (m *Module) RecallDeclared(evt *agentIO.InputEvent) bool {
 // 注入是 fire-and-forget 的，插件那边看不到错误；至少要在内核日志里留下
 // 「你声明的清洗没生效」的痕迹，否则排查时只能看到「记忆里的内容很脏」。
 func (m *Module) cleanInputFor(evt *agentIO.InputEvent, input string) string {
-	if m.a.IO() == nil {
-		return input
-	}
 	if name, ok := evt.Payload["cleaner_name"].(string); ok && name != "" {
 		if chDef, ok := m.a.ChannelDefOf(name); ok && chDef.Cleaner != nil {
 			return chDef.Cleaner(input)

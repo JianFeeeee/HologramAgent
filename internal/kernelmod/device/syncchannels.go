@@ -62,7 +62,13 @@ func (d *Device) SyncChannels() {
 		if d.io.GetDevice(name) != nil {
 			continue
 		}
-		if err := d.io.RegisterDevice(&declDevice{decl: dl}); err != nil {
+		// ★ 声明里带了**完整设备对象**（`RegisterChannel` 交出的）⇒ 直接注册它；
+		//   否则按名/能力位/handler 造一个 declDevice。
+		dev := agentIO.Device(&declDevice{decl: dl})
+		if dl.Dev != nil {
+			dev = dl.Dev
+		}
+		if err := d.io.RegisterDevice(dev); err != nil {
 			log.Printf("[device] register output channel %q (plugin %s) failed: %v", name, dl.Plugin, err)
 		}
 	}
@@ -83,10 +89,12 @@ func (d *Device) SyncChannels() {
 	//
 	//    ★ 只摘"由声明投影而来"的那些：`declDevice` 是我们的类型，
 	//      别的实现（remotedevice 等自己注册的设备）不归这里管。
+	//
+	// ★ 判据是"**声明里没有它**"而不是"它是不是 declDevice"：
+	//   经 `RegisterChannel` 交出完整设备对象的，类型是插件自己的 ——
+	//   只认 declDevice 会漏摘（真内核实测：禁用 remotedevice 后 devicectl
+	//   通道仍留在表里）。
 	for _, dev := range d.io.ListDevices() {
-		if _, ok := dev.(*declDevice); !ok {
-			continue
-		}
 		if _, want := wantOut[dev.Name()]; want {
 			continue
 		}
