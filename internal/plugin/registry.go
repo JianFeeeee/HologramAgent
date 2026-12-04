@@ -1056,6 +1056,24 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 		return nil
 	}
 
+	// regChannel：**完整设备声明**（替代 SDK 直接 iom.RegisterDevice）。
+	//
+	// ★ 只记声明，不碰 IOManager —— 与 regOutput/regInput 同一条纪律。
+	regChannel := func(chName string, dev agentIO.Device) error {
+		if dev == nil {
+			return fmt.Errorf("regchannel: nil device")
+		}
+		r.noteDecl(ChannelDecl{
+			Plugin: name, Name: chName, Output: true,
+			Caps: dev.OutputCapabilities(), Desc: dev.Description(),
+			Def: dev.ChannelDef(), Dev: dev,
+		})
+		return nil
+	}
+	regChannelUnreg := func(chName string) {
+		r.forgetChannel(name, chName)
+	}
+
 	regInput := func(chName string, def sdk.ChannelDef) error {
 		r.noteDecl(ChannelDecl{
 			Plugin: name, Name: chName, Output: false,
@@ -1094,6 +1112,8 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 		RegAgentType:      agentTypeReg,
 		RegAgentTypeUnreg: agentTypeUnreg,
 		RegAPI:            regAPI,
+		RegChannel:        regChannel,
+		RegChannelUnreg:   regChannelUnreg,
 		RegOutput:         regOutput,
 		RegOutputUnreg:    regOutputUnreg,
 		RegInput:          regInput,
@@ -1618,6 +1638,12 @@ func (r *Registry) detachPlugin(name string) {
 	}
 	if chans := r.releasePluginChannels(name); len(chans) > 0 {
 		log.Printf("[plugin] %s: removed IO channels %v", name, chans)
+		// ★ 声明摘除后必须通知 device 重建 IO 表（和 noteDecl 对称）。
+		//   漏掉这里的后果（真内核实测）：插件禁用后声明已从表里删掉，
+		//   但 device 的 SyncChannels 再也不跑，devicectl 通道永远留在表里
+		//   —— 模型看得见、调一次失败一次。
+		//   detachPlugin 在 Disable 的锁外调用，这里发通知不会自死锁。
+		r.publishPluginsChanged("", "channel-release", name)
 	}
 	// 释放**反代声明**（2026-11-16 补）。
 	//

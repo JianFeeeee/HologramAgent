@@ -84,7 +84,7 @@ func TestPluginTypeIsAssembledByKernel(t *testing.T) {
 	}
 	// ★ 插件的 Loop 是**输入驱动**的（阻塞流水线：取输入 → 建帧 → 调 Loop）。
 	//   所以判据要投一条输入，而不是直接调一个槽函数 —— 那才是生产路径。
-	a.IO().InjectInputTo("test", "test", "hello", map[string]interface{}{"content": "hello"})
+	a.InjectInput("test", "test", "hello", map[string]interface{}{"content": "hello"})
 	deadline := time.Now().Add(2 * time.Second)
 	for !loopRan.Load() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

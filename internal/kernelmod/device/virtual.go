@@ -180,7 +180,7 @@ func (v *DeviceView) Execute(ctx context.Context, h agentAPI.AgentHandle, calls 
 	if v == nil || v.exe == nil {
 		return nil
 	}
-	return v.exe.Execute(ctx, h, calls)
+	return v.exe.Execute(ctx, h, v.io, calls)
 }
 
 // ───────────────────────── ch 面 ─────────────────────────

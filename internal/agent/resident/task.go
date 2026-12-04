@@ -385,7 +385,7 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 	if v, ok := evt.Payload["no_memory"].(bool); ok {
 		noMemory = v
 	}
-	if !noMemory && m.A.IO() != nil {
+	if !noMemory {
 		if chDef, ok := m.A.ChannelDefOf(evt.Source); ok && chDef.NoMemory {
 			noMemory = true
 		}
@@ -430,10 +430,8 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 
 	// 计算层用的清洗文本（不改原文）：通道 Cleaner 提取语义内容后用于向量化/提关键词
 	cleanInput := input
-	if m.A.IO() != nil {
-		if chDef, ok := m.A.ChannelDefOf(evt.Source); ok && chDef.Cleaner != nil {
-			cleanInput = chDef.Cleaner(input)
-		}
+	if chDef, ok := m.A.ChannelDefOf(evt.Source); ok && chDef.Cleaner != nil {
+		cleanInput = chDef.Cleaner(input)
 	}
 
 	// upload_* 字段一并转发：webui 的 EventRawInput 订阅方靠它们还原附件卡片。

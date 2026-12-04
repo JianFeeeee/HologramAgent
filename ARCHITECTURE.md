@@ -247,8 +247,13 @@ KernelToolDefs() []sdk.ToolDef                         // 内核族工具（算�
 RegisterExtSlot(owner string, tools []registry.Tool) error // 槽内工具唯一写入口
 SlotTools() []registry.Tool                            // 按 side 裁，不按 owner
 RunStage(stage pubsdk.Stage, ctx *pubsdk.StageContext)  // 按实例插件表过滤
-Execute(ctx, agentAPI.AgentHandle, []agentAPI.ToolCall) []agentAPI.BatchResult
+Execute(ctx, agentAPI.AgentHandle, view *agentIO.IOView, []agentAPI.ToolCall) []agentAPI.BatchResult
 ```
+
+★ `Execute` 的 `view` 参数（2026-12-04）是**本实例的 IO 视图**，由 `DeviceView`
+传自己的 `v.io`。执行链的第③步（设备工具）拿它执行，不再用全局 `IOManager`：
+全局表意味着"渲染面裁掉了、模型点名调照样成功"。视图由调用方给，执行链不
+自派生（自派生会漏 `SetAllowedFunc` 接线，静默退回"完整授权"）。
 
 **★ `Plugins() PluginHost` 已删**（2026-12-03，用户裁定「为什么 agent 会直接持有插件
 管理器本体？」）：把管理器本体交出去，上层就能拿它做任何事；面只回答它该回答的问题
@@ -336,6 +341,19 @@ device.onPluginsChanged
 基座.SubscribeDeviceFace
   只处理 agent_id == 自己 ⇒ MountDeviceFaceFromKernel() 重挂字段
 ```
+
+**发布口共三处**（2026-12-04 补齐第三处）：
+
+| 触发 | 位置 | reason |
+| --- | --- | --- |
+| 插件注册一条通道/工具声明 | `noteDecl` | `channel-decl` |
+| 授权变更（SetGrant/ClearGrant） | 各处 grant 写入 | `grant` |
+| **插件卸载/禁用/崩溃（声明被摘）** | **`detachPlugin` → `releasePluginChannels`** | **`channel-release`** |
+
+★ 第三处原先缺失（真内核实测）：禁用 `remotedevice` 后声明已从 plghost 删掉，
+但**没有发通知** ⇒ device 的 `SyncChannels` 再也不跑 ⇒ `devicectl` 通道永远留在
+表里，模型看得见、调一次失败一次。机制（`SyncChannels` 的"多的摘"）是对的，
+缺的是**触发它的那条通知**。
 
 **为什么必须两层**：一个底层变化波及多个实例，而基座只关心自己那一个。
 由 device 做"底层变化 → 受影响实例"的换算，基座只按 id 过滤。
@@ -1395,6 +1413,19 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 
 **全部做过变异验证**（改坏实现 ⇒ 红 ⇒ 改回 ⇒ 绿）。本仓被“永远绿的假判据”骗过多次。
 
+### 执行面与渲染面必须同一把尺（2026-12-04）
+
+| 面 | 判定点 | 失效后果（实测） |
+| --- | --- | --- |
+| 插件工具 | `dispatch` 第②步 → `h.PluginVisible(owner)` | `deny_plugins:["cli"]` 的实例"看不见、调得了" |
+| **设备工具** | `dispatch` 第③步 → **调用方传入的 `IOView`**（`Execute(view)`） | 渲染面裁掉 `devicedetect`，模型点名调照样在全局表命中并执行（`{"devices":[]}`） |
+| 内核族工具 side | 基座**转交前** `toolBatch` 的 `toolSideDenied` | 子能调 `admin_child` 建孙 |
+
+★ 第③步的视图**必须由调用方给**（`DeviceView.Execute` 传自己的 `v.io`），
+不能在执行链里自派生：自派生时 `VirtualIO(agentID, !isChild, nil)` 少了
+`SetAllowedFunc` 接线，视图退回"空副本 = 完整授权"，**未授权与未限制同形**，
+门禁静默失效（本轮第一版改造就踩了这个，e2e 第 5 条红）。
+
 ### 本轮新增判据的变异证据（详细）
 
 | 改坏什么 | 哪条判据变红 |
@@ -1467,6 +1498,7 @@ python3 scripts/kernel-stress/e2e-structure.py <DATA>/cli.sock
 python3 scripts/kernel-stress/e2e-round7.py   <DATA>/cli.sock "$KCLI_KEY" <DATA>/boot.log
 python3 scripts/kernel-stress/e2e-extreme.py  <DATA>/cli.sock "$KCLI_KEY" <DATA>/boot.log
 python3 scripts/kernel-stress/e2e-io.py       <DATA>/cli.sock "$KCLI_KEY" <DATA>/boot.log
+python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA>/boot.log <DATA>
 ```
 
 ★ **每套必须独立数据目录**：`e2e-structure` 会把 `cli` 通道划给子，后续套的输入
@@ -1484,6 +1516,24 @@ python3 scripts/kernel-stress/e2e-io.py       <DATA>/cli.sock "$KCLI_KEY" <DATA>
 
 **e2e-io 13 条**（§五·补 的判据）：出站通道建表 / 入站通道建表 /
 插件归属已填 / `output_send__cli` 真发出 / 插件工具面仍通 / `plugin_list` 走实例视图。
+
+**e2e-mechanism 8 条**（机制边界，2026-12-04）——每条都钉"机制真的接线生效"，
+不是"代码里有个 if"：
+
+| # | 输⼊ | 验的是 | 变异证据 |
+| --- | --- | --- | --- |
+| 1 | `!disable remotedevice` | 声明摘除 ⇒ device 摘掉 `devicectl` 投影（`removed (declaration gone)`）+ `channel-release` 通知真的发了 | 去掉 `detachPlugin` 里的 publish ⇒ 通道永远留存 |
+| 2 | `!enable remotedevice` | 摘了能回来（表由声明重建） | — |
+| 3 | `!subchild` | 子建孙被拒，且理由是「另一侧的内核工具」（不是「工具不存在」） | 去掉 `toolSideDenied` ⇒ 孙被建出来 |
+| 4 | `!narrowout` | `allowed_outputs` 收窄到 `webui` ⇒ 子的 `output_send__cli` 被拒（**渲染面裁掉该工具**） | — |
+| 5 | `!devprobe` | 未授权子点名调 `devicedetect`（属 `devicectl`）在**执行面**被拒 | 执行链退回全局 `IOManager`（旧实现）⇒ 子执行成功（实测 `{"devices":[]}`） |
+| 6 | `!slotchild` | `SideChild` 槽工具父侧看不见（按 side 裁） | — |
+| 7 | 插件变更 | 通知是**定向**的（每次只通知受波及实例，不是全量广播） | — |
+| 8 | 任意 | 通道归属落盘 `<DATA>/channels/registry.json` 含 owner | — |
+
+★ 第 1 条的判据**读摘除日志**而不是再问一次表：同一 cli 会话里第二次
+`!outch` 会被 mock 的"已有工具结果"分支吃掉（它只在首轮生成工具调用），
+于是又读到摘除前那条结果 —— 这是实测踩过的假红形态。
 
 ### 已知坑
 

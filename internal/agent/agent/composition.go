@@ -30,14 +30,21 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 )
 
-// IO 返回本 agent 的 IO 管理器（输入入口 / 输出设备 / 通道登记表）。
-func (a *Agent) IO() *agentIO.IOManager {
-	if a == nil {
-		return nil
-	}
-	return a.io
-}
-
+// ★ 2026-12-04 删除 `IO()`。
+//
+// 它把**本实例的 IOManager 本体**交出去，是父子全量句柄清除之后最后一条
+// 残留旁路：调用方拿到它就能 `ListChannels()` / `GetAllTools()` /
+// `ToolDefOf()` —— 全是**全局**表，绕开实例的设备面（授权在渲染面生效、
+// 在这里失效）。
+//
+// 替换成窄口（各自只回答一个问题，都走面）：
+//
+//	InputChan()        本实例输入队列（私有入口，不涉及可见性）
+//	DeviceToolDefs()   可见的设备/通道工具声明（执行前 schema 校验）
+//	ChannelDefOf()     可见入站通道的策略
+//	PendingInputCount() 待处理条数
+//	IOView()           虚视图（诊断/渲染用）
+//
 // ★ 2026-11-25 删除 `Provider()` / `SetProvider()` / `ProviderManager()`。
 //
 // 三个都是**裸句柄访问器**，零生产调用，但它们的存在本身就是后门：

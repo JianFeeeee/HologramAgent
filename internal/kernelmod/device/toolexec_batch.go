@@ -33,12 +33,13 @@ import (
 	"sync"
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
+	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
 // runBatch 执行一批工具（并发或串行），返回同序结果。
-func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
+func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if len(calls) == 0 {
 		return nil
 	}
@@ -46,7 +47,7 @@ func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, calls []agentA
 	results := make([]agentAPI.BatchResult, len(calls))
 	if !batchParallelSafe(calls, deps) {
 		for i := range calls {
-			results[i] = runOne(ctx, deps, h, calls[i])
+			results[i] = runOne(ctx, deps, h, view, calls[i])
 		}
 		return results
 	}
@@ -56,7 +57,7 @@ func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, calls []agentA
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			results[idx] = runOne(ctx, deps, h, calls[idx])
+			results[idx] = runOne(ctx, deps, h, view, calls[idx])
 		}(i)
 	}
 	wg.Wait()
@@ -64,7 +65,7 @@ func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, calls []agentA
 }
 
 // runOne 执行单条工具调用。
-func runOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) agentAPI.BatchResult {
+func runOne(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) agentAPI.BatchResult {
 	res := agentAPI.BatchResult{CallID: tc.ID, Name: tc.Name}
 
 	// ① 工具声明（标记随结果返回，内核不解释业务含义）。
@@ -97,7 +98,7 @@ func runOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.Tool
 	}
 
 	// ④ 真实执行（路由 + 授权 + 超时 + 取消 + 脱敏 + 审查，全在 single.go）。
-	out := executeOne(ctx, deps, h, tc)
+	out := executeOne(ctx, deps, h, view, tc)
 	res.Text = out.Text
 	res.Raw = out.Raw
 	res.Denied = out.Denied

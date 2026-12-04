@@ -81,15 +81,17 @@ func startLoop(def pubsdk.AgentTypeDef, a *agent.Agent) {
 //
 //	取输入 → 建帧 → 调插件的 Loop → 收帧里的回复 → 发出去 → 下一条
 func runLoop(def pubsdk.AgentTypeDef, a *agent.Agent, queue bool) {
-	iom := a.IO()
-	if iom == nil {
+	// ★ 只取**本实例的输入队列**（窄口），不拿 IOManager 本体 ——
+	//   队列只是"我自己的入口"，不是资源表。
+	in := a.InputQueue()
+	if in == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(a.Ctx())
 	defer cancel()
 
 	for {
-		evt := nextInput(ctx, iom, queue)
+		evt := nextInput(ctx, in, queue)
 		if evt == nil {
 			return
 		}
@@ -108,12 +110,12 @@ func runLoop(def pubsdk.AgentTypeDef, a *agent.Agent, queue bool) {
 // nextInput 取下一条输入（nil = ctx 已结束，循环该退出）。
 //
 // queue=true 按到达顺序；false 用单槽（最新者胜 —— 排队中的旧值被丢弃）。
-func nextInput(ctx context.Context, iom *agentIO.IOManager, queue bool) *agentIO.InputEvent {
+func nextInput(ctx context.Context, in <-chan *agentIO.InputEvent, queue bool) *agentIO.InputEvent {
 	if queue {
 		select {
 		case <-ctx.Done():
 			return nil
-		case evt := <-iom.InputChan():
+		case evt := <-in:
 			return evt
 		}
 	}
@@ -122,14 +124,14 @@ func nextInput(ctx context.Context, iom *agentIO.IOManager, queue bool) *agentIO
 	select {
 	case <-ctx.Done():
 		return nil
-	case evt := <-iom.InputChan():
+	case evt := <-in:
 		latest = evt
 	default:
 	}
 	drain := true
 	for drain {
 		select {
-		case evt := <-iom.InputChan():
+		case evt := <-in:
 			latest = evt
 		default:
 			drain = false
@@ -141,7 +143,7 @@ func nextInput(ctx context.Context, iom *agentIO.IOManager, queue bool) *agentIO
 	select {
 	case <-ctx.Done():
 		return nil
-	case evt := <-iom.InputChan():
+	case evt := <-in:
 		return evt
 	}
 }

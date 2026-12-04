@@ -37,7 +37,7 @@ type toolOutcome struct {
 }
 
 // executeOne 执行单条工具调用。
-func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) toolOutcome {
+func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) toolOutcome {
 	// ① 参数不可用（被 max_tokens 截断 / JSON 写坏）：不要拿残缺参数去调工具。
 	if msg, ok := tc.Arguments["__arg_error"].(string); ok && msg != "" {
 		logTool(h.AgentID(), "tool %s skipped: arguments unusable (truncated or malformed)", tc.Name)
@@ -60,11 +60,11 @@ func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.
 	}
 
 	// ⑤⑥⑦ 执行 + 边界处理。
-	return executeWithBounds(ctx, deps, h, tc)
+	return executeWithBounds(ctx, deps, h, view, tc)
 }
 
 // executeWithBounds 是"真正执行 + 全部边界处理"的那一层。
-func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (out toolOutcome) {
+func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) (out toolOutcome) {
 	// ⑦ 出向脱敏 / 入向审查：放在 defer 里覆盖**全部**出口（含 panic）。
 	defer func() {
 		if r := recover(); r != nil {
@@ -91,7 +91,7 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, tc ag
 
 	done := make(chan toolOutcome, 1)
 	go func() {
-		done <- dispatch(runCtx, deps, h, tc)
+		done <- dispatch(runCtx, deps, h, view, tc)
 	}()
 
 	timeout := resolveToolTimeout(deps, tc.Name)
@@ -115,7 +115,7 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, tc ag
 //	③ io.ExecuteToolCtx        通道/设备工具
 //
 // ★ 未命中任何一处 ⇒ 响亮报错并给出可执行指引（不静默成功）。
-func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) toolOutcome {
+func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) toolOutcome {
 	// ① 注册表（谁拥有能力谁登记）。
 	//
 	// ★ 走 `kit` 的注册表执行体，**不回调基座**：路由在 2026-11-27 之后是
@@ -165,26 +165,30 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, tc agentAPI.To
 		}
 	}
 
-	// ③ io / 设备工具。
-	if deps.IO != nil {
-		if ioM := deps.IO.IO(); ioM != nil {
-			// 设备授权闸：指令类工具按 device/<id> 查同一道闸。
-			if _, isDeviceTool := ioM.DeviceOfTool(tc.Name); isDeviceTool {
-				if id, _ := tc.Arguments["device_id"].(string); id != "" && !checkOutputGate(deps, h.AgentID(), h.IsChild(), "device/"+id) {
-					return toolOutcome{
-						Text: fmt.Sprintf("Device [%s] is not authorized for this agent "+
-							"(see output_list_channels for available device/<id> channels, or use devicedetect)", id),
-						Denied: true,
-					}
+	// ③ io / 设备工具（**经本实例视图**，与渲染面同一把尺）。
+	//
+	// ★ 此前这里是 `deps.IO.IO().ExecuteToolCtx(...)` —— 全局设备表。
+	//   后果与插件工具那一侧同形：渲染面按 `allowedOutputs` 裁掉了
+	//   `files_*` / `device_*`，模型**点名**调它照样在全局表里命中并执行。
+	//   视图的 `ExecuteToolCtx` 先过 `OutputAllowed` 再转给 real，
+	//   于是"看得见"与"调得到"是同一个判定的两次使用。
+	if view != nil {
+		// 设备授权闸：指令类工具按 device/<id> 查同一道闸。
+		if _, isDeviceTool := view.DeviceOfTool(tc.Name); isDeviceTool {
+			if id, _ := tc.Arguments["device_id"].(string); id != "" && !checkOutputGate(deps, h.AgentID(), h.IsChild(), "device/"+id) {
+				return toolOutcome{
+					Text: fmt.Sprintf("Device [%s] is not authorized for this agent "+
+						"(see output_list_channels for available device/<id> channels, or use devicedetect)", id),
+					Denied: true,
 				}
 			}
-			result, err := ioM.ExecuteToolCtx(ctx, tc.Name, tc.Arguments)
-			if err == nil {
-				return toolOutcome{Text: kit.RenderToolResult(tc.Name, result), Raw: result}
-			}
-			if !agentIO.IsToolNotFound(err) {
-				return toolOutcome{Text: fmt.Sprintf("Tool %s failed: %v", tc.Name, err)}
-			}
+		}
+		result, err := view.ExecuteToolCtx(ctx, tc.Name, tc.Arguments)
+		if err == nil {
+			return toolOutcome{Text: kit.RenderToolResult(tc.Name, result), Raw: result}
+		}
+		if !agentIO.IsToolNotFound(err) {
+			return toolOutcome{Text: fmt.Sprintf("Tool %s failed: %v", tc.Name, err)}
 		}
 	}
 

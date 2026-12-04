@@ -102,6 +102,11 @@ type APIRegistrar = pubsdk.APIRegistrar
 type OutputChannelRegistrar = pubsdk.OutputChannelRegistrar
 type OutputChannelUnregistrar = pubsdk.OutputChannelUnregistrar
 type InputChannelRegistrar = pubsdk.InputChannelRegistrar
+
+// ChannelRegistrar / ChannelUnregistrar 是**完整设备声明**的注册面
+// （替代 SDK 直接 iom.RegisterDevice —— 那会绕过 plghost 的记账）。
+type ChannelRegistrar func(name string, dev agentIO.Device) error
+type ChannelUnregistrar func(name string)
 type ChannelDef = pubsdk.ChannelDef
 
 // 中断优先级的取值再导出：内置插件用 sdk.PriorityL4 声明“立即打断”，
@@ -274,6 +279,10 @@ type PluginSDK struct {
 	tracker    TrackerAPI
 	config     ConfigAPI
 	tool       ToolAPI
+
+	// regChannel / regChannelUnreg 是**完整设备声明**的注册回调（声明式）。
+	regChannel      ChannelRegistrar
+	regChannelUnreg ChannelUnregistrar
 
 	selftestMu sync.Mutex
 	selftest   *VirtualInstance
@@ -538,9 +547,13 @@ type SDKConfig struct {
 	RegAPI            APIRegistrar
 	RegOutput         OutputChannelRegistrar
 	RegOutputUnreg    OutputChannelUnregistrar
-	RegInput          InputChannelRegistrar
-	PluginMgr         PluginManager
-	SourceVis         SourceVisibility
+	// RegChannel 登记一条**完整设备声明**（替代直接 iom.RegisterDevice）。
+	RegChannel ChannelRegistrar
+	// RegChannelUnreg 撤销一条完整设备声明。
+	RegChannelUnreg ChannelUnregistrar
+	RegInput        InputChannelRegistrar
+	PluginMgr       PluginManager
+	SourceVis       SourceVisibility
 	// KernelControl 是内核重启/关机通道（WebUI 用）。nil = 未接该能力。
 	KernelControl KernelControlAPI
 
@@ -610,6 +623,9 @@ func New(name string, cfg SDKConfig) *PluginSDK {
 		logger:    log.Default(),
 		pluginMgr: cfg.PluginMgr,
 		sourceVis: cfg.SourceVis,
+
+		regChannel:      cfg.RegChannel,
+		regChannelUnreg: cfg.RegChannelUnreg,
 
 		status:     cfg.Status,
 		supervisor: cfg.Supervisor,
@@ -702,15 +718,17 @@ func (s *PluginSDK) OutputChan() <-chan *agentIO.OutputEvent {
 }
 
 func (s *PluginSDK) RegisterChannel(name string, dev agentIO.Device) error {
-	if s.iom != nil {
-		return s.iom.RegisterDevice(dev)
+	// ★ 走**声明**而不是直接 iom.RegisterDevice（2026-12-04）：
+	//   直接写表会绕过 plghost 的记账 ⇒ 插件禁用时那条通道不会被摘除。
+	if s.regChannel != nil {
+		return s.regChannel(name, dev)
 	}
 	return nil
 }
 
 func (s *PluginSDK) UnregisterChannel(name string) {
-	if s.iom != nil {
-		s.iom.UnregisterDevice(name)
+	if s.regChannelUnreg != nil {
+		s.regChannelUnreg(name)
 	}
 }
 

@@ -235,8 +235,10 @@ func (m *Module) validateArgsAgainstSchema(tc agentAPI.ToolCall) *sdk.ToolError 
 	if def := m.a.PluginToolDef(tc.Name); def != nil {
 		return validateToolArgs(tc.Arguments, def.Parameters)
 	}
-	if io := m.a.IO(); io != nil {
-		if def, ok := io.ToolDefOf(tc.Name); ok {
+	// ② 设备/通道工具：按**面的**设备工具表取 schema（不可见插件/通道的工具
+	//    不在表里 ⇒ 放行；它调不到）。
+	for _, def := range m.a.DeviceTools() {
+		if def.Name == tc.Name {
 			return validateToolArgs(tc.Arguments, def.Parameters)
 		}
 	}
@@ -266,8 +268,8 @@ func (m *Module) ToolParallelSafe(name string) bool {
 	if safe, ok := m.a.PluginToolParallelSafe(name); ok {
 		return safe
 	}
-	if ioM := m.a.IO(); ioM != nil {
-		if def, ok := ioM.ToolDefOf(name); ok {
+	for _, def := range m.a.DeviceTools() {
+		if def.Name == name {
 			return def.ParallelSafe && !def.Serial
 		}
 	}
