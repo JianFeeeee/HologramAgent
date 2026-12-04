@@ -461,6 +461,15 @@ type SecurityGate interface {
 	ClampPriority(declared string, privileged bool) string
 	// Store 返回变量库（明文 ↔ 别名）。
 	Store() SecretStore
+	// ScrubLog 清洗要写进日志的文本（**日志脱敏的唯一入口**）。
+	//
+	// ★ 为什么在安全模块而不是调用方（用户裁定 2026-12-04）：
+	//   脱敏是安全职责。调用方各自拼一遍，等于"哪些内容不能落盘"这条
+	//   策略有多个实现者，漂移不会被审计看到。
+	//
+	//   与 `ScrubInbound` 的分工：那个管**进模型上下文**的内容，本方法管
+	//   **落盘**的文本（日志是永久的，比上下文更危险）。
+	ScrubLog(text, where string) string
 }
 
 // SecurityScope 是单个 agent 的策略执行视图。

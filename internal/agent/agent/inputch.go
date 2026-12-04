@@ -27,12 +27,14 @@ func (a *Agent) ExecuteInputChannels(tc agentAPI.ToolCall) string {
 	}
 	name, _ := tc.Arguments["name"].(string)
 
-	// ★ 用**视图**而不是裸取全局表：子实例该只看自己持有的那些
-	//   （`IOView` 按 Owner 过滤，根实例看全部）。裸取 `a.io.InputChannels()`
-	//   会让子看见全部通道 —— 而它调不进去，白烧一轮往返。
+	// ★ 走**设备面**（2026-12-03）：面按 Owner 裁（子只看自己持有的），
+	//   并且**填好 Plugin 归属**（IOManager 不再持有插件归属，device 从
+	//   虚拟插件管理器填）。用 `a.IOView()` 会漏掉归属 —— 渲染出来是"注册插件: -"。
 	var all []agentIO.InputChannel
-	if v := a.IOView(); v != nil {
-		all = v.InputChannels()
+	if df := a.DeviceFaceOf(); df != nil {
+		all = df.InputChannels()
+	} else if v := a.IOView(); v != nil {
+		all = v.InputChannels() // 无面兜底（独立使用）
 	}
 	if len(all) == 0 {
 		return "没有任何已注册的 inputch。"
@@ -53,9 +55,19 @@ func (a *Agent) ExecuteInputChannels(tc agentAPI.ToolCall) string {
 		if name == "" {
 			return "view=detail 需要 name 参数（inputch 名）"
 		}
-		ch, ok := a.io.LookupInputChannel(name)
-		if !ok {
-			return fmt.Sprintf("inputch %q 未注册", name)
+		// ★ 从**本实例可见集合**里找（那批已由 device 填好 Plugin 归属）。
+		//   直接 `a.io.LookupInputChannel` 拿到的是裸表项 —— `Plugin` 为空，
+		//   于是 detail 渲染成"注册插件: -"（真内核实测）。
+		var ch agentIO.InputChannel
+		found := false
+		for _, c := range all {
+			if c.Name == name {
+				ch, found = c, true
+				break
+			}
+		}
+		if !found {
+			return fmt.Sprintf("inputch %q 未注册（或不在本实例可见范围内）", name)
 		}
 		return renderInputChannelDetail(ch)
 	default:

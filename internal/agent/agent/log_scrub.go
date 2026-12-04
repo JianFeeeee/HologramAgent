@@ -15,12 +15,20 @@ package agent
 //
 // ## 具体泄漏点（2026-10-18 审计）
 //
-//	task.go:1031  log.Printf("[agent] tool %s result: %s", ..., TruncateStr(result, 100))
-//	              ← 工具输出可能含服务端回显的凭据（enc_shell 跑 curl 拿 200）
-//	task.go:967   log.Printf("[agent] tool %s raw_arguments: %s", ..., TruncateStr(tc.RawArguments, 300))
-//	              ← 模型给的原始参数。正常是别名，但插件工具可能被直接传明文
+//	task.go  log.Printf("[agent] tool %s result: %s", ...)
+//	         ← 工具输出可能含服务端回显的凭据（enc_shell 跑 curl 拿 200）
+//	task.go  log.Printf("[agent] tool %s raw_arguments: %s", ...)
+//	         ← 模型给的原始参数。正常是别名，但插件工具可能被直接传明文
 //
 // 两处都**原样打印**，没有经过 security.Replace。
+//
+// ★ 2026-12-04：这两处**不再截断**（原先 `TruncateStr(result, 100)`）。
+//
+//	截断的目的是"防泄密"，而防泄密由本函数（脱敏）负责 —— 两件事混在一起
+//	的结果是日志降级成"只能看前 100 字符"，**不能作为排查/判据的证据**
+//	（e2e 判据被迫只匹配前缀片段，非常脆弱）。
+//
+//	现在：**脱敏后全量记录**。体积由日志轮转控制，不靠截断。
 //
 // ## 实现
 //
@@ -28,33 +36,26 @@ package agent
 // 空安全：security.Global() 未初始化时原样返回（不 panic、不阻塞）。
 // 幂等：已是别名（sec_xxx）的文本再扫一次不会被改动。
 
-import (
-	"log"
-)
-
-// scrubForLog 清洗要写进日志的文本。
+// scrubForLog 清洗要写进日志的文本 —— **委托给安全模块**（唯一入口）。
 //
-// where 用于日志里标注拦截位置（如 "tool_result:enc_shell"），
-// 便于事后审计"哪些工具的输出带凭据"。
-// ★ 2026-11-04：从包级自由函数改为 Agent 方法（变量库走 a.SecretStore()）。
-// 原实现读 security.Global() —— 那绕开了统一挂载点，见 RelevanceContext.SecretStore。
+// ★ 2026-12-04（用户裁定「不应该安全模块负责日志脱敏吗？」）：
+//
+//	脱敏是安全职责。此前这里自己拼 `Store.Replace` + 自己打"拦截了一笔"
+//	的日志，于是"哪些内容不能落盘"这条策略有两个实现者。
+//	现在只有 `security.Runtime.ScrubLog` 一处，本方法只是 nil 安全的转发。
 func (a *Agent) scrubForLog(text, where string) string {
-	if text == "" {
+	if a == nil || text == "" {
 		return text
 	}
-	st := a.SecretStore()
-	if st == nil {
+	g := a.Gate()
+	if g == nil {
 		return text
 	}
-	out, evts := st.Replace(text, "log:"+where, nil)
-	if len(evts) == 0 {
+	scrubber, ok := g.(interface {
+		ScrubLog(text, where string) string
+	})
+	if !ok {
 		return text
 	}
-	// 拦截本身要记一笔（不打印原文，只打印模式与长度）——
-	// 否则运维不知道"这个工具经常吐凭据"，也就不会去修插件。
-	for _, e := range evts {
-		log.Printf("[security] log block %s <- %s (%d bytes), raw content not written to disk",
-			where, e.Kind, e.Len)
-	}
-	return out
+	return scrubber.ScrubLog(text, where)
 }
