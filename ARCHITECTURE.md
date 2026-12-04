@@ -222,27 +222,37 @@ kernelapi.SecurityGate  输出授权判定点（唯一实现）
 
 ### 3.2 它对外只暴露一个面
 
-`kernelapi.DeviceFace`（19 个方法，实测 `go doc ./internal/kernelapi DeviceFace`）：
+`kernelapi.DeviceFace`（26 个方法，实测 `go doc ./internal/kernelapi DeviceFace`）：
 
 ```go
 AgentID() string
-Plugins() PluginHost                                   // 插件面（Grant 表运算）
+PluginVisible(name) bool                               // ★ 插件可见性（不交出管理器本体）
 Tools() []agentIO.ToolDef                              // 设备工具（算定）
-Channels() []agentIO.ChannelInfo                       // 出站通道（算定）
+Channels() []agentIO.ChannelInfo                       // 出站通道（算定，按闸门裁）
 GetDevice(name) agentIO.Device
-OutputAllowed(channel) bool                            // 查算定索引
-InputChannels() []agentIO.InputChannel                 // 入站通道（算定）
-AssignChannel / AssignChannelWithCapability / OrphanChannel   // ★ 通道划分（§7.7）
-PluginTools() []agentIO.ToolDef                        // ★ 插件工具（算定）
-ToolDefOf(name) *agentIO.ToolDef                       // ★ O(1)
-ToolOwnerOf(name) string                               // ★ 归属（不在表里 ⇒ ""）
-PluginToolParallelSafe(name) (safe, found bool)         // ★
-KernelToolDefs() []sdk.ToolDef                         // ★ 内核族工具（算定）
-RegisterExtSlot(owner string, tools []registry.Tool) error // ★ 槽内工具唯一写入口
-SlotTools() []registry.Tool                            // ★ 不按 owner 裁
-RunStage(stage pubsdk.Stage, ctx *pubsdk.StageContext)  // ★ 按实例插件表过滤
+OutputAllowed(channel) bool                            // 问安全闸门（唯一判定点）
+InputChannels() []agentIO.InputChannel                 // 入站通道（算定；Plugin 归属已填）
+AssignChannel / AssignChannelWithCapability / OrphanChannel   // 通道划分（§7.7）
+RestoreChannel(name, owner, capacity) error            // ★ 回滚专用（恢复原归属）
+RegisterInbound(ch) error / UnregisterInbound(name) error   // ★ 入站登记唯一写入口
+InputChannelDef(name) (ChannelDef, bool)               // 通道策略
+InputChannel(name) (InputChannel, bool)                // 单条可见通道
+GetChannelCapabilities(channel) OutputCapability
+ReturnEvents(events, channel) (moved, failed int)      // 退回通道
+PluginTools() []agentIO.ToolDef                        // 插件工具（算定）
+ToolDefOf(name) *agentIO.ToolDef                       // O(1)
+ToolOwnerOf(name) string                               // 归属（不在表里 ⇒ ""）
+PluginToolParallelSafe(name) (safe, found bool)
+KernelToolDefs() []sdk.ToolDef                         // 内核族工具（算定，按 side）
+RegisterExtSlot(owner string, tools []registry.Tool) error // 槽内工具唯一写入口
+SlotTools() []registry.Tool                            // 按 side 裁，不按 owner
+RunStage(stage pubsdk.Stage, ctx *pubsdk.StageContext)  // 按实例插件表过滤
 Execute(ctx, agentAPI.AgentHandle, []agentAPI.ToolCall) []agentAPI.BatchResult
 ```
+
+**★ `Plugins() PluginHost` 已删**（2026-12-03，用户裁定「为什么 agent 会直接持有插件
+管理器本体？」）：把管理器本体交出去，上层就能拿它做任何事；面只回答它该回答的问题
+（`PluginVisible`、通道的 `Plugin` 字段）。agent 包现在**零处**碰 `Plugins()`。
 
 **派生口**（窄契约，实现方无需显式声明）：
 
@@ -393,6 +403,74 @@ EventToolsReady（"插件与通道已全部就位"的唯一信号）
 ```
 
 ⚠️ 在 `device.Init` 里恢复会得到 `restored=0, skipped=2`（实测）——那时插件还没注册通道。
+
+---
+
+## 五·补、IO 通道：声明归 plghost，表归 device（2026-12-03）
+
+用户裁定：
+
+> 「把 iomanager 持有的插件相关逻辑还给 plghost，iomanager 只是面向 plghost 的
+> 虚拟插件管理器的部分高层抽象（由 device 负责）」
+>
+> 「device 不是持有虚拟 plghost 吗？直接操作对象不就好了？还要什么拉取？
+> 拉取场景只出现在更新虚拟管理器的场景」
+
+### 终态
+
+```text
+插件 → SDK（RegisterOutputChannel / RegisterInputChannel）
+        ↓
+plghost  只记**声明** ChannelDecl{Plugin, Name, Output, Caps, Desc, Def, Handler}
+         └ 不碰 IOManager（此前 regOutput 直接 iom.RegisterDevice 是越权）
+        ↓ 内容变化时发一条 EventPluginsChanged（reason=channel-decl）
+device   onPluginsChanged → SyncChannels()
+         └ 经**虚拟插件管理器** ChannelDecls() 读声明，自己建/摘 IOManager 的表
+IOManager 只存数据：设备表 / 通道登记表 / 队列 —— **不知道"插件"这个概念**
+```
+
+### 三处"去插件化"
+
+| 之前 | 现在 |
+| --- | --- |
+| `InputChannel.Plugin` 字段（IOManager 记插件归属） | **删**；`DeviceView.InputChannels()` 返回时由 device 从虚拟管理器填 |
+| `IOManager.RegisterInputChannelFrom(plugin, ...)` | **删**；`RegisterInputChannel(name, def)` 不带插件概念 |
+| `DeviceFace.Plugins() PluginHost` | **删** → `PluginVisible(name) bool`（agent 包零处碰管理器本体） |
+
+### 为什么"直接操作对象"而不是常态拉取
+
+device 持有虚拟插件管理器对象 —— 平时要通道表就**直接读那个对象**。
+只有对象内容变了（插件注册/卸载/授权变更）才由通知触发重建投影。
+在装配期额外同步一次是错的：那时对象还没有任何声明，同步是空转。
+
+### 判据（真内核）
+
+`scripts/kernel-stress/e2e-io.py`（13 条断言）：出站通道建表、入站通道建表、
+插件归属已填、`output_send__cli` 真发出、插件工具面仍通、`plugin_list` 走实例视图。
+
+---
+
+## 五·补二、日志：脱敏归 security，全量记录（2026-12-04）
+
+用户裁定：
+
+> 「不应该安全模块负责日志脱敏吗？」
+> 「为什么不记录全量日志？」
+
+### 两条
+
+| 项 | 内容 |
+| --- | --- |
+| 脱敏入口 | `security.Runtime.ScrubLog(text, where)` —— **唯一实现**；`SecurityGate.ScrubLog` 是面。`Agent.scrubForLog` 只是委托 |
+| 记录体积 | 工具结果 / 原始参数**脱敏后全量**记录，不再 `TruncateStr(…, 100/300)` |
+
+### 为什么
+
+- 脱敏此前在 agent 包（自己拼 `Store.Replace` + 自己打"拦截了一笔"），于是
+  「哪些内容不能落盘」有**两个实现者**，漂移不会被安全审计看到。
+- 截断本是**防泄密**手段，而防泄密由 `ScrubLog` 负责 —— 两件事混在一起的后果是
+  日志降级成"只能看前 100 字符"，**不能作为排查/判据证据**（e2e 判据被迫只匹配
+  前缀片段，非常脆弱）。体积由日志轮转控制。
 
 ---
 
@@ -1378,13 +1456,23 @@ core.defaults.rollback.max_retries=100000   auto_rollback=false
 # 解密：security.NewConfigCodec(<DATA>/security.key hex→32B, nil).Open(enc)
 ```
 
-跑回归：
+跑回归（**四套，各用独立数据目录**）：
 
 ```bash
-KCLI_KEY=<key> python3 scripts/kernel-stress/e2e-structure.py <DATA>/cli.sock
+export KCLI_KEY=$(sqlite3 <DATA>/config.db \
+  "select value from config_webui where key='api_key';")
+# ⚠️ api_key 是加密的，需 ConfigCodec 解开；或从插件侧 Settings().Get 取明文
+
+python3 scripts/kernel-stress/e2e-structure.py <DATA>/cli.sock
+python3 scripts/kernel-stress/e2e-round7.py   <DATA>/cli.sock "$KCLI_KEY" <DATA>/boot.log
+python3 scripts/kernel-stress/e2e-extreme.py  <DATA>/cli.sock "$KCLI_KEY" <DATA>/boot.log
+python3 scripts/kernel-stress/e2e-io.py       <DATA>/cli.sock "$KCLI_KEY" <DATA>/boot.log
 ```
 
-**5 条断言**（实测全过）：
+★ **每套必须独立数据目录**：`e2e-structure` 会把 `cli` 通道划给子，后续套的输入
+全被那个子抢走 ⇒ 假红（实测过）。
+
+**e2e-structure 5 条**：
 
 | 输入 | 验的是 |
 | --- | --- |
@@ -1393,6 +1481,9 @@ KCLI_KEY=<key> python3 scripts/kernel-stress/e2e-structure.py <DATA>/cli.sock
 | `!plugtool` | 插件工具经 device 执行链 |
 | `!mkchild <id>` | 跨实例视图：子建成并开工（`is_child:true`） |
 | `!listchild` | 通道归属生效（输入转到子侧） |
+
+**e2e-io 13 条**（§五·补 的判据）：出站通道建表 / 入站通道建表 /
+插件归属已填 / `output_send__cli` 真发出 / 插件工具面仍通 / `plugin_list` 走实例视图。
 
 ### 已知坑
 
