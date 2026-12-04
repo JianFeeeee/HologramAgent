@@ -789,7 +789,7 @@ func (m *IOManager) AssignInputChannel(name, agentID string, capacity int) error
 // ★ `SetChannelRegistry` 已删（2026-11-30，用户裁定"全部删除"）。
 //
 // 它让子实例与父**共用同一份**入站通道登记表 ⇒ 子看得见所有通道，
-// "Owner 归属"这套隔离形同虚设（plan.md §3「ioch 迁移」点名的那一条）。
+// "Owner 归属"这套隔离形同虚设（本轮 ioch 迁移点名的那一条缺陷）。
 //
 // 现在每个 IOManager 自带一份私有登记表；跨实例看通道只经虚拟设备面。
 

@@ -1601,16 +1601,30 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 
 1. **架构探查只用 codegraph**（`codegraph_explore` / `node` / `callers` / `impact`）。
    grep 只用于**验证判据**（出现次数）、看编译器输出。
-2. **提交前四绿**：`go build ./...` = 0、`go vet ./...` = 0、`gofmt -l internal/` 干净、
-   `go test ./... -count=1 -race` 全绿；再在**干净 worktree** 复验才能 push。
-3. **判据必须能红**。写完做**变异验证**（改坏 ⇒ 确认红 ⇒ 改回 ⇒ 确认绿）。
-4. **`plan.md` / `plan-new.md` / `todo.md` / `rplan.md` 永不提交**（`.gitignore` 已排除）。
-5. **凡有 `Mount*` 的方法，装配点必须有一行对应调用** —— 本仓踩过四次
+2. **提交前三绿 + 一个 e2e**：`go build ./...` = 0、`go vet ./...` = 0、
+   `gofmt -l internal/` 干净，外加**真内核 + mock LLM 的 e2e 全 PASS**
+   （`scripts/kernel-stress/`，每套独立数据目录）。再在干净 worktree 复验才能 push。
+3. **本仓零进程内判据**（2026-12-04 用户裁定，**唯一的测试纪律**）：
+   - 仓里**不许出现任何** `_test.go`（CI 有「判据门」硬拦）。
+   - **白盒不行**：反射数方法/字段、`go list` 扫依赖图 —— 后者是编译期
+     制品（`depgraph.bin` + 双重 hash）的职责，手写第二张图既重复又更弱。
+   - **灰盒也不行**：测试自己造装配再断言返回值。它给出的是"装配由测试
+     完成"的虚假安全感 —— 本仓四个真缺陷（`subscribeDeviceFace` 自死锁、
+     `SetOnChange` 恢复期不通知、子实例没 `DataDir`、`computeSlotTools`
+     未按 side 裁）**全部由 e2e 抓到，灰盒判据全绿**。
+   - **唯一验证手段**：`scripts/kernel-stress/` 的 mock LLM 黑箱 e2e
+     （真内核、真装配、从外部观察行为）。
+   - **为什么**：任何内部重构都不许牵扯测试修改。判据一旦钉住实现形状，
+     重构就变成"改代码 + 改测试"，而 CI 红只说明测试过时、不说明代码坏。
+4. **变异验证**（只对 e2e 用）：新加一条 e2e 断言时，先改坏实现确认它变红，
+   再改回确认变绿。**不能变红的断言等于不存在。**
+5. **`plan.md` / `plan-new.md` / `todo.md` / `rplan.md` 永不提交**（`.gitignore` 已排除）。
+6. **凡有 `Mount*` 的方法，装配点必须有一行对应调用** —— 本仓踩过四次
    （`StartOutputDispatch`、`MountToolRegistry`、`FacToolReg` 漏声明、`MountDeviceFace`）。
    漏掉的表现都是"编译过、判据绿、运行期静默少一块"。
    **推论（2026-11-30）**：`Mount*` 越多、越容易漏；所以"父子之间传全量句柄"
    这类 `Mount*` 一律删掉 —— 不留可选入口，就不会漏接。
-6. **文档 ≠ 事实**。`docs/zh/*.md` 是设计意图，判定现状只能用 codegraph 与实测命令。
+7. **文档 ≠ 事实**。`docs/zh/*.md` 是设计意图，判定现状只能用 codegraph 与实测命令。
 
 ---
 

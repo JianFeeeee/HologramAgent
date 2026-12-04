@@ -62,26 +62,28 @@ jobs:
       - name: go vet ./...
         run: go vet ./...
 
-      # ── 测试归拢门（2026-11-05）──
+      # ── 进程内判据门：本仓**零** Go 测试文件（2026-12-04 用户裁定）──
       #
-      # 判据只能是「模块输入 → 模块输出」，所以测试必须全部住在
-      # <module>/test/ 这一个目录里（Go 按目录分包 ⇒ 物理上挡住读私有符号）。
-      # 源码目录里出现任何 _test.go 都属于白盒回潮，直接红。
-      - name: 测试归拢（源码目录不得有 _test.go）
+      # 「白盒与灰盒判据都不该存在；mock LLM 黑箱 e2e 是唯一验证手段」。
+      # 于是 CI 反过来守：仓库里**不许出现任何** `_test.go`。
+      # 加回来就等于把"改内部实现要连带改测试"的病再装回去。
+      #
+      # 例外：third_party/hologramagentsdk 是**独立仓**，它自己的判据
+      # 由它自己的 CI 跑（下面那一步只跑 vendored 副本的自洽性）。
+      - name: 判据门（本仓零 _test.go）
         run: |
           set -euo pipefail
-          bad=$(find internal cmd pkg providers deploy -name '*_test.go' \
-                  -not -path '*/test/*' -not -path '*/node_modules/*' \
-                  -not -path '*/testdata/*' | sort)
+          bad=$(find internal cmd pkg providers deploy \
+                  -name '*_test.go' -not -path '*/node_modules/*' | sort)
           if [ -n "$bad" ]; then
-            echo "★ 以下测试文件仍与源码混放（白盒测试）："
+            echo "★ 本仓不允许进程内判据（白盒/灰盒），但发现："
             echo "$bad"
             echo
-            echo "全部删除或改为走模块导出接口后移入 <module>/test/。"
-            echo "不从旧白盒里「抽」判据 —— 按导出接口重写。"
+            echo "验证手段只有 mock LLM 黑箱 e2e（scripts/kernel-stress/）。"
+            echo "见 git 纪律：ARCHITECTURE.md §十 第 3 条。"
             exit 1
           fi
-          echo "测试归拢: 源码目录零 _test.go"
+          echo "判据门: 本仓零 _test.go（验证只走 mock LLM e2e）"
 
       # ── 依赖图由 kernelboot 在编译期算好并存成 depgraph.bin ──
       #
@@ -254,287 +256,20 @@ jobs:
             echo "✓ 比基线少了 $((BASE-n)) 条 —— 请把上面的 BASE 调低到 $n，否则门会越来越松"
           fi
 
-      # ./... 不点名 cmd/gui（该目录是纯 Electron，无 .go 文件）：
-      # 显式 `go test ./cmd/gui` 会报 "no Go files"，那是误报，不是缺陷。
-      - name: go test ./...
-        run: go test ./... -count=1 -timeout 20m
-
-      # ── 覆盖率采集（只报数，不设阈值）──
-      #
-      # ## 为什么补（2026-11-04）
-      #
-      # 仓里 521 个测试文件、11.2 万行测试代码，但**没有任何覆盖率数据** ——
-      # 无法回答"哪些模块其实没被测到"。而本轮判据治理的起点正是
-      # "覆盖率/"判据形状"两者都看不清"。
-      #
-      # ★ 不设阈值：阈值会促成"为凑数写空判据"，那比没覆盖率更糟。
-      #   这里只把数字打出来，让人在做模块级决策时有个参照。
-      - name: 覆盖率（仅报告）
-        run: |
-          set -euo pipefail
-          # ★ 必须带 -coverpkg=./...（2026-11-04 实测发现漏统计）。
-          #
-          # 不带它时，`go test ./... -coverprofile` **只统计每个包内自测的覆盖**。
-          # 而本仓正在把判据迁到 `<pkg>/test/` 外部包 —— 那样一来：
-          #
-          #     internal/agent/core/child        显示 0.0%
-          #     internal/agent/core/child/test   覆盖了它 87.6%
-          #
-          # 主报告里 child 是 0%，因为覆盖它的测试在**另一个包**里。
-          # 实测：加 -coverpkg=./... 后 child 从 0.0% → 85.7%，
-          # 全局从 56.9% → 63.0%。即之前的数字是**低估**的。
-          #
-          # 代价：-coverpkg=./... 会为每个测试二进制插桩全部包，跑得更慢
-          # （实测 20m 门内仍有余量）。这个代价换"数字是真的"，值得。
-          go test ./... -count=1 -timeout 20m \
-              -coverpkg=./... \
-              -coverprofile=/tmp/cover.out -covermode=atomic \
-              > /tmp/cover.log 2>&1 || {
-            echo "★ 覆盖率跑挂了（这条同时兜住了 go test 的失败）"
-            # ★ 先打「谁挂了」再打尾部。
-            #
-            # 2026-11-15 实测：CI 在这条上红了一次，重跑即绿（不是代码问题），
-            # 但 tail -40 只截到一堆尾部 ok 行 + 一个裸 FAIL —— **看不到是哪个包失败**，
-            # 于是一次偶发故障变成了无法归因的悬案。裸 FAIL 是 go test 的收尾行，
-            # 真正点名的那行在更上面。
-            echo "--- 失败的包（若为空则不是测试断言失败，可能是编译失败/timeout）---"
-            grep -E '^(FAIL|--- FAIL|# |panic:)' /tmp/cover.log || echo "(未匹配到失败行)"
-            echo "--- 尾部 40 行 ---"
-            tail -40 /tmp/cover.log
-            exit 1
-          }
-          echo "=== 总覆盖率 ==="
-          go tool cover -func=/tmp/cover.out | tail -1
-          echo
-          echo "=== 覆盖率最低的 15 个包 ==="
-          go tool cover -func=/tmp/cover.out \
-            | awk -F'\t+' '
-              /^github/ {
-                split($1,a,":"); pkg=a[1]
-                sub(/\/[^\/]+$/,"",pkg)
-                gsub(/.*HologramAgent\//,"",pkg)
-                cov=$3; gsub(/%/,"",cov)
-                n[pkg]++; s[pkg]+=cov
-              }
-              END {for (p in n) printf "%.1f%%\t%s\n", s[p]/n[p], p}
-            ' \
-            | sort -n | head -15
-
+      # ★ `go test ./...` / 覆盖率采集已删除（2026-12-04 用户裁定）：
+      #   本仓零进程内判据，验证只走 mock LLM 黑箱 e2e（scripts/kernel-stress/）。
+      #   仍然做的事：build / vet / staticcheck / gofmt / 判据门（零 _test.go）
+      #   / 客户端版本一致性 / 交叉编译。
       # 跨平台客户端版本一致性：内核 internal/meta 是唯一事实源，
       # GUI(package.json) / 鸿蒙(AppScope/app.json5) / waiter 都必须跟它一致。
       - name: 客户端版本一致性
         run: make check-client-versions
-
-  # ── 竞态检测（并发改动的主要防线）──
+  # ── 竞态检测 job 已整块删除（2026-12-04 用户裁定）──
   #
-  # ## 为什么包列表是**动态枚举**而不是写死
-  #
-  # 原先这里写死 `./internal/agent/core/ ./cmd/waiter/` 两个包 ——
-  # kernelboot 下 scheduler / syncbus / stress 的并发用例因此**全在裸奔**。
-  # 写死列表的失败模式是**静默的**：新增包不会被覆盖，而 CI 一直是绿的，
-  # 没人会发现门禁没罩到。
-  #
-  # ⇒ 改成 `go list ./...` 全仓枚举（93 包 → 剔除 cmd/gui 后 92 个，
-  #    实测 -race 全绿耗时约 72s）。排除必须写理由，见下面的 grep -v。
-  #
-  # ## 已解除 skip：webui 的 gzip 数据竞争（已修）
-  #
-  # TestOpenAIStreamIsActuallyStreaming 曾因真竞争被排除在本门外，2026-10-24
-  # 已解除 skip：7457b05 改成 w 单写者模型（未给 gzip.go 加锁）修掉该竞争。
-  # 现由主 `go test -race` 门覆盖（排除表里已无该条目）。
-  #
-  # ## 已修复的偶发失败：core 的嵌套压力用例（不是竞争）
-  #
-  # internal/agent/core: TestStress_NestingReachesStructuralBoundThenUnwindsLIFO
-  # 曾经偶发红（单独 -run + -race 时 5/12 失败），根因不是数据竞争（从未有过
-  # DATA RACE 报告），而是**用例自身的固定时间假设**：注入时只等"受害者已在
-  # 运行"，但 a.cancelLLM 是在进入 Chat **之前**才装上的，两者之间存在空档，
-  # 中断落在空档里就取消不生效，受害者跑满延迟自然结束，栈深永远到不了目标值
-  # （"第 N 级注入后栈深未达 N：0"）。
-  # 2026-10-24 已把判据改成「等状态」（ed61a8d）：先等受害者真的进入可取消的
-  # LLM 调用（entered 信号）再注入，注入后轮询等栈深达成；延迟参数未动。
-  # 改后 -race 连跑 10 轮 10/10 PASS，12 路满载下 3/3 PASS。
-  # 回归时用它复查：
-  #     go test -race ./internal/agent/core/ \
-  #       -run TestStress_NestingReachesStructuralBoundThenUnwindsLIFO -count=1
-  race:
-    name: Race detector
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: 枚举 -race 覆盖的包
-        id: pkgs
-        run: |
-          set -euo pipefail
-          # cmd/gui 是纯 Electron 目录（只有 doc.go，无测试），
-          # 显式点名它会让 go test 报 "no Go files" 的假红。
-          ALL=$(go list ./... | grep -v '^.*/cmd/gui$' | tr '\n' ' ')
-          N=$(echo "$ALL" | wc -w)
-          echo "  将用 -race 覆盖 $N 个包"
-          # 兜底：枚举失败（0 个包）必须响亮失败，不能静默跳过整道门。
-          if [ "$N" -lt 50 ]; then
-            echo "::error::只枚举出 $N 个包，枚举逻辑可能失效"
-            exit 1
-          fi
-          echo "pkgs=$ALL" >> "$GITHUB_OUTPUT"
-      # ── 排除表（**唯一**允许从 -race 门里拿掉的东西，必须带原因 + 修复单号）──
-      #
-      # ## 为什么做成"表 + 每次打印"，而不是把名字内联在 go test 命令里
-      #
-      # 内联的 `-skip 'X|Y'` 有三个问题：
-      #   ① 没人能一眼看出**当前一共排除了几项、分别为什么、归谁修**
-      #   ② 修好之后没人会记得回来删 ⇒ 它静默地一直挡着，那个用例从此
-      #      永不执行，而 CI 一直绿（正是"静默覆盖丢失"）
-      #   ③ 新增排除时容易顺手加个名字、不写理由，排除表就腐烂了
-      #
-      # 做成表后：每次 CI 都**打印**完整清单（项数 + 类型 + 名字 + 原因 + 单号），
-      # 并做结构校验：**缺 reason 或缺单号的条目直接让这一步失败**。
-      #
-      # ## 两种粒度，必须区分（混用会造成覆盖静默丢失）
-      #
-      #   pkg 级 —— 该包整体不参与 -race（竞争在**内核装配**里，任何把整机
-      #             装起来的用例都会撞上；不是某个测试写坏了）
-      #   test 级 —— 只有该用例不参与 -race（其它用例照跑）
-      #
-      # ★ pkg 级排除**必须**确认该包仍有不带 -race 的覆盖（见 go job 里
-      #   由 go job 的「包依赖门」步骤承担），否则等于整包无人跑。
-      #
-      # ╔══════════════════════════════════════════════════════════════════╗
-      # ║ ★★ pkg 级排除是**临时手段**，不是可接受的终态。                  ║
-      # ║                                                                  ║
-      # ║ 现状的取舍是被迫的，只有两条路：                                   ║
-      # ║   ① 让 ~4% 的偶发红进主干（长红 ⇒ 所有人学会忽略 ⇒ 整道门失效）    ║
-      # ║   ② 先挡住、同时派单修根因（本表选这条）                          ║
-      # ║                                                                  ║
-      # ║ **整包永久排除不被接受。** 唯一出口是给 plugin.Registry 的 Set*   ║
-      # ║ 加锁（修复单 KERNEL-REGISTRY-SETLOCK），修好后：                   ║
-      # ║   · 删掉本表里 kernelmod/all 那一行                               ║
-      # ║   · **复跑一次** -race 全仓确认整机判据在 -race 下也稳定           ║
-      # ║   · 删掉 evidence 步骤 ② 的静态断言                               ║
-      # ║ 这三步没做完，本线不算收口。                                       ║
-      # ╚══════════════════════════════════════════════════════════════════╝
-      - name: 计算 -race 排除表并打印
-        id: skip
-        run: |
-          set -euo pipefail
-          # 列名：粒度|目标|原因|修复单号   （用 | 分隔，原因内可含空格）
-          read -r -d '' TABLE <<'EOF' || true
-          # none
-          EOF
+  # 本仓零进程内判据 ⇒ `go test -race` 无对象可跑。并发正确性现在靠真内核
+  # e2e（mock LLM 下多子并发上行 / 抢占 / 队列）。若将来重新引入进程内判据，
+  # 按当时形态重建，**不要凭记忆抄旧版**。
 
-          tests=""; pkgs=""; n=0
-          echo "════════ -race 排除表 ════════"
-          while IFS='|' read -r grain target test reason ticket; do
-            # ★ 注释行跳过：空表用一行 `# none` 显式声明（见本步骤开头与下方校验）。
-            #   先在里出现 `#` 开头的一行时，否则会被当成粒度 `# none` 报
-            #   "粒度必须是 test 或 pkg"—— 标记本身反而把 step 撞红。
-            case "${grain}" in \#*) continue ;; esac
-            [ -z "${grain// /}" ] && continue
-            # ★ 结构校验：缺原因或缺单号 ⇒ 拒绝（不许无理由/无归属的排除）
-            if [ -z "${reason// /}" ]; then
-              echo "::error::排除项 $target / $test 没有写原因 —— 不许无理由排除"
-              exit 1
-            fi
-            if [ -z "${ticket// /}" ]; then
-              echo "::error::排除项 $target / $test 没有挂修复单号 —— 没人负责的排除会永久腐烂"
-              exit 1
-            fi
-            case "$grain" in
-              test)
-                n=$((n + 1))
-                echo "  [$n] test 级: $test"
-                echo "      包: $target"
-                echo "      原因: $reason"
-                echo "      修复单: $ticket"
-                if [ -n "$tests" ]; then
-                  tests="$tests|$test"
-                else
-                  tests="$test"
-                fi
-                ;;
-              pkg)
-                n=$((n + 1))
-                echo "  [$n] pkg  级: $target （整包不进 -race）"
-                echo "      原因: $reason"
-                echo "      修复单: $ticket"
-                pkgs="$pkgs $target"
-                ;;
-              *)
-                echo "::error::排除项 $target 的粒度必须是 test 或 pkg，实际: $grain"
-                exit 1
-                ;;
-            esac
-          done <<< "$TABLE"
-
-          # ★ 空表必须**显式声明**：heredoc 里保留且只保留一行 `# none`。
-          #   为何不能允许"什么都没写"：那样"表被删空"与"有意清空"无法区分，
-          #   而门脚本（check-ci-gates.py）的正则捕获到空串后，会静默走下面的
-          #   "无排除项"分支 —— 排除项漏删/误删都不会有任何人发现（假绿，ID:19）。
-          if [ "$n" -eq 0 ] && \
-             ! grep -qEi '^[[:space:]]*#[[:space:]]*none[[:space:]]*$' \
-               <<< "$TABLE"; then
-            echo "::error::-race 排除表为空却没有显式空表标记"
-            echo "::error::请在上面的 heredoc 里保留一行 \`# none\`"
-            exit 1
-          fi
-
-          if [ "$n" -eq 0 ]; then
-            echo "  （无排除项）"
-            echo "::warning title=-race 无排除项::排除表已空，可考虑删除本步骤与 evidence 步骤"
-          else
-            echo "════════ 共排除 $n 项（不是静默跳过：每次 CI 都打印本表）════════"
-            echo "::warning title=-race 排除了 $n 项::见本步骤输出（含原因与修复单号）"
-          fi
-          {
-            echo "tests=$tests"
-            echo "pkgs=$pkgs"
-            echo "count=$n"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: go test -race（全仓，应用上面的排除表）
-        run: |
-          set -euo pipefail
-          EXCL="${{ steps.skip.outputs.pkgs }}"
-          SKIP="${{ steps.skip.outputs.tests }}"
-
-          # 从全仓包列表里剔除 pkg 级排除项（按路径后缀精确匹配，
-          # 不用 grep 模糊匹配 —— 否则 kernelmod 会把 kernelmod/all 一起剔掉）。
-          PKGS=""
-          for p in ${{ steps.pkgs.outputs.pkgs }}; do
-            drop=0
-            for e in $EXCL; do
-              case "$p" in
-                *"/${e#./}") drop=1 ;;
-              esac
-            done
-            [ "$drop" -eq 0 ] && PKGS="$PKGS $p"
-          done
-
-          NPKG=$(echo "$PKGS" | wc -w)
-          echo "  实际参与 -race 的包数: $NPKG（已剔除 pkg 级排除项）"
-          if [ "$NPKG" -lt 50 ]; then
-            echo "::error::剔除后只剩 $NPKG 个包，疑似误剔 —— 拒绝变成假绿"
-            exit 1
-          fi
-          # ★ 断言被排除的包确实从列表里消失了（防"写了排除但没生效"）
-          for e in $EXCL; do
-            if echo "$PKGS" | grep -q -- "/${e#./}"; then
-              echo "::error::pkg 级排除项 $e 仍出现在待测列表里 —— 剔除逻辑失效"
-              exit 1
-            fi
-          done
-
-          if [ -n "$SKIP" ]; then
-            echo "  应用 test 级排除（$SKIP）"
-            go test -race $PKGS -count=1 -timeout 25m -skip "$SKIP"
-          else
-            go test -race $PKGS -count=1 -timeout 25m
-          fi
 
   # ── 交叉编译：可在无 cgo 下构建的客户端/工具 ──
   #

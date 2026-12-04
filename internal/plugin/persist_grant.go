@@ -4,7 +4,7 @@ package plugin
 //
 // # 为什么 Grant 必须落盘
 //
-// 用户裁定（plan.md §14/§15 原话方向）：「plghost 负责 grants 落盘」。
+// 用户裁定：「plghost 负责 grants 落盘」。
 //
 // 而现状（改前实测）：`SetGrant` 只写内存 map，`ClearGrant` 只删内存。
 // 后果：进程重启后，父为每个子声明的`allowed_plugins / deny_plugins …`全部丢失

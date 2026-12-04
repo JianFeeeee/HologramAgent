@@ -56,6 +56,15 @@ def code_lines(run):
     return "\n".join(out)
 
 
+def jobs_section():
+    """返回整份 ci.yml 里所有 job 的 run 脚本合集（用于"某东西不许回来"的反向断言）。"""
+    out = []
+    for jn in jobs:
+        for _n, r in step_runs(jn):
+            out.append(r)
+    return "\n".join(out)
+
+
 def step_runs(job):
     out = []
     for st in (jobs.get(job) or {}).get("steps") or []:
@@ -65,167 +74,15 @@ def step_runs(job):
     return out
 
 
-# ── 1. race job：包列表必须动态枚举，并真的剔除 cmd/gui ──
-race = step_runs("race")
-enum = [(n, r) for n, r in race if "go list ./..." in r and "GITHUB_OUTPUT" in r]
-check(len(enum) == 1, "race job 应恰有一步用 `go list ./...` 动态枚举包（实际 %d 步）" % len(enum))
-if enum:
-    # ★ 用 code_lines 剥掉 shell 注释后再断言，否则注释里的 "cmd/gui" 会顶包
-    check("cmd/gui" in code_lines(enum[0][1]),
-          "race 枚举步骤必须显式剔除 cmd/gui（否则 go test 报 no Go files 的假红）")
-
-# ── 2. 真正的 go test -race 必须吃枚举结果，不许写死包列表 ──
+# ── 1. race job / go test 相关门禁：**已删除**（2026-12-04 用户裁定）──
 #
-# ★ 只认「全仓主步骤」：race job 里还有一步是**单包取证**（只跑 webui 那一条
-#   已知竞争），它本来就不该吃全仓枚举。初版脚本没区分这两类，把取证步骤
-#   也套上「必须吃枚举」的断言 ⇒ 误报红。判据自己误报同样是缺陷（会让人
-#   习惯性忽略红），所以这里按「步骤是否消费 PKGS 变量」来分流。
-main_race = [(n, r) for n, r in race
-             if "go test -race" in r and "$PKGS" in r]
-check(len(main_race) == 1,
-      "race job 应恰有一步全仓 go test -race 消费 $PKGS（实际 %d 步）" % len(main_race))
-for _n, r in main_race:
-    check("steps.pkgs.outputs.pkgs" in code_lines(r),
-          "全仓 go test -race 必须使用枚举结果 steps.pkgs.outputs.pkgs")
-    check(LEGACY_RACE_PKGS not in code_lines(r),
-          "全仓 go test -race 里出现了旧的写死包列表 " + LEGACY_RACE_PKGS)
-
-# 取证步骤：允许单包跑，但必须写明修复单号（否则排除项成了无主的掩盖）
-evid = [(n, r) for n, r in race if "go test -race" in r and "$PKGS" not in r]
-for _n, r in evid:
-    check("DATA RACE" in r,
-          "取证步骤应显式检查 DATA RACE 报告数（否则取证没意义）")
-
-# ── 3. skip 排除表：真跑一次坏输入，要求它必须失败 ──
-#
-# ★ 这里换过三版，每一版的失效方式都值得记：
-#   v1 `any("没有写原因" in r ...)`        —— 只查提示文案；把 if 条件改 false 仍绿
-#   v2 剥注释后查 `${reason// /}` + `exit 1` —— 两个 token 都在仍可能不成立；
-#      实测 `if [ -z "${reason// /}" ] && false; then` 依然绿
-#   v3 真跑、但拿真实 webui 那一行做坏输入 —— 该排除项修好被删掉时**误报红**
-#   v4（本条）用**合成行**注入 TABLE 再真跑：
-#      · 不依赖任何真实排除项 ⇒ 排除项增删不会引起误报
-#      · 真跑 ⇒ `&& false` 这类「形似而无效」的改动会被抓出来
-#   v5（ID:19）堵空表假绿：v4 的 `(.*?)` 非贪婪且允许空串 ⇒ 排除表被删到
-#      空串时捕获体为空，下游只看 "$n" -eq 0 就静默走「无排除项」分支，
-#      排除项漏删/误删永远不会被任何人发现。现在要求**空表必须显式声明**
-#      （heredoc 里保留一行 `# none`），且下列三条各自有只违反它的坏输入做自测。
-#
-# 两条守卫必须**各自**用只违反它的输入来验，否则一条会顶另一条的包
-# （第一版我把 reason 与 ticket 同时清空，ticket 守卫兜住了，reason 守卫死没死看不出来）。
-import subprocess as _sp
-import tempfile as _tf
-
-# 空表显式标记：与 ci.yml 里的判据同一串（改一处必须同时改另一处）。
-_EMPTY_MARK = "# none"
-
-_tbl = None
-for _n, _r in race:
-    if "计算 -race 排除表并打印" in (_n or ""):
-        _tbl = _r
-if _tbl is None:
-    fails.append("race job 找不到「计算 -race 排除表并打印」步骤 —— 无法自测排除表守卫")
-elif "${{" in _tbl:
-    fails.append("排除表步骤含 GitHub 表达式，本脚本无法本地执行它（需改用别的验证方式）")
-else:
-    import re as _re
-    _m = _re.search(r"read -r -d '' TABLE <<'EOF'[^\n]*\n(.*?)\nEOF\n", _tbl, _re.DOTALL)
-    if _m is None:
-        fails.append("排除表步骤里找不到 TABLE heredoc —— 无法注入合成坏行")
-    else:
-        def _run_body(body):
-            fd, tmp_sh = _tf.mkstemp(suffix=".sh")
-            with __import__("os").fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(body)
-            out = _tf.mktemp()
-            env = dict(__import__("os").environ)
-            env["GITHUB_OUTPUT"] = out
-            try:
-                return _sp.run(["bash", tmp_sh], capture_output=True, text=True, env=env)
-            finally:
-                __import__("os").unlink(tmp_sh)
-                if __import__("os").path.exists(out):
-                    __import__("os").unlink(out)
-
-        def _inject(line):
-            inner = _m.group(1)
-            new_inner = (line + "\n" + inner) if inner.strip() else line
-            return _tbl[:_m.start(1)] + new_inner + _tbl[_m.end(1):]
-
-        def _replace_table(new_inner):
-            """把 heredoc 的捕获体整段替换成 new_inner（用来造各种空表形态）。"""
-            return _tbl[:_m.start(1)] + new_inner + _tbl[_m.end(1):]
-
-        # 正向：原样必须通过
-        if _run_body(_tbl).returncode != 0:
-            fails.append("排除表步骤用当前 ci.yml 实跑不通过（正向基线坏）")
-
-        # ── 正向：合法空表（显式 `# none` 标记）必须通过 ──
-        # ★ 这是"排除表可以合法为空"的必要性证明：最后一条 pkg 行被删掉后，
-        #   表本来就该空，不能一空就红。
-        if _run_body(_replace_table(_EMPTY_MARK)).returncode != 0:
-            fails.append("合法的空表（显式 `# none` 标记）竟被拒 —— 空表本应被允许，"
-                         "守卫不能把「排除项删干净」与「漏写标记」混为一谈")
-
-        # ── 反向：空体没有任何标记 ⇒ 必须红（这就是 ID:19 的假绿入口）──
-        #
-        # ★ 自测自身的可被改坏性（ID:19 变异 M8/M8d 抓出来的缺口）：
-        #   初版把四条反向样本放在一个 for 循环里。把容器改成 `[] and [...]`
-        #   或 `[] or [...]` 后循环空转、一条都不跑，而**没人发现**
-        #   —— 实测那份变异下本脚本 exit=0、零失败（自测静默死掉）。
-        #   补一道"旁路重算 _ran"也不够：M8d 证明旁路能正常数出 4/4，
-        #   而真正做判断的那段已被空转（两份逻辑脱钩了）。
-        #
-        # ⇒ 结论：**不用可被改坏的容器驱动断言**。把四条显式展开，
-        #   样本集只当"取值源"用（下标直取），不存在"改坏 for 容器"这个面。
-        #   这样只剩两种可能：样本被删（len 断言报）或某条真的没咬住（逐条报）。
-        _EMPTY_BAD_CASES = [
-            ("完全空体", ""),
-            ("只有空行", "\n"),
-            ("只有空行+空白", "\n   \n"),
-            ("非显式标记的注释", "# 无排除项"),
-        ]
-        if len(_EMPTY_BAD_CASES) != 4:
-            fails.append("空表反向样本数变了（期望 4，实际 %d）—— 除新增样本，否则说明样本被删"
-                         % len(_EMPTY_BAD_CASES))
-
-        _rejected_checked = [0]  # 用 list 当可变计数（闭包内可写）
-
-        def _must_reject(idx):
-            """断言第 idx 个空表形态**必须**被拒。"""
-            _rejected_checked[0] += 1
-            if idx >= len(_EMPTY_BAD_CASES):
-                # 样本被删：不抛 IndexError，给可读报错（崩溃不如可读断言好）。
-                fails.append("空表反向样本集缺第 %d 条（只剩 %d 条）—— 样本被删或容器被改坏"
-                             % (idx, len(_EMPTY_BAD_CASES)))
-                return
-            _n, _i = _EMPTY_BAD_CASES[idx]
-            if _run_body(_replace_table(_i)).returncode == 0:
-                fails.append(
-                    "空表形态「%s」竟通过 ⇒ 空表显式声明守卫已失效"
-                    "（表被删空与有意清空无法区分，排除项漏删会静默变绿）" % _n)
-
-        _must_reject(0)  # 完全空体
-        _must_reject(1)  # 只有空行
-        _must_reject(2)  # 只有空行+空白
-        _must_reject(3)  # 非显式标记的注释
-
-        # ★ 四次调用本身也必须被核对（ID:19 变异 M8d）：
-        #   把上面四行 `_must_reject(...)` 整段删掉/注掉时，前面所有断言代码都还在，
-        #   但**一次都不会跑** —— 自测静默死掉、门禁照绿（实测 exit=0）。
-        #   所以把调用次数当成一份合同：删一行也红，不会默默少检。
-        if _rejected_checked[0] != 4:
-            fails.append("空表反向自测只调用了 %d/4 次 —— 有检查被删/跳过（自测静默失效）"
-                         % _rejected_checked[0])
-
-        _probe = "test|internal/probe/synthetic|TestSyntheticProbe"
-        # 只打 reason：reason 空、ticket 有效
-        if _run_body(_inject(_probe + "||PROBE-TICKET")).returncode == 0:
-            fails.append("合成行「reason 空 / ticket 有效」竟通过 ⇒ reason 守卫已失效"
-                         "（形似而无效的改动，例如 if 条件加 && false）")
-        # 只打 ticket：reason 有效、ticket 空
-        if _run_body(_inject(_probe + "|合成探针原因|")).returncode == 0:
-            fails.append("合成行「reason 有效 / ticket 空」竟通过 ⇒ ticket 守卫已失效")
+# 本仓零进程内判据（白盒与灰盒都不该存在），验证只走 mock LLM 黑箱 e2e。
+# 于是 race job、skip 排除表、包级排除这一整块（原先第 1~3 节 + 第 6 节）
+# 全部失去对象。这里反过来断言**它们不许回来**：
+check("race" not in jobs_section(),
+      "ci.yml 又出现了 race job —— 本仓零进程内判据，-race 无对象可跑")
+check("go test ./... -count=1" not in jobs_section(),
+      "ci.yml 又跑主仓 go test ./... —— 本仓零进程内判据")
 
 # ── 4. go job：测试归拢门 + 包依赖门必须都在 ──
 #
@@ -234,11 +91,12 @@ else:
 # 存在的步骤就是永远红的空转。改为盯两道新的构建期静态门。
 gojob = step_runs("go")
 allgo = "\n".join(r for _n, r in gojob)
-check("源码目录不得有 _test.go" in allgo or
-      "find internal cmd pkg providers deploy -name '*_test.go'" in allgo,
-      "go job 缺少「测试归拢」硬门（源码目录不得有 _test.go）")
-check("go list -deps" in allgo,
-      "go job 缺少「包依赖门」（go list -deps 属工具链，不写在 go test 里）")
+check("本仓不允许进程内判据" in allgo or "判据门" in allgo,
+      "go job 缺少「判据门」（本仓零 _test.go —— 验证只走 mock LLM e2e）")
+# ★ 包依赖门已删（2026-12-04，用户裁定）：依赖图的权威是 Module.Requires/Provides
+#   + 编译期 depgraph.bin 制品（层号编译期定死 + 双重 hash），不再用手写 go-list 表。
+check("go list -deps" not in allgo,
+      "go job 又出现手写的 go list -deps 依赖门（依赖图已由 depgraph.bin 制品承担）")
 
 # ── 5. cross job：cmd 清单必须实测枚举，不许写死 ──
 cross = step_runs("cross")
@@ -734,19 +592,9 @@ _keep = "#!/bin/bash\nALL=$(go list ./... | grep -v '^.*/cmd/gui$')\n"
 if "cmd/gui" not in code_lines(_keep):
     fails.append("code_lines 把可执行行也删了 —— 断言会假红")
 
-# ── 6. pkg 级排除（整包不进 -race）：必须带修复单号 + 兜底断言 ──
+# ── 6. pkg 级排除（整包不进 -race）—— 随 race job 一并删除 ──
 #
-# 整包排除是有代价的：该包所有用例都不再受竞争检测保护。
-# 因此要求：① 排除表每项必须有修复单号；② 剔除后包数有下限兜底，
-# 不许"排除逻辑写坏了导致静默少测"；③ 断言排除项确实从待测列表消失。
-allrace = "\n".join(r for _n, r in race)
-if "KERNEL-REGISTRY-SETLOCK" in allrace or "pkg" in allrace:
-    check("修复单" in allrace or "修复单号" in allrace,
-          "pkg 级排除必须写明修复单号（否则成了无主的静默掩盖）")
-check("-lt 50" in allrace or "lt 50" in allrace,
-      "剔除后必须有包数下限兜底（防止排除逻辑写坏导致静默少测）")
-check("仍出现在待测列表里" in allrace or "剔除逻辑失效" in allrace,
-      "必须断言被排除的包确实从列表消失（防止写了排除但没生效）")
+# 排除表本身已不存在（本仓零进程内判据）。反向断言在第 1 节。
 
 # ── 7. 每个 job 的每个 run 步骤：bash 语法必须过 ──
 import os
