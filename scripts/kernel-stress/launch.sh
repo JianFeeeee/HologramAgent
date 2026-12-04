@@ -4,10 +4,15 @@
 # 同机再起一个实例会在 127.0.0.1 上与之并存绑定（第一次实测就这么抢到了 9890 约 1 分钟）。
 # netns 里只有 lo，结构上不可能碰到生产端口。
 set -e
-DATA=/var/tmp/gotmp/kstress
-DRIVE=/var/tmp/gotmp/kstress-drive
+# 路径全部可覆盖（环境变量优先），默认落在 <tmp>/kernel-stress。
+# ★ mockllm.py 用**仓库里那份**（不再需要手工 cp 副本 —— 那是本仓踩过多次的
+#   坑：改了仓库的 mock 却不生效，判据跑到旧行为）。
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA=${KSTRESS_DATA:-${TMPDIR:-/tmp}/kernel-stress}
+DRIVE=${KSTRESS_DRIVE:-$HERE}
 DELAY=${MOCK_DELAY_MS:-300}
 CHUNKS=${MOCK_CHUNKS:-8}
+mkdir -p "$DATA"
 unshare -n bash -c "
 ip link set lo up
 nohup env MOCK_DELAY_MS=$DELAY MOCK_CHUNKS=$CHUNKS python3 $DRIVE/mockllm.py > $DATA/mock.log 2>&1 &
