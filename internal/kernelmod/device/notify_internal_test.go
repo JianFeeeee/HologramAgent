@@ -27,6 +27,8 @@ import (
 // fakePlugin 是假的虚拟插件管理器：只回答"这个实例可见哪些插件"。
 type fakePlugin struct{ visible map[string]bool }
 
+func (f *fakePlugin) PluginOfChannel(string) string                 { return "" }
+func (f *fakePlugin) ChannelDecls() []kernelapi.ChannelDecl         { return nil }
 func (f *fakePlugin) List() []string                                { return nil }
 func (f *fakePlugin) IsBuiltinPlugin(string) bool                   { return false }
 func (f *fakePlugin) AutoRestartEnabled(string) bool                { return false }
@@ -59,6 +61,8 @@ type fakePlugins struct {
 	byAgent map[string]map[string]bool
 }
 
+func (f *fakePlugins) PluginOfChannel(string) string                 { return "" }
+func (f *fakePlugins) ChannelDecls() []kernelapi.ChannelDecl         { return nil }
 func (f *fakePlugins) List() []string                                { return nil }
 func (f *fakePlugins) IsBuiltinPlugin(string) bool                   { return false }
 func (f *fakePlugins) AutoRestartEnabled(string) bool                { return false }

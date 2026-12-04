@@ -68,7 +68,7 @@ func newAssignableView(t *testing.T, agentID string, channels ...agentIO.InputCh
 // 包括它根本管辖不到的实例。
 func TestAssignChannelRejectsForeignTarget(t *testing.T) {
 	view := newAssignableView(t, "agent-a",
-		agentIO.InputChannel{Name: "cli", Plugin: "cli"})
+		agentIO.InputChannel{Name: "cli"})
 
 	// 划给自己：可以。
 	if _, err := view.AssignChannel("cli", "agent-a", 0); err != nil {
@@ -85,7 +85,7 @@ func TestAssignChannelRejectsForeignTarget(t *testing.T) {
 // ★ 这条是本轮最重要的：改造前任何实例都能残掉别人的通道。
 func TestOrphanChannelRejectsForeignOwner(t *testing.T) {
 	view := newAssignableView(t, "agent-a",
-		agentIO.InputChannel{Name: "cli", Plugin: "cli", Owner: "agent-b"})
+		agentIO.InputChannel{Name: "cli", Owner: "agent-b"})
 
 	err := view.OrphanChannel("cli")
 	if err == nil {
@@ -95,7 +95,7 @@ func TestOrphanChannelRejectsForeignOwner(t *testing.T) {
 
 	// 对照：自己的通道可以释放。
 	own := newAssignableView(t, "agent-a",
-		agentIO.InputChannel{Name: "cli2", Plugin: "cli", Owner: "agent-a"})
+		agentIO.InputChannel{Name: "cli2", Owner: "agent-a"})
 	if err := own.OrphanChannel("cli2"); err != nil {
 		t.Fatalf("释放自己持有的通道被拒: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestOrphanChannelRejectsForeignOwner(t *testing.T) {
 // 等于"消息静默消失"（本仓实测过的形态）。返回值就是重投的依据。
 func TestAssignChannelDrainsStash(t *testing.T) {
 	view := newAssignableView(t, "agent-a",
-		agentIO.InputChannel{Name: "cli", Plugin: "cli"})
+		agentIO.InputChannel{Name: "cli"})
 	reg := view.io.Real().ChannelRegistry()
 
 	// 悬空 → 灌两条进 stash。
@@ -136,7 +136,7 @@ func TestAssignChannelWithCapabilityRejectsWrongCap(t *testing.T) {
 	// 通道只声明 CapText，却要划成 rt 流 ⇒ 通道侧能力不足。
 	view := newAssignableView(t, "agent-a",
 		agentIO.InputChannel{
-			Name: "plain", Plugin: "cli",
+			Name:         "plain",
 			Capabilities: agentIO.CapText,
 		})
 
@@ -166,7 +166,7 @@ func TestAssignChannelAllowsOwnChild(t *testing.T) {
 	}
 
 	view := newAssignableView(t, "parent",
-		agentIO.InputChannel{Name: "cli", Plugin: "cli"})
+		agentIO.InputChannel{Name: "cli"})
 	// ★ 经 **owner** 注入（生产路径就是这样推注的：`SetAgentIndex` 写在 Device 上，
 	//   判定时 `v.owner.agentIndex` 现取）。
 	//   直接写视图字段是**错误的判据**：那个字段已不存在 —— 拷贝会让

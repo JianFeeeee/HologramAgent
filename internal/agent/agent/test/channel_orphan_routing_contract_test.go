@@ -26,7 +26,7 @@ func orphanHarness(t *testing.T) (*agentIO.IOManager, *agentIO.ChannelRegistry) 
 	t.Helper()
 	iom := agentIO.NewIOManager()
 	reg := iom.ChannelRegistry() // Agent.New 会把路由器挂到这份登记表上
-	if err := reg.Register(agentIO.InputChannel{Name: "qq", Plugin: "qq"}); err != nil {
+	if err := reg.Register(agentIO.InputChannel{Name: "qq"}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 

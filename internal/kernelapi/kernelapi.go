@@ -528,6 +528,44 @@ type PluginHost interface {
 	DisablePlugin(name, by string) error
 	EnablePlugin(name string) error
 	IsPluginDisabled(name string) bool
+
+	// PluginOfChannel 返回注册某 IO 通道的插件名（未登记 ⇒ ""）。
+	//
+	// ★ IOManager 不再持有插件归属（2026-12-03 用户裁定）：
+	//   "谁注册了这条通道"是 plghost 的事实，要问就经本方法问。
+	PluginOfChannel(channel string) string
+
+	// ChannelDecls 返回**全部通道声明**（device 拉取后自己建 IOManager 的表）。
+	//
+	// ★ 这是 plghost → device 的唯一数据流方向（2026-12-03 用户裁定）：
+	//
+	//	plghost 只记"插件注册了什么"（声明）
+	//	device 经虚拟插件管理器**拉**声明，自己往 IOManager 建表
+	//
+	//	plghost 不碰 IOManager（那曾是"越权操作 device 持有的表"）。
+	ChannelDecls() []ChannelDecl
+}
+
+// ChannelDecl 是一条**通道声明**（插件注册时交出的事实，归 plghost）。
+//
+// ★ 住在 kernelapi（叶子契约）：plugin 包与 device 都要用它，
+//
+//	而两边不能互相 import。
+type ChannelDecl struct {
+	// Plugin 是注册者。
+	Plugin string
+	// Name 是通道名。
+	Name string
+	// Output 为 true 表示出站通道（RegisterOutputChannel），否则入站。
+	Output bool
+	// Caps 是输出能力位（出站通道用）。
+	Caps agentIO.OutputCapability
+	// Desc 是描述（出站通道用）。
+	Desc string
+	// Def 是通道策略声明（Realtime / NoMemory / Cleaner / ContextPolicy …）。
+	Def agentIO.ChannelDef
+	// Handler 是出站通道的执行体（入站为 nil）。
+	Handler func(args map[string]interface{}) (interface{}, error)
 }
 
 // ───────────────────────── 工具 / 阶段 ─────────────────────────
@@ -756,11 +794,16 @@ type DeviceFace interface {
 
 	// ── 插件面 ──
 
-	// Plugins 返回本实例视角的虚拟插件管理器（可见性已按授权裁剪）。
+	// ★ `Plugins() PluginHost` **已删**（2026-12-03，用户裁定）：
 	//
-	// ★ 插件优先于工具：插件不被允许 ⇒ 它注册的一切（工具 / stage /
-	//   通道 / 提示词段 / skill）在该实例都不生效。
-	Plugins() PluginHost
+	//	「为什么 agent 会直接持有插件管理器本体？」
+	//
+	//	把管理器本体交出去，上层就能拿它做任何事（枚举插件、改授权、启停），
+	//	而 device 面存在的意义就是**只回答它该回答的问题**。
+	//
+	//	需要"这个插件在本实例可见吗" ⇒ `PluginVisible(name)`；
+	//	需要"这条通道是谁注册的" ⇒ 通道的 `Plugin` 字段（device 已经填好）。
+	PluginVisible(name string) bool
 
 	// ── 出站：设备与通道 ──
 

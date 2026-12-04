@@ -31,13 +31,13 @@ func TestChannelOwnershipRoundTrips(t *testing.T) {
 	reg := agentIO.NewChannelRegistry()
 
 	// ① 已划给某子、② 悬空、③ 未分配（不该落盘）
-	if err := reg.Register(agentIO.InputChannel{Name: "qq", Plugin: "qq-plugin"}); err != nil {
+	if err := reg.Register(agentIO.InputChannel{Name: "qq"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.Register(agentIO.InputChannel{Name: "webui", Plugin: "webui"}); err != nil {
+	if err := reg.Register(agentIO.InputChannel{Name: "webui"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.Register(agentIO.InputChannel{Name: "idle", Plugin: "x"}); err != nil {
+	if err := reg.Register(agentIO.InputChannel{Name: "idle"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := reg.Assign("qq", "child-a", 7); err != nil {
@@ -74,7 +74,7 @@ func TestChannelOwnershipRoundTrips(t *testing.T) {
 func TestRestoreChannelsOnlyTouchesRegistered(t *testing.T) {
 	dir := t.TempDir()
 	src := agentIO.NewChannelRegistry()
-	_ = src.Register(agentIO.InputChannel{Name: "qq", Plugin: "p"})
+	_ = src.Register(agentIO.InputChannel{Name: "qq"})
 	_ = src.Assign("qq", "child-a", 3)
 	if err := SaveChannels(dir, src); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestRestoreChannelsOnlyTouchesRegistered(t *testing.T) {
 	}
 
 	// 注册之后再恢复 ⇒ 归属应回来。
-	_ = dst.Register(agentIO.InputChannel{Name: "qq", Plugin: "p"})
+	_ = dst.Register(agentIO.InputChannel{Name: "qq"})
 	restored, skipped = RestoreChannels(dir, dst)
 	if restored != 1 || skipped != 0 {
 		t.Fatalf("应恢复 1 条：restored=%d skipped=%d", restored, skipped)
@@ -148,7 +148,7 @@ func TestNoSaveBeforeRestore(t *testing.T) {
 
 	// 先造一份"上一进程留下的正确表"。
 	seed := agentIO.NewChannelRegistry()
-	_ = seed.Register(agentIO.InputChannel{Name: "cli", Plugin: "cli"})
+	_ = seed.Register(agentIO.InputChannel{Name: "cli"})
 	_ = seed.Assign("cli", "child-x1", 0)
 	if err := SaveChannels(dir, seed); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestNoSaveBeforeRestore(t *testing.T) {
 	// 模拟"这次启动早期"：插件刚注册完通道，Owner 还是空的，钩子被触发。
 	d := &Device{}
 	reg := agentIO.NewChannelRegistry()
-	_ = reg.Register(agentIO.InputChannel{Name: "cli", Plugin: "cli"}) // Owner 空
+	_ = reg.Register(agentIO.InputChannel{Name: "cli"}) // Owner 空
 	reg.SetOnChange(func() {
 		if !d.restoreDone.Load() {
 			return // 闸门（被测行为）
@@ -166,7 +166,7 @@ func TestNoSaveBeforeRestore(t *testing.T) {
 		_ = SaveChannels(dir, reg)
 	})
 	// 插件注册通道 → 触发钩子
-	_ = reg.Register(agentIO.InputChannel{Name: "qq", Plugin: "qq"})
+	_ = reg.Register(agentIO.InputChannel{Name: "qq"})
 
 	after, _ := os.ReadFile(filepath.Join(channelsDir(dir), channelsFile))
 	if string(before) != string(after) {

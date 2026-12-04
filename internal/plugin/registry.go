@@ -239,11 +239,21 @@ type procCrashRecord struct {
 	last  time.Time
 }
 
-// pluginChannelSet 是单个插件注册过的通道名集合。
+// pluginChannelSet 是单个插件注册过的通道**声明**（2026-12-03）。
+//
+// ★ 它不再只是"名字集合"：设备/通道的**事实**由 plghost 持有（插件注册
+//
+//	进来的东西归它），device 经虚拟插件管理器**拉取**这些声明后自己去建
+//	IOManager 的表。plghost 不再直接 `iom.RegisterDevice` —— 那是越权操作
+//	别人持有的表。
 type pluginChannelSet struct {
-	outputs map[string]bool
-	inputs  map[string]bool
+	outputs map[string]ChannelDecl
+	inputs  map[string]ChannelDecl
 }
+
+// ChannelDecl 是通道声明的别名（类型住在 kernelapi 叶子契约：
+// plugin 包与 device 都要用它，而两边不能互相 import）。
+type ChannelDecl = kernelapi.ChannelDecl
 
 func NewRegistry() *Registry {
 	return &Registry{
@@ -1012,66 +1022,45 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 	// 子 agent 类型注册面：按**插件名**决定给不给（只有内置插件能携带 Go 函数值）。
 	agentTypeReg, agentTypeUnreg := r.agentTypeRegistrarFor(name)
 
+	// ★ 下面三个注册回调**只记录声明**，不动 IOManager（2026-12-03 用户裁定）：
+	//
+	//   「把 iomanager 持有的插件相关逻辑还给 plghost，iomanager 只是面向
+	//     plghost 的虚拟插件管理器的部分高层抽象（由 device 负责）」
+	//
+	//   所以 plghost 记"插件注册了什么"（ChannelDecl），device 经**虚拟插件
+	//   管理器对象**拉这份声明，自己往 IOManager 建表。此前这里直接
+	//   `iom.RegisterDevice(...)` 是越权操作 device 持有的表。
 	regOutput := func(chName string, caps int, desc string, def sdk.ChannelDef, handler sdk.ToolHandler) error {
-		iom := r.ioManagerOrNil()
-		if iom == nil {
-			return nil
-		}
 		// ★ Def.Realtime ⇒ 补上 CapRT 位（SDK 声明 → 内核能力位）。
-		//
-		// 输入侧在 ChannelRegistry.Register 里映射；**输出侧必须在这里映射** ——
-		// 两条路径是分开的，只做一边就会出现"inputch 声明成 rt 了、outputch 没有"，
-		// 于是 AssignRealtime(outputch) 被拒，插件以为"我声明了 rt"却划不上。
 		outCaps := agentIO.OutputCapability(caps)
 		if def.Realtime {
 			outCaps |= agentIO.CapRT
 		}
-		if err := iom.RegisterDevice(&channelDevice{
-			name:    chName,
-			caps:    outCaps,
-			desc:    desc,
-			handler: handler,
-			chDef:   agentIO.ChannelDef(def),
-		}); err != nil {
-			return err
-		}
-		// **兼容网**：插件应当显式 RegisterInputChannel 声明自己的入站通道；
-		// 但历史插件常常只用 RegisterOutputChannel 声明（却用同一个名字注入输入，
-		// 例：cli 只声明输出 "cli" 就用 InjectTextSync("cli", ...) 注入）。
-		// 不兜底的话 inputch 登记表里没有它，"把 inputch 划给驻留子"直接失败
-		// （实测报 `划入 inputch cli: inputch 未注册`）。
-		//
-		// ❗这里**不能**判"是否声明过入站通道"并告警：声明顺序是自由的，
-		// 先 RegisterOutputChannel 再 RegisterInputChannel 是常见写法（qq 就是），
-		// 按此刻的状态判会对它误报（实测：把 qq 报成"只声明了输出通道"）。
-		// 真正该问的问题是"插件 Start 结束后，这个出站通道有没有对应的入站声明" ——
-		// 那在 load 完成后统一判（见 warnOutputOnlyChannels）。
-		if _, ok := iom.LookupInputChannel(chName); !ok {
-			_ = iom.RegisterInputChannelFrom(name, chName, agentIO.ChannelDef(def))
-		}
-		r.noteChannel(name, chName, true)
+		r.noteDecl(ChannelDecl{
+			Plugin: name, Name: chName, Output: true,
+			Caps: outCaps, Desc: desc,
+			Def: agentIO.ChannelDef(def), Handler: handler,
+		})
+		// **兼容网**：插件常只用 RegisterOutputChannel 声明（却用同名注入输入，
+		// 例 cli）。补一条同名入站声明 —— 否则"把 inputch 划给驻留子"会失败
+		//（实测：`划入 inputch cli: inputch 未注册`）。
+		r.noteDeclIfAbsent(ChannelDecl{
+			Plugin: name, Name: chName, Output: false,
+			Def: agentIO.ChannelDef(def),
+		})
 		return nil
 	}
 
 	regOutputUnreg := func(chName string) error {
-		iom := r.ioManagerOrNil()
-		if iom == nil {
-			return nil
-		}
-		iom.UnregisterDevice(chName)
 		r.forgetChannel(name, chName)
 		return nil
 	}
 
 	regInput := func(chName string, def sdk.ChannelDef) error {
-		iom := r.ioManagerOrNil()
-		if iom == nil {
-			return nil
-		}
-		// inputch 是最基本的输入路由单位：登记**归属插件**，便于父 agent 看清
-		// "哪个插件的哪个 inputch 划给了谁"（一个插件可注册多个 inputch）。
-		_ = iom.RegisterInputChannelFrom(name, chName, agentIO.ChannelDef(def))
-		r.noteChannel(name, chName, false)
+		r.noteDecl(ChannelDecl{
+			Plugin: name, Name: chName, Output: false,
+			Def: agentIO.ChannelDef(def),
+		})
 		return nil
 	}
 
@@ -1441,7 +1430,7 @@ func (r *Registry) warnOutputOnlyChannels(plugin string) {
 	var only []string
 	if set != nil {
 		for ch := range set.outputs {
-			if !set.inputs[ch] {
+			if _, ok := set.inputs[ch]; !ok {
 				only = append(only, ch)
 			}
 		}
@@ -1459,6 +1448,91 @@ func (r *Registry) warnOutputOnlyChannels(plugin string) {
 //
 // 不摘的话 status 的 channels 列表与 input_channels 视图会一直列着已死通道，
 // 模型会以为它还在（远程设备掉线后尤其明显）。
+// PluginOfChannel 返回注册某通道的插件名（未登记 ⇒ ""）。
+//
+// ★ 这是"IOManager 去插件化"的配套（2026-12-03，用户裁定）：
+//
+//	`InputChannel` 不再带 `Plugin` 字段 —— "谁注册的"是 plghost 的事实。
+//	渲染/状态面要显示插件名时问这里（经虚拟插件管理器对象）。
+func (r *Registry) PluginOfChannel(channel string) string {
+	if r == nil || channel == "" {
+		return ""
+	}
+	r.channelsMu.Lock()
+	defer r.channelsMu.Unlock()
+	for name, set := range r.pluginChannels {
+		if _, ok := set.outputs[channel]; ok {
+			return name
+		}
+		if _, ok := set.inputs[channel]; ok {
+			return name
+		}
+	}
+	return ""
+}
+
+// noteDeclIfAbsent 只在"该插件的同名入站声明还不存在"时记录（兼容网用）。
+func (r *Registry) noteDeclIfAbsent(d ChannelDecl) {
+	if r == nil || d.Plugin == "" || d.Name == "" {
+		return
+	}
+	r.channelsMu.Lock()
+	set := r.pluginChannels[d.Plugin]
+	_, exists := ChannelDecl{}, false
+	if set != nil {
+		_, exists = set.inputs[d.Name]
+	}
+	r.channelsMu.Unlock()
+	if exists {
+		return
+	}
+	r.noteDecl(d)
+}
+
+// ChannelDecls 返回**全部通道声明**（device 经虚拟插件管理器拉取用）。
+//
+// ★ 这是 plghost → device 的**单向**数据流：plghost 只交出"插件注册了什么"，
+//
+//	device 拿到后自己建 IOManager 的表。plghost 不碰 IOManager。
+func (r *Registry) ChannelDecls() []ChannelDecl {
+	if r == nil {
+		return nil
+	}
+	r.channelsMu.Lock()
+	defer r.channelsMu.Unlock()
+	out := make([]ChannelDecl, 0, 16)
+	for _, set := range r.pluginChannels {
+		for _, d := range set.outputs {
+			out = append(out, d)
+		}
+		for _, d := range set.inputs {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// ChannelDeclsOf 返回**某个插件**注册的通道声明。
+func (r *Registry) ChannelDeclsOf(plugin string) []ChannelDecl {
+	if r == nil || plugin == "" {
+		return nil
+	}
+	r.channelsMu.Lock()
+	defer r.channelsMu.Unlock()
+	set := r.pluginChannels[plugin]
+	if set == nil {
+		return nil
+	}
+	out := make([]ChannelDecl, 0, len(set.outputs)+len(set.inputs))
+	for _, d := range set.outputs {
+		out = append(out, d)
+	}
+	for _, d := range set.inputs {
+		out = append(out, d)
+	}
+	return out
+}
+
 func (r *Registry) forgetChannel(plugin, channel string) {
 	if plugin == "" || channel == "" {
 		return
@@ -1473,22 +1547,28 @@ func (r *Registry) forgetChannel(plugin, channel string) {
 	delete(set.inputs, channel)
 }
 
-func (r *Registry) noteChannel(plugin, channel string, output bool) {
-	if plugin == "" || channel == "" {
+func (r *Registry) noteDecl(d ChannelDecl) {
+	if r == nil || d.Plugin == "" || d.Name == "" {
 		return
 	}
-	r.channelsMu.Lock()
-	defer r.channelsMu.Unlock()
-	set := r.pluginChannels[plugin]
-	if set == nil {
-		set = &pluginChannelSet{outputs: map[string]bool{}, inputs: map[string]bool{}}
-		r.pluginChannels[plugin] = set
-	}
-	if output {
-		set.outputs[channel] = true
-	} else {
-		set.inputs[channel] = true
-	}
+	func() {
+		r.channelsMu.Lock()
+		defer r.channelsMu.Unlock()
+		set := r.pluginChannels[d.Plugin]
+		if set == nil {
+			set = &pluginChannelSet{outputs: map[string]ChannelDecl{}, inputs: map[string]ChannelDecl{}}
+			r.pluginChannels[d.Plugin] = set
+		}
+		if d.Output {
+			set.outputs[d.Name] = d
+		} else {
+			set.inputs[d.Name] = d
+		}
+	}()
+	// ★ 声明变了 ⇒ 通知 device 重建 IO 表（2026-12-03）：
+	//   plghost 只记声明，表由 device 拉取后自己建。
+	//   锁外发（订阅方会回调 plghost 读表，锁内发会自死锁）。
+	r.publishPluginsChanged("", "channel-decl", d.Plugin)
 }
 
 // releasePluginChannels 摘除插件注册过的全部 IO 通道，返回摘除的通道名。
@@ -1507,18 +1587,14 @@ func (r *Registry) releasePluginChannels(plugin string) []string {
 	if set == nil {
 		return nil
 	}
-	iom := r.ioManagerOrNil()
-	if iom == nil {
-		return nil
-	}
+	// ★ plghost 不再动 IOManager（2026-12-03）：只交出"这个插件注册了哪些
+	//   通道"，由 device 经虚拟插件管理器拉取后自己摘表。
 	var released []string
 	for ch := range set.outputs {
-		iom.UnregisterDevice(ch)
 		released = append(released, ch)
 	}
 	for ch := range set.inputs {
-		iom.UnregisterInputChannel(ch)
-		if !set.outputs[ch] {
+		if _, ok := set.outputs[ch]; !ok {
 			released = append(released, ch)
 		}
 	}

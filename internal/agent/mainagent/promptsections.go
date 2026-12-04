@@ -325,6 +325,10 @@ func mergePluginSections(sections []model.PromptSection,
 // ★ nil 的语义由 `mergePluginSections` 定义：有来源的段保守剔除。
 //
 //	"未装配"不等于"什么都可见"—— 那样插件的实例授权在渲染面上就失效了。
+//
+// ★ 直接传**设备面**（2026-12-03）：面本身实现了 `Visible(name)`，
+//
+//	上层不再拿插件管理器本体（`df.Plugins()` 已删）。
 func (m *Module) pluginVisibleGate() kernelapi.PluginVisibleGate {
 	if m == nil || m.a == nil {
 		return nil
@@ -333,11 +337,7 @@ func (m *Module) pluginVisibleGate() kernelapi.PluginVisibleGate {
 	if df == nil {
 		return nil
 	}
-	pv := df.Plugins()
-	if pv == nil {
-		return nil
-	}
-	gate, ok := pv.(kernelapi.PluginVisibleGate)
+	gate, ok := df.(kernelapi.PluginVisibleGate)
 	if !ok {
 		return nil
 	}

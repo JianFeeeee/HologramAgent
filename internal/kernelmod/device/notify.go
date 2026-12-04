@@ -58,6 +58,10 @@ func (d *Device) onPluginsChanged(evt *events.Event) {
 	if d == nil || d.bus == nil || evt == nil {
 		return
 	}
+	// ★ 先把**声明**同步进 IO 表（2026-12-03）：plghost 只记声明，
+	//   device 经虚拟管理器拉取后自己建表。不先同步就通知面，
+	//   各实例重算出来的表仍然是旧的（少掉刚注册的通道）。
+	d.SyncChannels()
 	reason := "plugins"
 	plugin := ""
 	// payload.agent_id 若已指名（例如 SetGrant 已经知道是谁），**只通知那一个**。
