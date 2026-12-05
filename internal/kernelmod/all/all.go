@@ -25,14 +25,16 @@ import (
 	// ★ 顺序**无关**：模块注册顺序由 init() 决定，而注册表刻意乱序
 	// （见 kernelmod/core.go）。真正的先后只由 Requires/Provides 决定。
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/agent"
+	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/bootstrapargs"
 	// ★ agent-type（插件类型组装器）：2026-12-04 补。它提供 FacAgentTypeHost
 	//   并订阅"类型注册/撤销"事件。原先 mod.go 随目录搬迁丢失 ⇒ 这条链断着
 	//   （发布端 plghost 与处理端 registry 都在，中间的订阅没人）。
-	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/agent/agenttype"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/config"
+	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/configsnapshot"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/device"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/kernelbus"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/llm"
+	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/logging"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/lua"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/migration"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/multimodal"

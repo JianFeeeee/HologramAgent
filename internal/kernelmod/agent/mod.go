@@ -30,6 +30,7 @@ import (
 	agentRegistry "github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	"github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/agent/agenttype"
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
 
 	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent"
@@ -94,7 +95,10 @@ func (Module) Requires() []string {
 		kernelmod.FacToolReg,
 	}
 }
-func (Module) Provides() []string { return []string{kernelmod.FacAgent} }
+func (Module) Provides() []string {
+	// ★ FacAgentTypeHost 由本模块一并提供（原 agent-type 模块已并入，用户裁定）。
+	return []string{kernelmod.FacAgent, kernelapi.FacAgentTypeHost}
+}
 
 func (Module) Init(k *kstate.State) error {
 	if !k.Has(kernelapi.FacLLM) {
@@ -149,6 +153,22 @@ func (Module) Init(k *kstate.State) error {
 
 	// 插件 SDK 接线（必须在 loadPlugins 之前）。
 	wirePluginSDK(k)
+
+	// ★ 插件类型组装器 + 类型注册/撤销事件订阅（原 kernelmod/agenttype 模块，
+	//   用户裁定「agent / agent-type / agent-registry 合入一个 agent 模块」⇒
+	//   2026-12-05 并入本模块）。这两件事都只在 agent 基座语境里成立。
+	k.Provide(kernelapi.FacAgentTypeHost, agenttype.New())
+	// 存活实例由**记录表**给（按 Type 筛）——这是内核统一的实例事实，
+	// 不依赖任何具体 agent 类型（mainagent / resident / rt / worker 一视同仁）。
+	agenttype.SubscribeTypeEvents(k, func(typeName string) []string {
+		var ids []string
+		for _, rec := range store.Records() {
+			if rec.Type == typeName {
+				ids = append(ids, rec.ID)
+			}
+		}
+		return ids
+	})
 	return nil
 }
 

@@ -78,20 +78,24 @@ func (Module) Requires() []string {
 	// ★ 需要裸总线（FacEventBusRaw）才能劫持它、并把代理面注册到 FacEventBus。
 	// 这是**装配期的依赖**（新增一条边，属于装配语义的正常变化：安全模块
 	// 确实需要总线才装得上闸门）。分层会把它排到 kernel-api 之后。
-	return []string{kernelmod.FacConfig, kernelapi.FacEventBusRaw}
+	return []string{kernelmod.FacCfgReg, kernelmod.FacDataDir, kernelapi.FacEventBusRaw}
 }
 func (Module) Provides() []string {
 	return []string{kernelmod.FacSecurity, kernelapi.FacEventBus, kernelapi.FacEventDispatch}
 }
 
 func (Module) Init(ks *kstate.State) error {
-	if ks.DataDir == "" {
-		return fmt.Errorf("security module: ks.DataDir is empty - Group 0 must set the data dir first")
+	// ★ 从设施取（2026-12-04，Group 0 进图）：本模块 Requires FacCfgReg +
+	//   FacDataDir，config 模块已 Provide。不再读 ks.CfgReg/ks.DataDir 裸字段。
+	cfgReg, _ := kernelmod.MustValueAny(ks, kernelmod.FacCfgReg).(*config.ConfigRegistry)
+	if cfgReg == nil {
+		return fmt.Errorf("security 模块：FacCfgReg 未提供 —— config 模块必须先完成")
 	}
-	if ks.CfgReg == nil {
-		return fmt.Errorf("security module: ks.CfgReg is nil (requires the config facility)")
+	dataDir := kernelmod.MustValue[string](ks, kernelmod.FacDataDir)
+	if dataDir == "" {
+		return fmt.Errorf("security 模块：FacDataDir 未提供 —— config 模块必须先完成")
 	}
-	rt, err := Prepare(ks.DataDir, ks.CfgReg)
+	rt, err := Prepare(dataDir, cfgReg)
 	if err != nil {
 		return err
 	}

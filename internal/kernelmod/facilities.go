@@ -19,6 +19,11 @@ import (
 const (
 	// ── 插件可依赖的设施（与公开 SDK 的 sdk.Facility* 逐字一致） ──
 	FacConfig     = kernelapi.FacConfig
+	FacBootArg    = kernelapi.FacBootArg
+	FacCfgReg     = kernelapi.FacCfgReg
+	FacLogDir     = kernelapi.FacLogDir
+	FacCfg        = kernelapi.FacCfg
+	FacDataDir    = kernelapi.FacDataDir
 	FacKernelIO   = kernelapi.FacKernelIO
 	FacLua        = kernelapi.FacLua
 	FacSupervisor = kernelapi.FacSupervisor

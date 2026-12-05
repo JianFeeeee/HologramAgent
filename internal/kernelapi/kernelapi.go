@@ -135,8 +135,24 @@ const (
 	FacMigrationPreflight = "migration.preflight"
 	// FacBaseAPIKey 是网关基础 key（llm 模块提供）。
 	FacBaseAPIKey = "llm.base-api-key"
-	// FacDataDir 是数据目录（Group 0 提供，与 ks.DataDir 同值；给只读接口用）。
+	// FacDataDir 是数据目录（config 模块提供，与 ks.DataDir 同值；给只读接口用）。
 	FacDataDir = "kernel.datadir"
+	// FacBootArg 是**启动参数**（bootstrap-args 模块提供：parseFlags 的产物）。
+	//
+	// ★ 它是图的第一层（Requires=nil）：把"命令行怎么说的"变成一个可依赖的
+	//   设施，让 config 模块能 `Requires{FacBootArg}` 而不是"假设 main 已经
+	//   解析过 flag"。
+	FacBootArg = "boot.args"
+	// FacCfgReg 是**配置中心**（config 模块提供：SQLite 配置库句柄）。
+	FacCfgReg = "config.registry"
+	// FacLogDir 是**日志目录**（logging 模块提供）。
+	FacLogDir = "log.dir"
+	// FacCfg 是**配置快照**（config-snapshot 模块提供：cfgReg.ToConfig() 的产物）。
+	//
+	// ★ 与 FacConfig 的关系：FacConfig 是"配置库就绪"这个**阶段标记**
+	//   （config 模块 Provide），FacCfg 是**解密后的配置值**（config-snapshot
+	//   在 security 之后 Provide）。后者 Requires 前者 + FacSecurity。
+	FacCfg = "config.snapshot"
 	// FacAgentTypeHost 是**插件类型组装器**（agent-type 模块提供）。
 	//
 	// 它把插件声明的中立类型（`sdk.AgentTypeDef`）组装成内核注册项
