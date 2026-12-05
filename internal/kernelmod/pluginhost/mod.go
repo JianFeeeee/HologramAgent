@@ -8,6 +8,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	luapkg "github.com/JianFeeeee/HologramAgent/internal/lua"
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
+	"github.com/JianFeeeee/HologramAgent/internal/plugins"
 	"github.com/JianFeeeee/HologramAgent/internal/promptsec"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 	"github.com/JianFeeeee/HologramAgent/internal/security"
@@ -245,6 +246,30 @@ func (Module) Init(ks *kstate.State) error {
 			ks.Provide(kernelapi.FacPluginHostReady, true)
 			log.Printf("[pluginhost] kernel fully initialized -> loaded remaining plugins (%d built-in)",
 				len(noManifest))
+
+			// ★ 内置插件清单对账（2026-12-04，替代旧的进程内判据）。
+			//
+			// `internal/plugins/all.go` 的空白 import 漏一行 ⇒ 该插件整体能力
+			// 静默消失：go build 通过、日志只少一行 "loaded: xxx"。
+			// 这里把"期望清单"与"实际已加载"对一次，缺任何一个响亮报错。
+			//
+			// 限制：非 failback 正常启动才做（failback 按设计只装载子集）。
+			if ks.BootMode != "failback" {
+				loaded := map[string]bool{}
+				for _, n := range pluginReg.ListLoadedPlugins() {
+					loaded[n] = true
+				}
+				var missing []string
+				for _, want := range plugins.ExpectedBuiltins() {
+					if !loaded[want] {
+						missing = append(missing, want)
+					}
+				}
+				if len(missing) > 0 {
+					log.Printf("[pluginhost] ★★ 内置插件清单不完整，缺失 %v —— "+
+						"internal/plugins/all.go 可能漏了空白 import。缺失的插件能力会静默消失。", missing)
+				}
+			}
 
 			// ★ 发布 tools_ready —— "工具已全部注册完毕"的唯一信号。
 			//

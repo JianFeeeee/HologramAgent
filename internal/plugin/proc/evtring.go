@@ -17,7 +17,6 @@ import (
 var evtTypeNames = [evtTypeMax]string{
 	"raw_input",
 	"agent_output",
-	"agent_llm_chain",
 	"tool_call",
 	"reasoning",
 	"stage",
@@ -30,7 +29,6 @@ var evtTypeNames = [evtTypeMax]string{
 var evtTypeIndex = map[string]uint32{
 	"raw_input":       evtTypeRawInput,
 	"agent_output":    evtTypeAgentOutput,
-	"agent_llm_chain": evtTypeAgentLLMChain,
 	"tool_call":       evtTypeToolCall,
 	"reasoning":       evtTypeReasoning,
 	"stage":           evtTypeStage,

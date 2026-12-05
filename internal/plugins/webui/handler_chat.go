@@ -745,17 +745,11 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 	//         客户端永远看不到插件崩溃。已补上。
 	//
 	//    判据见 handler_sse_protocol_test.go（两份清单必须互为子集）。
-	subTypes := []string{"agent_output", "reasoning", "stage", "agent_llm_chain", "terminal_output", "scheduler", "system",
-		// memory_access：图记忆的真实读写（哪个块被读了/写了/删了/合了）。
-		//
-		// ★ 为何新增而不是用现有的 tool_call：tool_call 只带**工具名**
-		//   （如 memory_recall），而星图要的是**具体块 ID**。二者之间没有映射 ——
-		//   前端曾试图把工具名拆词去匹配实体名，而实体名是中文概念、工具名是英文
-		//   （实测每个工具名命中 0 个节点），只能回退到「点亮 mention_count 前 8 个」，
-		//   即每次工具调用都亮同一批无关节点。
-		//
-		// 事件本身很小（只含块 ID 数组，不含正文）—— 与 tool_call 同量级。
-		"memory_access",
+	// ★ 已删两个死订阅（2026-12-04）：
+	//   "agent_llm_chain" —— 全仓零发布者（events.EventAgentLLMChain 已删）
+	//   "memory_access"   —— events.EventMemoryAccess 早已删除（星图已不存在）
+	//   订阅一个永不发布的事件只会让人以为"这里能收到东西"。
+	subTypes := []string{"agent_output", "reasoning", "stage", "terminal_output", "scheduler", "system",
 		// update_check / update_progress / update_result：更新子系统的三个事件。
 		//
 		// ★ 为什么必须进 SSE：升级是**长耗时且会让进程消失**的动作。

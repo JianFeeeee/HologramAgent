@@ -116,8 +116,12 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 | **client** | waiter + 桌面 GUI | 连接远程 HologramAgent |
 
 - Linux：`.deb`（amd64/arm64）、`.rpm`（x86_64）、`.tar.gz`
-- Windows：`HologramAgent_v1.2.0_{Full,Server,Client}_win64.exe`（NSIS 安装向导，含 AGPL 许可页）。自 v1.2.0 起因 `homed` 不再支持 Windows 原生（依赖 fd 继承与共享内存段内偏移解引用），安装器改为引导到 **WSL2**，并把 Linux 包送进发行版里按 Linux 方式安装。
 - 免安装：`homeagent-bin-<os>_<arch>.tar.gz`（含 homed/waiter/initconfig）
+
+> **Windows 原生支持已放弃**（2026-12-04）。此前承诺的 NSIS 安装向导从未在
+> `release.yml` 里出现（`grep -c windows` = 0），而平台专属原语
+> （`ptywin` / `evtfd_windows` / `shmalloc_windows` / `shmpass_windows`）
+> 已一并删除。需要 Windows 请用 WSL2 跑 Linux 包。
 - 校验：`SHA256SUMS`
 
 macOS 的 `homed` 需在原生 macOS 构建（CGO + sqlite3），发布包仅含 `waiter`/`initconfig`。
@@ -128,12 +132,12 @@ macOS 的 `homed` 需在原生 macOS 构建（CGO + sqlite3），发布包仅含
 
 ```bash
 make build build-cli    # 守护进程 + CLI
-make test               # go test ./...
+make test               # （本仓零进程内判据；验证请走 scripts/kernel-stress/ e2e）
 make install            # 安装到系统
 ```
 
 `homed` 只能在 Linux 上跑（依赖 fd 继承与共享内存段的段内偏移解引用）。
-Windows 上构建 `waiter.exe`，`homed` 跑在 WSL2 里；macOS 要原生构建 `homed`。
+macOS 要原生构建 `homed`（CGO + sqlite3）。Windows 走 WSL2。
 
 ## 许可
 

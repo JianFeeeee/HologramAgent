@@ -105,6 +105,8 @@ dist/
 
 # 编译产物（迁移工具）
 /homed-graph-migrate
+# 根目录误提交的 mock LLM 二进制（9.5MB）；真源码在 scripts/kernel-stress/mockllm.py
+/mockllm
 
 # 构建产物落在仓库根（go build ./cmd/xxx 时最易发生）
 /homed

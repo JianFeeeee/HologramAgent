@@ -15,7 +15,6 @@ import (
 	"time"
 
 	agentCore "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
-	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/memory"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/memory/pipeline"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/memory/social"
@@ -24,7 +23,6 @@ import (
 	logpkg "github.com/JianFeeeee/HologramAgent/internal/log"
 	"github.com/JianFeeeee/HologramAgent/internal/meta"
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
-	"github.com/JianFeeeee/HologramAgent/internal/recovery"
 	safeclose "github.com/JianFeeeee/HologramAgent/internal/safeclose"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 	"github.com/JianFeeeee/HologramAgent/internal/supervisor"
@@ -114,39 +112,10 @@ type memoryStack struct {
 	distiller *pipeline.Distiller
 }
 
-// loadPlugins 建插件目录、按启动模式决定 allowlist，然后加载全部插件。
-//
-// 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
-// 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
-func loadPlugins(cfg *types.Config, cfgReg *internalConfig.ConfigRegistry, pluginReg *plugin.Registry,
-	toolReg *kit.ToolRegistry, bootMode, dataDir string) {
-	// Auto-create plugins directory (without hardcoding plugin names)
-	os.MkdirAll(cfg.Plugin.Dir, 0755)
-
-	// failback 受限启动：仅装载 failback 插件集（webfetch/files/cmd 为内核内置，
-	// 此处仅控制外部插件，默认含 recoverydiag 以便直接在受限态产出恢复结论）
-	if bootMode == "failback" {
-		list := cfgReg.GetString("core.agent.failback_plugins", "webui,pluginmgr,recoverydiag")
-		// 优先使用 guard.yaml 经过 recovery 任务下发的插件集（guard 是 failback 权威）
-		if task, terr := recovery.LoadTask(recovery.TaskPath(dataDir)); terr == nil && len(task.Plugins()) > 0 {
-			list = strings.Join(task.Plugins(), ",")
-		}
-		var names []string
-		for _, s := range strings.Split(list, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				names = append(names, s)
-			}
-		}
-		pluginReg.SetLoadAllowlist(names)
-		log.Printf("[homed] failback boot: plugin allowlist = %v", names)
-	}
-
-	// Load all plugins — each scans its own dir and is loaded via factory or .so
-	if err := pluginReg.Load(cfg.Plugin.Dir); err != nil {
-		log.Printf("[homed] warning: load plugins: %v", err)
-	}
-	log.Printf("[homed] tool registry ready with %d registered tools", toolReg.ToolCount())
-}
+// ★ 原来的 `loadPlugins` 是死代码（0 调用），已删（2026-12-04）。
+//   插件真正由 plugin-host 模块在 KernelComplete 后经 LoadSkipping 拉起，
+//   见 internal/kernelmod/pluginhost/mod.go 的 loadRest。
+//   "写了个加载函数但没人调" 正是本仓第一类缺陷形态，删掉比留着好。
 
 // startAgentRuntime 起日志管理、启动 agent，返回逆序关停的 cleanup。
 //

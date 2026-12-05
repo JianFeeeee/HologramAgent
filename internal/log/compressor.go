@@ -48,11 +48,14 @@ func compressWeekly(logDir string) error {
 
 	for key, files := range groups {
 		dst := filepath.Join(logDir, fmt.Sprintf("week_%s.tar.gz", key))
-		if fileExists(dst) {
-			continue
-		}
 		sort.Strings(files)
-		if err := tarGzFiles(logDir, dst, files); err != nil {
+		// ★ 已存在同名归档 ⇒ **追加**，不 continue（2026-12-04 修）。
+		//
+		// 旧实现是 `if fileExists(dst) { continue }` —— 于是该周后续产生的
+		// 裸日志永远不会被收纳（future-plan §4.2 的「week_2026-W43 只含 1 个
+		// 文件，应为 22 个」就是这个）。裸日志从此既不在归档里、也不被保留
+		// 策略清（策略刻意不碰裸日志，见 retention.go 的注释），只能永远堆着。
+		if err := appendTarGzFiles(logDir, dst, files); err != nil {
 			return fmt.Errorf("compress week %s: %w", key, err)
 		}
 		for _, f := range files {
@@ -101,11 +104,10 @@ func compressMonthly(logDir string) error {
 
 	for monthKey, files := range groups {
 		dst := filepath.Join(logDir, fmt.Sprintf("month_%s.tar.gz", monthKey))
-		if fileExists(dst) {
-			continue
-		}
 		sort.Strings(files)
-		if err := tarGzFiles(logDir, dst, files); err != nil {
+		// ★ 与 compressWeekly 同一条修复（2026-12-04）：已存在归档时**追加**，
+		//   不 continue —— 否则该月后续产生的裸日志永远不会被收纳。
+		if err := appendTarGzFiles(logDir, dst, files); err != nil {
 			return fmt.Errorf("compress month %s: %w", monthKey, err)
 		}
 		for _, f := range files {
@@ -136,11 +138,9 @@ func compressYearly(logDir string) error {
 
 	for yearKey, files := range groups {
 		dst := filepath.Join(logDir, fmt.Sprintf("year_%s.tar.gz", yearKey))
-		if fileExists(dst) {
-			continue
-		}
 		sort.Strings(files)
-		if err := tarGzFiles(logDir, dst, files); err != nil {
+		// ★ 同 weekly/monthly 的追加修复（2026-12-04）。
+		if err := appendTarGzFiles(logDir, dst, files); err != nil {
 			return fmt.Errorf("compress year %s: %w", yearKey, err)
 		}
 		for _, f := range files {
@@ -186,6 +186,145 @@ func tarGzFiles(baseDir, dst string, filenames []string) error {
 			return err
 		}
 		r.Close()
+	}
+	return nil
+}
+
+// appendTarGzFiles 把 filenames 追加进已存在的 tar.gz（不存在则新建）。
+//
+// 实现：解出已有条目的**原始字节**→与目录里的新文件一起写进临时文件
+// →`os.Rename` 原子替换。不复制旧条目到内存字符串，避免大归档爆内存：
+// 逐条 `io.Copy` 到新 tar。
+//
+// ★ 为什么必须真追加而不是"覆盖重建"：已归档的那批裸日志早已被删，
+//
+//	它们只存在于归档里；覆盖重建会把它们连同归档一起丢掉。
+func appendTarGzFiles(baseDir, dst string, filenames []string) error {
+	if !fileExists(dst) {
+		return tarGzFiles(baseDir, dst, filenames)
+	}
+	tmp := dst + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	gw := gzip.NewWriter(f)
+	tw := tar.NewWriter(gw)
+	fail := func(e error) error {
+		tw.Close()
+		gw.Close()
+		f.Close()
+		os.Remove(tmp)
+		return e
+	}
+	// ① 复制旧归档里的全部条目。
+	if err := copyTarGzEntries(dst, tw); err != nil {
+		return fail(err)
+	}
+	// ② 追加新文件（同名条目只写一次：先收集旧名字）。
+	existing, err := tarGzEntryNames(dst)
+	if err != nil {
+		return fail(err)
+	}
+	for _, fn := range filenames {
+		if existing[fn] {
+			continue
+		}
+		path := filepath.Join(baseDir, fn)
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		header, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			continue
+		}
+		header.Name = fn
+		if err := tw.WriteHeader(header); err != nil {
+			return fail(err)
+		}
+		r, err := os.Open(path)
+		if err != nil {
+			return fail(err)
+		}
+		if _, err := io.Copy(tw, r); err != nil {
+			r.Close()
+			return fail(err)
+		}
+		r.Close()
+	}
+	if err := tw.Close(); err != nil {
+		gw.Close()
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := gw.Close(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// tarGzEntryNames 返回归档里已有的条目名集合。
+func tarGzEntryNames(path string) (map[string]bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer gr.Close()
+	out := map[string]bool{}
+	tr := tar.NewReader(gr)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[h.Name] = true
+	}
+	return out, nil
+}
+
+// copyTarGzEntries 把 src 归档的全部条目原样写进 tw。
+func copyTarGzEntries(src string, tw *tar.Writer) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gr.Close()
+	tr := tar.NewReader(gr)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -179,7 +179,6 @@ func DefaultEventPolicy() EventPolicy {
 			// 订阅侧收紧只保留真正敏感的两项：raw_input（用户原文，含隐私）
 			// 与 update_request（执行入口，不是通知）。
 			"agent_output",
-			"agent_llm_chain",
 			"reasoning",
 			"reasoning_delta",
 			"content_delta",
@@ -188,7 +187,6 @@ func DefaultEventPolicy() EventPolicy {
 			"system",
 			"terminal_output",
 			"scheduler",
-			"memory_access",
 
 			// update_check / update_progress / update_result：升级的三个通知事件。
 			//

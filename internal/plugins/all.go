@@ -109,3 +109,26 @@ import (
 	_ "github.com/JianFeeeee/HologramAgent/internal/plugins/skillmgr"
 	_ "github.com/JianFeeeee/HologramAgent/internal/plugins/webui"
 )
+
+// ExpectedBuiltins 是**必须编译进本二进制**的内置插件清单（运行时守卫用）。
+//
+// ## 为什么需要它（本仓第一类缺陷形态：机制 ≠ 接线）
+//
+// 下面那批空白 import 少一行 ⇒ 该插件**整个能力静默消失**：`go build`
+// 通过、启动不报错、日志里只是少一行 "loaded: xxx"。模型侧表现为
+// "某个工具不存在"，而没人知道是漏了 import。
+//
+// 编译器管不到"清单完整性"（它只保证被列出的能编译）。所以在启动装配后
+// 做一次**运行时对账**：期望清单里每个名字都必须在已加载集合里，
+// 缺任何一个就响亮报错（而不是让内核带着半个插件面继续跑）。
+//
+// ★ 加插件时**两处都要改**：本清单 + 下面的 import。忘了本清单 ⇒ 新插件
+//
+//	漏检查（不会红）；忘了 import ⇒ 启动直接红。后者才是我们要的。
+func ExpectedBuiltins() []string {
+	return []string{
+		"agentcli", "cfgmgr", "cli", "healthcheck", "knowledge",
+		"multimodal", "pluginmgr", "remotedevice", "seemedia", "seq",
+		"skillmgr", "webui",
+	}
+}

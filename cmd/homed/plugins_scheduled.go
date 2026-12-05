@@ -21,7 +21,6 @@ import (
 	"strings"
 
 	internalConfig "github.com/JianFeeeee/HologramAgent/internal/config"
-	"github.com/JianFeeeee/HologramAgent/internal/plugin"
 	"github.com/JianFeeeee/HologramAgent/internal/recovery"
 )
 
@@ -48,33 +47,5 @@ func resolveFailbackAllowlist(cfgReg *internalConfig.ConfigRegistry,
 	return names
 }
 
-// applyFailbackPluginAllowlist 在 **failback 受限启动**下设置插件白名单。
-//
-// ## ★ 必须在插件被拉起**之前**生效
-//
-// failback 是内核的受限恢复模式：只加载少量插件（webui/pluginmgr/recoverydiag）
-// 以便直接产出恢复结论。白名单由 `guard.yaml` 的 recovery 任务或配置决定。
-//
-// 现在插件拉起由 plugin-host 模块负责，而它在装配期跑 ⇒ 本函数必须在
-// **装配之前**被调用（main 里已如此安排）。
-//
-// 非 failback 模式：本函数什么都不做（普通启动不设白名单）。
-func applyFailbackPluginAllowlist(cfgReg *internalConfig.ConfigRegistry,
-	pluginReg *plugin.Registry, bootMode, dataDir string) {
-	if bootMode != "failback" || pluginReg == nil {
-		return
-	}
-	list := cfgReg.GetString("core.agent.failback_plugins", "webui,pluginmgr,recoverydiag")
-	// 优先使用 guard.yaml 经 recovery 任务下发的插件集（guard 是 failback 权威）
-	if task, terr := recovery.LoadTask(recovery.TaskPath(dataDir)); terr == nil && len(task.Plugins()) > 0 {
-		list = strings.Join(task.Plugins(), ",")
-	}
-	var names []string
-	for _, s := range strings.Split(list, ",") {
-		if s = strings.TrimSpace(s); s != "" {
-			names = append(names, s)
-		}
-	}
-	pluginReg.SetLoadAllowlist(names)
-	log.Printf("[homed] failback boot: plugin allowlist = %v", names)
-}
+// ★ 原来的 `applyFailbackPluginAllowlist` 是死代码（0 调用），已删（2026-12-04）。
+//   failback 白名单现在由 resolveFailbackAllowlist 产出、装配前 apply 到 pluginReg。

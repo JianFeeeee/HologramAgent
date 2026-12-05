@@ -18,8 +18,10 @@ import (
 type EventType = model.EventType
 
 const (
-	EventAgentLLMChain EventType = "agent_llm_chain"
-	EventReasoning     EventType = "reasoning"
+	// ★ 已删 `EventAgentLLMChain`（"agent_llm_chain"）：全仓零发布者、零订阅者。
+	//   与 EventMemoryAccess 同一标准 —— 留在总线里只会让人以为"LLM 链式调用
+	//   有事件可订"。若将来需要，按当时的发布方/消费方一起加，不要只留常量。
+	EventReasoning EventType = "reasoning"
 	// EventScheduler 是输入调度器的状态变更事件（抢占/挂起/恢复），
 	// 供状态页与诊断订阅（设计文档 §11 O2）。
 	EventScheduler      EventType = "scheduler"

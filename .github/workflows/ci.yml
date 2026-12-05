@@ -304,9 +304,6 @@ jobs:
           - goos: darwin
             goarch: arm64
             ext: ""
-          - goos: windows
-            goarch: amd64
-            ext: ".exe"
           # ── 目标平台集为什么是这几个 ──
           #
           # ★ 这里**仍然是人工选定**的常见交付平台，不是穷举（穷举靠 `go tool dist list`）。
@@ -314,13 +311,12 @@ jobs:
           #   而是让**每个目标要构建的 cmd 列表**动态枚举（见下面 "枚举可纯交叉编译的 cmd"）——
           #   那样新增 cmd 不会静默漏覆盖，剩下的风险只限于"没人要的平台"。
           #
-          # 本机实测（CGO_ENABLED=0 逐包 build，全部退出码 0）：
-          #   waiter / initconfig / mock-server / homed-key-rotate（纯 Go 那 4 个）
-          #   在 linux/{386,arm,ppc64le}、windows/{386,arm64}、freebsd/amd64 上均通过。
-          # 原先矩阵漏了 windows/arm64 与 linux/386 —— 已补入。
-          - goos: windows
-            goarch: arm64
-            ext: ".exe"
+          # 目标平台现在只有 linux / darwin（Windows 已放弃，见下）。
+          # 每个目标要构建的 cmd 列表仍然**动态枚举**（见"枚举可纯交叉编译的 cmd"）。
+          # ★ Windows 目标已移除（2026-12-04，用户确认放弃原生 Windows）：
+          #   平台专属残件（ptywin / evtfd / shmalloc / shmpass 的 _windows.go，
+          #   platform_windows.go 的"拒绝启动 + WSL 指引"）已一并删除。
+          #   留着空跑 windows 构建会掩盖"这些平台原语已不存在"的事实。
           - goos: linux
             goarch: 386
             ext: ""
