@@ -6,13 +6,17 @@
 // 被手工传给 11 个 init* —— 谁需要它就靠人肉排在那一行之后。
 // 现在它住在 `ks.Cfg`，任何模块直接读即可。
 //
-// ## 依赖：图上为空，但隐含"必须在 Group 0 之后"
+// ## 2026-12-04：它现在**真的 Provide FacConfig**
 //
-// 它读 core.llm.* 里的**密文** ⇒ 必须在安全块（装好密钥）之后。
-// 但这不是**图内依赖**（安全块不由任何调度模块提供；声明 crypto 会让
-// Build 报"依赖了不存在的设施"）。更本质：那是**时序**要求，不是**数据**依赖。
+// 改造前它只 `Provides() = [FacConfig]` 却从不 Provide —— 8 条
+// `Requires{FacConfig}` 边一条数据都没传，纯排序标记（诚实性缺陷）。
+// 现在 Init 里真的把 `*types.Config` 塞进设施容器，消费者用
+// `kernelmod.MustValue[*types.Config](ks, FacConfig)` 取。
 //
-// ⇒ 由 Group 0 阶段保证：Group 0 串行跑完 ⇒ 才启动本调度器。
+// 数据**内容**（`cfgReg.ToConfig()`）仍在 Group 0 由 main 产出并暂存到
+// `ks.Cfg`（Group 0 里的配置库/安全块/ToConfig 是 main 顺序段，见 §3 改造）。
+// 本模块的 Init 把它转成**设施**，让"谁能读配置"由"你声明了 Requires(FacConfig)
+// 吗"来保证，而不是靠注释。
 package config
 
 import (
@@ -30,13 +34,16 @@ func (Module) Requires() []string { return nil } // 前提由 Group 0 保证
 func (Module) Provides() []string { return []string{kernelmod.FacConfig} }
 
 func (Module) Init(ks *kstate.State) error {
-	// ★ 检查而不是假设（用户说的"nil 加读取前检查"）：
-	// ks.Cfg 为 nil 说明 Group 0 段没跑或顺序错了。响亮报错远好于让后续
-	// 模块拿到 nil —— 那会在很远的地方变成"模型没有配置"之类的模糊症状。
+	// ★ 检查而不是假设：ks.Cfg 为 nil 说明 Group 0 段没跑或顺序错了。
+	// 响亮报错远好于让后续模块拿到 nil —— 那会在很远的地方变成
+	// "模型没有配置"之类的模糊症状。
 	if ks.Cfg == nil {
 		return fmt.Errorf("config 模块：ks.Cfg 为 nil —— Group 0 必须先完成 " +
 			"`cfg := cfgReg.ToConfig()`（且必须在安全块之后，否则密文解不开 ⇒ 全 provider 401）")
 	}
+	// ★ 真正 Provide 设施（2026-12-04）：此前只有 Provides() 声明、无 Provide，
+	//   8 条 Requires{FacConfig} 边纯排序标记、零数据。现在填实。
+	ks.Provide(kernelmod.FacConfig, ks.Cfg)
 	return nil
 }
 

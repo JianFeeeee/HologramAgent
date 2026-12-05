@@ -34,6 +34,8 @@ func (Module) Requires() []string {
 func (Module) Provides() []string { return []string{kernelmod.FacLLM} }
 
 func (Module) Init(ks *kstate.State) error {
+	// ★ 配置从设施取（本模块已声明 Requires{FacConfig}）。
+	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
 	// ★ 敏感信息防火模块的装配点。
 	//
 	// 原 main 注释："必须在任何 provider 注册之前装配"—— provider 的出向
@@ -46,7 +48,7 @@ func (Module) Init(ks *kstate.State) error {
 	// 注入晚了先注册的那批就没被装饰（静默漏掉一条出网路径）。
 	//
 	// 依赖图（Requires 里的 FacSecurity）保证 ks.Security 此时非 nil。
-	baseAPIKey := resolveBaseAPIKey(ks.Cfg)
+	baseAPIKey := resolveBaseAPIKey(cfg)
 	var luaVM *luapkg.VM
 	if impl, ok := ks.Require(kernelapi.FacLua); ok {
 		luaVM, _ = impl.(*luapkg.VM)
@@ -55,7 +57,7 @@ func (Module) Init(ks *kstate.State) error {
 	if impl, ok := ks.Require(kernelapi.FacSecurity); ok {
 		secRT, _ = impl.(*security.Runtime)
 	}
-	providerMgr := buildProviderManager(ks.Cfg, luaVM, baseAPIKey, secRT)
+	providerMgr := buildProviderManager(cfg, luaVM, baseAPIKey, secRT)
 	ks.Provide(kernelapi.FacLLM, providerMgr)
 	// ★ LLM 设施：重试 / fallback / 可用性标记 / 活动源 / 分类错误**只在内核**
 	//   （§3.2.1）。基座只持这个句柄并转发。

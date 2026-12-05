@@ -11,6 +11,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	luapkg "github.com/JianFeeeee/HologramAgent/internal/lua"
+	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )
 
 // Module 提供 Lua 协议适配 VM。
@@ -21,7 +22,9 @@ func (Module) Requires() []string { return []string{kernelmod.FacConfig} }
 func (Module) Provides() []string { return []string{kernelmod.FacLua} }
 
 func (Module) Init(ks *kstate.State) error {
-	luaVM := luapkg.NewVM(filepath.Join(ks.Cfg.Daemon.DataDir, "adapters"))
+	// ★ 配置从设施取（本模块已声明 Requires{FacConfig}）。
+	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
+	luaVM := luapkg.NewVM(filepath.Join(cfg.Daemon.DataDir, "adapters"))
 	// 适配器同步策略（core.lua.adapter_sync，默认 off）。
 	//
 	// 读不到就保持零值 = off（保守）：忘记注入时宁可「不动用户文件」，

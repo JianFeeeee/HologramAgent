@@ -12,6 +12,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	"github.com/JianFeeeee/HologramAgent/internal/tracker"
+	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )
 
 // Module 提供变更追踪。
@@ -22,7 +23,9 @@ func (Module) Requires() []string { return []string{kernelmod.FacConfig} }
 func (Module) Provides() []string { return []string{kernelmod.FacTracker} }
 
 func (Module) Init(ks *kstate.State) error {
-	trk := tracker.NewTracker(ks.Cfg.Daemon.DataDir, ks.AgentWorkDir,
+	// ★ 配置从设施取（本模块已声明 Requires{FacConfig}）。
+	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
+	trk := tracker.NewTracker(cfg.Daemon.DataDir, ks.AgentWorkDir,
 		tracker.WithKeepChangesets(100),
 		tracker.WithMaxChangesetAge(30*24*time.Hour),
 	)

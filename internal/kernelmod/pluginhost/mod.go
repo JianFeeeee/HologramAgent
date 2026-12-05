@@ -13,6 +13,7 @@ import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 	"github.com/JianFeeeee/HologramAgent/internal/security"
 	"github.com/JianFeeeee/HologramAgent/internal/tracker"
+	"github.com/JianFeeeee/HologramAgent/pkg/types"
 	"log"
 	"os"
 	"path/filepath"
@@ -111,8 +112,10 @@ func (Module) Init(ks *kstate.State) error {
 	//   并在 Init 期注入 plghost 供 SDK 的 regOutput/regInput 晚绑定。
 	//   插件在 KernelComplete 后才加载，那时 IO 已就位。
 
-	if ks.Cfg == nil {
-		return fmt.Errorf("plugin-host：ks.Cfg 为 nil —— config 模块必须先完成")
+	// ★ 配置从设施取（本模块已声明 Requires{FacConfig}）。
+	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
+	if cfg == nil {
+		return fmt.Errorf("plugin-host：FacConfig 未提供 —— config 模块必须先完成")
 	}
 	if ks.CfgReg == nil || ks.DataDir == "" {
 		return fmt.Errorf("plugin-host：CfgReg/DataDir 为 nil/空 —— Group 0 必须先完成")
@@ -122,7 +125,7 @@ func (Module) Init(ks *kstate.State) error {
 	injectBaseDeps(ks)
 
 	// ── ② 扫一次目录 → 元数据缓存 ──
-	dir := ks.Cfg.Plugin.Dir
+	dir := cfg.Plugin.Dir
 	os.MkdirAll(dir, 0o755)
 	catalog, noManifest := scanCatalog(dir, ks.CfgReg.IsPluginDisabled)
 	ks.Provide(kernelapi.FacPluginCatalog, catalog)
@@ -408,7 +411,12 @@ func injectBaseDeps(ks *kstate.State) {
 			reg.SetTracker(trk)
 		}
 	}
-	reg.SetConfig(ks.Cfg)
+	// ★ 配置从设施取（injectBaseDeps 在模块 Init 里被调，FacConfig 已就绪）。
+	if c, ok := ks.Require(kernelmod.FacConfig); ok {
+		if tc, _ := c.(*types.Config); tc != nil {
+			reg.SetConfig(tc)
+		}
+	}
 	// 插件声明式系统提示词段：从内核挂载点取，注入给插件 SDK。
 	//
 	// ★ 不接这一行的后果：sdk.SystemPrompt() 返回 nil ⇒ skillmgr 的
@@ -556,7 +564,12 @@ func wirePluginRegistry(ks *kstate.State, reg *plugin.Registry) error {
 		}
 	}
 	reg.SetConfigRegistry(ks.CfgReg)
-	reg.SetPluginDir(ks.Cfg.Plugin.Dir)
+	// 目录也走设施（同上：本函数只有 ks 一个参数）。
+	if c, ok := ks.Require(kernelmod.FacConfig); ok {
+		if tc, _ := c.(*types.Config); tc != nil {
+			reg.SetPluginDir(tc.Plugin.Dir)
+		}
+	}
 	reg.SetDataDir(ks.DataDir)
 	reg.SetAPIRegistrar(func(name string) error { return nil })
 	return nil
