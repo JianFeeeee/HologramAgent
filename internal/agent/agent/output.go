@@ -127,7 +127,7 @@ func parseOutputItems(args map[string]interface{}) ([]outputItem, error) {
 // stringOrArray 把一个 JSON 参数读成 []string。
 //
 // 同时接受字符串、字符串数组、以及 []interface{}（encoding/json 的默认形态）。
-// 空字符串视为"未提供"（返回 nil），与改动前的 `payload == ""` 判据一致。
+// 空字符串视为"未提供"（返回 nil），与改动前的 `payload == ""` 判定标准一致。
 func stringOrArray(v interface{}) []string {
 	switch t := v.(type) {
 	case string:
@@ -198,7 +198,7 @@ func (a *Agent) ExecuteOutputSendTool(tc agentAPI.ToolCall) string {
 	if channel == "" {
 		return "工具名称格式: output_send__{channel}"
 	}
-	// ★ 授权闸（**调用判据**）：模型可能凭名字直接调未授权的输出门。
+	// ★ 授权闸（**调用判定标准**）：模型可能凭名字直接调未授权的输出门。
 	//
 	// 这里走安全模块的闸门，而不是渲染用的 `IsOutputAllowed`：
 	// 未装配安全模块 ⇒ 恒放行（那是"没有闸门"的运行态，不是"授权通过"）。

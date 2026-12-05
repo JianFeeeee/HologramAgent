@@ -174,7 +174,7 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 
 	// ── 第二步：判定「内容有没有进 L3」──
 	//
-	// 这是**防误删**的唯一判据：交付到 L3 的是「三元组（关系）」或
+	// 这是**防误删**的唯一判定标准：交付到 L3 的是「三元组（关系）」或
 	// 「文档自带的块（正文）」，任一成功即安全。
 	//
 	// ★ 为什么不能用块数差值：块 ID 由内容派生，幂等命中时块数根本不涨
@@ -601,7 +601,7 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 	// 此前写的是 `< 80`，而 validEntityName 要求 `len <= 50`：
 	// 长度 51~79 的 summary 会稳定产出一条**必然被拒**的三元组，
 	// 每轮刷一行 reject 日志，且让「抽不出来」与「抽出来全被拒」在日志里
-	// 长得一样（归档判据因此分不清该重试还是该只迁块）。
+	// 长得一样（归档判定标准因此分不清该重试还是该只迁块）。
 	//
 	// 实测样本：`文档 --主题--> 排查 106 飞牛是否存在 Tailscale 内置 SSH
 	// 提权漏洞：未装 tailscale，不适用`（这条超 50 字，被拒）。
@@ -673,7 +673,7 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 	// 「每个文档的常用词都变成实体」的唯一防线（CutExact 时代的那层已随
 	// 提取器换代丢失，见 memory.IsNoiseEntity 的说明）。
 	//
-	// ★ 判定经 `artifacts.Norm` 注入（基座不 import memory，判据 §8 第 3 条）；
+	// ★ 判定经 `artifacts.Norm` 注入（基座不 import memory，判定标准 §8 第 3 条）；
 	//   未装配时零值放行（多写几条噪声可清理，而不是让归档一条都建不起来）。
 	return filterNoiseTriples(triples, norm)
 }

@@ -176,7 +176,7 @@ type GraphMemory interface {
 	// BlockData 读块负载（媒体字节）。
 	BlockData(blockID string) ([]byte, error)
 
-	// MemoryBlockCount / MemoryEdgeCount 是库规模（诊断与"是否真写入"判据）。
+	// MemoryBlockCount / MemoryEdgeCount 是库规模（诊断与"是否真写入"判定标准）。
 	MemoryBlockCount() (int, error)
 	MemoryEdgeCount() (int, error)
 
@@ -442,7 +442,7 @@ type SecurityGate interface {
 	// ★ 为什么它属于闸门而不是"另一个设施"：它是**写路径上的数据面动作**，
 	//   与 CheckPath/CheckOutput 同一层（同一个边界、同一份配置、同一套目录）。
 	//   放在这里让基座只经闸门调用它 —— 于是 `internal/agent/**` 对
-	//   `internal/security` 的 import 可以是**零**（§8 判据 3）。
+	//   `internal/security` 的 import 可以是**零**（§8 判定标准 3）。
 	//
 	// 返回 archived=true 表示真的留了一份（调用方据此记日志）。
 	Archive(dataDir, path string) (archived bool, err error)
@@ -720,7 +720,7 @@ type PromptSections interface {
 // 自己依赖的能力，缺了就返回 nil（由调用方响亮报错）。
 //
 // 它们存在只是为了省去每个 mod.go 里重复的"Require + 断言"三行样板；
-// 判据在 `ok==false` 时必须失败（装配契约），不许当默认值用。
+// 判定标准在 `ok==false` 时必须失败（装配契约），不许当默认值用。
 
 // ───────────────────────── agent 登记（C+D，§3.2.2） ─────────────────────────
 
@@ -857,7 +857,7 @@ type DeviceFace interface {
 	// ★ 为什么不能复用 AssignChannel / OrphanChannel：那两个是**授权授予**
 	//   （只能给本人或我的子），而回滚是**撤销我刚做的授予**、恢复到原状
 	//   （原归属可能是任何实例）。用授予语义做回滚必然被身份门禁拒 ——
-	//   真缺陷（判据 TestSpawnFailureLeavesNoHalfClaim 抓到）。
+	//   真缺陷。
 	//
 	// 门禁是精确的：**只有"当前归属是我的子（或我）"才允许恢复** ——
 	//   即"我刚把它划出去"，此刻撤销是正当的。别人持有的通道仍拒。

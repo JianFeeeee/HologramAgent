@@ -227,7 +227,7 @@ func ParseDeltaHeader(patch []byte) (*DeltaHeader, error) {
 //
 // 校验是硬性的：patch 应用"成功"不代表内容正确。旧版本不匹配、
 // 磁盘损坏、patch 被截断，都会产出一份"看起来正常"的错误二进制。
-// 唯一可信的判据是全内容 sha256。
+// 唯一可信的判定标准是全内容 sha256。
 func ApplyDelta(oldData, patch []byte) ([]byte, error) {
 	hdr, err := ParseDeltaHeader(patch)
 	if err != nil {
@@ -289,7 +289,7 @@ func ApplyDelta(oldData, patch []byte) ([]byte, error) {
 		return nil, fmt.Errorf("重建大小不符：期望 %d，实际 %d", hdr.NewSize, len(out))
 	}
 
-	// ③ 校验结果：这是唯一可信的判据
+	// ③ 校验结果：这是唯一可信的判定标准
 	newSum := sha256.Sum256(out)
 	if got := hex.EncodeToString(newSum[:]); got != hdr.NewSHA256 {
 		return nil, fmt.Errorf("重建内容校验失败：期望 %s，实际 %s",

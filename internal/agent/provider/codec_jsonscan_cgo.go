@@ -7,7 +7,7 @@ package provider
 // ============================ 为什么桥接在非测试文件里 ============================
 // Go **不允许在 _test.go 里用 cgo**（实测：use of cgo in test ... not supported）。
 // 而 C 侧静态链接函数没有对应的 Go 声明就没法调用 ⇒ 桥接必须落在这里，
-// 由 codec_jsongolden_test.go（纯 Go 测试）来验证其语义。
+// 由 （无自动守护，靠 review）（纯 Go 测试）来验证其语义。
 //
 // 与 codec_cgo.go 同理：本包是 cgo-only（编解码层已完全 C 化），
 // 所以这些桥接函数在 CGO_ENABLED=0 下不存在，而那正是**有意的响亮失败**。

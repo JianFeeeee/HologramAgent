@@ -92,7 +92,7 @@ func (a *Agent) DeviceFaceOf() kernelapi.DeviceFace {
 //
 // 根实例由 `kernelmod/agent` 装配（那里直接拿得到 FacDevice）。而子实例
 // （resident / rtchild / worker / 插件类型）由**父**在构造收尾时挂面，
-// 而类型包**不许碰 kstate**（docs §1.2 判据 2）。
+// 而类型包**不许碰 kstate**（docs §1.2 判定标准 2）。
 //
 // 所以由父调本方法，基座自己去挂载点取 —— 基座本来就是内核模块，取设施是它的本职。
 // 这不是"从父派生"（已被否定的形态）：子拿到的是**按自己的 agentID 算的视图**，
@@ -145,7 +145,7 @@ func (a *Agent) MountDeviceFaceFromKernel() error {
 //
 // ② 是必须的：面是**装配件**（要人挂），而"面没挂"不该让授权门禁静默失效。
 // 本轮实测就是这个形态 —— `MountDeviceFace` 生产零调用 ⇒ 面恒 nil ⇒
-// 执行面门禁恒放行，而判据（自己挂面）全绿。
+// 执行面门禁恒放行，而判定标准（自己挂面）全绿。
 func (a *Agent) PluginVisible(plugin string) bool {
 	if a == nil || plugin == "" {
 		return true

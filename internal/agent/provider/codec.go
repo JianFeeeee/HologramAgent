@@ -39,7 +39,7 @@ func ModelContextWindow(model string) int {
 //
 // 注意：这是**高频热路径**（上下文裁剪对每个事件都调）。已完全 C 化，
 // 但 cgo 边界固有成本约 30ns ⇒ 极短串上比直调纯 Go 慢（纳秒级，见
-// codec_bench_test.go 的实测与 docs/zh/c-core/llm-orchestration-c.md §7.1）。
+// （无自动守护，靠 review） 的实测与 docs/zh/c-core/llm-orchestration-c.md §7.1）。
 // 若某循环对极短串高频调用，正确应对是**把该循环 C 化（批量传一次）**，
 // 而不是按长度分派回 Go —— 那会引入第二条可能分叉的实现。
 func EstimateTokens(text string) int { return estimateTokensC(text) }

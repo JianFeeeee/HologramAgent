@@ -166,7 +166,7 @@ func archiveWeekStart(f string) (time.Time, bool) {
 //
 // 两者用同一个正则 `month_(\d{4}-\d{2})` 都能匹配上，**只有 `time.Parse`
 // 能区分**（第 27 月不存在 ⇒ month out of range）。上一版在 `Parse` 失败时
-// 直接 return false ⇒ 2025 年的历史脏名依然永久占盘（判据当场红了）。
+// 直接 return false ⇒ 2025 年的历史脏名依然永久占盘（判定标准当场红了）。
 //
 // ## 歧义消解（1..12 既可读成月份、也可读成周号）
 //

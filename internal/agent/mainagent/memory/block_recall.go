@@ -164,7 +164,7 @@ func (g *GraphDB) RecallBlocks(q BlockRecallQuery) ([]BlockHit, error) {
 // 逐条就是 10~50 次独立写事务，在 SQLite 上会明显拖慢每轮对话。
 //
 // 失败只记日志：这是"统计信号"，不是正确性数据 ——
-// 记不上时间最多让回收判据偏保守（少删），绝不会删错。
+// 记不上时间最多让回收判定标准偏保守（少删），绝不会删错。
 func (g *GraphDB) markRecalled(ids []string) {
 	if len(ids) == 0 {
 		return

@@ -20,4 +20,4 @@ package worker
 // （由 `Descriptor.Construct` 落地 → 进实例表 → 可持久化/可 StopAll/可列）。
 // 结果上报走 `CallParent`；父要取结果走 `admin_child(type="worker", action="inspect")`。
 //
-// 判据：grep `spawn_child` / `child_result` = 0。
+// 判定标准：grep `spawn_child` / `child_result` = 0。

@@ -7,7 +7,7 @@ package nlp
 // 基座（`agent/distill.go` 的 `coldDocToTriples`）要用"给我文本、给我三元组"
 // 这一件事，而 `internal/nlp` 是一个带 ONNX 依存句法的**实现包**。
 // 契约在 `internal/artifacts`（叶子）、实现在本包、适配也在本包 ——
-// 于是基座不必 import nlp（判据 §8 第 3 条）。
+// 于是基座不必 import nlp（判定标准 §8 第 3 条）。
 //
 // ★ 适配放**实现侧**而不是装配侧：它只依赖本包与契约包，放在这里
 //   "谁是实现"一目了然；放到装配侧会让 kernelmod 多一个无谓的转接文件。

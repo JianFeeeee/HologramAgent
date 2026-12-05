@@ -140,13 +140,9 @@ go list -deps ./internal/agent/agent    | grep 'kernelmod/device'               
 go list -deps ./internal/agent/api      | grep 'HologramAgent/internal/' | grep -v 'agent/api$'  # 应为空
 ```
 
-**判据**（`internal/architecture/test/device_base_independence_test.go`，全部做过变异验证）：
-
-| 判据 | 断言 |
-| --- | --- |
-| `TestDeviceDoesNotDependOnAgentBase` | ① |
-| `TestAgentBaseDoesNotDependOnDeviceModule` | ② |
-| `TestExecContractLivesInLeafPackage` | ③ |
+**守护现状**：**无自动守护，靠 review** —— 这三条是包级 import 边，
+不属于模块图（`Requires/Provides` 管不到包层），CI 也没有对应静态门。
+push 前手动跑上面三条取数命令；CI 判据门只保证"没有 `_test.go`"，不保证这三条边。
 
 ### 执行契约住哪（这是 ①② 成立的原因）
 
@@ -216,9 +212,9 @@ kernelapi.SecurityGate  输出授权判定点（唯一实现）
    （`toolRegNow()`），但那条路上**不做**可见性判断 —— 谁把这些答案当
    "能不能用"，谁就又开了一条旁路。
 
-验收口径（都可失败）：`grep -c 'MountToolRegistry\|StageHost()'` 在子实例
-构造里为 0；禁用插件后 `PublicToolDefs()` 里不含它的工具（走真 `Initialize`
-的行为判据，不是 grep）。
+验收口径（手动）：`grep -c 'MountToolRegistry\|StageHost()'` 在子实例
+构造里为 0；禁用插件后 `PublicToolDefs()` 里不含它的工具（无自动守护，靠 review
++ e2e-io 的插件工具面断言）。
 
 ### 3.2 它对外只暴露一个面
 
@@ -359,14 +355,8 @@ device.onPluginsChanged
 由 device 做"底层变化 → 受影响实例"的换算，基座只按 id 过滤。
 若跳过中间层让基座直订 `EventPluginsChanged`，N 个实例各算一次全量影响面 = O(N²)。
 
-**判据**：
-
-| 判据 | 断言 |
-| --- | --- |
-| `TestPluginsChangedGroupsByAgentID` | 3 实例、2 个表含 cli ⇒ **2 条**事件；不含的实例**不**收 |
-| `TestPluginsChangedRespectsExplicitTarget` | plghost 已指名 ⇒ 只发 1 条 |
-| `TestPluginsChangedWithoutBusIsNoop` | 未装配总线 ⇒ 不发、不 panic |
-| `TestEventDevicesChangedCarriesAgentID` | 常量值稳定 + 与 `EventPluginsChanged` **不同值** |
+**守护现状**：分组通知逻辑**无自动守护，靠 review**；可观测验证走 e2e
+（e2e-mechanism 第 7 条"通知定向"：插件变化只通知受波及实例，非全量广播）。
 
 ---
 
@@ -408,7 +398,8 @@ reg.SetOnChange(func(){ ... })
 
 **修法**：`restoreDone atomic.Bool` 闸门 —— **恢复完成前只允许读、不允许写**。
 
-**判据** `TestNoSaveBeforeRestore`（去掉闸门 ⇒ 红，已验证：`before` 正确、`after` 变 null）。
+**守护现状**：**无自动守护，靠 review**。闸门的正确性由注释 + 代码路径可读性
+承担；e2e 未覆盖"启动期写盘时序"（见 §九 的明确无覆盖清单）。
 
 ### 5.3 恢复时机
 
@@ -461,7 +452,7 @@ device 持有虚拟插件管理器对象 —— 平时要通道表就**直接读
 只有对象内容变了（插件注册/卸载/授权变更）才由通知触发重建投影。
 在装配期额外同步一次是错的：那时对象还没有任何声明，同步是空转。
 
-### 判据（真内核）
+### 守护：e2e-io（真内核）
 
 `scripts/kernel-stress/e2e-io.py`（13 条断言）：出站通道建表、入站通道建表、
 插件归属已填、`output_send__cli` 真发出、插件工具面仍通、`plugin_list` 走实例视图。
@@ -487,7 +478,7 @@ device 持有虚拟插件管理器对象 —— 平时要通道表就**直接读
 - 脱敏此前在 agent 包（自己拼 `Store.Replace` + 自己打"拦截了一笔"），于是
   「哪些内容不能落盘」有**两个实现者**，漂移不会被安全审计看到。
 - 截断本是**防泄密**手段，而防泄密由 `ScrubLog` 负责 —— 两件事混在一起的后果是
-  日志降级成"只能看前 100 字符"，**不能作为排查/判据证据**（e2e 判据被迫只匹配
+  日志降级成"只能看前 100 字符"，**不能作为排查证据**（e2e 断言被迫只匹配
   前缀片段，非常脆弱）。体积由日志轮转控制。
 
 ---
@@ -576,17 +567,9 @@ security per-agent 判定           → authz.Visible（同一个函数）
 `ToolVisible` 现在是 `authz.Visible` 的一层名字（留作窄判定的单一入口），
 可以删，但删它不是本轮目的 —— 诚实地把它留在“零调用方”状态。
 
-**判据**（`internal/security/test/grant_wiring_contract_test.go`，全部变异验证过）：
-
-| 判据 | 断言 |
-| --- | --- |
-| `TestAddToolsReachesBothConsumers` | `add_tools` 同时被 security 与 plghost 看到，且两者的**表结果一致** |
-| `TestDenyRemovesFromAllowedSet` | deny 撤掉 allow 里的项（两个消费方都消失） |
-| `TestGrantArgNeverDropsATier` | 七档往返不丢档（回写/落盘路径） |
-| `TestGrantArgRejectsMidWildcard` | 中间 `*` 被拒（规则必须一眼可判） |
-
-**变异证据**：从 `factsPolicy` 删掉 `AddTools` ⇒ 判据红（`add_tools` 里的工具被拒）；
-让 `GrantOf` 忽略 `AgentFacts` ⇒ plghost 的表与 security 判定分岔，判据红。
+**守护现状**：授权三档的**双消费方一致性**（`add_tools` 同时被 security 与
+plghost 看到、两表结果一致）**无自动守护，靠 review**；e2e 明确无覆盖
+（见 §九 无覆盖清单的"授权双消费方一致性"）。
 
 ### 7.2 skill 归属与按实例裁剪 —— **已接通**（2026-11-28，2026-11-29 重建复核）
 
@@ -624,26 +607,9 @@ rg -n "SourcePlugins" internal/ third_party/hologramagentsdk/sdk/systemprompt.go
 rg -n "PluginVisibleAt" internal/            # 判定实现 + 窄询问口
 ```
 
-**判据**（全部变异验证过）：
-
-| 判据 | 文件 | 断言 |
-| --- | --- | --- |
-| `TestOwnedSkillHiddenWhenSourcePluginInvisible` | `skillmgr/test/` | 禁 cli ⇒ `skill_list` 里没有它的 skill，且**确实问过内核** |
-| `TestOwnedSkillVisibleWhenSourcePluginVisible` | 同上 | 对照组：可见来源不裁 |
-| `TestSkillIndexSplitsBySourcePlugin` | 同上 | 索引按来源分段并报 `SourcePlugins` |
-| `TestSectionHiddenWhenSourcePluginInvisible` | `mainagent/` | 渲染面剔除不可见来源的段 |
-| `TestSectionWithoutSourcesAlwaysRendered` | 同上 | 无来源段（内核/用户的）不受裁 |
-| `TestSectionHiddenWhenAnySourceInvisible` | 同上 | 混合来源段：任一不可见即剔除 |
-| `TestSectionDroppedWhenGateMissing` | 同上 | 视图不回答可见性 ⇒ 保守剔除 |
-
-**变异证据**：
-
-- 订阅处丢弃 `from_plugin` ⇒ 三条 skillmgr 判据全红
-- 让 `skill_list` 先过滤但不问内核（自己判）⇒ 判据报"没有询问内核"
-- 索引不分段（全塞一段）⇒ 分段判据红
-- 删掉渲染侧的 `mergePluginSections` 裁剪 ⇒ 渲染判据红（**这条最初写成假判据**：
-  判据只调纯判定函数，删掉生产路径的调用它仍是绿的 —— 已改为生产与判据共用
-  `mergePluginSections` 这一入口）
+**守护现状**：skill 按来源裁剪的三条路径（订阅处保留 `from_plugin` /
+`skill_list` 问内核 / 索引按来源分段 / 渲染面剔除不可见段）**无自动守护，靠 review**；
+e2e-round7 部分覆盖（授权三档 / skill 归属 / 插件门禁会触发到，但不是逐条断言）。
 
 ### 7.2 补：插件启停必须经虚拟插件管理器（2026-11-28）
 
@@ -686,22 +652,10 @@ rg -n "pluginMgrFor\(args\)" internal/plugins/pluginmgr/  # 4 处写操作走实
 rg -n "gateWrite" internal/plugin/virtual.go # 门禁的唯一实现
 ```
 
-**判据**（`internal/plugin/test/plugin_toggle_gate_contract_test.go`）：
-
-| 判据 | 断言 |
-| --- | --- |
-| `TestToggleRequiresWritableView` | 只读视图（子实例）四项启停**全部被拒**且文案可执行 |
-| `TestToggleRejectsInvisiblePlugin` | 可写视图也不能动**不可见**的插件 |
-| `TestToggleDoesNotLeakExistence` | 读查询不泄露不可见插件的存在性 |
-| `TestInstanceLevelDeriverReturnsVirtualView` | 实例级入口给的是**虚拟视图**（不是裸 plghost） |
-
-**变异证据**：
-
-- 去掉 `gateWrite` 的 `writable` 检查 ⇒ `TestToggleRequiresWritableView` 红
-- `PluginMgrFor` 退回裸 `Registry` ⇒ `TestInstanceLevelDeriverReturnsVirtualView` 红
-
-★ 最后这条最初是**假判据**：它只断言 `err == nil`，而裸 plghost 在空注册表上
-也报“未在运行”（也是 error）⇒ 变异时不会红。已改为断言**错误文案**含“可见范围”。
+**守护现状**：启停门禁（只读视图拒绝写 / 不可见插件拒绝 / 读查询不泄露存在性）
+**无自动守护，靠 review**。★ 曾经的坑：早期版本只断言 `err == nil`，而裸 plghost
+在空注册表上也返回 error（"未在运行"）⇒ 那种断言永远不会红；该断言已随全仓删除，
+若将来重加，必须断言**错误文案**含"可见范围"，而不是 `err != nil`。
 
 **未动**：`PluginMgr()`（进程级）仍返回裸 plghost —— 这是“两条道路”的第一条，
 它只提供只读状态面（`ListLoadedPlugins` / `PluginDir` / `PluginMetas`），
@@ -755,22 +709,11 @@ rg -n "AssignChannel|OrphanChannel" internal/ --glob '!*_test.go'
 rg -n "ParentOf" internal/                    # 记录表的子关系读口
 ```
 
-**判据**（`internal/kernelmod/device/channel_assign_contract_test.go`）：
-
-| 判据 | 断言 |
-| --- | --- |
-| `TestAssignChannelRejectsForeignTarget` | 不能划给**陌生实例** |
-| `TestAssignChannelAllowsOwnChild` | 父划给子**必须允许**（否则 resident/rtchild 全挂） |
-| `TestOrphanChannelRejectsForeignOwner` | 不能残别人持有的通道 |
-| `TestAssignChannelDrainsStash` | 悬空期积压的事件必须**交出** |
-| `TestAssignChannelWithCapabilityRejectsWrongCap` | 能力校验没丢 |
-
-**变异证据**：
-
-- 去掉 `ParentOf` 判断 ⇒ `TestAssignChannelAllowsOwnChild` 红
-- 门禁退化为“只看通道在不在表里” ⇒ `TestAssignChannelRejectsForeignTarget` 红
-
-★ 第一版门禁就是后者（只检查通道、不检查目标）—— 判据当场抓到。
+**守护现状**：通道划分门禁（不能划给陌生实例 / 父划给子必须允许 / 悬空期
+积压事件必须交出）**无自动守护，靠 review**。★ 历史教训：第一版门禁只检查
+"通道在不在表里"、不检查目标 —— 那是一个真实的门禁退化，当时的断言当场抓到；
+进程内判据删除后这个形态不会再被机器发现。e2e-structure 的 `!listchild` 触及
+通道归属，但不是逐条断言。
 
 ### 7.3 内置插件 panic —— **不适用**（用户裁定 2026-12-04）
 
@@ -794,21 +737,18 @@ catch 一个 panic 等于让插件带着损坏的内部状态继续服务，比�
 ★ 第 6 条最关键：前 5 条拆掉后，只要它还在，panic 就会被转成一条
 "看起来正常的工具失败结果"，兜底等于复活。删除它之后 panic 才真正穿到进程边界。
 
-**判据**：删掉 ``TestRunStagePanicDoesNotKillRun``（断言的是已废弃的隔离语义）。
-**变异验证**：注册一个 panic 的 stage handler ⇒ 进程崩（实测栈穿到 `runEntries`）。
+**验证**：注册一个 panic 的 stage handler ⇒ 进程崩（实测栈穿到 `runEntries`）。
+无自动守护（全仓零 `_test.go`）—— 这条靠代码审查保证"不 catch"。
 
-### 7.4 崩溃路径零判据
+### 7.4 崩溃路径：无守护（proc 外部插件）
 
-```text
-grep -rn "onProcCrash|crashplugin|Crash" --include=*_test.go internal/plugin/
-→ 只有一条注释："onCrash 传 nil：崩溃判定不属于这些判据的职责"
-```
-
-补它的两个障碍（已实测）：
+proc 外部插件崩溃有完整链（摘注册面 + 健康计数 + 退避重启），但**无自动守护，
+且 e2e 也造不出**：
 
 1. `proc.Plugin` 不导出 `Call`；`tool.invoke` 是内核→插件方向，外部触发不了。
-   `crashplugin.go` 当前**不注册任何工具** ⇒ 也无法经 `core.tool(name)` 触发。
 2. e2e 环境 12 个插件全是内置 ⇒ 造不出真实进程崩溃。
+
+★ 内置插件按裁定"零崩溃是上线标准"，不设兜底（见 §7.3），所以这条只管 proc 外部插件。
 
 ### 7.5 `iobus` 一个模块两职责 —— **已拆完**（2026-11-28，2026-11-29 重建复核）
 
@@ -914,30 +854,12 @@ grep -n "func (r \*Registry) SetKernelConfig\|KernelCfgCLISocket" internal/plugi
 [cli] unix socket listening on /var/tmp/bt3/custom.sock
 ```
 
-**判据**：
-
-| 判据 | 断言 |
-| --- | --- |
-| `TestListenAddrPrecedence`（webui） | 覆盖值 > 插件设置 > 内置默认（5 个子例） |
-| `TestListenOverrideIsPerInstance`（webui） | override 是**实例字段**（两实例不互相污染） |
-| `TestKernelConfigReachesFactoryConfig`（plugin） | 注入链最后一米；**覆盖顺序**（启动参数 > 磁盘 skill.json）；磁盘其它键不被冲掉 |
-| `TestReadConfigToleratesNullSkillJSON`（plugin） | `skill.json` == `null` 时不 panic |
-
-**变异证据**：
-
-- 忽略 override（退回"死配置"）⇒ `TestListenAddrPrecedence` 红
-- override 退回包级全局 ⇒ `TestListenOverrideIsPerInstance` 红
-- `readConfig` 忘记合并内核配置 ⇒ `TestKernelConfigReachesFactoryConfig` 红
-- 去掉 `meta != nil` 检查 ⇒ `TestReadConfigToleratesNullSkillJSON` **真 panic**
-  （`assignment to entry in nil map`）
-
-★ 第二条最初是**假判据**：它只比较两个实例的字段值，删掉生产路径的
-`p.resolveAddr()` 它仍是绿的（实测确认）。已改为让判据与生产**共用**
-`(*Plugin).resolveAddr` 这个入口。
-
-★ `meta != nil` 那条是写判据时**顺手发现的真缺陷**：`json.Unmarshal`
-对 `null` 不报错但 map 仍是 nil，而本次改动要往 cfg 里写内核配置 ⇒
-`skill.json` 内容是 `null` 的插件会让内核 panic。
+**守护现状**：监听地址覆盖顺序（覆盖值 > 插件设置 > 内置默认）、override 是
+实例字段（不互相污染）、内核配置到达工厂、`skill.json == null` 不 panic ——
+**全部无自动守护，靠 review**。上面"真内核实测"那两行日志是唯一可观测证据
+（起内核看 `[webui] HTTP server listening on ...` / `[cli] unix socket listening on ...`）。
+★ 历史教训：`skill.json == null` 曾让内核真 panic（`json.Unmarshal` 对 null 不报错
+但 map 仍是 nil，写 cfg 时炸）—— 改配置合并逻辑时要记得先判 `meta != nil`。
 
 ### 7.7 补四：`callparent` 组工具**从未注册**（2026-11-28）
 
@@ -1007,26 +929,14 @@ resident/manager.go mkResident(…, notifyParent, …)  ← 形参跟着删
 ```bash
 grep -n "func registerCallParentTools" internal/agent/agent/callparent_register.go
 grep -rn "^\s*notifyParent " --include='*.go' internal/    # 应为空
-go test ./internal/kernelmod/device/ -run TestKernelToolDefsSplitByInstanceSide
 ```
 
-#### 判据（唯一一条，覆盖两端）
+#### 守护现状
 
-`internal/kernelmod/device/callparent_tools_contract_test.go`
-`TestKernelToolDefsSplitByInstanceSide`
-
-| 断言 | 为什么必须 |
-| --- | --- |
-| 子侧有 `askparent` / `reportparent` | 本次补的核心 |
-| 父侧**没有**这两个 | 父无上级，给它会让模型困惑 |
-| 父侧有 `admin_child` 三件套，子侧没有 | 对称性（子无下级） |
-| `SideAny` 工具两侧都有 | 「父子对内核唯一区别是父被默认拉起」 |
-| 同实例两次派生清单相同 | 算定的确定性要求 |
-
-**变异证据**：
-
-- 上行工具改成 `SideAny` ⇒ 父侧也看到 `askparent` ⇒ **红**
-- 删掉注册 ⇒ 子侧看不到 ⇒ **红**
+**无自动守护，靠 review**。要守的五条不变量（子侧有 askparent/reportparent、
+父侧没有、父有 admin_child 子没有、SideAny 两侧都有、同实例两次派生相同）由
+`KernelToolDefs()` 的按 side 裁表逻辑保证；e2e-mechanism 第 3 条（子不能建孙）
+从侧面触及 side 门禁。
 
 #### 真内核实测（不只单测）
 
@@ -1087,30 +997,19 @@ grep -n "func (d \*Device) RegisterExtSlot\|func (v \*DeviceView) SlotTools" int
 grep -n "df.RegisterExtSlot" internal/agent/agent/extslot.go
 ```
 
-#### 判据
+#### 守护现状
 
-| 判据 | 断言 |
-| --- | --- |
-| `TestSlotToolsOwnedAndScopedByDevice` | 注册后 owner 归属正确、`Slot` 标记在、面能取回、**不混内核族工具** |
-| `TestSlotToolsFilteredByOwnerVisibility` | 按 owner 可见性裁（用**真实** plugin.Registry 设 grant） |
-
-**变异证据**：
-
-- `RegisterExtSlot` 不写 `Slot` 标记 ⇒ `TestSlotToolsOwnedAndScopedByDevice` **红**
-- `SlotTools` 不按 owner 裁 ⇒ `TestSlotToolsFilteredByOwnerVisibility` **红**
-
-★ 第二条判据是**补出来的**：第一版在 `plugins == nil` 时跑，而
-`pluginAllowed` 对未装配插件视图返回 true ⇒ "不裁"与"裁"行为相同，
-变异**不会红**。补上真实 `plugin.Registry` + `SetGrant` 之后才有区分度。
-
-★ 判据桩也曾踩坑：探针面嵌入 `nil` 的 `DeviceFace`，新增 `SlotTools()`
-后立刻 nil 解引用 panic —— 这正好证明"接口新增方法必须同步所有实现"。
+**无自动守护，靠 review**。两条不变量：注册后 owner 归属正确、`Slot` 标记在、
+面能取回且不混内核族工具；`SlotTools` 按 owner 可见性裁。
+★ 历史坑：`plugins == nil`（未装配插件视图）时 `pluginAllowed` 恒 true，
+"不裁"与"裁"行为相同 —— 改这段逻辑时要确认走的是真实 `plugin.Registry` + grant。
+★ 接口新增方法（如 `SlotTools()`）必须同步所有 `DeviceFace` 实现，否则探针/桩 nil 解引用。
 
 ### 7.7 补七：删掉基座工具表字段（plan-new §三 第②步收尾，2026-11-28）
 
-#### 判据（plan-new 原文）
+#### 目标（plan-new 原文）
 
-> 「判据：基座字段类型里不再有 `*kit.ToolRegistry`」
+> 「基座字段类型里不再有 `*kit.ToolRegistry`」
 
 #### 改造前
 
@@ -1144,21 +1043,14 @@ grep -rn "MountToolRegistry" --include='*.go' internal/ | grep -v '//'          
 grep -rn "func (a \*Agent) ToolRegistry" --include='*.go' internal/                          # 应为空
 ```
 
-#### 判据侧的连带修正
+#### 守护现状
 
-`mount_wiring_test.go` 整条测的是已删的 `MountToolRegistry` 机制 ⇒ **删除**
-（不改造：它测的东西不存在了）。
+**无自动守护，靠 review**。上面三条 `grep`/`awk` 取数是唯一检查手段
+（push 前手动跑，都应为空/0）。`ToolRegistryOf()` 包级兜底从 `FacToolReg` 现取。
 
-其余 11 条（并发位 / 路径守卫 / 网络守卫）测的是**真实行为**，必须保留。
-它们的辅助 `faces.mount` 改为把工具表**装进 kstate 的 `FacToolReg`**
-（生产装配的形态），让包级 `ToolRegistryOf()` 取到。
-
-★ 这里踩了一个坑：`kstate` 是进程级单例，而 `Provide` 对同名设施**拒绝覆盖**
-（第二次提供打警告并保留第一次的）。于是同一个包里的多条判据互相污染 ——
-表现为"某个工具莫名消失 / 别的插件的工具被删了"，两条判据当场红。
-
-修法：`mount` 每次挂一个**全新**的 `kstate.State`。生产里一个进程一个内核，
-单例是对的；判据里每条要独立。
+★ 供参考的历史坑：`kstate` 是进程级单例，`Provide` 对同名设施**拒绝覆盖**
+（第二次提供打警告并保留第一次的）—— 若将来写任何隔离测试，必须每次挂全新
+`kstate.State`，否则同包多条互相污染（表现为"某个工具莫名消失"）。
 
 ### 7.7 补六：四类型上下文策略 + 删掉臆造的 `Validate()`（2026-11-28）
 
@@ -1226,27 +1118,13 @@ ContextTokenBudget    有 nil 兜底：返回 b.ContextTokens（策略裁剪型�
 删掉之后，四个类型统一「**Initialize 里装钩子**」，读钩子表就能看出每个
 类型的策略。
 
-#### 判据
+#### 守护现状
 
-`internal/agent/agent/test/context_strategy_contract_test.go`
-`TestEveryTypeDeclaresContextStrategy`
-
-| 断言 | 为什么 |
-| --- | --- |
-| 四个类型都声明 `ContextBudget` | 缺了拼装时间线没有预算依据 |
-| 四个类型都声明 `OverflowHandler` | 用户裁定要求各类型注册钩子定义自己的行为 |
-| `ContextBudget` 返回正数 | 声明了却恒返回 0 等于没声明 |
-| **一条装配路径**（都跑 `Initialize`） | 不为 main 开特例 —— 开了就等于承认它有两条路径 |
-
-★ 判据必须喂**完整**的 `TokenBudget`：不同策略读不同字段 ——
-整窗型读 `MaxContext`，策略裁剪型（main）读 `ContextTokens`。
-只填 `MaxContext` 会让 main 返回 0，看起来像"它没给预算"，
-实际是判据传参不全（第一版就是这么误报的）。
-
-**变异证据**：
-
-- rt 退回零注册 ⇒ `TestEveryTypeDeclaresContextStrategy/rt` **红**
-- worker 退回零声明 ⇒ `.../worker` **红**
+**无自动守护，靠 review**。四条不变量：四个类型都声明 `ContextBudget` 与
+`OverflowHandler`、`ContextBudget` 返回正数、**都走同一条 `Initialize` 装配路径**
+（不为 main 开特例）。
+★ 自查要点：`TokenBudget` 要喂完整 —— 整窗型读 `MaxContext`，策略裁剪型（main）
+读 `ContextTokens`；只填前者会让 main 返回 0，看起来像"没给预算"。
 
 ### 7.7 补三：真内核 e2e 抓到的四处接线缺陷（2026-11-28）
 
@@ -1283,7 +1161,7 @@ agentIndex: d.agentIndex    // ← 视图派生时拷贝
 
 修法：判定时经 `v.owner.agentIndex` **现取**，不拷贝。
 
-★ 判据也因此改过：它原来写 `view.agentIndex = reg`（视图字段），
+★ 这段也因此改过：它原来写 `view.agentIndex = reg`（视图字段），
 字段删掉后必须改成 `view.owner.SetAgentIndex(reg)` —— 走**生产路径**。
 
 #### 缺陷 3：订阅前的通知黑洞
@@ -1311,16 +1189,12 @@ agent.Start（挂订阅）        ← 晚于插件加载 ⇒ 那次通知永远�
 
 修法：五处构造点继承父的数据根（数据根是**内核的**一份，子只是使用者）。
 
-#### 判据（`internal/agent/agent/test/facts_construction_contract_test.go`）
+#### 守护现状
 
-| 判据 | 断言 |
-| --- | --- |
-| `TestFactsRecordedAtConstruction` | 构造期就登记（`ParentOf` 可查）+ 七档全部落表 |
-| `TestNoRecordWithoutAgentsInConfig` | 不传表时不登记（nil 语义，对照用） |
+**无自动守护，靠 review**：构造期登记 Facts（`ParentOf` 可查）+ 七档全部落表；
+不传表时不登记（nil 语义）。
 
-**变异证据**：`New` 里不接 `cfg.Agents` ⇒ `ParentOf = ("",false)` ⇒ 红。
-
-**e2e 实测**（真内核 + mock LLM，12 条判据）：
+**e2e 实测**（真内核 + mock LLM）：
 
 ```text
 ALL PASS —— 本轮五条判定在真实内核上均生效
@@ -1329,7 +1203,7 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 ### 重建记录（2026-11-29）
 
 `git checkout -- internal/` 误操作把 2026-11-27 18:25 之后对**已跟踪文件**的
-全部修改抹掉（未跟踪的新文件与判据幸存）。恢复过程不用记忆，用**编译产物**
+全部修改抹掉（未跟踪的新文件与测试文件幸存）。恢复过程不用记忆，用**编译产物**
 反推：`/var/tmp/e2e/homed-e2e`（崩溃前二进制，带 DWARF）给出结构体字段的
 **字节偏移**与函数签名，`/var/tmp/goc` 缓存的包对象给出每个包的方法集。
 
@@ -1361,162 +1235,29 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 2. ~~**`FacToolExec` 与 `FacDevice` 是否合并去名**~~ —— **已裁定（用户）：删 `FacToolExec`**
    （commit `cd2bb587`）。执行链只留 `DeviceFace.Execute` 一条路。
    历史描述（保留）：device 同时 Provides 两个；`DeviceFace.Execute` 已存在 ⇒ `FacToolExec` 可能可去名，
-   但判据与独立工具在用。
+   但独立工具在用。
 3. ~~**内置插件 panic 是否纳入**~~ —— **已裁定（用户 2026-12-04）：
    不适用**。内置插件零崩溃是上线标准；兜底（`recover()`）已从 6 处插件
    回调路径删除，panic 直接穿到进程边界。详见 §7.3。
 
 ---
 
-## 八、判据总表（**历史快照**，截至 a3b23088）
+## 八、自动守护（进程内判据已全部删除，2026-12-04）
 
-> ⚠️ **本节是历史文档，不是现状。**
->
-> 本仓在 `a3b23088` 删除了**全部** 518 条进程内判据（零 `_test.go`），
-> 唯一验证手段改为 `scripts/kernel-stress/` 的 mock LLM 黑箱 e2e。
-> 下面写的判据名**几乎都已不存在**，保留它们只为记录"曾经守过什么"。
->
-> 现状判定请用：`go build/vet/gofmt` + `scripts/kernel-stress/e2e-*.py` + 真内核日志。
-> 当前测试纪律见 §十 第 3 条。
+本仓**零进程内判据**（`_test.go` = 0，CI「判据门」硬拦）。历史判据总表已移入
+`docs/archive/ARCHITECTURE-八-判据总表-a3b23088.md`（仅存档，不作为现状依据）。
 
-### 结构约束：由**编译期图制品**守，不用测试守（2026-12-04 裁定）
+现在守约束的是三样东西，**各自边界如下**：
 
-模块依赖图的**唯一权威**是 `Module.Requires()/Provides()`：
-
-```
-cmd/homed-depgraph  编译期 kernelboot.Build ⇒ BFS 分层 ⇒ depgraph.bin
-                    图内含每模块 Layer（层号编译期定死）+ 双重 hash：
-                      ① 图内自校验        防文件损坏
-                      ② 内嵌 hash 绑定二进制  防"改了 Requires 但图没重生成" ⇒ 拒绝启动
-cmd/homed           运行期 PlanFromGraph 读回，不重算
-```
-
-`Build` 自己验**环**与**设施缺失**（`UnresolvableError{Missing, Cycle}`，
-实测造环得 `循环依赖或等待环上的模块: [a b]`）。所以以下原先写在
-`architecture/test/` 的判据**已删**（用户裁定：用 `go list` 手写第二张图既
-重复又更弱 —— `.Imports` 只取直接 import，实测漏包）：
-
-- `invariants_test.go`（8）：`TestKernelloopKnowsNoAgent` / `TestSecurityDoesNotImportAgent` /
-  `TestAgentHasNoImplementationImports` / `TestKnownUnfinishedImportsAreListed` /
-  `TestHooksHasExactlyFourSlots` / `TestRuntimeHooksSlotSet` /
-  `TestSurfaceHasFiveAccessors` / `TestBlockIDsAgree`
-- `device_base_independence_test.go`（3）、`agentloop_independence_test.go`（3）、
-  `agent_base_independence_test.go`（2）、`agent_types_registered_test.go`（3）
-
-同理删除**反射钉接口长相**的判据（加个字段/方法就要改判据，纯属过度约束）：
-`agent_capability_test.go`（4）、`device_tool_surface_test.go`（3）、
-`interrupt_marks_test.go` 的 `TestSharedPackagesDoNotInterpretInterruptMarks`、
-`virtual_host_surface_contract_test.go`（4）、`facade_boundary_test.go`（1）。
-
-CI 里那道 `go list -deps` 扫 8 对"禁止反向依赖"的 shell 门也删了。
-
-**诚实记录**：其中 4 对约束在编译期抓不到（反向不成环 —— 实测）：
-
-```
-agent/agent → kernelboot     plugin → kernelboot
-sdk → kernelboot             kstate → cmd
-```
-
-`kernelboot` 是装配器（不是模块），模块图管不到它。用户裁定：**不设门**，
-靠代码评审遵守。`kernelmod` / `pluginhost` / `update` 合法 import kernelboot
-（它们实现 `Module` / 用 `Scheduler`），所以"禁止任何人 import kernelboot"
-本身也是错的规则。
-
-### 行为层
-
-| 判据 | 文件 | 断言 |
+| 约束类型 | 由什么守 | 怎么验 |
 | --- | --- | --- |
-| `TestStageRunsOnlyAllowedPlugins` | `agent/kit/test/` | 三档语义 + 摘除后彻底消失 |
-| `TestUnregisteredPluginToolsLeaveNoTrace` | `agent/agent/test/` | 插件摘除后工具从**对外清单**消失，且不误删别家 |
-| `TestSerialOverridesParallelSafeInToolDefinitions` | `agent/agent/test/` | `Serial` 优先于 `ParallelSafe`（对外投影上） |
-| `TestInvisiblePluginToolIsDeniedAtExecution` | `agent/agent/test/` | 禁插件实例点名调工具 ⇒ `Denied`（执行面门禁） |
-| `TestStagePluginsAtReportsOwners` | 同上 | 归属去重、不含空 plugin |
-| `TestPluginsChangedGroupsByAgentID` | `device/` | N 受波及 ⇒ N 条 |
-| `TestPluginsChangedRespectsExplicitTarget` | 同上 | 指名 ⇒ 1 条 |
-| `TestChannelOwnershipRoundTrips` | `device/` | 三字段回读一致；未分配不落盘 |
-| `TestRestoreChannelsOnlyTouchesRegistered` | 同上 | 不凭空造通道 |
-| `TestLoadChannelsFailsLoudlyOnCorruption` | 同上 | 坏表报错不静默 |
-| `TestNoSaveBeforeRestore` | 同上 | **恢复前不落盘** |
-| `TestGrantRoundTripsAllSixSlices` | `plugin/` | 六档全字段（含 `AddTools`） |
-| `TestClearGrantIsPersisted` | 同上 | 撤销也落盘 |
-| `TestRestoreGrantsFailsLoudlyOnCorruption` | 同上 | 坏表报错 |
-| `TestAddToolsReachesBothConsumers` | `security/test/` | `add_tools` 同时被 security 与 plghost 看到，**两表结果一致** |
-| `TestDenyRemovesFromAllowedSet` | 同上 | deny 撤掉 allow（两个消费方都消失） |
-| `TestGrantArgNeverDropsATier` | 同上 | 授权七档往返不丢档 |
-| `TestGrantArgRejectsMidWildcard` | 同上 | 中间 `*` 被拒（规则一眼可判） |
-| `TestOwnedSkillHiddenWhenSourcePluginInvisible` | `skillmgr/test/` | 禁 cli ⇒ 它的 skill 不在 `skill_list`，且**确实问了内核** |
-| `TestOwnedSkillVisibleWhenSourcePluginVisible` | 同上 | 对照组：可见来源不裁 |
-| `TestSkillIndexSplitsBySourcePlugin` | 同上 | 索引按来源分段并报 `SourcePlugins` |
-| `TestSectionHiddenWhenSourcePluginInvisible` | `mainagent/` | 渲染面剔除不可见来源的段 |
-| `TestSectionWithoutSourcesAlwaysRendered` | 同上 | 无来源段不受裁 |
-| `TestSectionHiddenWhenAnySourceInvisible` | 同上 | 混合来源：任一不可见即剔除 |
-| `TestSectionDroppedWhenGateMissing` | 同上 | 视图不回答可见性 ⇒ 保守剔除 |
-| `TestToggleRequiresWritableView` | `plugin/test/` | 只读视图（子实例）四项启停**全拒** |
-| `TestToggleRejectsInvisiblePlugin` | 同上 | 可写视图也不能动**不可见**插件 |
-| `TestToggleDoesNotLeakExistence` | 同上 | 读查询不泄露不可见插件存在性 |
-| `TestInstanceLevelDeriverReturnsVirtualView` | 同上 | 实例级入口给的是**虚拟视图** |
-| `TestAssignChannelRejectsForeignTarget` | `device/` | 不能划给陌生实例 |
-| `TestAssignChannelAllowsOwnChild` | 同上 | 父划给子**必须允许** |
-| `TestOrphanChannelRejectsForeignOwner` | 同上 | 不能残别人持有的通道 |
-| `TestAssignChannelDrainsStash` | 同上 | 悬空期积压事件必须交出 |
-| `TestAssignChannelWithCapabilityRejectsWrongCap` | 同上 | 能力校验没丢 |
-| `TestListenAddrPrecedence` | `plugins/webui/` | 覆盖值 > 插件设置 > 默认 |
-| `TestListenOverrideIsPerInstance` | 同上 | override 是实例字段（不互相污染） |
-| `TestKernelConfigReachesFactoryConfig` | `plugin/` | 内核启动参数到达工厂 + 覆盖顺序 |
-| `TestReadConfigToleratesNullSkillJSON` | 同上 | `skill.json`==`null` 不 panic |
-| `TestFactsRecordedAtConstruction` | `agent/test/` | 构造期登记 Facts（七档全落表） |
-| `TestKernelToolDefsComeFromDeviceFace` | `agent/test/` | 内核族工具经**虚拟面**取（非全局静态表） |
-| `TestKernelToolDefsSplitByInstanceSide` | `device/` | 上行工具只在子侧、admin 只在父侧、SideAny 两侧都有 |
-| `TestSlotToolsOwnedAndScopedByDevice` | `device/` | 槽工具写入口在 device（owner/标记/面能取回） |
-| `TestSlotToolsNotFilteredByOwner` | `device/` | 槽工具**不**按 owner 裁（owner 是 agent id 非插件名） |
-| `TestEveryTypeDeclaresContextStrategy` | `agent/test/` | 四类型都声明 ContextBudget + OverflowHandler，且走同一条 Initialize |
-| `TestNoRecordWithoutAgentsInConfig` | 同上 | 不传记录表时不登记（对照） |
+| 模块依赖方向 / 环 / 设施缺失 | `Module.Requires/Provides` + 编译期 `depgraph.bin`（双重 hash，改了 Requires 不重生成图 ⇒ 拒绝启动） | `go run ./cmd/homed-depgraph -print` |
+| 格式 / 静态缺陷 | CI：gofmt 门、staticcheck、go vet | push 前 `gofmt -l` + `go vet ./...` |
+| 运行期行为 | **唯一**：`scripts/kernel-stress/` 的 mock LLM 黑箱 e2e（5 套 77 条） | 每套独立 DATA 目录，见 §九 |
+| 内置插件清单完整性 | pluginhost 启动时对账，缺失 ⇒ **panic 拒绝启动**（见 §五·补三） | 变异验证：删一个空白 import ⇒ 进程 panic、不进 provider |
+| 其余内部约定（命名 / 结构 / 注释里的约定） | **无自动守护，靠 review** | 人工 |
 
-**全部做过变异验证**（改坏实现 ⇒ 红 ⇒ 改回 ⇒ 绿）。本仓被“永远绿的假判据”骗过多次。
-
-### 执行面与渲染面必须同一把尺（2026-12-04）
-
-| 面 | 判定点 | 失效后果（实测） |
-| --- | --- | --- |
-| 插件工具 | `dispatch` 第②步 → `h.PluginVisible(owner)` | `deny_plugins:["cli"]` 的实例"看不见、调得了" |
-| **设备工具** | `dispatch` 第③步 → **调用方传入的 `IOView`**（`Execute(view)`） | 渲染面裁掉 `devicedetect`，模型点名调照样在全局表命中并执行（`{"devices":[]}`） |
-| 内核族工具 side | 基座**转交前** `toolBatch` 的 `toolSideDenied` | 子能调 `admin_child` 建孙 |
-
-★ 第③步的视图**必须由调用方给**（`DeviceView.Execute` 传自己的 `v.io`），
-不能在执行链里自派生：自派生时 `VirtualIO(agentID, !isChild, nil)` 少了
-`SetAllowedFunc` 接线，视图退回"空副本 = 完整授权"，**未授权与未限制同形**，
-门禁静默失效（本轮第一版改造就踩了这个，e2e 第 5 条红）。
-
-### 本轮新增判据的变异证据（详细）
-
-| 改坏什么 | 哪条判据变红 |
-| --- | --- |
-| `factsPolicy` 去掉 `AddTools` | `TestAddToolsReachesBothConsumers`（`add_tools` 的工具被拒） |
-| `GrantOf` 忽略 `AgentFacts` | 同上 + `TestDenyRemovesFromAllowedSet`（两消费方分岔） |
-| 订阅处丢弃 `from_plugin` | 三条 skillmgr 判据全红 |
-| `skill_list` 不问内核、自己判 | `TestOwnedSkillHidden…`（“没有询问内核”） |
-| 索引不分段（全塞一段） | `TestSkillIndexSplitsBySourcePlugin` |
-| `mergePluginSections` 不再裁剪 | 三条渲染判据全红 |
-| `gateWrite` 去掉 `writable` 检查 | `TestToggleRequiresWritableView` |
-| `PluginMgrFor` 退回裸 `Registry` | `TestInstanceLevelDeriverReturnsVirtualView` |
-| 去掉 `ParentOf` 判断 | `TestAssignChannelAllowsOwnChild`（父划给子被拒） |
-| 门禁只看通道不看目标 | `TestAssignChannelRejectsForeignTarget` |
-| 忽略 webui 监听 override | `TestListenAddrPrecedence` |
-| override 退回包级全局 | `TestListenOverrideIsPerInstance` |
-| `readConfig` 忘记合并内核配置 | `TestKernelConfigReachesFactoryConfig` |
-| 去掉 `meta != nil` 检查 | `TestReadConfigToleratesNullSkillJSON`（真 panic） |
-| `New` 里不接 `cfg.Agents` | `TestFactsRecordedAtConstruction`（`ParentOf=("",false)`） |
-| 内核族工具退回静态表 | `TestKernelToolDefsComeFromDeviceFace` |
-| 上行工具改 `SideAny` | `TestKernelToolDefsSplitByInstanceSide` |
-| 槽工具不写 `Slot` 标记 | `TestSlotToolsOwnedAndScopedByDevice` |
-| 槽工具误按 owner 裁 | `TestSlotToolsNotFilteredByOwner`（graph_recall 会消失） |
-| rt 退回零注册 | `TestEveryTypeDeclaresContextStrategy/rt` |
-| worker 退回零声明 | `TestEveryTypeDeclaresContextStrategy/worker` |
-
-★ 最后一条曾写成**假判据**：判据只调纯判定函数，删掉生产路径的调用它仍是绿的。
-已改为生产与判据**共用** `mergePluginSections` 这一入口 —— 这才能钉住“接线”。
-
----
+最后一条是诚实声明：进程内判据删除后，凡不属于上面四类的约束都没有机器守护。
 
 ## 九、端到端（真内核 + mock LLM）
 
@@ -1575,13 +1316,13 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 | `!mkchild <id>` | 跨实例视图：子建成并开工（`is_child:true`） |
 | `!listchild` | 通道归属生效（输入转到子侧） |
 
-**e2e-io 13 条**（§五·补 的判据）：出站通道建表 / 入站通道建表 /
+**e2e-io 13 条**（§五·补 的守护）：出站通道建表 / 入站通道建表 /
 插件归属已填 / `output_send__cli` 真发出 / 插件工具面仍通 / `plugin_list` 走实例视图。
 
 **e2e-mechanism 8 条**（机制边界，2026-12-04）——每条都钉"机制真的接线生效"，
 不是"代码里有个 if"：
 
-| # | 输⼊ | 验的是 | 变异证据 |
+| # | 输入 | 验的是 | 变异证据 |
 | --- | --- | --- | --- |
 | 1 | `!disable remotedevice` | 声明摘除 ⇒ device 摘掉 `devicectl` 投影（`removed (declaration gone)`）+ `channel-release` 通知真的发了 | 去掉 `detachPlugin` 里的 publish ⇒ 通道永远留存 |
 | 2 | `!enable remotedevice` | 摘了能回来（表由声明重建） | — |
@@ -1592,15 +1333,37 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 | 7 | 插件变更 | 通知是**定向**的（每次只通知受波及实例，不是全量广播） | — |
 | 8 | 任意 | 通道归属落盘 `<DATA>/channels/registry.json` 含 owner | — |
 
-★ 第 1 条的判据**读摘除日志**而不是再问一次表：同一 cli 会话里第二次
+★ 第 1 条的断言**读摘除日志**而不是再问一次表：同一 cli 会话里第二次
 `!outch` 会被 mock 的"已有工具结果"分支吃掉（它只在首轮生成工具调用），
 于是又读到摘除前那条结果 —— 这是实测踩过的假红形态。
+
+### e2e 覆盖面清单（纪律 3 的配套）
+
+进程内判据全删后，e2e 是唯一验证手段。改代码前先看自己改的东西有没有被覆盖：
+
+| 套 | 条数 | 覆盖 |
+| --- | --- | --- |
+| e2e-structure | 5 | 执行路径通不通（基座工具 / input_channels / 插件工具 / 建子 / 通道归属） |
+| e2e-round7 | 12 | 授权三档 / skill 归属 / 插件门禁 / 通道划分 |
+| e2e-extreme | 20 | 并发与队列（N 子并发上行 / 抢占 / 混批） |
+| e2e-io | 13 | IO 声明链路（建表 / 归属 / 真发出） |
+| e2e-mechanism | 8 | 插件禁启 / 子不能建孙 / 通道摘除与回滚 / 通知定向 / 落盘 |
+
+**明确无覆盖**（承认比假装好）：
+
+- 归档蒸馏（memory distill）
+- 通道 stash 清理语义（`OrphanChannel` 后的积压事件生命周期）
+- 启动期写盘时序（`restoreDone` 闸门"恢复前不落盘"）
+- 授权双消费方一致性（`add_tools` 同时被 security 与 plghost 看到、两表结果一致）
+- 包级 import 方向（security 不 import agent/agent 等三条硬边界）
+
+上面五项只有代码审查。改到它们时，**手动跑 §二 的取数命令 + 读实现**。
 
 ### 已知坑
 
 - 数据目录**跨重启持久化** ⇒ 固定子 id 会被判重跳过（看起来像"子没开工"）。用唯一 id。
 - `input_chs` 会把通道 Owner **改成子** ⇒ 后续 cli 输入由子处理（正确行为，非缺陷）。
-- mock 的"本轮有没有工具结果"判据要用「最后一条 user 之后有没有 tool」，
+- mock 的"本轮有没有工具结果"判断要用「最后一条 user 之后有没有 tool」，
   不能用 `has_tool_msg`（扫全部历史）。
 - 探活必须 **HEAD**（`internal/network/monitor.go`）；mock 不实现 `do_HEAD` ⇒ 501 ⇒ degraded ⇒ rollback。
 
@@ -1609,7 +1372,7 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 ## 十、纪律（违反过的事故见 MEMORY.md）
 
 1. **架构探查只用 codegraph**（`codegraph_explore` / `node` / `callers` / `impact`）。
-   grep 只用于**验证判据**（出现次数）、看编译器输出。
+   grep 只用于**验证出现次数**、看编译器输出。
 2. **提交前三绿 + 一个 e2e**：`go build ./...` = 0、`go vet ./...` = 0、
    `gofmt -l internal/` 干净，外加**真内核 + mock LLM 的 e2e 全 PASS**
    （`scripts/kernel-stress/`，每套独立数据目录）。再在干净 worktree 复验才能 push。
@@ -1623,16 +1386,22 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
      未按 side 裁）**全部由 e2e 抓到，灰盒判据全绿**。
    - **唯一验证手段**：`scripts/kernel-stress/` 的 mock LLM 黑箱 e2e
      （真内核、真装配、从外部观察行为）。
-   - **为什么**：任何内部重构都不许牵扯测试修改。判据一旦钉住实现形状，
+   - **为什么**：任何内部重构都不许牵扯测试修改。断言一旦钉住实现形状，
      重构就变成"改代码 + 改测试"，而 CI 红只说明测试过时、不说明代码坏。
 4. **变异验证**（只对 e2e 用）：新加一条 e2e 断言时，先改坏实现确认它变红，
-   再改回确认变绿。**不能变红的断言等于不存在。**
+   再改回确认变绿。**不能变红的断言等于不存在。**（对编译期门同理：删掉被守的
+   接线 ⇒ `homed-depgraph` 必须非零退出。）
 5. **`plan.md` / `plan-new.md` / `todo.md` / `rplan.md` 永不提交**（`.gitignore` 已排除）。
-6. **凡有 `Mount*` 的方法，装配点必须有一行对应调用** —— 本仓踩过四次
-   （`StartOutputDispatch`、`MountToolRegistry`、`FacToolReg` 漏声明、`MountDeviceFace`）。
-   漏掉的表现都是"编译过、判据绿、运行期静默少一块"。
+6. **凡有 `Mount*` 的方法，装配点必须有一行对应调用** —— 历史教训
+   （`StartOutputDispatch`、`MountDeviceFace` 曾漏接；`FacToolReg` 曾漏声明）。
+   漏掉的表现都是"编译过、运行期静默少一块"。
    **推论（2026-11-30）**：`Mount*` 越多、越容易漏；所以"父子之间传全量句柄"
    这类 `Mount*` 一律删掉 —— 不留可选入口，就不会漏接。
+   ★ **机制已删的部分**：`MountToolRegistry` / `StageHost()` / `ToolHost` 三条
+   全量句柄传递已随 2026-11-30 改造删除（见 §三），本条纪律作为**原则**保留，
+   举例中的现存项是 `MountSurface` / `MountDeviceFace` / `MountProviders`。
+   ★ 现在多了一层编译期兜底：模块声明 `Provides` 而不 `ks.Provide` ⇒
+   `homed-depgraph` 对账失败（§八），不再只靠"记得写那一行"。
 7. **文档 ≠ 事实**。`docs/zh/*.md` 是设计意图，判定现状只能用 codegraph 与实测命令。
 
 ---
@@ -1647,13 +1416,7 @@ internal/agent/agent/deviceface.go                    基座持有面 + 装配/�
 internal/kernelmod/device/virtualstage.go             虚拟 stagehost
 internal/kernelmod/device/notify.go                    变更通知（分组）
 internal/kernelmod/device/persist.go                   通道归属落盘
-internal/kernelmod/device/notify_internal_test.go
-internal/kernelmod/device/persist_internal_test.go
 internal/plugin/persist_grant.go                       授权落盘
-internal/plugin/persist_grant_internal_test.go
-internal/agent/kit/test/stage_filter_contract_test.go
-internal/architecture/test/device_base_independence_test.go
-internal/architecture/test/device_tool_surface_test.go
 scripts/kernel-stress/e2e-structure.py                 结构 e2e
 ```
 
@@ -1663,9 +1426,6 @@ scripts/kernel-stress/e2e-structure.py                 结构 e2e
 internal/authz/algebra.go                             授权三档的**唯一**表运算实现（叶子）
 internal/agent/registry/grantarg.go                   arg 七档的唯一解析/回写点
 internal/sdk/caller.go                               插件侧读"本次调用的发起实例"（旁路键）
-internal/agent/mainagent/promptsection_visibility_test.go
-internal/plugins/skillmgr/test/skill_ownership_contract_test.go
-internal/security/test/grant_wiring_contract_test.go
 ```
 
 2026-11-28 修改的关键处（不是新文件，但改变了事实）：

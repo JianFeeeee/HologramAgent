@@ -42,7 +42,7 @@ type residentChild struct {
 	// ctx 是本实例的上下文实现（驻留子整窗策略）。
 	ctx ContextMgr
 	// opener 是图记忆装配面（Dispose 里关句柄要用；不持有 *agent.Agent 的实现细节）。
-	// light / mainRO 用**契约接口**而不是实现类型（判据 §8 第 3 条）：
+	// light / mainRO 用**契约接口**而不是实现类型（判定标准 §8 第 3 条）：
 	//
 	//	light  读 temp∪main、只写 temp（LightMemory 的方法集是 GraphMemory 的子集）
 	//	mainRO 主库的**结构上写不进**只读视图
@@ -531,7 +531,7 @@ func (m *M) ApplyResidual(id string, policy ResidualPolicy) (int, string, error)
 	// 控制面工具请用 FinishResident（停止调度 + 取 + 处置 + 销毁，一步完成），
 	// 否则"取完到销毁之间"子还会收新任务，那些任务的结果随销毁丢失。
 	//
-	// 保留它是为了 TakeResidual 的配对语义（先取后自己决定），以及既有判据。
+	// 保留它是为了 TakeResidual 的配对语义（先取后自己决定），以及既有判定标准。
 	rc := residentOf(m, id)
 	if rc == nil || rc.agent == nil {
 		return 0, "", fmt.Errorf("驻留子 %s 不存在", id)

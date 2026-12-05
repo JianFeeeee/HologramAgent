@@ -6,10 +6,10 @@ package agent
 //
 //	类型 agentloop   提交批请求（何时、哪些工具、什么约束）
 //	基座             一次转发（不认识工具语义）
-//	内核执行设施     路由 → 安全闸 → device 授权 → 并发判据 → 返回值清洗
+//	内核执行设施     路由 → 安全闸 → device 授权 → 并发判定标准 → 返回值清洗
 //
 // 工具执行链归内核，是因为它需要跨 agent 的通道/设备授权与统一清洗，
-// SDK 做不到（§1.2 的判据）。
+// SDK 做不到（§1.2 的判定标准）。
 
 import (
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"

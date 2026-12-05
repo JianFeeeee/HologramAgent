@@ -354,7 +354,7 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 	}
 
 	// targets 是本轮会动的**全部**文件。每个都记录 digest —— 回滚时那
-	// 一组 digest 就是“已完整还原”的判据。
+	// 一组 digest 就是“已完整还原”的判定标准。
 	targets := []string{binPath}
 	dgPath := filepath.Join(filepath.Dir(binPath), "depgraph.bin")
 	// ★ hadDepGraph 必须在**备份之前**取：若原本没有、而新包带了，
@@ -524,7 +524,7 @@ func NowStamp() string {
 //
 // ★ 提为变量（而不是写死在函数体里）的唯一目的是**可测**：
 // 以前它们直接内联在 InferVersionFromRunning 里，导致“确认分支不得使用
-// 推断值”这条判据只能在**装了 homed/waiter 且 /usr/local/bin 可写**的机器上
+// 推断值”这条判定标准只能在**装了 homed/waiter 且 /usr/local/bin 可写**的机器上
 // 验证。那是典型的“CI 假绿、生产真红”形状：跑不到就 Skip，跳着跳着就没人看。
 //
 // 生产行为完全不变（默认值就是原来那两个绝对路径，没人会改它们）；

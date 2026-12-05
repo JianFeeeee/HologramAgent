@@ -744,7 +744,7 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 	//         「webui/诊断插件可订阅」，却不在本清单里 ⇒ 事件发出来就掉地上、
 	//         客户端永远看不到插件崩溃。已补上。
 	//
-	//    判据见 handler_sse_protocol_test.go（两份清单必须互为子集）。
+	//    （无自动守护，靠 review）。（两份清单必须互为子集）。
 	// ★ 已删两个死订阅（2026-12-04）：
 	//   "agent_llm_chain" —— 全仓零发布者（events.EventAgentLLMChain 已删）
 	//   "memory_access"   —— events.EventMemoryAccess 早已删除（星图已不存在）

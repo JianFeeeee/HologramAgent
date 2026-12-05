@@ -158,7 +158,7 @@ func (idx *Indexer) syncIfStale() bool {
 	//    **首次 syncIfStale 也判成「无需同步」**
 	// ⇒ 索引永远不建立，而没有任何报错。
 	//
-	// 判据 TestSyncIfStaleBaseline 的「首次应建立索引」当场抓住。
+	// 实测发现。
 	//
 	// ★ 口径与 Sync 保持一致：Sync 走「无关键词全量召回」，
 	//   实体数被 maxFullRecallEntities 封顶。
@@ -272,7 +272,7 @@ func (idx *Indexer) BuildContextInScene(userInput string, scenes []string) *Inje
 		// 真正刚聊的内容一句没有 —— 模型"忘事"就是这样产生的。
 		//
 		// 块里本就存着向量，所以相关性只是一次余弦比较（不建额外索引）。
-		// 措辞零字面重合但语义相近的场景记忆仍然会被召回（既有判据要求）。
+		// 措辞零字面重合但语义相近的场景记忆仍然会被召回（既有约定要求。
 		ranked := idx.rankSceneRelationsByVector(input, sceneRecall.Relations)
 		ctx.Scenes = sceneRecall.Scenes
 		ctx.SceneRelations = ranked
@@ -439,7 +439,7 @@ const sceneRelevanceFloor = 0.20
 // rankSceneRelationsByVector 用 query 向量给场景关系打分并截断。
 //
 // 无稠密空间（未启用多模态）时退回原顺序：此时没有可用向量，
-// 宁可少一层排序，也不能用字符串匹配冒充语义（既有判据明确要求
+// 宁可少一层排序，也不能用字符串匹配冒充语义（既有判定标准明确要求
 // 「措辞与记忆零字面重合时场景路必须兜住」）。
 func (idx *Indexer) rankSceneRelationsByVector(query string, rels []Relation) []Relation {
 	if len(rels) == 0 {

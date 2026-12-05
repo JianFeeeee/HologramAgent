@@ -28,19 +28,19 @@ import (
 	upd "github.com/JianFeeeee/HologramAgent/internal/update"
 )
 
-// FacilityVersion 是本模块提供的设施名。
-//
-// 语义：启动时的版本自检与回滚判定**已完成**。需要按版本行事的模块
-// （healthcheck 上报版本、pluginhost 判插件兼容性）应 Requires 它，
-// 以确保读到的是回滚后的最终版本，而不是升级前的那个。
-const FacilityVersion = "kernel.version"
-
 // Module 实现 kernelboot.Module。
 type Module struct{}
 
 func (Module) Name() string       { return "update" }
 func (Module) Requires() []string { return nil } // 第 0 层：不依赖任何人
-func (Module) Provides() []string { return []string{FacilityVersion} }
+// ★ 过去这里还声明提供 `FacilityVersion`（"kernel.version"），但 Init 里
+//
+//	从未 ks.Provide 过它、也零消费方 —— 是个假声明。2026-12-04 的
+//	kernelboot 声明/实际对账当场抓到，已删。真正提供的是
+//	FacUpdate（下面 Init 里 Provide）与 FacUpdateCapabilities。
+func (Module) Provides() []string {
+	return []string{kernelapi.FacUpdate, kernelapi.FacUpdateCapabilities}
+}
 
 // Init 执行版本自检，必要时回滚上一次升级。
 func (Module) Init(ks *kstate.State) error {

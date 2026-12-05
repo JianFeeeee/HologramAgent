@@ -43,7 +43,7 @@ func (a *Agent) ExecuteTool(name string, args map[string]interface{}) (string, e
 	//
 	// 曾经这里是 `registry.DispatchTool` 直调：于是经 device/ToolAPI 的调用
 	// **绕过了安全闸**（D4 实测缺口：cli 插件的 /terminal 就直接经它调工具）。
-	// 现在统一入口，判据 TestCanUseAgreesWithInnerPath 钉住两条路一致。
+	// 现在统一入口，实测确认两条路一致。
 	results := a.RunToolBatch(a.ctx, []ToolCall{{
 		ID: "device_" + name, Name: name, Arguments: args,
 	}})

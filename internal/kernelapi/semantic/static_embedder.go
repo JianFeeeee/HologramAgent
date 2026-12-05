@@ -40,7 +40,7 @@ type StaticEmbedder struct {
 	// words 是词向量表。**用 float32 存**：源文件（fastText 文本格式）本身就是 float32，
 	// 用 float64 存等于把 578 万……不，是 57.8 万词 × 300 维的常驻内存凭空翻倍
 	// （实测生产：float64 → 1.29GB，float32 → 0.65GB）。相似度计算仍在 float64 里累加，
-	// 精度不受影响。改回 float64 会被 TestStaticEmbedder_VectorMemIsFloat32 拦住。
+	// 精度不受影响。改回 float64 会被 实测确认。
 	words  map[string][]float32
 	dim    int
 	loaded bool

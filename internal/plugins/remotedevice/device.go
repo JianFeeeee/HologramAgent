@@ -708,13 +708,13 @@ func (d *devicectlDevice) clipboardsee(args map[string]interface{}) (interface{}
 func (d *devicectlDevice) clipboardsue(args map[string]interface{}) (interface{}, error) {
 	id, _ := args["device_id"].(string)
 	text, _ := args["text"].(string)
-	// ★ content 参数（判据 clipboardsue_content_test.go 钉着它）——
+	// ★ content 参数（判定标准 （无自动守护，靠 review） 钉着它）——
 	//   从**服务端可见的路径**读入剪切板，长文本/代码块不塞得进命令行。
 	//   与 GUI 侧 screensue/speakeruse 的 @<路径> 是同一类问题的同一类解法。
 	//
-	// ★ 这段实现曾因「只提交判据没提交代码」被仓库清理冲掉，
-	//   导致判据编译不过（undefined: clipboardsueMaxBytes）。
-	//   判据与实现在同一个提交里，才不会再次走丢。
+	// ★ 这段实现曾因「只提交判定标准没提交代码」被仓库清理冲掉，
+	//   导致判定标准编译不过（undefined: clipboardsueMaxBytes）。
+	//   判定标准与实现在同一个提交里，才不会再次走丢。
 	content, _ := args["content"].(string)
 	if strings.TrimSpace(content) == "" && strings.TrimSpace(text) == "" {
 		return nil, fmt.Errorf("text 或 content 至少给一个（要写入剪切板的内容）")

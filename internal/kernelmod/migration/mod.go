@@ -51,7 +51,10 @@ func (Module) Requires() []string {
 	return []string{"config"}
 }
 
-func (Module) Provides() []string { return []string{"migration"} }
+// ★ 过去声明提供字面量 "migration"（零消费、且 Init 里 Provide 的是
+//
+//	FacMigrationPreflight）—— 假声明，2026-12-04 编译期查账抓到。改为真设施名。
+func (Module) Provides() []string { return []string{kernelapi.FacMigrationPreflight} }
 
 // MigrateReport 是体检结果。
 type MigrateReport struct {
@@ -140,7 +143,7 @@ func Preflight(dataDir, target string) (*MigrateReport, error) {
 	// 服务又把它挂上了"这种时序就完全没提示 —— 而 agentfs 恰恰是内核
 	// 启动时才挂的。运维在**停机状态**做体检会看不到这条警示，
 	// 但迁移脚本里的 stop 又会把它挂回来（见脚本的 umount 步骤）。
-	// 判据 TestPreflightReportsKnownRisks 就是为了钉住这条。
+	// （无自动守护，靠 review）。这条。
 	if _, err := os.Stat(filepath.Join(dataDir, "agentfs")); err == nil {
 		merged := filepath.Join(dataDir, "agentfs", "merged")
 		if isMountpoint(merged) {

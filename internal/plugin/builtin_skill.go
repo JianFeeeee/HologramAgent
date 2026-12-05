@@ -68,7 +68,7 @@ func (r *Registry) skillDirOf(skillName string) string {
 //
 // ★ 为什么必须拆出来：StopAll 持有 r.mu **写锁**时调用 RemoveBuiltinSkill，
 // 而 skillDirOf 要取 RLock ⇒ 自死锁。实测后果：internal/plugins 的
-// TestCapability_RestrictedPluginStillLoads 卡在 cleanup 300s 超时，
+// 相关行为 卡在 cleanup 300s 超时，
 // CI 的 go test ./... 与 -race 双双红（2026-10-25）。
 //
 // 规则：已持锁的调用路径只能用不加锁版本。

@@ -44,7 +44,7 @@ type MediaAttachment = pubsdk.MediaAttachment
 // ★ `DocMemoryAPI` 在公共 SDK 里是**一篇文档的值类型**（字段：id/title/content，
 //
 //	与 `Doc` 同源），**不是**本仓删掉的那个"插件记忆面接口"。
-//	同名不同物 —— 判据里查 "DocMemoryAPI" 会命中这一行，那是正常的。
+//	同名不同物 —— 判定标准里查 "DocMemoryAPI" 会命中这一行，那是正常的。
 //	真正的接口（可读可写的记忆面）已删，理由见上面那段。
 type DocMemoryAPI = pubsdk.DocMemoryAPI
 type Doc = pubsdk.Doc

@@ -42,7 +42,7 @@ import (
 // plugin.go）靠行号才能区分。部署方临时 `HOMED_LOG_SOURCE=1` 重启即可。
 const logSourceEnv = "HOMED_LOG_SOURCE"
 
-// logFlags 返回日志前缀标志位（抽出来便于判据直接验，不必真去建目录/开文件）。
+// logFlags 返回日志前缀标志位（抽出来便于判定标准直接验，不必真去建目录/开文件）。
 func logFlags() int {
 	flags := log.Ldate | log.Ltime
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(logSourceEnv))) {

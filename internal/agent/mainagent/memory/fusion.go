@@ -119,9 +119,9 @@ var cjkFunctionWords = map[string]bool{
 	"是否": true, "可以": true, "需要": true, "应该": true, "必须": true,
 	"的": true, "了": true, "吗": true, "呢": true, "吧": true,
 	"和": true, "与": true, "或": true, "及": true, "等": true,
-	// ★ 语气词（2026-10-04）：判据 TestFuse_无符号退化为向量序 用「嗯」
+	// ★ 语气词（2026-10-04）：相关行为无符号退化为向量序 用「嗯」
 	//   构造"查询提不出符号"的场景，而 jieba 会把它切出来 ——
-	//   于是那条判据测不到退化路径了（它绿着，但测的不是目标行为）。
+	//   于是那条判定标准测不到退化路径了（它绿着，但测的不是目标行为）。
 	//   ★ 这是「修了 A 弄坏 B」的典型：单看每处都对，合起来错。
 	"嗯": true, "啊": true, "呀": true, "哦": true, "噢": true,
 	"欸": true, "喂": true, "哎": true, "唔": true,
@@ -352,7 +352,7 @@ func fuseCandidates(vectorHits []BlockHit, allBlocks []MemoryBlock,
 	// 实测 bug：符号路阶段会 append（向量未召回但符号命中的块），
 	// append 触发扩容后切片换了底层数组，之前存的 &out[i] 全部指向
 	// 旧数组 —— 于是给已有候选写 SymbolHit 时写进了废弃副本，
-	// 分数永远算不出来。判据直接抓到了这个：目标块符号分 0.333
+	// 分数永远算不出来。判定标准直接抓到了这个：目标块符号分 0.333
 	// 而非满分。
 	//
 	// 同理第一遍循环里那个 `byID[h.Block.ID] = &f`（f 是循环内临时变量）
@@ -462,7 +462,7 @@ func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 	}
 	// ★★ 符号路必须也按 fingerprint 过滤 —— 这是一个真实的安全缺陷。
 	//
-	// 判据立刻抓到（toolcall_block_test.go:124）：
+	// 判定标准立刻抓到（无自动守护，靠 review）:124）：
 	//
 	//	块  {Text: "旧空间的内容", Fingerprint: "old-fp"}
 	//	查询「旧空间的内容」
@@ -471,7 +471,7 @@ func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 	// 根因：符号路拿的是 `MemoryBlocks()` 的**全部**带文本块，
 	// 而 RecallBlocks 会按 fingerprint 跳过不匹配的块。
 	// 文本匹配不依赖向量空间，所以「旧空间的块」在符号路原形毕露 ——
-	// 换向量空间后旧块仍会污染结果，正是这条判据要防的事。
+	// 换向量空间后旧块仍会污染结果，正是这条判定标准要防的事。
 	textBlocks := make([]MemoryBlock, 0, len(all))
 	for _, b := range all {
 		if b.Text == "" {
@@ -509,10 +509,10 @@ func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 		// ★ MinScore 按**路**应用，不是套在融合分上。
 		//
 		// 接入时我曾把 MinScore 直接传 0（理由「量纲变了」），
-		// 结果两条判据立刻红了：
+		// 结果两条判定标准立刻红了：
 		//
-		//	toolcall_block_test.go:80  低分块不该出现（MinScore 应滤掉）
-		//	toolcall_block_test.go:124 指纹不匹配的块不该被召回
+		//	（无自动守护，靠 review）:80  低分块不该出现（MinScore 应滤掉）
+		//	（无自动守护，靠 review）:124 指纹不匹配的块不该被召回
 		//
 		// ★ 那等于**放弃了噪声过滤** —— 「量纲变了」是事实，
 		//   但解法不是丢掉阈值，而是让阈值作用在它该作用的那一路上。

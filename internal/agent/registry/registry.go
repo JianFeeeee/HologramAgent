@@ -251,7 +251,7 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 	//   基座的一部分）。由宿主经 `NewlyCreated` 交出刚造的那个。
 	instance := NewlyCreated(host)
 	if instance == nil {
-		// 没有"刚造的实例"可取 ⇒ 本宿主不支持两阶段（裁剪版内核 / 判据）。
+		// 没有"刚造的实例"可取 ⇒ 本宿主不支持两阶段（裁剪版内核 / 判定标准）。
 		// 明确跳过，不猜。
 		return out, nil, nil
 	}
@@ -298,7 +298,7 @@ type Starter interface {
 //
 // ★ 为什么是独立接口而不是塞进 Host：只有需要两阶段装配的宿主才实现它
 //
-//	（实例管理器有"刚造那个"的概念；判据里的假宿主没有）。
+//	（实例管理器有"刚造那个"的概念；判定标准里的假宿主没有）。
 type NewlyCreatedHost interface {
 	NewlyCreated() any
 }

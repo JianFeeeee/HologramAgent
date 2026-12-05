@@ -6,7 +6,7 @@
 // 而它要用 NLP 提取器与 `IsValidEntityName` / `FilterNoiseTriples`。
 // 那些今天住在 `internal/nlp` 与 `internal/memory` —— 两个**实现包**
 // （一个带 ONNX，一个带 SQLite）。基座为它们 import 实现包就是
-// 判据 §8 第 3 条要消灭的形态。
+// 判定标准 §8 第 3 条要消灭的形态。
 //
 // 也不能放进 `agenttypes`（它 import `internal/sdk`，sdk 又 import memory ⇒ 环，
 // 实测撞过）。

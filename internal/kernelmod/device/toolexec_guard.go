@@ -87,7 +87,7 @@ func guardDeclaredArgs(deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (too
 
 // pathDirection 判这次调用是读还是写（决定按 read_roots 还是 write_roots 判）。
 //
-// ★ 判据是**工具名前缀**，不是参数内容：`fs_write` / `files_write` /
+// ★ 判定标准是**工具名前缀**，不是参数内容：`fs_write` / `files_write` /
 //
 //	`cmd_*` 里的写命令无从解析（未来由声明的 `WriteArgs` 取代 —— 见 todo）。
 //	当前规则与改造前逐字一致，避免新增误拒。

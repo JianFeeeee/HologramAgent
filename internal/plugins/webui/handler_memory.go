@@ -76,7 +76,7 @@ type graphBlockView struct {
 // graphDataForVisual 把 GraphData 的原始 map 裁成可视化视图（去掉稠密向量）。
 //
 // ★ 导出（2026-11-04）：这是本包唯一「输入 raw map → 输出 visual map」的
-// 纯转换，也是判据 `TestGraphDataExposesBlocksForStarmap` 想测的东西。
+// 纯转换（无自动守护，靠 review）。
 // 走 HTTP 端点测不了它 —— 端点的输入来自 h.memory.GraphData()，而 h.memory
 // 是私有字段，包外无法注入合成数据。导出这层转换比导出整个 Handler 的
 // 装配更小、也更贴合它真实的对外语义。

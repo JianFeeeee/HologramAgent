@@ -205,7 +205,7 @@ func (p *Plugin) Start(core CoreSDK) error {
 		p.noteCancelIgnored(callID, grace)
 	})
 	proc.OnCancelHonored(func(callID uint64) {
-		// 插件收到取消并停手了：连续计数清零（判据是"连续"而非"累计"）。
+		// 插件收到取消并停手了：连续计数清零（判定标准是"连续"而非"累计"）。
 		p.cancelIgnoredMu.Lock()
 		if p.cancelIgnored > 0 {
 			p.cancelIgnored = 0
@@ -384,7 +384,7 @@ func (p *Plugin) invokeCleaner(params CleanerInvokeParams) (CleanerInvokeResult,
 
 // cancelIgnoredLimit 是「取消无响应」的容忍次数。
 //
-// 判据的来源（用户 2026-10-25 裁定）：长任务超时是**正常的**（时间给少了），
+// 判定标准的来源（用户 2026-10-25 裁定）：长任务超时是**正常的**（时间给少了），
 // 不能作为插件不稳定的依据；真正说明插件卡死的是**喊停之后还不停**。
 // 因此只对"取消超时"计数，连续超过这个次数才重启。
 //

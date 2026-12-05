@@ -433,7 +433,7 @@ type BlockNeighbour struct {
 //
 //  这是旧表退场的最后一环：MergeEntities 只改 entities/relations，
 //  块侧完全不动 ⇒ 「张先生」改名后，块还叫「张先生」，
-//  召回照样命中它（判据 TestMergeEntities 就是这么红的）。
+//  召回照样命中它。
 //
 //  ★★ 与旧实现的本质差异
 //

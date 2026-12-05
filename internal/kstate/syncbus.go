@@ -40,7 +40,7 @@ type SyncState interface {
 	IsReady(facility string) bool
 	// Snapshot 返回当前全部就绪状态的副本（调用方改不动内部）。
 	Snapshot() map[string]bool
-	// ReadyInOrder 按**就绪顺序**返回设施名（调试/判据用）。
+	// ReadyInOrder 按**就绪顺序**返回设施名（调试/判定标准用）。
 	ReadyInOrder() []string
 	// KernelComplete 报告内核是否已完全初始化（最后一层完成）。
 	KernelComplete() bool
@@ -115,7 +115,7 @@ func (b *SyncBus) MarkReady(facility string) {
 //
 // ★ 为何以"层"而不是"单个模块"为同步点：
 // 层内是**并发**执行的，若层内逐个模块标记就绪，就绪顺序会**不确定**，
-// 而判据要求可复现。层边界天然是一个确定的同步点。
+// 而约定要求。层边界天然是一个确定的同步点。
 func (b *SyncBus) MarkLayerReady(provides []string) {
 	// 先在锁内一次性写入，再统一通知（避免 N 次通知、N 次唤醒）
 	b.mu.Lock()
@@ -150,7 +150,7 @@ func (b *SyncBus) MarkLayerReady(provides []string) {
 //
 //	· 装配**中途失败**时，后面的层没跑 ⇒ 那些设施名从未登记 ⇒
 //	  若此时还有插件提交，会报"内核从未注册过 X"（**误报**：其实是没跑到）
-//	· 判据要能在**不执行**的情况下校验"插件声明 ⊆ 内核声明"
+//	· 判定标准要能在**不执行**的情况下校验"插件声明 ⊆ 内核声明"
 //	  （只看声明，不看执行结果）
 //
 // ⇒ 装配开始时把**全部模块的 Provides** 一次性登记为 known。

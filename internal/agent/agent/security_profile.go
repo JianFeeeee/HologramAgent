@@ -29,7 +29,7 @@ package agent
 // 收敛前本文件有 214 行，其中绝大部分是策略逻辑。它带来三个后果：
 //
 //	· 三条输入路径（主 agent / 驻留子 / rtchild）各自得接一遍，接漏一条就静默失效
-//	· 判据只能钉住“接线之后行为对”，钉不住“有没有接线”
+//	· 判定标准只能钉住“接线之后行为对”，钉不住“有没有接线”
 //	· `Kind: "resident"` 让调用方**声明自己的类别** ⇒ 提权口子
 //
 // 对应的成功范例就在树里：`events.Bus.SetGuard` + `security.AsEventGuard` ——
@@ -181,7 +181,7 @@ func (a *Agent) RevokeChildPolicy(childID string) {
 // `FacSecurity`）。用 SetSecurity 事后补会造出一个图看不见的隐式依赖 ——
 // 正是本仓反复踩的那个坑。
 //
-// 保留它是因为进程内判据需要一个「只换安全运行时」的开关，
+// 保留它是因为进程内判定标准需要一个「只换安全运行时」的开关，
 // 而它们不跑整机装配。
 //
 // ## 为什么允许 nil
@@ -194,14 +194,14 @@ func (a *Agent) SetSecurity(g kernelapi.SecurityGate) {
 	a.setGateField(g)
 }
 
-// ───────────────────── 判据专用探针（非生产接口） ─────────────────────
+// ───────────────────── 判定标准专用探针（非生产接口） ─────────────────────
 //
-// 下面几个函数只为 `internal/kernelmod/all/security_wiring_test.go` 服务。
+// 下面几个函数只为 `internal/kernelmod/all/（无自动守护，靠 review）` 服务。
 //
 // ## 为什么不写在 _test.go 里
 //
-// 判据住在 `kernelmod/all` 包（那里才有真实登记表与整机装配），
-// 而 Go 的 `_test.go` 符号不跨包导出 ⇒ 跨包判据必须有一个导出面。
+// 判定标准住在 `kernelmod/all` 包（那里才有真实登记表与整机装配），
+// 而 Go 的 `_test.go` 符号不跨包导出 ⇒ 跨包判定标准必须有一个导出面。
 //
 // ## 为什么叫 Probe*
 //
@@ -209,32 +209,32 @@ func (a *Agent) SetSecurity(g kernelapi.SecurityGate) {
 // `securityDecisionFor`（工具执行链上的那条）。带 Probe 前缀是为了让
 // "有人在生产里调了它"在 code review 时一眼可见。
 
-// ProbeSecurityRuntime 返回本 agent 持有的安全运行时（判据用）。
+// ProbeSecurityRuntime 返回本 agent 持有的安全运行时（判定标准用）。
 func (a *Agent) ProbeSecurityRuntime() kernelapi.SecurityGate {
 	return a.Gate()
 }
 
-// ProbeSecurityDecision 判定工具可用性（判据用）。
+// ProbeSecurityDecision 判定工具可用性（判定标准用）。
 //
 // 它走的就是生产路径（securityDecisionFor），不是另写一份逻辑。
 func (a *Agent) ProbeSecurityDecision(tool string) model.Decision {
 	return a.SecurityDecisionFor(tool)
 }
 
-// ProbeSecurityRound 按真实输入路径开一轮，返回句柄（判据用）。
+// ProbeSecurityRound 按真实输入路径开一轮，返回句柄（判定标准用）。
 //
-// 判据用它验证「档位由 security 自己从 payload 解析」这条链真的通了，
+// 判定标准用它验证「档位由 security 自己从 payload 解析」这条链真的通了，
 // 而不需要直接调 security 的内部方法。
 func (a *Agent) ProbeSecurityRound(payload map[string]interface{}, source string) kernelapi.SecurityRound {
 	return a.BeginSecurityRound(payload, source)
 }
 
-// ProbeDeclareChildPolicy 是 declareChildPolicy 的导出包装（判据用）。
+// ProbeDeclareChildPolicy 是 declareChildPolicy 的导出包装（判定标准用）。
 func (a *Agent) ProbeDeclareChildPolicy(childID string, allow, deny []string) error {
 	return a.DeclareChildPolicy(childID, allow, deny)
 }
 
-// ProbeRevokeChildPolicy 是 revokeChildPolicy 的导出包装（判据用）。
+// ProbeRevokeChildPolicy 是 revokeChildPolicy 的导出包装（判定标准用）。
 func (a *Agent) ProbeRevokeChildPolicy(childID string) {
 	a.RevokeChildPolicy(childID)
 }
@@ -390,7 +390,7 @@ func (a *Agent) SecretStore() kernelapi.SecretStore {
 
 // clampPriority 是**注入侧**的中断级别夹取（装配点接进 IOManager）。
 //
-// 判据在安全模块（`SecurityGate.ClampPriority`），这里只提供两件事实：
+// 判定标准在安全模块（`SecurityGate.ClampPriority`），这里只提供两件事实：
 // 声明的级别、注入来源是否有资格声明 L4。
 //
 // ★ 为什么"谁有资格"由本 agent 回答而不是 io：资格是**本 agent 的层级知识**
@@ -406,7 +406,7 @@ func (a *Agent) clampPriority(declared, source string) string {
 	return g.ClampPriority(declared, a.IsKernelLevelSource(source))
 }
 
-// checkOutputGate 是**调用判据**：安全模块的闸门（不是渲染用的白名单）。
+// checkOutputGate 是**调用判定标准**：安全模块的闸门（不是渲染用的白名单）。
 //
 // 语义（用户裁定）：
 //
@@ -421,7 +421,7 @@ func (a *Agent) CheckOutputGate(channel string) bool {
 	}
 	g := a.Gate()
 	if g == nil || a.id == "" {
-		// 未装配闸门 / 无身份（判据里的匿名构造）：恒放行。
+		// 未装配闸门 / 无身份（判定标准里的匿名构造）：恒放行。
 		return true
 	}
 	return g.CheckOutput(string(a.id), channel).Allowed

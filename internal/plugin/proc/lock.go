@@ -58,7 +58,7 @@ func newStageLock() *stageLock { return &stageLock{} }
 //  1. 重入即报错 —— 生产 93 条 qq 报错，第二个 handler 永不执行
 //     （对 qq 而言那是权限门失效）。
 //  2. 重入即等待 —— 同进程重入是自己等自己，30s 超时死锁。**更糟**：
-//     我先实现了这版，跑判据立刻挂 30s，教训是「等待」不是重入的正解。
+//     我先实现了这版，跑判定标准立刻挂 30s，教训是「等待」不是重入的正解。
 //  3. 重入即通过（当前）—— 可重入锁语义。调用方是「插件的一个 stage
 //     handler」，而内核 RegisterStageFor 用 append：**同一插件可以在同一
 //     stage 注册多个 handler**，它们并发扇出、各发一次 stage.lock。

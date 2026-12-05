@@ -57,7 +57,7 @@ package provider
 // 因此只用 `cgo` 约束（**没有 `!cgo` 回退**：CGO_ENABLED=0 下本包构建失败，
 // 这是有意的响亮失败，理由见上），也不引入 hacodec tag。
 //
-// 语义必须与 codec_pure.go 逐值等价，由 codec_golden_test.go 钉死。
+// 语义必须与 codec_pure.go 逐值等价，由 （无自动守护，靠 review） 钉死。
 
 /*
 #cgo CFLAGS: -std=c99
@@ -88,7 +88,7 @@ import "unsafe"
 //	cgo 顶部的 C 代码在 cgo 阶段被**预处理并丢弃**，其中的宏在 Go 侧不可见；
 //	能看到的只有 cgo 生成的文件。用 cgo 的 `const` 桥接（C.ha_codec_abi_version）只能在
 //	**运行期**问到版本，编译期拿不到，无法把「两侧版本不一致」变成构建失败。
-//	而「注释里说冻结」不是机制。这份 Go 常量 + codec_abiversion_test.go
+//	而「注释里说冻结」不是机制。这份 Go 常量 + （无自动守护，靠 review）
 //	把版本漂移变成**测试期断言**，真正对得上才跑得起来。
 //
 // 改动规则（与 ha_abi.h 一致）：
@@ -101,12 +101,12 @@ const (
 
 // codecABIVersionMacroValue 查询 C 侧 HA_CODEC_ABI_VERSION 宏展开后的值。
 //
-// ★ 它的存在是为了堵一个盲区：TestABIVersionMatches 比的是
+// ★ 它的存在是为了堵一个盲区：ABI 版本一致性校验比的是
 //
 //	「Go 常量 vs C 函数返回值」。若有人同时把 Go 常量和 C 函数
 //	一起改掉（而忘了改 ha_abi.h 的宏），那条测试照样通过 ——
 //	**两边一起错成一样**是它的盲区。这个值直接取自 C 宏，
-//	由 codec_abimacro_test.go 拿来交叉核对。
+//	由 （无自动守护，靠 review） 拿来交叉核对。
 //
 // ★ 为何是函数而非 Go 常量：cgo 生成的 `*_Cvar_*` 不是 Go 常量
 //

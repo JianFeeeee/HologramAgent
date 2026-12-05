@@ -263,7 +263,7 @@ func (s *Scheduler) InstallImmediateLocked(t *Task) *Task {
 // 只负责**进入中断**：现场压栈/弹栈（中断栈）、中断屏蔽、让位信号原语。
 // 中断队列、优先级比较、该不该打断、该恢复谁——全部在本文件（调度器）。
 
-// setImmediateLocked 判断"该不该由 t 占 immediate 槽"，判据是策略，故归调度器。
+// setImmediateLocked 判断"该不该由 t 占 immediate 槽"，判定是策略，故归调度器。
 //
 // 返回 true：t 已占住 immediate（若原有抢占者被顶掉，它**已被**降级入队）。
 // 返回 false：t 没有进 immediate，且本函数**未动 t** —— 调用方负责按级别入队。
@@ -357,7 +357,7 @@ func (s *Scheduler) RearmPending() {
 	if s.preemptArmed || s.immediate != nil || s.running == nil || s.critical.Load() {
 		return
 	}
-	// 冷却期内不武装：与 registerInterrupt 同一判据（抗饥饿）。
+	// 冷却期内不武装：与 registerInterrupt 同一判定标准（抗饥饿）。
 	if !s.running.LastPreemptAt.IsZero() && time.Since(s.running.LastPreemptAt) < preemptCooldown {
 		return
 	}
@@ -434,7 +434,7 @@ func (s *Scheduler) NextInterruptSelection() (task *Task, frame Suspended, sel N
 //
 // InterruptsByLevel / PreemptsByLevel 按**中断级别**分桶（下标 1..4）：
 // “各级中断各登记了多少、各真正抢断了多少次”。按级别验收（而不是只看总数）
-// 是这套调度器的核心判据——总数相同、级别分布不同，行为完全不同。
+// 是这套调度器的核心判定标准——总数相同、级别分布不同，行为完全不同。
 type SchedulerStats struct {
 	Enqueued uint64
 	Executed uint64
@@ -744,7 +744,7 @@ func (s *Scheduler) Next() *Task {
 
 // queueLen 返回当前排队任务数（**带锁**）。
 //
-// ★ 2026-10-06 新增：offload_test.go 有 6 处直读 s.queue 取 len。
+// ★ 2026-10-06 新增：（无自动守护，靠 review） 有 6 处直读 s.queue 取 len。
 //
 //	那在「无并发写者」时安全（测试用 newRootWithoutSchedulerLoop，
 //	刻意不启 schedulerLoop），但**只要有人改成 newRootWith 就变成真竞争**，
@@ -866,7 +866,7 @@ func removeTask(list []*Task, target *Task) []*Task {
 //
 // 返回 true 表示“应该尝试取消运行任务正在进行的可取消步骤（LLM 流式）”。
 //
-// 判据是 canPreempt（由优先级级别系统一承担），并受抢占冷却约束：
+// 判定标准是 canPreempt（由优先级级别系统一承担），并受抢占冷却约束：
 //   - running 是排队任务 → 任何中断都抢占；
 //   - running 是中断 Li    → 仅 Lj > Li 的中断抢占。
 //
@@ -897,7 +897,7 @@ func removeTask(list []*Task, target *Task) []*Task {
 // 重新求值」。可复现症状：WebUI 终止按钮连按两次，第二次（落在 2s 冷却窗内）
 // 入队后再也不会被求值，「终止」看起来没反应。
 //
-// 判据与 registerInterrupt **完全同一套**（canPreempt + 冷却 + 临界区闸门），
+// 判定标准与 registerInterrupt **完全同一套**（canPreempt + 冷却 + 临界区闸门），
 // 因此不会凭空制造设计之外的抢占。
 
 // suspend 保存现场。
@@ -1121,7 +1121,7 @@ func (s *Scheduler) WaitSchedulerStopped(timeout time.Duration, name string) {
 // 它不经 io.InputChan（那是外部/插件输入），而是直接向调度器登记一条内核中断：
 // 级别固定 L4、不夹取、不受插件声明影响。这正是“L4 只有内核持有”的落点。
 //
-// 能否抢占由调度器按统一判据决定；若会抢占，则顺手取消可取消的 LLM 流式步骤
+// 能否抢占由调度器按统一判定标准决定；若会抢占，则顺手取消可取消的 LLM 流式步骤
 // （与 interceptLoop 对插件中断的处理完全一致）。
 
 // raiseKernelInterruptAt 是 raiseKernelInterrupt 的**带级别**版本。
@@ -1169,7 +1169,7 @@ type OffloadCandidate struct {
 	Event *agentIO.InputEvent
 }
 
-// Snapshot 返回调度器的**原子快照**（供状态页与判据断言）。
+// Snapshot 返回调度器的**原子快照**（供状态页与诊断断言）。
 func (s *Scheduler) Snapshot() SchedulerSnapshot {
 	if s == nil {
 		return SchedulerSnapshot{}

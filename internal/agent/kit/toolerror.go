@@ -38,14 +38,14 @@ func NewToolError(reason, field, detail, hint string) *sdk.ToolError {
 // ToolResult.Success 此前被硬编码为 true（唯一赋值点），该字段恒真、
 // 结构上不可能为 false。
 //
-// ⚠️ 判据必须兼容**既有三种约定**（实测于仓内，否则升级会把存量插件
+// ⚠️ 判定标准必须兼容**既有三种约定**（实测于仓内，否则升级会把存量插件
 // 的成功误判成失败——这是本函数最大的回归风险）：
 //
 //	① {"error": msg}                      pluginmgr、cmd 的参数校验
 //	② {"isError": true, "content": msg}   files / clawhubadapter 的 errorResult
 //	③ *sdk.ToolError                      新写的工具（可选，不是迁移要求）
 //
-// 明确**不**作为失败判据的：
+// 明确**不**作为失败判定标准的：
 //   - exit_code != 0：命令跑了但返回非零，属业务结果且带真实 stdout/stderr，
 //     整条判失败会误伤「命令可用但结果非零」这类正常场景。
 //   - stderr 非空：cmd 成功路径常带 stderr（如 warn: deprecated）。

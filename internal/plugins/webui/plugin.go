@@ -100,8 +100,8 @@ func (p *Plugin) resolveAddr(setting string) string {
 //
 // ★ 抽成纯函数是为了能被单测直接钉住优先级；生产路径经
 //
-//	`(*Plugin).resolveAddr` 调它（判据必须走生产路径，否则删掉那条
-//	调用它仍然绿 —— 本仓踩过这种假判据）。
+//	`(*Plugin).resolveAddr` 调它（判定标准必须走生产路径，否则删掉那条
+//	调用它仍然绿 —— 本仓踩过这种假判定标准）。
 func resolveListenAddr(setting, override string) string {
 	addr := ":8080"
 	if setting != "" {
@@ -405,7 +405,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	// 300s 的流式 /v1/chat/completions。WriteTimeout 是"从请求开始到响应
 	// 写完"的**总预算**，会把它们腰斩（表现为 SSE 每隔一段时间断一次、
 	// 前端疯狂重连）—— 这类回归很难在功能测试里立刻发现，所以有专门
-	// 的反向判据钉住它必须保持为 0。
+	// 的反向（无自动守护，靠 review）。
 	p.server = &http.Server{
 		Handler:           p.handler.Handler(),
 		ReadHeaderTimeout: 20 * time.Second,

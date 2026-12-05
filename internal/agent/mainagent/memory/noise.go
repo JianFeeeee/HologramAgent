@@ -94,9 +94,9 @@ func FilterNoiseTriples(triples []Triple) []Triple {
 		// 后果有两个，都不是"少了一条记忆"那么简单：
 		//   · 每条拒都刷一行错误日志（19 条/轮，纯噪声）
 		//   · 「抽出来但全被拒」与「一条都没抽出来」在日志里长得一样，
-		//     归档判据因此分不清该重试还是该只迁块
+		//     归档判定标准因此分不清该重试还是该只迁块
 		//
-		// 收在抽取端 ⇒ triples 里只剩真正能落库的，判据一眼可读。
+		// 收在抽取端 ⇒ triples 里只剩真正能落库的，判定标准一眼可读。
 		if !IsValidEntityName(t.Subject) || !IsValidEntityName(t.Object) {
 			continue
 		}
@@ -110,7 +110,7 @@ func FilterNoiseTriples(triples []Triple) []Triple {
 // ## 为什么必须导出
 //
 // 抽取端（FilterNoiseTriples）需要「与落库端同口径」的判定：口径不一致时，
-// 抽取端放行、落库端拒绝，两者中间那段就是清不掉的垃圾日志与分不清的判据。
+// 抽取端放行、落库端拒绝，两者中间那段就是清不掉的垃圾日志与分不清的判定标准。
 //
 // ## 为什么不在 IsNoiseEntity 里加这条
 //
@@ -281,7 +281,7 @@ func (g *GraphDB) PurgeNoise(dryRun bool) (int, int, error) {
 	//   它被删边的后果正是变成孤儿，而留着它等于清理没生效 ——
 	//   NoiseEntities 会把它们继续报成噪音，PurgeNoise 再跑又报 4 个。
 	//
-	//   判据「清理后仍有噪音实体」当场抓住了这一点。
+	//   判定标准「清理后仍有噪音实体」当场抓住了这一点。
 	//
 	//   只删**文本块**（这些是噪音实体）：媒体块、原句块不在 junk 里。
 	if _, err := tx.Exec(
@@ -332,7 +332,7 @@ func (g *GraphDB) orphanEntitiesLocked() ([]Entity, error) {
 	//	③ 而它还在排除 source_kind='entity' 的边 ——
 	//	   那种 kind 在块化之后已经不产生了
 	//
-	// 实测（判据 TestPurgeOrphans）：孤立的块一个都没识别出来。
+	// 实测：孤立的块一个都没识别出来。
 	//
 	// ★ 块侧的口径：
 	//   · 没有任何**关系边**指向它  → 孤立

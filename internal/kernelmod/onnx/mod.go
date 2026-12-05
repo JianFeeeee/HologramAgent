@@ -29,6 +29,13 @@ type Module struct{}
 
 func (Module) Name() string       { return "onnx-parser" }
 func (Module) Requires() []string { return []string{kernelmod.FacConfig} }
+
+// ★ 2026-12-04 修正：过去这里声明了 FacONNX 却从不 Provide，而公开 SDK
+//
+//	的 `FacilityONNX="onnx"` 是契约 —— 插件声明它就会静默永不启动。
+//	现在真的 Provide：本模块产出的真实能力就是已初始化的 parser
+//	（即使 build tag 缺失走 fallback，StaticFallback 也是可用 parser，
+//	与 FacEmbedder 的"永远可用"同一语义）。
 func (Module) Provides() []string { return []string{kernelmod.FacONNX} }
 
 func (Module) Init(ks *kstate.State) error {
@@ -49,6 +56,8 @@ func (Module) Init(ks *kstate.State) error {
 		return nil
 	}
 	nlp.SetDefaultParser(onnxParser)
+	ks.Provide(kernelmod.FacONNX, onnxParser)
+	ks.Provide(kernelmod.FacONNX, onnxParser)
 	// 日志必须报**实际解析出的**模型路径，不能回显配置值：
 	// core.agent.onnx_model_path 留空时内核会用**二进制内嵌**的 dep_parser.onnx
 	// （解到 <data>/nlp 后加载）。此前只打配置值，于是出现

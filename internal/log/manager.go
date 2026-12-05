@@ -32,10 +32,10 @@ type Manager struct {
 	//
 	// 实测（CI 覆盖率门偶发红，本机连跑 15 次全绿）：
 	//
-	//	--- FAIL: TestRetentionRemovesRealArchiveProducts
+	//	（曾在该处出现 FAIL 日志）
 	//	    ★ 本月的月归档被误删
 	//
-	// 判据本身只是在"压缩完成"这个前提下才成立，而 Stop 不保证那个前提。
+	// 判定标准本身只是在"压缩完成"这个前提下才成立，而 Stop 不保证那个前提。
 	wg sync.WaitGroup
 }
 
@@ -186,7 +186,7 @@ func (m *Manager) runLoop(ctx context.Context, name string, tickInterval time.Du
 // 注释描述了 bug，代码却没修。
 //
 // 现在兜底与 registry 的 Default 对齐（n_months / 3），两边由
-// `internal/kernelmod/security` 的同型判据哲学钉住：默认值只允许有一处事实来源。
+// `internal/kernelmod/security` 的同型判定标准哲学钉住：默认值只允许有一处事实来源。
 func (m *Manager) applyRetention() {
 	policy := RetentionPolicy(m.cfg.GetString("core.log.retention", string(RetentionNMonths)))
 	months := m.cfg.GetInt("core.log.retention_months", 3)

@@ -152,3 +152,6 @@ dist/
 internal/**/test/memory/text/*.jsonl
 internal/**/test/memory/documents/*.json
 /rplan.md
+
+# Windows 原生支持已放弃（2026-12-04）：不再接受 COFF 编译产物
+*.syso

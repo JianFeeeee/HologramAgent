@@ -126,27 +126,27 @@ func main() {
 	fmt.Printf("库：%d 种 relation_type，%d 条 active 边\n", len(dbCounts), total)
 	fmt.Printf("mapping：%d 条，count 求和 %d\n", len(entries), sumCounts)
 
-	// 判据 1：mapping 与库同步
+	// 判定标准 1：mapping 与库同步
 	syncOK := sumCounts == total
 	if !syncOK {
-		fmt.Printf("❌ 判据1 失败：mapping count 求和 %d != 库 active 边 %d（mapping 与库不同步）\n", sumCounts, total)
+		fmt.Printf("❌ 判定标准1 失败：mapping count 求和 %d != 库 active 边 %d（mapping 与库不同步）\n", sumCounts, total)
 	} else {
-		fmt.Printf("✅ 判据1：mapping 与库同步（%d == %d）\n", sumCounts, total)
+		fmt.Printf("✅ 判定标准1：mapping 与库同步（%d == %d）\n", sumCounts, total)
 	}
 
 	// ② 判定去向
 	applyInvert(entries, inverts)
 	verdicts := tally(entries)
 
-	// 判据 2：无歧义（同一旧谓词只能有一个去向）
+	// 判定标准 2：无歧义（同一旧谓词只能有一个去向）
 	conflicts := findConflicts(entries)
 	if len(conflicts) > 0 {
-		fmt.Printf("❌ 判据2 失败：%d 个旧谓词映射有歧义\n", len(conflicts))
+		fmt.Printf("❌ 判定标准2 失败：%d 个旧谓词映射有歧义\n", len(conflicts))
 		for _, c := range conflicts {
 			fmt.Printf("   %s\n", c)
 		}
 	} else {
-		fmt.Printf("✅ 判据2：无歧义映射\n")
+		fmt.Printf("✅ 判定标准2：无歧义映射\n")
 	}
 
 	// ③ 四张表
@@ -154,10 +154,10 @@ func main() {
 	printDrops(entries, *topN)
 	printCoverage(entries, total, verdicts)
 
-	// 判据 3：写库前复核（写前再查一次，防 dry-run 到 apply 之间库被改）
+	// 判定标准 3：写库前复核（写前再查一次，防 dry-run 到 apply 之间库被改）
 	if *apply {
 		if !syncOK || len(conflicts) > 0 {
-			fail("拒绝 apply：判据未全绿（见上）")
+			fail("拒绝 apply：判定标准未全绿（见上）")
 		}
 		if err := applyChanges(db, entries); err != nil {
 			fail("写库: %v", err)

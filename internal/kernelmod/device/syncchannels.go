@@ -90,7 +90,7 @@ func (d *Device) SyncChannels() {
 	//    ★ 只摘"由声明投影而来"的那些：`declDevice` 是我们的类型，
 	//      别的实现（remotedevice 等自己注册的设备）不归这里管。
 	//
-	// ★ 判据是"**声明里没有它**"而不是"它是不是 declDevice"：
+	// ★ 判定标准是"**声明里没有它**"而不是"它是不是 declDevice"：
 	//   经 `RegisterChannel` 交出完整设备对象的，类型是插件自己的 ——
 	//   只认 declDevice 会漏摘（真内核实测：禁用 remotedevice 后 devicectl
 	//   通道仍留在表里）。

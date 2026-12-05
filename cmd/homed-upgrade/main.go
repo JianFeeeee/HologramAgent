@@ -323,7 +323,7 @@ func printCapabilities(c update.Capabilities) {
 //
 // ★ 无数据时**明确说无数据**，不打印"无需重编"。
 //
-// 旧实现的判据是 plugin.json 的 sdk_version 字段，而内核 manifest 结构里
+// 旧实现的判定标准是 plugin.json 的 sdk_version 字段，而内核 manifest 结构里
 // 根本没有这个字段（生产 32 个插件 grep 命中 0）⇒ ProbePluginCompat 恒
 // 返回空 ⇒ CLI 永远打印"现有插件与新内核 SDK 主版本一致，无需重编"。
 //

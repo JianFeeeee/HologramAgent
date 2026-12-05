@@ -22,7 +22,7 @@ package ctx
 //
 //   - 模型不会被骗：它明确知道看到的是预览，并有手段取全文
 //   - 取哪一段由**模型**决定，不是内核武断裁一刀
-//   - 上下文预算可控，且**信息不丢**（判据要求分段拼回逐字节相同）
+//   - 上下文预算可控，且**信息不丢**（约定要求
 //
 // ## 存活期：跟随事件，不引入 TTL
 //
@@ -36,8 +36,8 @@ package ctx
 // 且两处一旦不一致，就会出现「事件还在但全文没了」或反过来的静默错误。
 //
 // ★ 磁盘读写不在这里，而在 context.go（persistToolResult / readToolResultBody /
-//   purgeToolResultDir）。原因：本包有架构守卫 TestKernelHasNoMediaFileReading，
-//   内核除「记忆面持久化」（context.go）外不得做本地文件读。这本来就是一件
+//   purgeToolResultDir）。原因：内核除「记忆面持久化」（context.go）外
+//   不得做本地文件读（架构约定，无自动守护，靠 review）。这本来就是一件
 //   「记住一份东西」的事，归到持久化文件既满足守卫也符合职责。
 
 import (
@@ -105,8 +105,8 @@ func (c *RelevanceContext) FindToolResultStore(evtID string) *ToolResultStore {
 	// 事件还没进 L1（同一帧内刚落盘、尚未 append）：查待登记表。
 	//
 	// ★ 不能只看 c.events：落盘发生在 toolMsg 定稿时，而事件 append 在更晚。
-	//   少了这一支，模型拿到句柄立刻去读会得到"未找到"——判据
-	//   TestReadBackReassemblesByteIdentical 抓到的正是这个。
+	//   少了这一支，模型拿到句柄立刻去读会得到"未找到"——判定标准
+	//   实测确认的正是这个。
 	if sts, ok := c.pendingToolResults[evtID]; ok && len(sts) > 0 {
 		return &sts[0]
 	}
@@ -153,7 +153,7 @@ func (c *RelevanceContext) RegisterToolResultStore(evtID string, st *ToolResultS
 
 // newEventID 生成事件 ID（`evt_<纳秒>`）。
 //
-// ★ 与基座同名函数内联重复（两者不能互相 import）；判据 `TestEventIDsAgree`
+// ★ 与基座同名函数内联重复（两者不能互相 import）；两边 BlockID 约定必须一致
 //
 //	只钉**形状**（前缀 + 单调递增），因为纳秒值本身不可比。
 func NewEventID() string {
@@ -175,7 +175,7 @@ func FormatReadBack(st *ToolResultStore, offset int, body string, atEnd bool) st
 
 // PreviewToolResult 生成进上下文的预览：头部若干行 + 句柄 + 读法。
 //
-// ★ 文案三要素（缺一不可，判据钉住）：
+// ★ 文案三要素（缺一不可，（无自动守护，靠 review）
 //  1. 明确说明「这不是全文」以及总大小 —— 否则模型会当成完整内容下结论
 //  2. 给出句柄（事件 ID）与工具名 —— 否则它没法取
 //  3. 给出可用区间导航 —— 否则它不知道能读到哪

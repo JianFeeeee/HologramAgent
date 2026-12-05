@@ -1167,7 +1167,7 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 				// 仍会被当成新事件唤醒一轮推理（用户看到的就是
 				// "关闭终端后反复注入过期状态"）。
 				//
-				// 判据用 closed/stopCh 而不是 r.err 的文本：错误文案随平台
+				// 判定标准用 closed/stopCh 而不是 r.err 的文本：错误文案随平台
 				// 与内核版本变化，靠匹配字符串判断"是不是正常关闭"必然腐烂。
 				if p.isClosing(t) || t.IsExpired() {
 					return // 主动关闭 / 超时清理：不注入

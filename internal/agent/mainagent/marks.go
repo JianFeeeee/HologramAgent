@@ -20,7 +20,7 @@ import (
 	sched "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/sched"
 )
 
-// isInterruptInput 判定一条输入是否**声明了自己是中断**（主 agent 的判据）。
+// isInterruptInput 判定一条输入是否**声明了自己是中断**（主 agent 的判定标准）。
 func (m *Module) isInterruptInput(evt *agentIO.InputEvent) bool {
 	if evt == nil {
 		return false

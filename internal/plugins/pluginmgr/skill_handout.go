@@ -110,10 +110,10 @@ func (p *Plugin) handOutPluginSkills(pluginDir, pluginName string) (int, []strin
 
 // looksLikeNativeSkill 判断目录是否是 skillmgr 认得的纯 SKILL 条目。
 //
-// 与 skillmgr.isNativeSkillPath 的判据保持一致（SKILL.md 或 skill.json），
+// 与 skillmgr.isNativeSkillPath 的判定标准保持一致（SKILL.md 或 skill.json），
 // 但**故意不重复它的排除逻辑**（main.js/openclaw.plugin.json 等）：
 // 那些属于兼容层的职责划分，pluginmgr 不该复刻。这里只做"显然不是 skill
-// 就别发"的粗筛，精判留给归属者 —— 这样两边的判据不会漂移成两份。
+// 就别发"的粗筛，精判留给归属者 —— 这样两边的判定标准不会漂移成两份。
 func looksLikeNativeSkill(dir string) bool {
 	for _, f := range []string{"SKILL.md", "skill.json"} {
 		if st, err := os.Stat(filepath.Join(dir, f)); err == nil && !st.IsDir() {

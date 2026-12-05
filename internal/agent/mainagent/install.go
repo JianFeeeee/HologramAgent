@@ -45,7 +45,7 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	st.sem = m.a
 	// ★ 服务来源有两条（2026-11-20 起**都不经 AgentConfig**）：
 	//
-	//	① 显式注入：探针 / 独立工具 / 判据用 `InjectServices(...)` 挂上来
+	//	① 显式注入：探针 / 独立工具 / 判定标准用 `InjectServices(...)` 挂上来
 	//	② 生产：由本类型自己装配（`services.Install`）
 	//
 	// 迁移前两者都走 AgentConfig 字段，于是"记忆子系统"又出现在基座
@@ -128,10 +128,10 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	st.noMergeMarkers = make(map[string]int)
 }
 
-// InjectServices 显式注入主 agent 的私有服务句柄（探针 / 独立工具 / 判据用）。
+// InjectServices 显式注入主 agent 的私有服务句柄（探针 / 独立工具 / 判定标准用）。
 //
 // ★ 生产路径**不走这里**：生产由 `services.Install` 自己装配（见 installState）。
-// 这个方法存在的原因是判据要能只换掉一个依赖（例如注入一个 TF-IDF 回退的
+// 这个方法存在的原因是判定标准要能只换掉一个依赖（例如注入一个 TF-IDF 回退的
 // coldcontext 来钉住归档语义），而不必跑整套装配。
 //
 // ★ 为什么不是 AgentConfig 字段（docs §2 结论 4）：`AgentConfig` 是配置项

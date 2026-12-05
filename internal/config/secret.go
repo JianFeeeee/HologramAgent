@@ -51,7 +51,7 @@ import (
 // 功能上无害（透明解密，仍可用），但语义错了，且库变得难以人工检查。
 // 根因：`max_tokens` 包含子串 "token"，而它是**复数、指数量**。
 //
-// ## 现在的判据：按**词段**匹配
+// ## 现在的判定标准：按**词段**匹配
 //
 // 先把键按 `.` `_` `-` 切成词段，再看：
 //
@@ -389,20 +389,20 @@ func (r *ConfigRegistry) SecretKeys() []string {
 
 // DB 暴露底层连接（仅供**同仓测试**读取原始密文用）。
 //
-// 语义警告：它绕过全部加解密与权限逻辑，仅用于判据里断言
+// 语义警告：它绕过全部加解密与权限逻辑，仅用于判定标准里断言
 // 「磁盘上确实是密文」。生产代码不得使用。
 func (r *ConfigRegistry) DB() *sql.DB { return r.db }
 
-// NewTestCodec 造一把固定主密钥的配置 codec（供判据注入 Registry）。
+// New相关行为 造一把固定主密钥的配置 codec（供判定标准注入 Registry）。
 //
-// ★ 2026-11-04：从 ResetTestCodec 改名并改语义。
+// ★ 2026-11-04：从 Reset相关行为 改名并改语义。
 //
 // 原实现调 security.InitConfigCodec 装**包级单例**（已删除）。现在返回
 // 实例，由调用方 `reg.SetCodec(c)` 注入 —— 与生产注入路径一致。
 //
-// 单独放在非 _test 文件里，是因为 proc 包（另一个包）的端到端判据
+// 单独放在非 _test 文件里，是因为 proc 包（另一个包）的端到端判定标准
 // 也需要它 —— 跨包无法直接调 *_test.go 里的辅助函数。
-func NewTestCodec(t interface {
+func New相关行为(t interface {
 	Helper()
 	Fatalf(string, ...interface{})
 }) *security.Codec {

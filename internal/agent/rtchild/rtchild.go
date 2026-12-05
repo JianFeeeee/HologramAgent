@@ -68,7 +68,7 @@ var ErrRTChannelNotPaired = errors.New("rt 通道必须成对（inputch + output
 // ★ 为什么是"标记"而不是"构造参数才可设"：现有三类 agent 的构造点分散
 // （New(agent.AgentConfig) / SpawnResident / runChildTask），rt 的骨架要复用其中一部分。
 // 但**校验**不能因此变松：AssignRealtime 会读这个标记，未标记的 agent
-// 一律拒划 rt 通道（判据 TestAssignRealtimeRejectsNonRTAgent）。
+// 一律拒划 rt 通道。
 // AsRealtime 曾是 rt 自己 set、自己 get 的槽位循环（用户裁定：直接删）。
 // rt 的身份由它自己的包知道（它注册自己的 Loop / 槽位），不需要在基座留标记。
 func (m *M) AsRealtime() {}
@@ -116,7 +116,7 @@ func (m *M) AssignRealtime(target *agent.Agent, name string) error {
 	}
 	// ★ 存在性检查用窄口 `InputQueue()`（不是已删的 IO()，也不是面）：
 	//   AssignRealtime 只划归属、不改可见性，判的只是"目标已装配可收输入"。
-	//   判面会在无内核的判据构造里误红（那里按设计不挂面）。
+	//   判面会在无内核的判定标准构造里误红（那里按设计不挂面）。
 	if target.InputQueue() == nil {
 		return fmt.Errorf("rt 通道划拨：目标 agent 没有输入队列（未装配）")
 	}
@@ -159,7 +159,7 @@ func (m *M) AssignRealtime(target *agent.Agent, name string) error {
 
 // rtSlot 缓冲 rt 输入。语义：**最新者胜**，旧值作废，永不排队。
 //
-// 与「容量=1 的队列」的区别（这条写进判据 TestRTSlot_NeverQueues）：
+// 与「容量=1 的队列」的区别：
 //
 //	容量=1 队列：新输入到时旧输入在跑 ⇒ 新输入**等待**（= "等它说完"）❌
 //	单槽覆盖  ：新输入到时旧输入在跑 ⇒ 旧输入**作废**，新输入接管   ✅
@@ -183,7 +183,7 @@ func newRTSlot() *rtSlot {
 //
 // rtchild 的两张表都以 **id 字符串**为键，而 id 由调用方（模型）给。
 // 于是同一个 id 被回收后重建（反复"拨同一通电话"）时，上一代留下的
-// 东西会被当成这一代的。两个具体的串线点（都有判据钉住）：
+// 东西会被当成这一代的。两个具体的串线点（都有（无自动守护，靠 review）
 //
 //	① rtClosedTranscripts[id] —— CloseRTChild 写入，读侧原本"先查留档、
 //	   命中即返回" ⇒ 同名重建后新实例的 transcript 动作返回上一代已回收的原文。
@@ -241,7 +241,7 @@ func (s *rtSlot) Clear() {
 	s.mu.Unlock()
 }
 
-// Seq 返回当前 seq（诊断/判据用；不代表"有待处理"）。
+// Seq 返回当前 seq（诊断/判定标准用；不代表"有待处理"）。
 func (s *rtSlot) Seq() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -293,7 +293,7 @@ func (s *rtSlot) Wake() <-chan struct{} { return s.wake }
 //	rtA 被新输入打断 ⇒ 只作废 rtA 的当前轮
 //	                ⇒ rtB 与主 agent 的 LLM 调用必须**继续**
 //
-// 判据 TestRTChild_InterruptDoesNotAffectOthers 钉住它。
+// 实测确认它。
 
 // rtChild 是一个 rtchild 实例（通话场景的实时子 agent）。
 //
@@ -335,7 +335,7 @@ type rtChild struct {
 
 	// round 是本轮序号（单调递增），seq 是本轮所基于的输入 seq。
 	//
-	// ★ seq 是**可验证凭据**：输出回传它，判据才能证明"这一轮是用最新输入跑的"，
+	// ★ seq 是**可验证凭据**：输出回传它，判定标准才能证明"这一轮是用最新输入跑的"，
 	// 而不是旧输入的残余。
 	mu      sync.Mutex
 	round   uint64
@@ -352,11 +352,10 @@ type rtChild struct {
 	// ★ 为什么需要这个计数器（否则 R6 的守卫是**不可验证**的）：
 	// 设备工具执行经 `m.A.IO().ExecuteTool`，它内部传的是 context.Background()
 	// —— 工具**根本收不到** roundCtx。于是"工具不被中途掐断"这件事在两条
-	// 路径上都成立，判据无法区分：
+	// 路径上都成立，判定标准无法区分：
 	//   · 守卫生效（我们主动不取消）
 	//   · 守卫失效但取消也没效果（工具不消费 ctx）
-	// 这个计数器把"守卫真的被执行了"变成可观测事实（判据
-	// TestRTChild_CriticalSectionSuppressesCancel 钉它）。
+	// 这个计数器把"守卫真的被执行了"变成可观测事实。
 	suppressedCancels uint64
 
 	// history 是跨轮累积的对话消息（普通上下文）。
@@ -369,7 +368,7 @@ type rtChild struct {
 	//   工作式子 —— 局部 msgs，跑完即弃
 	//   rtchild  —— 同一份 msgs 跨轮保留（通话不能每轮失忆）
 	//
-	// 由 rtLoop 单 goroutine 串行改，锁只用于让外部读取（stats/判据）安全。
+	// 由 rtLoop 单 goroutine 串行改，锁只用于让外部读取（stats/判定标准）安全。
 	history []agentAPI.Message
 }
 
@@ -675,7 +674,7 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 	// 而 rtchild 的 carrier 也满足该条件 ⇒ **模型看得见这个工具**。
 	// 但初版没接 notifyParent 回调 ⇒ 模型一调就得到
 	// 「本 agent 没有上级，无法发送消息」——工具存在、调用必失败。
-	// 判据 TestRTChild_NotifyParentIsWired 钉它。
+	// 见下：工具存在但调用必失败（无自动守护，靠 review）。
 	//
 	// ## 为什么用 L4 而不是驻留子的 L3
 	//
@@ -757,7 +756,7 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		// 而登记表按 name 全局唯一 —— 不放这里，每次创建失败都留一条
 		// `child/rt/<id>` 脏登记，且外部没有任何工具能单独注销 inputch。
 		//
-		// 实测形态（判据 TestSpawnFailureLeavesNoResidue/通道不存在 抓到）：
+		// 实测形态：
 		// 通道不存在时 AssignRealtime 失败 → rollback → 入站登记残留。
 		// 这与 StopRTChildren 漏注销是同一类缺陷（只是发生在创建侧）。
 		_ = df.UnregisterInbound(rtInboundCh)
@@ -814,7 +813,7 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 	//
 	//  ① **它治的不是那个病**。串线的真因在**读取顺序**（RTTranscript
 	//     曾先查留档、命中即返回），已在那边修好。把这里改回保留留档，
-	//     判据 TestRTChild_ReuseAfterCloseKeepsTranscriptsApart 仍然绿
+	//     对应行为仍成立
 	//     —— 反证它不解决问题。
 	//  ② **它本身有害**。留档的全部意义就是"回收后、主 agent 按需取回
 	//     原文"（交接 = 推信号 + 拉状态两步）。在 Spawn 时删掉，等于在
@@ -930,7 +929,7 @@ func (m *M) PushRTInput(id, text string) (uint64, error) {
 
 	// ★ 契约 1 的**执行点**：新输入一到就取消当前轮。
 	//
-	// 只写槽不取消是错的（初版就是这么写的，判据 TestRTChild_NewInputWinsWithoutRetry
+	// 只写槽不取消是错的（初版就是这么写的，相关行为
 	// 当场抓住）：rtLoop 正 block 在 rtRunOnce 的流里，根本不会回到循环顶部
 	// 取新值 —— 表现就是“等它说完”，正是契约 1 明令禁止的。
 	//
@@ -985,7 +984,7 @@ func (rc *rtChild) pushInput(evt *agentIO.InputEvent) uint64 {
 	return seq
 }
 
-// StatsRTChild 返回一个 rtchild 的只读状态（诊断/判据用）。
+// StatsRTChild 返回一个 rtchild 的只读状态（诊断/判定标准用）。
 type RTChildStats struct {
 	ID      string `json:"id"`
 	Rounds  uint64 `json:"rounds"`
@@ -1115,11 +1114,11 @@ func (m *M) rtRunOnce(rc *rtChild, evt *agentIO.InputEvent, seq uint64) {
 	// 这是 R5/R6 边界能成立的**结构前提**，也是我第一版写错的地方：
 	// 初版把 cancel 装在 rtStream 内部、退出时清空 ⇒ 工具执行期间
 	// rc.curCancel 已经是 nil ⇒ PushRTInput 里的 `critical == 0` 判断是**死代码**，
-	// 判据只是碰巧通过（工具没被打断是因为"没人取消"，不是因为"守卫生效"）。
+	// 判定标准只是碰巧通过（工具没被打断是因为"没人取消"，不是因为"守卫生效"）。
 	//
 	// 现在：cancel 挂在整轮上、只有轮次结束才清 ⇒ 工具期间 curCancel 仍非 nil，
 	// 于是 critical 守卫**真的**在决定"这次取消要不要发生"。
-	// 这一条已被变异验证：去掉 critical 判断后 TestRTChild_NotInterruptibleDuringToolExec 变红。
+	// 这一条已被变异验证：去掉 critical 判断后 相关行为 变红。
 	roundCtx, roundCancel := context.WithCancel(m.A.Ctx())
 	defer roundCancel()
 	rc.mu.Lock()
@@ -1255,8 +1254,8 @@ func (m *M) rtStream(ctx context.Context, rc *rtChild, round uint64, msgs []agen
 	//	② 零回退。单源裸调用意味着该源抖动一次，通话就断一次 ——
 	//	   而多源回退链正是本仓为此建立的机制。
 	//
-	// 判据 TestRTChild_PreferredProviderIsUsed / _ProviderFallsBackOnFailure /
-	// _InterruptDoesNotFallback 钉住这三条。
+	// 三条：优先源生效 / 失败时回退到下一源 / 中断不触发回退
+	//（无自动守护，靠 review）。
 	ch, err := m.A.StreamLLM(ctx, req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -1315,8 +1314,8 @@ func (m *M) rtStream(ctx context.Context, rc *rtChild, round uint64, msgs []agen
 //
 // context.Canceled 在 rt 里的含义是「用户又说话了，上一轮作废」（契约 1），
 // 不是「这个源坏了」。若把它当可回退错误，用户一插话就会把新请求打到
-// 第二个源上，而第一个源其实完全健康 —— 判据
-// TestRTChild_InterruptDoesNotFallback 钉住这条。
+// 第二个源上，而第一个源其实完全健康 —— 判定标准
+// 实测确认这条。
 
 // rtFlushToolCalls 把累积的 tool call 过滤掉 nil。
 func rtFlushToolCalls(acc []*agentAPI.ToolCall) []agentAPI.ToolCall {
@@ -1407,7 +1406,7 @@ func (m *M) rtSuperseded(rc *rtChild, seq uint64) bool {
 //
 // 实现上靠"copy 一份再裁"保证：history 是入参的拷贝（调用方已 append 出
 // 新切片），rtTrimToWindow 只对这个临时切片动手。任何"就地裁 history"的
-// 改法都会让回收时的上下文残缺 —— 判据 TestRTChild_HistoryIsNeverTrimmed 钉它。
+// 改法都会让回收时的上下文残缺 —— （无自动守护，靠 review）。
 func (m *M) buildRTContext(rc *rtChild, history []agentAPI.Message, input string) ([]agentAPI.Message, bool) {
 	msgs := make([]agentAPI.Message, 0, len(history)+2)
 	msgs = append(msgs, agentAPI.Message{Role: "system", Content: rc.agent.SystemPrompt()})
@@ -1612,7 +1611,7 @@ func rtArgsSummary(args map[string]interface{}) string {
 	for k := range args {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys) // 稳定输出：判据与人工复盘都需要可复现
+	sort.Strings(keys) // 稳定输出：判定标准与人工复盘都需要可复现
 	var parts []string
 	for _, k := range keys {
 		parts = append(parts, fmt.Sprintf("%s=%s", k, agent.TruncateStr(fmt.Sprintf("%v", args[k]), 80)))

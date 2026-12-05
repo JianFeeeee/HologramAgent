@@ -175,7 +175,7 @@ func (v *virtualHost) SetLoadAllowlist(names []string) {
 	_ = names
 }
 
-// loadAllowlistIsSet 报告底层是否设了进程级白名单（判据用）。
+// loadAllowlistIsSet 报告底层是否设了进程级白名单（判定标准用）。
 //
 // ★ 它存在的唯一理由是让"SetLoadAllowlist 真的没透传"这条能被**观测**：
 //
@@ -201,7 +201,7 @@ func (v *virtualHost) VirtualList() []string {
 
 // ───────────────────────── 写门禁（§7.2 补） ─────────────────────────
 
-// gateWrite 是**所有写操作**的统一门禁（三条判据，缺一即拒）。
+// gateWrite 是**所有写操作**的统一门禁（三条判定标准，缺一即拒）。
 //
 //	① writable  本实例是否有写权限（只有主 agent 有）
 //	② visible   目标插件在本实例的可见表里（不可见的不能操作）

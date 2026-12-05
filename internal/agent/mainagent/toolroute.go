@@ -15,7 +15,7 @@ package mainagent
 //	是  ⇒ 本类型执行（它持有图记忆 / 冷文档 / 社交库 / 人格库 / 实例管理器）
 //	否  ⇒ 基座 → 内核执行设施（插件工具 / 设备工具 / 内核设施类工具）
 //
-// ★ 判据是**登记的 Owner**，不是名字前缀。前缀表是本仓反复踩过的形态：
+// ★ 判定标准是**登记的 Owner**，不是名字前缀。前缀表是本仓反复踩过的形态：
 //   `stablemem_` 改名成 `memory_` 时两处不同步，整族工具静默失效。
 //   现在"谁的工具"由登记时的 `registry.Tool.Owner` 说了算。
 //
@@ -41,7 +41,7 @@ func (m *Module) executeOrDelegateTool(tc agentAPI.ToolCall, channel string, tur
 // delegateToKernel 把工具交给内核执行设施（经基座 RunToolBatch）。
 //
 // 单条提交（不是批）：本函数是 agentloop 状态机里的**一个工具一步**，
-// 批语义在 `runToolBatch` 那一层（并发判据看的是整批）。
+// 批语义在 `runToolBatch` 那一层（并发判定标准看的是整批）。
 func (m *Module) delegateToKernel(tc agentAPI.ToolCall, channel string, turnScenes []string) toolOutcome {
 	// ★ 通道与场景不再随执行传递（2026-11-27）：
 	//   通道在工具阶段曾是"该不该发到我这"的依据，而它需要调用方代传 ——
@@ -63,7 +63,7 @@ func (m *Module) delegateToKernel(tc agentAPI.ToolCall, channel string, turnScen
 
 // ownsTool 报告该工具是否由**本类型**执行。
 //
-// 判据是登记表里该工具的 Owner：与本类型名一致 ⇒ 本类型的私有工具。
+// 判定标准是登记表里该工具的 Owner：与本类型名一致 ⇒ 本类型的私有工具。
 // 未登记（插件工具 / 设备工具 / 内核设施类工具）⇒ 不是本类型的。
 func (m *Module) ownsTool(name string) bool {
 	if m == nil || m.a == nil {

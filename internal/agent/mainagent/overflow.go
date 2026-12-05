@@ -32,7 +32,7 @@ const defaultMaxContextTokens = 32768
 
 // accumulatedTokens 估算**未裁剪**的积累上下文 token 数。
 //
-// ⚠️ 判据必须用积累量，不能用 f.Msgs：后者已被 buildMessages 按
+// ⚠️ 判定标准必须用积累量，不能用 f.Msgs：后者已被 buildMessages 按
 // targetUsage = 0.8×窗口 裁过，结构上封顶 80%，对任何 >0.8 的阈值都**永远
 // 不成立**（这个坑已由 resident.go:checkContextFull 的注释记录过一次，
 // 这里抽成函数是为了让两处共用同一口径，避免再次漂移）。
@@ -52,7 +52,7 @@ func (m *Module) AccumulatedTokens() int {
 // ★ ToolResults 必须计入 —— 这是实测踩过的坑：v4 与 T10 的 prompt 峰值
 // （17 万~40 万 token）几乎全部来自工具回灌，而 agenttypes.ContextEvent 里工具输出是
 // **独立字段**（ToolResults []ToolResultItem），不算它的话 accumulatedTokens
-// 会返回 0，超页判据永远不触发（诊断日志 ratio=0.00/ events=1 就是这么来的）。
+// 会返回 0，超页该情形永远不触发（诊断日志 ratio=0.00/ events=1 就是这么来的）。
 //
 // resident.go 的 checkContextFull 有同样缺陷，但它只对驻留子生效、一直没暴露；
 // 现在两处共用本函数，口径不会再漂移。
@@ -71,7 +71,7 @@ func (m *Module) AccumulatedTokens() int {
 // 事件少了 7 条、页也剔了，token 只降 10% —— 因为被剔页的工具结果仍在算。
 // 随后下一轮 ratio 又回到 1.33，预算 2/2 用尽。
 //
-// ★ 判据口径：**统计视图必须等于渲染视图**。渲染不出的内容不该占预算，
+// ★ 判定口径：**统计视图必须等于渲染视图**。渲染不出的内容不该占预算，
 // 否则裁剪永远「裁不动」，这不是保守，是自相矛盾。
 
 // contextWindowTokens 取本 agent 的窗口上限（token）。

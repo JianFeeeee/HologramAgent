@@ -124,7 +124,7 @@ type ContextEvent struct {
 type CompactPlan struct {
 	// Old 是即将被压掉的事件（按时间正序）。可能为空（没什么可压的）。
 	Old []*ContextEvent
-	// Keep 是保留的最近事件数（仅供日志/判据核对）。
+	// Keep 是保留的最近事件数（仅供日志/判定标准核对）。
 	Keep int
 	// Total 是压缩前的事件总数。
 	Total int

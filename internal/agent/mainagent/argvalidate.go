@@ -33,7 +33,7 @@ func validateToolArgs(args map[string]interface{}, schema map[string]interface{}
 	required := schemaRequired(schema)
 
 	// ① required 检查：**键必须存在**，且值不得是空字符串。
-	//    ⚠️ 判据是「键的存在性」而非「值是否为 nil」——显式 null 是模型
+	//    ⚠️ 判定标准是「键的存在性」而非「值是否为 nil」——显式 null 是模型
 	//    有意传的零值，不能当缺失；而键真的没传才是缺失。
 	for _, name := range required {
 		if name == "" {
@@ -254,7 +254,7 @@ func (m *Module) validateArgsAgainstSchema(tc agentAPI.ToolCall) *sdk.ToolError 
 // 比慢一点危险得多——判不出就该按串行走。
 //
 // ★ Serial 优先于 ParallelSafe：工具显式声明"必须串行"时，
-// 即使同时写了 ParallelSafe:true 也不并发（判据 TestSerialOverridesParallelSafe）。
+// 即使同时写了 ParallelSafe:true 也不并发。
 // 没有这条，"显式声明必须串行"就只是一个没被读取的死字段 ——
 // 工具作者写了 Serial:true 以为能保护自己，实际毫无作用。
 func (m *Module) ToolParallelSafe(name string) bool {
@@ -263,7 +263,7 @@ func (m *Module) ToolParallelSafe(name string) bool {
 	}
 	// ⚠️ 这里用 ConcurrencySafeOf 而不是 ToolDef(name).ParallelSafe：
 	// 后者每次调用**拷贝整个 ToolDef**（含 2 个 map 与 Cleaner 函数指针），
-	// 而本函数在每批并发判据里对每个工具各调一次 —— 1000 并发就是 1000 次
+	// 而本函数在每批并发判定标准里对每个工具各调一次 —— 1000 并发就是 1000 次
 	// 拷贝。语义完全等价（两者都算 ParallelSafe && !Serial），只是不拷贝。
 	if safe, ok := m.a.PluginToolParallelSafe(name); ok {
 		return safe
@@ -287,7 +287,7 @@ func (m *Module) ToolParallelSafe(name string) bool {
 //
 // 走过的弯路（都留在注释里，因为每一种都"看起来能工作"）：
 //  1. 内核里一张 map[string]bool 硬编码名单：声明从工具搬回内核，
-//     工具改名/新增不会跟着变，要靠 grep 源码的判据才能发现漂移；
+//     工具改名/新增不会跟着变，要靠 grep 源码的判定标准才能发现漂移；
 //  2. 往 required 变参里塞字符串 "toolParallel"：拼错静默失效，
 //     编译器不报错，而"少一个工具能并发"正是最难察觉的那类问题；
 //  3. 每次查询重跑 BuildToolDefs()：正确但 O(工具数) 重复劳动。

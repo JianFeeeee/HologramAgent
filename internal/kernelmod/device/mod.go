@@ -10,7 +10,7 @@
 // 第二阶段再把 tooldefs/toolcall 的实现迁进来（阶段划分见
 // docs/zh/kernel-modularization-design.md）。
 //
-// 为什么不一锅端：搬 2000+ 行工具实现的同时还有 1000+ 判据在跑，
+// 为什么不一锅端：搬 2000+ 行工具实现的同时还有 1000+ 判定标准在跑，
 // 任何一处不一致都无从定位。先把**边界与闸门**立起来，再搬实现。
 //
 // ## 分层位置
@@ -21,7 +21,7 @@
 //
 // device 不实现安全逻辑，也不持有 raw security.Store：
 // 只通过 ks.Security 的 Runtime 过境。任何"顺手直接调 store"的写法都是
-// 绕过闸门（判据见 internal/security/gate_test.go）。
+// 绕过闸门（（无自动守护，靠 review）。
 package device
 
 import (
@@ -128,7 +128,7 @@ func (Module) Init(ks *kstate.State) error {
 
 	// ★ 通知链接线（plan-new §四，2026-11-30 补）：机制写了但此前生产零调用 ——
 	//   `SubscribeDeviceFace` 定义了没人调、插件变化没人订阅、通道变化没钩子。
-	//   结果：面是**死快照**，底层变了永不更新（判据只能手动重挂掩盖它）。
+	//   结果：面是**死快照**，底层变了永不更新（判定标准只能手动重挂掩盖它）。
 	//
 	//   三件事都在这里一次接好（device 是这些事实的主人）：
 	//   ① 注入事件总线（发 EventDevicesChanged 用）
@@ -185,4 +185,4 @@ func init() { kernelmod.Register(Module{}) }
 // 基座从它**拉**虚拟视图。"推"的方向留着就是第二条执行路径 ——
 // 而它绕过了实例裁剪（`ToolHost.ToolDefinitions()` 是全量）。
 //
-// 生产零调用、判据零调用。留着只会让人以为还有一条入口。
+// 生产零调用、判定标准零调用。留着只会让人以为还有一条入口。

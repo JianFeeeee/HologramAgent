@@ -392,11 +392,11 @@ func toolDefWith(name, description string, properties map[string]interface{}, re
 // init 登记**全部**声明为可并发的内置工具。
 //
 // 集中在这里而不是散落在各调用点，是为了可审计：一屏能看全"哪些内置工具
-// 允许并发"，新增/改名时漏改会立刻被下面那条判据抓到。
+// 允许并发"，新增/改名时漏改会立刻被下面那条判定标准抓到。
 //
 // ⚠️ 这份名单是**已核实无共享写**的结论，不是分类标签。
 // 任何内置工具只要引入写操作，就必须从这里移除。
-// TestBuiltinParallelDeclaredWhereDefined 双向核对：名单里的必须真声明了，
+// 相关行为 双向核对：名单里的必须真声明了，
 // 声明了没在名单里的也会报出来。
 func init() {
 	for _, name := range []string{
@@ -486,7 +486,7 @@ func (m *Module) collectPrivateNames(raw []interface{}) []string {
 // BuildToolDefs 渲染本 agent 的完整工具表（主 agent 的装配面）。
 func (m *Module) BuildToolDefs() []interface{} {
 	raw := m.buildToolDefs()
-	// ★ 声明本轮真正渲染出来的私有工具（幂等）：分岔判据按 Owner 走，
+	// ★ 声明本轮真正渲染出来的私有工具（幂等）：分岔判定标准按 Owner 走，
 	//   而前缀表写错不该让工具静默失效 —— 声明只认"真实存在的名字"。
 	m.DeclarePrivateTools(m.collectPrivateNames(raw))
 	return raw
@@ -687,7 +687,7 @@ var builtinDefs = &builtinDefRegistry{byName: map[string]sdk.BuiltinToolDef{}}
 // ⚠️ 曾经让 toolDefWith 在**被调用时**顺带登记，结果聚合表是空的：
 // 那些工具都在 `if m.st.knowledge != nil` 之类的条件分支里，测试环境根本不
 // 走进去 ⇒ 声明静默丢失，而工具表里它们明明带着 parallelOpts()。
-// 症状是"判据全绿但并发能力为零"—— 判据查的是同一张空表，自证。
+// 症状是"判定标准全绿但并发能力为零"—— 判定标准查的是同一张空表，自证。
 // declareNoMemoryTool 在**工具定义处**登记"输出不进记忆计算"声明。
 //
 // 与 declareParallelTool 同构：声明是静态的，在 init 期聚合一次，

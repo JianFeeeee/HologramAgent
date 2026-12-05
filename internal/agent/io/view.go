@@ -180,7 +180,7 @@ func (v *IOView) GetChannelCapabilities(channel string) OutputCapability {
 //	那就回到了改造前"看见一个必然被拒的工具"的老问题，只是方向反了：
 //	现在变成"没看见也能调"。
 //
-// 授权判据是**工具所属的通道**（`output_send__<通道>` 的通道名），所以先反
+// 授权判定标准是**工具所属的通道**（`output_send__<通道>` 的通道名），所以先反
 // 查它属于哪条通道，再判 `OutputAllowed`。
 func (v *IOView) ExecuteToolCtx(ctx context.Context, name string, args map[string]interface{}) (interface{}, error) {
 	if v == nil || v.real == nil {

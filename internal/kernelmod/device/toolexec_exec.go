@@ -50,7 +50,7 @@ type ExecDeps struct {
 //
 //	其中一个、不实现另一个，装配期表现为"值类型不匹配"的难查错误。
 //	而 `internal/agent/agent`（基座）不能被 device 依赖 —— 那是倒挂，
-//	由 `architecture/test/device_base_independence_test.go` 钉住。
+//	由 `architecture/test/（无自动守护，靠 review）` 钉住。
 type AgentHandle = agentAPI.AgentHandle
 
 // Execute 执行一批工具调用，返回与入参**同序**的结果。
@@ -65,7 +65,7 @@ type AgentHandle = agentAPI.AgentHandle
 //	同形，门禁静默失效（子实例点名调 devicedetect 照样执行成功）。
 //	传进来的视图已经过 device 的闸门接线，能执行什么与看得见什么是同一件事。
 //
-// view 为 nil（无内核的判据/独立工具）⇒ 不做设备工具裁剪，与改造前一致。
+// view 为 nil（无内核的判定标准/独立工具）⇒ 不做设备工具裁剪，与改造前一致。
 func (x *Executor) Execute(ctx context.Context, h AgentHandle,
 	view *agentIO.IOView, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if x == nil || x.deps == nil {
@@ -86,11 +86,11 @@ func failAll(calls []agentAPI.ToolCall, msg string) []agentAPI.BatchResult {
 	return out
 }
 
-// NewExecutor 构造执行器（**装配与判据共用**）。
+// NewExecutor 构造执行器（**装配与判定标准共用**）。
 //
 // 三个参数就是执行链需要的全部设施 —— 没有"宿主"，因为它不再是执行链的
 // 依赖（见本文件头的说明）。生产装配由 `Module.Init` 从 kstate 取这三个；
-// 判据自己当装配侧时直接传受控实现。
+// 判定标准自己当装配侧时直接传受控实现。
 func NewExecutor(gate kernelapi.SecurityGate, tools *kit.ToolRegistry) *Executor {
 	d := &ExecDeps{}
 	if gate != nil {

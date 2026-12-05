@@ -293,7 +293,7 @@ const skillSectionSuffix = "skills"
 // ★ 不能用常量写死 "skillmgr"：段名的命名规则由 SDK 强制
 //
 //	（`<owner>.<名字>`，owner 必须等于**插件实例名**），而插件实例名
-//	在测试/多实例下可能不同（判据当场抓到："段名必须形如
+//	在测试/多实例下可能不同（判定标准当场抓到："段名必须形如
 //	skillmgr-under-test.<名字>"）。写死会让声明恒失败 ——
 //	而失败只是 log.WARN，模型于是永远看不到技能索引。
 func (p *Plugin) skillSectionPrefix() string { return p.name + "." + skillSectionSuffix }

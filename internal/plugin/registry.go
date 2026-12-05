@@ -1273,7 +1273,7 @@ func pluginEntryHash(plgDir string) string {
 //
 // 其它启动失败（端口被占、配置缺失、插件崩溃）都是**可能自愈**的临时或
 // 环境问题。把它们也自动禁用，等于把一个可修复的故障变成"永不加载"——
-// 那比反复重试糟糕得多。判据只认握手阶段那条带版本信息的错误。
+// 那比反复重试糟糕得多。判定标准只认握手阶段那条带版本信息的错误。
 //
 // 返回 true 表示已写入持久禁用。
 func (r *Registry) maybeAutoDisableIncompatible(name string, err error) bool {
@@ -1300,7 +1300,7 @@ func (r *Registry) maybeAutoDisableIncompatible(name string, err error) bool {
 
 // isVersionIncompatibleErr 判定错误是否为"主版本不匹配"。
 //
-// 判据用错误文案里的稳定片段，而不是新引入错误类型：握手错误从
+// 判定标准用错误文案里的稳定片段，而不是新引入错误类型：握手错误从
 // proc 包穿过多层包装传上来，改成类型化错误要动 process.go 的返回契约，
 // 而那些错误同时被别的调用方消费。这里只做**窄**判定——认不出就不自动禁用，
 // 保持"反复重试但可自愈"的既有行为。
@@ -2160,7 +2160,7 @@ func (r *Registry) isRuntimeStopped(name string) bool {
 	return r.runtimeStopped[name]
 }
 
-// IsRuntimeStopped 是 isRuntimeStopped 的公开形式（工具层与判据用）。
+// IsRuntimeStopped 是 isRuntimeStopped 的公开形式（工具层与判定标准用）。
 func (r *Registry) IsRuntimeStopped(name string) bool { return r.isRuntimeStopped(name) }
 
 // IsPluginRuntimeStopped 实现 sdk.PluginManager（命名与该接口其他方法一致）。
@@ -2260,11 +2260,11 @@ func (r *Registry) StartPlugin(name string) error {
 
 	// 已在运行 ⇒ 幂等成功（不重复加载）。
 	//
-	// ★ 判据必须看 **r.plugins**（真的加载了），不能看 PluginRuntime：
+	// ★ 判定标准必须看 **r.plugins**（真的加载了），不能看 PluginRuntime：
 	// 后者在"工厂已注册但插件并未加载"时也返回 ok=true（它答的是
 	// "这个插件**已安装**吗"，不是"**正在运行**吗"）。
 	// 用它会让 StartPlugin 在插件其实已停止时误返回成功 —— 实测抓到
-	// （TestStopThenStartRoundTrip：停止后启动，插件其实没被重新加载）。
+	// （相关行为：停止后启动，插件其实没被重新加载）。
 	r.mu.RLock()
 	_, running := r.plugins[name]
 	r.mu.RUnlock()

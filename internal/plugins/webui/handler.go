@@ -504,7 +504,7 @@ func (sw *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 //
 // 抽成一个方法而非在 plugin.go 里手写组合：测试必须能拿到与线上**逐字节
 // 相同**的链，否则很容易测出错位的东西——本次就踩过：测 mux 而中间件挂在
-// plugin.go，判据全绿却在真实实例上 401。共享同一条链可以结构性地避免
+// plugin.go，判定标准全绿却在真实实例上 401。共享同一条链可以结构性地避免
 // 这类漂移。
 func (h *Handler) Handler() http.Handler {
 	// gzip 夹在 proxyDispatch 与 logged 之间：proxyDispatch 命中时直接

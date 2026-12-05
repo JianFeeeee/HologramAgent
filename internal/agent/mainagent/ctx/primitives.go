@@ -17,13 +17,13 @@ import (
 //
 // ★ ToolResults 必须计入 —— v4 与 T10 的 prompt 峰值（17 万~40 万 token）
 // 几乎全部来自工具回灌，而 ContextEvent 里工具输出是**独立字段**，
-// 不算它的话水位会返回 0，超页判据永远不触发。
+// 不算它的话水位会返回 0，超页该情形永远不触发。
 //
 // ★ 必须排除 InactivePages：段页式淘汰把某些工具页标成不可见，渲染时整页
 // 不出现。若统计仍按全量算，「渲染的少了、统计的没少」⇒ 页剔了水位却不动
 // ⇒ L4 空中断反复触发直到恢复预算耗尽。
 //
-// 判据口径：**统计视图必须等于渲染视图**。
+// 判定口径：**统计视图必须等于渲染视图**。
 func EventTokens(e ContextEvent) int {
 	n := kit.EstimateTokens(e.Input) + kit.EstimateTokens(e.Response)
 	if len(e.ToolResults) == 0 {

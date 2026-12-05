@@ -44,7 +44,7 @@ func (a *Agent) RegisterPeriodic(t PeriodicTask) bool {
 	return true
 }
 
-// PeriodicTasks 返回已注册的定时任务快照（诊断/判据用）。
+// PeriodicTasks 返回已注册的定时任务快照（诊断/判定标准用）。
 func (a *Agent) PeriodicTasks() []PeriodicTask {
 	if a == nil {
 		return nil

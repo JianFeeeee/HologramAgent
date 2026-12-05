@@ -32,7 +32,7 @@ const (
 	//	EventContentDelta    → 输出通道逐 chunk 调用
 	//	EventReasoningDelta  → 同上（kind=reasoning）
 	//
-	// 判据是归属：这些是 **agent 的状态**，总线只服务内核模块之间。
+	// 判定标准是归属：这些是 **agent 的状态**，总线只服务内核模块之间。
 
 )
 

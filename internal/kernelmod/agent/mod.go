@@ -48,7 +48,7 @@ import (
 	// ★ 漏加一行的后果是**静默的**：`admin_child(type="<type>")` 会报
 	//   "类型未注册"，而编译期什么都不报（Go 不会因为"这个包没被 import"报错）。
 	//   实测已经漏过一次（resident / rtchild 搬成独立包后忘了加），
-	//   所以有判据 `TestBuiltinAgentTypesAreRegistered` 钉住。
+	//   所以有无自动守护，靠 review。
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent"
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/resident"
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/rtchild"
@@ -76,7 +76,7 @@ func (Module) Requires() []string {
 		//  2. 如果将来 security 因为新依赖被推到第 5 层，本模块的
 		//     `ks.Security == nil` 检查会**在运行期**报错 —— 而声明了依赖，
 		//     图会直接把它排后，运行期不会发生。
-		//  3. 判据 TestAgentDeclaresSecurityDependency 钉住它（删掉必红）。
+		//  3. 实测确认它（删掉必红）。
 		//
 		// 是否应该反过来把工具执行完全迁进 device，让 agent 不持有 security？
 		// 那是 device 第二阶段的事（见 device/mod.go 包注释）。当前阶段 toolcall
@@ -87,7 +87,7 @@ func (Module) Requires() []string {
 		// 这是同一个教训的第三次（前两次：FacSecurity 漏声明、Mount* 漏接线）：
 		// **不声明依赖 ⇒ `MustValue` 返零值 ⇒ 挂了个 nil ⇒ 整块能力静默消失**。
 		// 实测：工具表从 104 掉到 44（少了全部插件工具），而没有任何报错，
-		// 所有单元判据都是绿的。
+		// 所有单元判定标准都是绿的。
 		//
 		// 缺它时无法在运行期"响亮失败" —— `ToolRegistryOf()` 返回 nil
 		// 是明确定义的状态（无内核 = 独立使用）。所以只能靠图声明保证。
@@ -188,8 +188,8 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 		sysPrompt = defaultSystemPrompt
 	}
 
-	// D4：把"设备是否已授权"的判据注入插件侧（toolImpl.CanUse 用）。
-	// ⚠️ 必须放在 agent 构造**之后**——判据要用 agent 的 allowedOutputs，
+	// D4：把"设备是否已授权"的判定标准注入插件侧（toolImpl.CanUse 用）。
+	// ⚠️ 必须放在 agent 构造**之后**——判定标准要用 agent 的 allowedOutputs，
 	// 而 registry 早于 agent 构造（故这里传的是晚绑定闭包）。
 	// 未注入时 ToolAPI 路径对设备放行：那是"授权可被绕过"的既成缺口。
 	// 注入后，cli 的 /terminal、seq 序列等一切走 ToolAPI 的调用都受同一道闸。
@@ -277,7 +277,7 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	// （见 agent/deviceface.go）。这里再塞一个执行设施就是第二条路径 ——
 	// 而两条路径必然漂移（其中一条会绕过实例插件门禁）。
 	//
-	// 判据钉住它：`TestNoToolExecFacility` 断言 `FacToolExec` 这个名字
+	// （无自动守护，靠 review）
 	// 不许复活（复活即意味着又开了第二条执行路径）。
 
 	mountSemanticFacilities(k, agent)
@@ -318,9 +318,9 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	//   内核不再认识图库类型。
 	_ = evBus
 
-	// D4：把「设备是否已授权」的判据注入插件侧（toolImpl.CanUse 消费它）。
+	// D4：把「设备是否已授权」的判定标准注入插件侧（toolImpl.CanUse 消费它）。
 	//
-	// 为什么必须在这里：判据要用 agent 自己的 allowedOutputs，而
+	// 为什么必须在这里：判定标准要用 agent 自己的 allowedOutputs，而
 	// pluginReg 早于 agent 构造（newStageAndRegistry 在 main() 里先跑），
 	// 所以 registry 存的是**晚绑定**闭包，注入点必须在 agent 建好之后。
 	//
@@ -550,7 +550,7 @@ func mountSemanticFacilities(k *kstate.State, a *agentCore.Agent) {
 func mountRestoreOnReady(k *kstate.State, agent *agentCore.Agent) {
 	bus, _ := kernelmod.MustValueAny(k, kernelapi.FacEventBus).(kernelapi.EventBus)
 	if bus == nil {
-		// 无事件总线（裁剪版内核 / 判据）：立即恢复 ——
+		// 无事件总线（裁剪版内核 / 判定标准）：立即恢复 ——
 		// 那时也没有插件，不存在"通道未注册"的约束。
 		restoreChildren(agent)
 		return

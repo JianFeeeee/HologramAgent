@@ -28,7 +28,7 @@ import (
 //	块 ID 由内容派生这条规则要跟着"块"这个模型走，而基座与 memory
 //	都需要它。两边同一条规则、同一份实现（这里转调同形函数）——
 //	不 import 基座（那会成环），所以两边各自写**同一个哈希**：
-//	输入相同 ⇒ 输出逐字相同（判据 `TestBlockIDsAgree` 钉住）。
+//	输入相同 ⇒ 输出逐字相同（无自动守护，靠 review）。
 func SentenceBlockID(text string) string {
 	h := sha256.Sum256([]byte(strings.TrimSpace(text)))
 	return "blk_src_" + hex.EncodeToString(h[:12])
@@ -133,7 +133,7 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 	//   Triple.SubjectType / ObjectType 此前只写旧 entities.type，
 	//   块侧完全丢 —— 于是 Commit 标注的「这是 Person / 那是 Animal」
 	//   在召回时读回来是 ("block","block")。
-	//   判据 TestGraphCommit_CarriesAllFields 抓的就是这个。
+	//   实测发现这个。
 	//
 	// ★ 留空是合法的（很多三元组不带类型），block.go 的 ON CONFLICT
 	//   对该列用「空值不覆盖」语义，后写的不带标注不会抹掉已有的。
@@ -166,7 +166,7 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 	//   而所有读取路径都按 status='active' 过滤 ——
 	//   于是写进去的边**永远召不回来**，且没有任何报错。
 	//
-	//   这是典型的「写入成功但静默失效」：只有端到端判据能发现，
+	//   这是典型的「写入成功但静默失效」：只有端到端判定标准能发现，
 	//   而 scene 的 4 个测试全部同时变红，才把它逼出来。
 	//
 	// ★ 用**关系边**写入器（addBlockEdgeTx 是迁移专用的去重插入器：
@@ -178,14 +178,14 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 	// 而 52e4596 为支持「同类边并存」把边表的 UNIQUE **全部移除**了。
 	//
 	// ⇒ 后果：重复提交同一三元组会产生**重复的边**。
-	//   实测（判据 TestCommitDedupSameSession）：同会话提交两次 → 2 条边。
+	//   实测：同会话提交两次 → 2 条边。
 	//   而记忆写入是**高频重试**的（LLM 反复提交同一事实），
 	//   重复边会让召回刷屏、场景权重虚高。
 	//
 	// ★ 去重口径必须含 session_id：
 	//
 	//	同会话内重复 = 同一条事实（收敛）
-	//	跨会话重复   = 多次陈述（并存，见 TestCommitDedupDifferentSession）
+	//	跨会话重复   = 多次陈述（并存，见相关行为约定）
 	//
 	//   若不含 session_id，跨会话的多次陈述会被错误压成一条。
 	var existingEdge int64

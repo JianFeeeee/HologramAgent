@@ -25,7 +25,7 @@ package kernelboot
 //
 // 拉起插件的实际动作（load/Start）由插件管理器做 —— 那里已有
 // Registry 的锁与生命周期管理。本调度器只负责**判断时机**，
-// 保持单一职责，也让判断逻辑可以脱离真实插件系统被单测（判据的关键）。
+// 保持单一职责，也让判断逻辑可以脱离真实插件系统被单测（判定标准的关键）。
 
 import (
 	"fmt"
@@ -190,7 +190,7 @@ func (s *Scheduler) unknownFacilities(p PluginSpec) []string {
 	return bad
 }
 
-// Pending 返回仍在挂起的插件名（诊断/判据用）。
+// Pending 返回仍在挂起的插件名（诊断/判定标准用）。
 func (s *Scheduler) Pending() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -202,7 +202,7 @@ func (s *Scheduler) Pending() []string {
 	return out
 }
 
-// Launched 返回已拉起的插件名（判据用）。
+// Launched 返回已拉起的插件名（判定标准用）。
 func (s *Scheduler) Launched() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -224,7 +224,7 @@ func (s *Scheduler) evaluate() []string {
 	// ★★ 必须**就地去重**：pending 里可能有同一插件的多份副本，
 	// 因为并发 Submit 各自把同一批插件追加进来。
 	//
-	// 实测（压力测试 TestStressSchedulerConcurrentStateChange）：
+	// 实测（并发压抢占场景）：
 	// 8 个 goroutine 并发提交 200 个插件 + 内核并发标记就绪
 	// ⇒ 同一插件在**同一次** evaluate 的 ready 列表里出现多次
 	// ⇒ `launched` 查重救不了（它只在**跨轮**生效）⇒ 被拉起 203 次。

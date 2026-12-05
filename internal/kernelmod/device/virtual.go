@@ -96,7 +96,7 @@ type DeviceView struct {
 //		mount device face: agent: 设备面实现不满足 kernelapi.VirtualDeviceDeriver
 //
 //	  ⇒ 每个实例的设备面恒 nil ⇒ 渲染退回全局表、插件门禁恒放行。
-//	  判据发现不了它（判据自己直接用 `*device.Device`，不经接口断言）。
+//	  判定标准发现不了它（判定标准自己直接用 `*device.Device`，不经接口断言）。
 func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []string) kernelapi.DeviceFace {
 	if d == nil {
 		return nil
@@ -322,7 +322,7 @@ type Device struct {
 }
 
 // NewDevice 构造 device 管理者（装配期一次）。
-// NewDevice 构造管理者本体（**装配与判据共用**）。
+// NewDevice 构造管理者本体（**装配与判定标准共用**）。
 //
 // ★ `stages` 必须给（2026-11-30 修）：device 向下持有三样东西，并按 agentID
 //
@@ -367,7 +367,7 @@ func (v *DeviceView) AgentID() string {
 
 // computePluginTools 算定本实例可见的插件工具。
 //
-// 判据：工具归属的插件对本实例**可见**（`pluginAllowed`）。
+// 判定标准：工具归属的插件对本实例**可见**（`pluginAllowed`）。
 // 插件级禁用的后果是它注册的一切不生效 —— 工具面是其中一块。
 func (v *DeviceView) computePluginTools() {
 	if v == nil || v.sourceTools == nil {
@@ -509,7 +509,7 @@ func (v *DeviceView) pluginAllowed(owner string) bool {
 // 算定依据（都是面已持有的**实例事实**，不新增数据源）：
 //
 //	① side      父/子 —— 由派生方给（device 不持有层级事实）
-//	② 槽工具**不在这里**（它们由 SlotTools 单独交出，判据不同）
+//	② 槽工具**不在这里**（它们由 SlotTools 单独交出，判定标准不同）
 //
 // 返回**算定切片**（调用方不得修改）。
 func (v *DeviceView) KernelToolDefs() []kernelapi.KernelToolDef {
@@ -545,7 +545,7 @@ func (v *DeviceView) computeKernelTools() {
 	tools := registry.ToolsFor(side)
 	out := make([]kernelapi.KernelToolDef, 0, len(tools))
 	for _, t := range tools {
-		// 槽工具由 SlotTools 单独交出（判据是 owner 可见性，不是 side）。
+		// 槽工具由 SlotTools 单独交出（判定标准是 owner 可见性，不是 side）。
 		if t.Slot {
 			continue
 		}
@@ -629,7 +629,7 @@ func (v *DeviceView) computeSlotTools() {
 	// ★ 必须按**本实例的 side** 裁（父看 SideAny+SideParent，子看 SideAny+SideChild）。
 	//   此前三档全扫 ⇒ 声明 SideChild 的槽工具（"交给子用的能力"）在
 	//   注册者自己（父）的工具表里也出现 —— 同一能力两套名字。
-	//   真缺陷（判据 TestExtSlotToolsObeyChildAllowDeny 抓到）。
+	//   真缺陷。
 	side := registry.SideParent
 	if v.isChild {
 		side = registry.SideChild

@@ -182,7 +182,7 @@ type TokenUsage struct {
 	Completion int `json:"completion"`
 	Total      int `json:"total"`
 
-	// ── 缓存与推理归因（详见 tokenusage_cache_test.go 的说明）──
+	// ── 缓存与推理归因（详见 （无自动守护，靠 review） 的说明）──
 	//
 	// 参考 llmsproxy 的 internal/types.TokenUsage 与
 	// internal/gateway/chat.go:recordChatUsage：那边已把

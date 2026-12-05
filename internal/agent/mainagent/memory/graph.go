@@ -293,7 +293,7 @@ func (g *GraphDB) initSchema() error {
 	//   entities.type**，块侧完全没有 —— 于是 Commit 标注的
 	//   「这是 Person / 那是 Animal」在块体系里直接丢失。
 	//
-	//   判据 TestGraphCommit_CarriesAllFields 当场抓到：
+	//   实测发现：
 	//   实体类型 = ("block","block")，期望 (Person,Animal)。
 	//
 	//   ★ 命名用 semantic_type 而不是 type：
@@ -510,7 +510,7 @@ func (g *GraphDB) CommitWithMedia(triples []Triple, sessionID string, turnID int
 //  2. written     —— 「这次到底写进去几条」，唯一可靠的信号（见下）；
 //  3. 错误。
 //
-// ec / rc 刻意不返回：旧表停写后它们恒为 0，留着只会让人误当判据用。
+// ec / rc 刻意不返回：旧表停写后它们恒为 0，留着只会让人误当判定标准用。
 func (g *GraphDB) CommitReady(triples []Triple, sessionID string, turnID int) (sentenceIDs map[string]string, written int, err error) {
 	sentenceIDs, _, _, wIDs, cIDs, cErr := g.commitLocked(triples, sessionID, turnID, true)
 	if cErr != nil {
@@ -523,7 +523,7 @@ func (g *GraphDB) CommitReady(triples []Triple, sessionID string, turnID int) (s
 // 为什么「块数差值」不能当写入信号（2026-11-15，实测驱动的修正）
 //
 // 归档路径（`agent/core` 的 `archiveColdDocs`）此前用 `MemoryBlockCount` 的
-// **前后差值**判断「这次提交有没有写进图库」。那个判据在两个层面上都不可靠：
+// **前后差值**判断「这次提交有没有写进图库」。那个判定标准在两个层面上都不可靠：
 //
 //  1. 块的 ID 由内容派生（`TripleBlockID` = sha256(实体名)）；
 //     同一实体第二次提交走 `ON CONFLICT DO UPDATE` ⇒ **块数不变**。
@@ -672,7 +672,7 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 			//
 			// 它必须在**任何分支之外**建 —— 否则「sentence 行插入失败」
 			// 会连带丢掉原句块，而那句原句本身是有效记忆。
-			// 判据 zz_blockcommit_test.go 的②盯的就是这条。
+			// 判定标准 （无自动守护，靠 review） 的②盯的就是这条。
 			// ★ 同样留空时间：原句块的时序由迁移/蒸馏显式指定，
 			//   这里写 now 会覆盖既有值（实测抹平了迁移块的时序）。
 			//
@@ -707,7 +707,7 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 		// MergeBlocks / social / sdk / core），旧表只增不减会让
 		// ① 退场永远看不到完成信号 ② 迁移报告的「旧表还剩多少」永不归零。
 		//
-		// ★ 判断依据是**行为**不是语句：判据 Test停双写_旧表不再增长
+		// ★ 判断依据是**行为**不是语句：判定标准 Test停双写_旧表不再增长
 		//   逐表比对 Commit 前后的行数。
 		relationsCreated = 0
 
@@ -729,7 +729,7 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 			//
 			// 旧表靠 relations.sentence_id 外键取原句。sentences 退场后
 			// 这个外键没有了 —— 而**带条件的规则本体长在句子里**，
-			// 只给关系名等于没召回（判据「场景召回必须带原句」盯的就是这条）。
+			// 只给关系名等于没召回（判定标准「场景召回必须带原句」盯的就是这条）。
 			//
 			// ★ 方向：原句块 --contains--> 关系边。
 			//   从原句出发能顺着 contains 找到关系，从关系能逆向找到原句
@@ -855,7 +855,7 @@ func (g *GraphDB) Recall(keywords []string, seedEntities []string, depth int, se
 //	它是 recallByBlocks 失败后的兜底路，一旦 fallback 到它，
 //	「换向量空间后旧块不能污染结果」这条约束就被绕过了。
 //
-//	判据 TestMemoryRecall_指纹不匹配的块被跳过 当场抓到这一点：
+//	实测发现：这一点：
 //	块路因无空间被跳过 → 走兜底 → 兜底把旧空间的块原样返回。
 func (g *GraphDB) RecallSorted(keywords []string, seedEntities []string, depth int, sessionFilter, fingerprint string, mode SortMode) (*RecallResult, error) {
 	result, err := g.recallSortedLocked(keywords, seedEntities, depth, sessionFilter, fingerprint, mode)
@@ -1114,8 +1114,7 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 	// ★★ 那个设计是错的：entityIDs 累积的是**实体**，
 	//    而一层扩展的正确语义是「上一层新发现的实体的邻居」。
 	//    用累积集会让第 2 层把第 0 层见过的实体再查一遍，
-	//    于是深度形同虚设（判据 TestRecallSorted_深度扩展 抓到：
-	//    depth=2 拿不到「丙」，而甲→乙→丙→丁 是 3 跳链）。
+	//    于是深度形同虚设（无自动守护，靠 review）。
 	//
 	// 现在：frontier = 上一层新发现的块；每层只从 frontier 扩展。
 	// prevFrontier 是本层的扩展起点；每轮结束时被 newIDs 替换。
@@ -1168,9 +1167,9 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 		//   sortRecallRelations 对 SortRelevance 直接 return（不排序），
 		//   于是「相关性」模式实际拿到的是「时间倒序」。
 		//
-		//   判据 TestRecall_时间倒序_变异_相关性模式顺序不同 当场抓住：
+		//   实测发现。
 		//   它是**变异自证** —— 断言「相关性模式下顺序必须不同于时间模式」，
-		//   一旦两者相同就说明上一个测试的判据不可信。
+		//   一旦两者相同就说明上一个测试的判定标准不可信。
 		//
 		// ★★ SortRelevance 需要自己的顺序依据（2026-10-04）
 		//
@@ -1181,8 +1180,8 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 		//   而 rowid = 插入顺序 = 时间顺序 ⇒
 		//   相关性模式实际拿到的是时间倒序，两种 SortMode 完全同序。
 		//
-		//   判据（变异自证）当场抓住：它断言「相关性模式下顺序必须不同于
-		//   时间模式」，两者一相同就说明上一个测试的判据不可信。
+		//   判定标准（变异自证）当场抓住：它断言「相关性模式下顺序必须不同于
+		//   时间模式」，两者一相同就说明上一个测试的判定标准不可信。
 		//
 		//   相关性的可用信号只有 confidence（边自带），用它兜底：
 		//   同分时保持插入序，于是「高置信在前」可区分于「新的在前」。
@@ -1305,7 +1304,7 @@ func (g *GraphDB) ExportTriples(limit int) ([]Triple, error) {
 	// ⇒ ExportTriples 返回空 ⇒ 回收（ReclaimResident）合入 0 条
 	// ⇒ **驻留子 agent 的记忆回收功能静默失效**。
 	//
-	// 判据：TestResident_ContextFullAndDispositions ④
+	// （无自动守护，靠 review）
 	// 「回收应把选中的 temp 记录合入主记忆」当场变红。
 	//
 	// ★ 这也说明「零调用点的读方」不等于「不重要的读方」：
@@ -1618,7 +1617,7 @@ func (g *GraphDB) GraphData() (map[string]interface{}, error) {
 
 // CountSentences 返回 sentences 表的行数（只读）。
 //
-// ★ 用途：方案 A 的退场判据
+// ★ 用途：方案 A 的退场判定标准
 // ------------------------
 // 蒸馏已不写该表（WritePayload 改用原句块承载原句），
 // 而迁移仍会写它（MigrateLegacyTextEntities 建 sentence→block 边）。
@@ -1664,7 +1663,7 @@ func (g *GraphDB) Introspect() (map[string]interface{}, error) {
 	// 导致「预计产出 块边 966」实际写入 980）。
 	//
 	// ★ 但那个修法是错的：relation_count 是**通用统计字段**，
-	//   Purge("soft") 会把 status 置为 'deleted'，而 TestPurgeSoft
+	//   Purge("soft") 会把 status 置为 'deleted'，而 相关行为
 	//   断言软删除后 relation_count == 0。改成数全表后软删除失效，
 	//   该测试失败 —— 它在我这次改动之前是绿的。
 	//
@@ -1840,7 +1839,7 @@ func (g *GraphDB) MergeEntities(sourceName, targetName string) (int, error) {
 	//
 	// 旧实现在这里直接操作 entities/relations（85 行），块侧完全不动。
 	// 后果：改名后「张先生」的块还叫「张先生」，召回照样命中它 ——
-	// 判据 TestMergeEntities 就是这么红的（「should be merged and hidden」）。
+	// 实测发现就是这一形态（「should be merged and hidden」）。
 	//
 	// ★ 对外签名保持不变（source, target string）→ (int, error)：
 	//   它是 SDK 公开接口（sdk/memory.go 的 Memory 接口），
@@ -1994,7 +1993,7 @@ func (g *GraphDB) deleteEntityLocked(name string) (DeleteResult, []string, error
 	//   而报 `FOREIGN KEY constraint failed` —— **整个删除事务回滚**。
 	//
 	//   ⇒ DeleteEntity 在任何「旧表里存在、且被关系引用」的实体上直接失败。
-	//     判据抓不到：delete_entity_blocks_test.go 只用 Commit/putBlocks 建**块**，
+	//     判定标准抓不到：（无自动守护，靠 review） 只用 Commit/putBlocks 建**块**，
 	//     旧表是空的 ⇒ 那条路径不可达（这是「测不到」而非「没问题」）。
 	//
 	//   正确写法：按**外键列**删，而不是拿 id 去撞另一个表的 id。
@@ -2164,7 +2163,7 @@ func (g *GraphDB) FindRelations(subject, relationType, object string) ([]Relatio
 	// ★★★ 改走块/边体系（2026-10-04）
 	//
 	// 原实现 JOIN relations + entities + sentences。旧表停双写后
-	// 这条查询返回空 ⇒ 精确查找功能失效（判据 TestFindRelationsAndScenesOfRelation）。
+	// 这条查询返回空 ⇒ 精确查找功能失效。
 	//
 	// 按**块文本**精确匹配两端块 —— 语义与旧表的 name = ? 一致。
 	rows, err := g.db.Query(
@@ -2373,7 +2372,7 @@ func rankOf(rank map[int64]int, e Entity) int {
 
 // genericKeywords 是区分不出实体的泛词：对它们做「完全相等」匹配没有意义。
 //
-// 判据：出现在大量实体名里的短词。实测「端口」「服务」这类词在 order-gw
+// 判定标准：出现在大量实体名里的短词。实测「端口」「服务」这类词在 order-gw
 // 的实体表里遍布（每个「xx服务端口」都含它们），而「metrics」只出现一次。
 // 用固定表而非动态统计，是为了召回路径可预测、不引入额外查询；
 // 代价是新领域需要补这张表（补漏了也只是排序略差，不会召回不到）。
@@ -2462,7 +2461,7 @@ func scanBlockRowWithRank(rows *sql.Rows) (int, MemoryBlock, error) {
 // ddlMemoryBlocks 是 memory_blocks 表的**唯一 DDL 定义**。
 //
 // 抽成常量的理由（2026-10-29）：此前测试侧有一份手抄副本
-// （migrate_testhelp_test.go 的 ddlMemoryBlocks），注释里明写
+// （无自动守护，靠 review） 的 ddlMemoryBlocks），注释里明写
 // 「它是重复的真相源 —— 加列时必须两边都改」，并记录了两次因不同步
 // 而失败的现场（加 semantic_type 时「no such column」、加段页式 6 列时
 // 「no such column: frame_ts」）。

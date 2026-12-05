@@ -13,20 +13,19 @@ import (
 // toolRunner 是执行引擎对「执行一个工具」的依赖。
 //
 // ⚠️ 它**必须**接收 args：插值是本阶段的核心能力之一，若接口不给出实际
-// 收到的参数，插值就无法被任何判据观察（我第一版写成 call(name) 时，
-// 插值判据就成了摆设——它永远"通过"）。
+// 收到的参数，插值就无法被任何判定标准观察（我第一版写成 call(name) 时，
+// 插值判定标准就成了摆设——它永远"通过"）。
 type toolRunner interface {
 	call(name string, args map[string]interface{}) (string, error)
 	// parallelSafe 报告工具是否**声明**可并发。
 	//
 	// ⚠️ 引擎层（execGroup）必须有它：否则"含非并发安全工具则整批串行"
 	// 这条规则只在上层（runGroup）实现 —— 任何人直接调 execGroup 都会
-	// 拿到不受约束的并发。压力测试 TestStress_ParallelNotSafeFallsBackToSerial
-	// 正是为此而写（它第一次跑就抓到了这个分层缺陷）。
+	// 拿到不受约束的并发（曾真实发生，压力场景抓出）。
 	parallelSafe(name string) bool
 }
 
-// batchCanRun 并发执行本组工具的判据。
+// batchCanRun 并发执行本组工具的判定标准。
 //
 // 规则：**全部**工具都声明并发安全才并发；一个不安全就**整批**串行。
 // 不做部分并发 —— 收益不抵其不可预测性。
@@ -73,7 +72,7 @@ type ToolRun struct {
 
 // execGroup 执行一组工具。
 //
-// 三个不变量（各自有判据钉住）：
+// 三个不变量（各自有（无自动守护，靠 review）
 //  1. **组内并行、组间串行**：parallel=true 时各工具并发跑。
 //  2. **合并按声明顺序**：结果写入各自槽位的"暂存区"，
 //     组屏障处按 tools 数组顺序**一次性**合并。

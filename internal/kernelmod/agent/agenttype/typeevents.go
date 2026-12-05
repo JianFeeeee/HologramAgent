@@ -87,7 +87,7 @@ func SubscribeTypeEvents(ks *kstate.State, aliveOf func(typeName string) []strin
 	return unsub
 }
 
-// builtinPluginFn 返回"某插件名是否内置插件"的判据（运行期事实）。
+// builtinPluginFn 返回"某插件名是否内置插件"的判定标准（运行期事实）。
 func builtinPluginFn(ks *kstate.State) func(string) bool {
 	if ks == nil {
 		return nil

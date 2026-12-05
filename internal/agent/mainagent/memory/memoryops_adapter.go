@@ -5,7 +5,7 @@ package memory
 // ## 为什么要有这一层
 //
 // 基座要用 `CleanText` / `ExtractKeywords` / `MediaBlockID` / `ParseSortMode` /
-// `SituationKeys` 这些**纯计算**，而它不能 import 本包（带 SQLite，判据 §8 第 3 条）。
+// `SituationKeys` 这些**纯计算**，而它不能 import 本包（带 SQLite，判定标准 §8 第 3 条）。
 //
 // 契约在 `kernelapi.MemoryOps`，实现在本包，适配也在本包：
 // 于是"谁是实现"一目了然，装配点只做一次注入。

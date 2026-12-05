@@ -117,7 +117,7 @@ type Store struct {
 	// 现在 Store 只做"我用哪个域、我的密钥环是什么"，加解密一律委托。
 	// 这让"加密算法只有一处实现"，也修掉一个真实隐患：
 	// 两套实现曾在 nonce 布局上各自演化（一处前置、一处也前置但无前缀），
-	// 任何一侧改动都不会被另一侧的判据发现。
+	// 任何一侧改动都不会被另一侧的判定标准发现。
 	codec   *Codec
 	codecMu sync.Mutex // 保护 codec 的惰性重建（keys 环在轮换时会变）
 
@@ -625,7 +625,7 @@ func (s *Store) Forget(alias string) error {
 // 三条路可选：
 //
 //	① 不做迁移 —— 旧格式永远可读（openWithStoreRing 兼容），
-//	   代价是"两种格式永久共存"，判据永不能要求"落盘都是新格式"
+//	   代价是"两种格式永久共存"，判定标准永不能要求"落盘都是新格式"
 //	② 启动时全量迁移 —— 有停机风险（21G 数据目录的教训：迁移窗口越长越危险）
 //	③ 惰性迁移 —— 读到旧的就地升级，零停机、零额外扫描
 //
@@ -794,7 +794,7 @@ func splitKeyValue(hit string) (secret, prefix string) {
 
 func nowISO() string { return time.Now().Format(time.RFC3339) }
 
-// sha256Sum / hexEncode 是给判据用的薄封装（仅测试引用）。
+// sha256Sum / hexEncode 是给判定标准用的薄封装（仅测试引用）。
 func sha256Sum(b []byte) [32]byte { return sha256.Sum256(b) }
 
 func hexEncode(b []byte) string { return hex.EncodeToString(b) }

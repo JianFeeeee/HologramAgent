@@ -4,7 +4,7 @@ package ctx
 //
 // ★ 为什么内联而不是共用基座的同名函数：`truncateStr` 与 `noMemoryOf`
 //   住在 `agent` 包里，而本包**不能** import 它（agent import ctxmgr）。
-//   两者都是几行的纯函数，复制一份并**用判据钉住一致**是可接受的唯一选择
+//   两者都是几行的纯函数，复制一份并**用（无自动守护，靠 review）
 //   （与 `sentenceBlockIDOf` 同一处置）。
 
 import "unicode/utf8"
@@ -40,7 +40,7 @@ var noMemoryOf NoMemoryFunc = func(string) bool { return false }
 // WithNoMemory 设置"是否不进记忆"的查询面（构造期一次）。
 //
 // 之所以是包级而不是字段：`textForVector` 是**包级函数**（它被
-// `computeVector` 与若干判据直接调用），加字段要改所有签名。
+// `computeVector` 与若干判定标准直接调用），加字段要改所有签名。
 func WithNoMemory(fn NoMemoryFunc) {
 	if fn != nil {
 		noMemoryOf = fn

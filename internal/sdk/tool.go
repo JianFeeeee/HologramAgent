@@ -24,7 +24,7 @@ type ToolAPI interface {
 	// cli 插件的 /terminal 就直接经 ToolAPI 调 agentcli 的终端工具
 	// （cli/plugin.go:1038 自陈"ToolAPI 已允许跨插件调用工具"）。
 	//
-	// 语义与内核那道闸**必须一致**（core 的 TestCanUseAgreesWithInnerPath
+	// 语义与内核那道闸**必须一致**（两处判定分岔本身就是漏洞；无自动守护，靠 review
 	// 钉住这一点），否则两条路径判定不同同样是漏洞。
 	//
 	// 零值实现返回 true：未实现者行为不变（存量插件与测试替身不受影响）。

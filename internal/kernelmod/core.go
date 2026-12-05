@@ -70,10 +70,21 @@
 package kernelmod
 
 import (
+	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/JianFeeeee/HologramAgent/internal/kernelboot"
 )
+
+var moduleDir = map[string]string{}
+
+// ModuleDir 返回模块源码目录（Register 时由 runtime.Caller 记录；未知 ⇒ ""）。
+func ModuleDir(name string) string {
+	mu.Lock()
+	defer mu.Unlock()
+	return moduleDir[name]
+}
 
 var (
 	mu   sync.Mutex
@@ -89,6 +100,13 @@ var (
 func Register(m kernelboot.Module) {
 	if m == nil {
 		return
+	}
+	// ★ 记录模块的**源码目录**（runtime.Caller 的 init() 调用点）。
+	//   只为编译期工具（homed-depgraph）的 AST 查账服务：它要按目录扫
+	//   Init 里的 ks.Provide(...)。不改变任何运行期行为。
+	_, file, _, _ := runtime.Caller(1)
+	if i := strings.LastIndexByte(file, '/'); i > 0 {
+		moduleDir[m.Name()] = file[:i]
 	}
 	mu.Lock()
 	defer mu.Unlock()

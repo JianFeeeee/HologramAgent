@@ -6,7 +6,7 @@ package agent
 // 里的成员就在 `toolexec.go`/`toolstages.go`/`archive.go`）。
 //
 //	toolParallelSafe   工具能否并发（读声明，不猜）
-//	CheckPath          路径闸（受保护目录的读写判据）
+//	CheckPath          路径闸（受保护目录的读写判定标准）
 //	CheckNetwork       网络闸
 //
 // ★ 这里曾经声明过一个 `ToolHost` 接口 + `ToolHost()` 访问器，零消费者：
@@ -28,7 +28,7 @@ import (
 
 // ToolParallelSafe 报告工具是否可并发执行。
 //
-// 判据只读**声明**（`ParallelSafe && !Serial`），三处按序问：
+// 判定标准只读**声明**（`ParallelSafe && !Serial`），三处按序问：
 //
 //	toolReg    插件工具（ConcurrencySafeOf，不拷贝结构体）
 //	io         设备/通道工具

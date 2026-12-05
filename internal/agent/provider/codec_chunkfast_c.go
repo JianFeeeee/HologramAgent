@@ -26,7 +26,7 @@ package provider
 // 等形态全部命中回退。
 //
 // ============================ ★ 当前默认**关闭**（实测比原实现慢） ============================
-// 见 codec_chunkfast_bench_test.go 的实测：
+// 见 （无自动守护，靠 review） 的实测：
 //   content_ascii  Entry 2016ns/20allocs  vs  GoOnly 1325ns/13allocs
 //   toolcall       Entry 5854ns/33allocs  vs  GoOnly 3270ns/21allocs
 //   usage          Entry 3170ns/24allocs  vs  GoOnly 2832ns/12allocs
@@ -49,15 +49,15 @@ package provider
 //
 // ★ 保留本文件的理由：它同时是
 //   ① 正确性基准（6 万+ 差分用例已钉死 C 与 Go 逐值等价）
-//   ② 上述改造的**已验证起点**（field-locating 与回退判据都已验证正确）
+//   ② 上述改造的**已验证起点**（field-locating 与回退判定标准都已验证正确）
 //   ③ 一条**永不静默回退**的机制：若未来把它切回默认开启，
-//      TestChunkFast_BenchGate 会立刻用基准把它按回去。
+//      实测确认用基准把它按回去。
 
 import "encoding/json"
 
 const chunkFastEnabled = false
 
-// chunkParseGo 是原始实现（整块 json.Unmarshal），作为快速路径的**唯一判据**
+// chunkParseGo 是原始实现（整块 json.Unmarshal），作为快速路径的**唯一判定标准**
 // 与回退目标。
 func chunkParseGo(data string) (StreamChunk, bool) {
 	var raw struct {

@@ -21,7 +21,7 @@ func (a *Agent) agentsRegistry() kernelapi.AgentRegistry {
 	if a == nil {
 		return nil
 	}
-	// ★ 构造期传入优先（`AgentConfig.Agents`）：判据在**构造期**观测，
+	// ★ 构造期传入优先（`AgentConfig.Agents`）：判定标准在**构造期**观测，
 	//   不能靠事后 `SetAgentsRegistry` 补挂 —— 生产构造点没人补挂
 	//   （resident / rtchild / worker / agenttype / root 都是直接 New）。
 	if a.agents == nil && a.cfg.Agents != nil {

@@ -287,7 +287,7 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 //	① 参数可用性（__arg_error）—— 属于"这个调用写坏了"，在分岔点之前统一判
 //	② 私有族分岔（读本类型私有状态的四个族）
 //
-// ★ 判据：本文件 grep `SecurityDecisionFor` / `CheckPath` / `CheckNetwork` /
+// ★ 判定标准：本文件 grep `SecurityDecisionFor` / `CheckPath` / `CheckNetwork` /
 //
 //	`CheckOutputGate` / `stageHost.ExecuteToolCtx` / `IO().ExecuteTool` = 0。
 //	非 0 就说明有人在类型里又判了一次授权 —— 那会与内核设施分叉。
@@ -313,7 +313,7 @@ func (m *Module) executeToolCallInner(ctx context.Context, tc agentAPI.ToolCall,
 	}
 
 	// 不属于本类型的私有工具 ⇒ 不该走到这里（`executeOrDelegateTool` 已先分岔）。
-	// 走到这里说明分岔判据与登记不自洽 —— 响亮报错，不静默当"不存在"。
+	// 走到这里说明分岔判定标准与登记不自洽 —— 响亮报错，不静默当"不存在"。
 	//
 	// ★ 拒绝文案要给可执行指引：模型据此知道该换工具而不是重试。
 	return toolOutcome{Text: fmt.Sprintf("工具 %s 不属于本 agent 的类型私有工具，也不在内核执行设施里："+
@@ -389,7 +389,7 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 
 		// ★ fingerprint 必须传：这是 recallByBlocks 失败后的兜底路，
 		// 不传就等于让旧向量空间的块混进结果
-		// （判据 TestMemoryRecall_指纹不匹配的块被跳过）。
+		// 。
 		result, err := g.RecallSorted(keywords, nil, int(depth), "", m.currentFingerprint(), sortMode)
 		if err != nil {
 			return fmt.Sprintf("memory recall failed: %v", err)
@@ -542,7 +542,7 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		// ★ 0 写入必须显式报告：提交了 N 条但一条都没落库（如实体名校验被拒）
 		// 却回「已写入 0 个」，模型会当成成功而永不重试 —— 实测（2026-10-01
 		// 跑分）：metrics 端口/分机号更新全部因此静默丢失。
-		// ★ 判据用**新增块数**，不是 ec/rc（2026-10-04）
+		// ★ 判定标准用**新增块数**，不是 ec/rc（2026-10-04）
 		//
 		// ★★ 这条提示曾经会让模型做错事：
 		//
@@ -555,7 +555,7 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		//
 		//	⇒ 「报假失败」比「报假成功」危险：前者会诱发破坏性动作。
 		//
-		// ★★ 判据必须是 written，不是 newBlocks（2026-11-15 修正）：
+		// ★★ 判定标准必须是 written，不是 newBlocks（2026-11-15 修正）：
 		//   重新提交同一件事（模型高频重试）时块与边都不涨，
 		//   用块数差值会把**成功**的幂等写入报成「全部被拒」，
 		//   而那条文案会诱导模型去改实体名、把记忆改坏。
@@ -573,7 +573,7 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		//	「the write is being rejected」并放弃重试。
 		//
 		//	★ 与上面那个「报假失败」是同一个病的两种表现：
-		//	  判据用 newBlocks（对）但文案用 ec/rc（错），
+		//	  判定标准用 newBlocks（对）但文案用 ec/rc（错），
 		//	  于是同一份代码里两套口径打架。
 		//
 		//	唯一可信的信号是 newBlocks（块总量差值）——
@@ -1058,7 +1058,7 @@ func (m *Module) recallByBlocks(query string) string {
 	// 写在这里（core 层），而探针在 memory 包内直连图库，
 	// 于是**探针完全绕过了拒答** —— 端到端跑出 abstention 0/3，
 	// 但生产路径其实是有拒答的，却没人能证明它。
-	// 「判据测不到被测路径 ⇒ 判据等于不存在」。
+	// 「判定标准测不到被测路径 ⇒ 判定标准等于不存在」。
 	//
 	// 拒答为什么必须在召回之前：编造的成因正是「查询符号在库里零出现」
 	// ⇒ 向量却仍给 0.84+ 的高分（grafana/kafka/容灾演练 三类都是）。
@@ -1071,7 +1071,7 @@ func (m *Module) recallByBlocks(query string) string {
 			TopK:        blockRecallTopK,
 			// ★ MinScore 保留：融合内部按路应用（只约束纯向量那一路，
 			//   精确串/纯符号命中不受它约束）。曾误传 0 让噪声过滤失效，
-			//   toolcall_block_test.go 的两条判据立刻红了。
+			//   （无自动守护，靠 review） 的两条判定标准立刻红了。
 			MinScore: blockRecallMinScore,
 		}, query)
 	if abstain != nil {
@@ -1142,17 +1142,16 @@ const (
 //	memory_recall 的主路是 recallByBlocks（带向量空间检查），
 //	失败时退到 RecallSorted —— 而 RecallSorted 是纯词法的，不查 fingerprint
 //	⇒ 换向量空间后旧块会从兜底路混回结果。
-//	（判据 TestMemoryRecall_指纹不匹配的块被跳过 就是抓这个的）
 //
 // ★★ 为什么用「当前空间的指纹」而不是「库里多数取值」
 //
 //	我先写的版本是查库（DominantBlockFingerprint）—— **错的**：
 //	库里只有旧空间的块时，多数取值就是旧指纹，
 //	拿它当过滤条件等于「不过滤」，旧块原样通过。
-//	（判据当场抓住：测试库里唯一的块是 old-fp，而当前空间是 fp1。）
+//	（判定标准当场抓住：测试库里唯一的块是 old-fp，而当前空间是 fp1。）
 //
 //	隔离的语义是「只信任当前空间写入的块」，
-//	判据必须来自**空间对象**而不是库 —— 库只能说明过去，不能说明现在。
+//	判定标准必须来自**空间对象**而不是库 —— 库只能说明过去，不能说明现在。
 func (m *Module) currentFingerprint() string {
 	if m == nil || m.a == nil || m.DenseCall() == nil {
 		return ""

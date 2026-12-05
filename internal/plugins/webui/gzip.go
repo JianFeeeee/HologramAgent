@@ -91,7 +91,7 @@ var gzipPool = sync.Pool{
 // passthrough/decided/buffering/allowBuf 四个 bool 交叉表示，
 // 出现了「小响应内容被写成空」和「已压缩类型仍被压」两个 bug，
 // 根因就是「到底该不该压」在 Write / WriteHeader / 收尾三处各判一次、
-// 判据还不一致。**单一判据在单一处求值**是这里的硬要求。
+// 判定标准还不一致。**单一判定标准在单一处求值**是这里的硬要求。
 type gzipMode int
 
 const (
@@ -255,7 +255,7 @@ func (g *gzipResponseWriter) finish() {
 			g.writeBufToStream()
 		} else {
 			// 小于阈值（典型：/api/v1/status 197B）：**原样发出**。
-			// 这一支是「小响应不压」判据的落地点 —— 压它反而更大。
+			// 这一支是「小响应不压」判定标准的落地点 —— 压它反而更大。
 			g.commit(gzipPassThrough)
 			if len(g.buf) > 0 {
 				_, _ = g.ResponseWriter.Write(g.buf)

@@ -17,7 +17,7 @@ package update
 //
 // ## 为什么不是"猜路径"
 //
-// 判据全部来自**可观测的系统事实**（dpkg 的 info 目录、rpm 数据库、
+// 判定标准全部来自**可观测的系统事实**（dpkg 的 info 目录、rpm 数据库、
 // 容器标记文件），而不是"二进制在 /usr/bin 所以大概是 deb"这类推断。
 // 推断错了的后果是选错升级通道 —— 而这类错误在生产上极难反查。
 
@@ -91,7 +91,7 @@ type Capabilities struct {
 
 	// CanWriteBin 报告当前进程能否**直接替换**二进制。
 	//
-	// ★ 这是"能不能自己动手"的唯一判据。为 false 时绝不能尝试替换：
+	// ★ 这是"能不能自己动手"的唯一判定标准。为 false 时绝不能尝试替换：
 	//   失败会在替换中途发生（例如 depgraph 已换、homed 没换），
 	//   留下一个不一致的安装。
 	CanWriteBin bool `json:"can_write_bin"`
@@ -166,7 +166,7 @@ func (c Capabilities) UpgradeCommand(target string) string {
 		// 本身是可行的** —— 只需提权。返回空串会让用户看到“无法升级”
 		// 却不知道下一步做什么，而实际上一行 sudo 就解决了。
 		//
-		// 判据：形态是 tar 且唯一障碍是权限。
+		// 判定标准：形态是 tar 且唯一障碍是权限。
 		if c.Kind == KindTar && strings.Contains(c.Reason, "没有写权限") {
 			return "sudo homed-upgrade -apply   # 需要提权：服务以非 root 运行，动不了 " + filepath.Dir(c.BinPath)
 		}
@@ -235,7 +235,7 @@ func inContainer() bool {
 
 // detectPackageKind 判断二进制是否归包管理器所有，并返回包名。
 //
-// 判据是**文件属主记录**，不是路径：
+// 判定标准是**文件属主记录**，不是路径：
 //   - dpkg 把每个包的文件清单写在 /var/lib/dpkg/info/<pkg>.list
 //   - rpm 有 rpm 命令可查
 //
@@ -251,7 +251,7 @@ func detectPackageKind(binPath string) (InstallKind, string) {
 	//
 	// ★ 只认 go build 的临时目录形态（/go-build<N>/），**不能用** "/tmp/"。
 	//   那条太宽了：用户把 tar 包解到 /tmp 试装、或 CI 在 /tmp 里跑
-	//   集成测，都会被误判成“源码运行”而拒绝升级。判据必须指向
+	//   集成测，都会被误判成“源码运行”而拒绝升级。判定标准必须指向
 	//   **构建行为本身**，而不是“文件放在哪”。
 	if isGoBuildTempPath(binPath) {
 		return KindSource, ""
@@ -333,7 +333,7 @@ func rpmOwner(binPath string) string {
 
 // detectVariant 从安装布局推断变体。
 //
-// 判据用**文件存在性**（包内容），不用包名：包名里的变体后缀
+// 判定标准用**文件存在性**（包内容），不用包名：包名里的变体后缀
 // 在迁移/改名后未必可靠，而"有没有 GUI / hmapdev / 模型"是事实。
 func detectVariant(binPath string) Variant {
 	const (
@@ -384,7 +384,7 @@ func canReplaceBinary(kind InstallKind, binPath string) (bool, string) {
 	case KindSource:
 		// ★ 必须显式拒绝：源码运行环境的“升级”是重新构建，不是换磁盘上的文件。
 		//   旧版本的 Channel() 对 source 返回 unsupported，而 CanWriteBin 却因为
-		//   目录可写而为 true —— 两个判据互相矛盾，调用方会拿到“能写但不能升”。
+		//   目录可写而为 true —— 两个判定标准互相矛盾，调用方会拿到“能写但不能升”。
 		return false, "从源码直接运行：升级方式是重新构建，而不是替换二进制"
 	case KindUnknown:
 		return false, "无法确定安装形态：拒绝自动替换（可能破坏包管理器状态）"
@@ -431,7 +431,7 @@ func runQuiet(name string, args ...string) (string, error) {
 // 用途只有一个：CLI 升级完成后要告诉用户“接下来会发生什么”——
 // 服务在跑就说明必须走热重启通道；没跑就说明下次启动即生效。
 //
-// ★ 不用它做“要不要自替换”的判据：那由 Capabilities.CanWriteBin 决定，
+// ★ 不用它做“要不要自替换”的判定标准：那由 Capabilities.CanWriteBin 决定，
 //
 //	两件事没有关系（服务没跑也照样可能没有写权限）。
 func SystemdActive(unit string) bool {

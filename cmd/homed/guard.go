@@ -116,8 +116,8 @@ func defaultGuardConfig(dataDir string) *guardConfig {
 	// 任何心跳都被判陈旧 → guard 每轮都杀 worker → 无限重启。
 	// attemptTimeout=0 则让恢复 probe 立即超时 → L1 梯子必判失败。
 	//
-	// 判据：cmd/homed/guard_config_test.go 的
-	// TestLoadGuardConfigSurvivesCorruptYAML（配置损坏后仍须正值）。
+	// 判定标准：cmd/homed/（无自动守护，靠 review） 的
+	// 相关行为（配置损坏后仍须正值）。
 	parseDur := func(s string, def time.Duration) time.Duration {
 		if s == "" {
 			return def
@@ -424,7 +424,7 @@ func spawnWorkerOnce(exe, dataDir, boot, hbPath string, cfg *guardConfig, sigCh 
 	}
 }
 
-// heartbeatStale 判心跳文件是否过期（纯函数，见 TestHeartbeatStale）。
+// heartbeatStale 判心跳文件是否过期（纯函数，见相关行为约定）。
 func heartbeatStale(path string, timeout time.Duration) bool {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -436,10 +436,10 @@ func heartbeatStale(path string, timeout time.Duration) bool {
 
 // shouldKillStaleHeartbeat 在启动宽限期满后，才对陈旧心跳做杀进程判定。
 //
-// 纯函数，把 spawnWorkerOnce 里的决策抽出来便于判据覆盖。
+// 纯函数，把 spawnWorkerOnce 里的决策抽出来便于判定标准覆盖。
 // 之所以不能只测 heartbeatStale：真正的回归是「拿上一代 worker 的
 // 旧 mtime，在新 worker 还在加载时就判 stale」——只有与启动宽限
-// 结合才暴露（见 TestStartupGraceAllowsInit）。
+// 结合才暴露（无自动守护，靠 review）。
 func shouldKillStaleHeartbeat(now, startupDeadline time.Time, hbPath string, timeout time.Duration) bool {
 	if now.Before(startupDeadline) {
 		return false // 启动宽限期：不判

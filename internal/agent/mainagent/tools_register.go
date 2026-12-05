@@ -35,7 +35,7 @@ func init() {
 	// ★ 它们原先只有**声明**（基座 iotooldefs.go）与**执行体**（基座
 	//   output.go / inputch.go），没有登记点 ⇒ 想"剥掉主动输出工具"的
 	//   类型（rtchild / worker）只能靠名字前缀猜。
-	//   登记进来的收益：`registry.Tool.OutputGate` 成为判据，
+	//   登记进来的收益：`registry.Tool.OutputGate` 成为判定标准，
 	//   `agent.IsOutputGateTool` 一处生效，改名不再静默失效。
 
 	// ★ 各类型**没有**父侧工具了：

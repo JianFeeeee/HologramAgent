@@ -139,8 +139,8 @@ func filepathToSlash(p string) string { return strings.ReplaceAll(p, `\`, "/") }
 // ⚠️ name **必须**一起放进文档：Parse 要求 name 非空，而调用方传的 name
 // 在参数顶层。此前这里只包 groups，于是**传参方式完全不可用**
 // （"序列缺少 name"）—— 而下面的 `if seq.Name == ""` 回落分支是死代码。
-// 这是端到端判据（TestE2E_CreateListRun）抓出来的，包内判据抓不到：
-// 它们直接构造 *Sequence，不经过这条路径。
+// 这是端到端 e2e（真实调用链）抓出来的：直接构造 *Sequence 的单元测试
+// 不经过这条路径，所以只有走完整链路才发现。
 func marshalGroups(name string, raw interface{}) ([]byte, error) {
 	arr, ok := raw.([]interface{})
 	if !ok {
@@ -449,8 +449,7 @@ func renderGroupResult(res GroupResult) string {
 // ⚠️ 截断**必须显式标注**（方案 B：只统计不静默裁剪）。
 // 我此前在这里写了裸 truncate(…, 160) —— 那正是本仓反复吃亏的
 // 「静默降级」：模型拿到 160 字的残缺值却**不知道**后面还有内容，
-// 会基于残缺数据下结论。端到端判据 TestSeqRunDoesNotSilentlyTruncateSlot
-// 正是为此而写（它抓到过这个缺陷）。
+// 会基于残缺数据下结论（曾真实发生，端到端 e2e 抓出）。
 //
 // 行为：≤ slotDisplayLimit 时给全；超过时给前段 + 显式的「已截断，共 N 字」。
 // 标注让模型能自己决定是否改用更窄的查询重取。

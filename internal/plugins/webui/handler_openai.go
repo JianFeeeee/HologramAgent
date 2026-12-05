@@ -164,7 +164,7 @@ func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model
 	finishCh := make(chan finishItem, 1)
 	writerExit := make(chan struct{})
 	// 用 safeclose 而不是裸 close：本仓 close 纪律测试
-	// （internal/safeclose/TestNoBareCloseOutsideSafeclose）禁止裸 close(chan)，
+	// safeclose 包约定禁止裸 close(chan)（无自动守护，靠 review），
 	// 理由是「今天只关一次的 channel，明天多一条退出路径就变成关两次 ⇒ panic」。
 	var writerExitOnce sync.Once
 	var wg sync.WaitGroup

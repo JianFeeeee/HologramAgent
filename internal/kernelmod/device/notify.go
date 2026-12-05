@@ -167,7 +167,7 @@ func (d *Device) registeredIDs() []string {
 	for id := range d.subs.ids {
 		out = append(out, id)
 	}
-	// 稳定顺序：事件顺序可复现，判据才能比对。
+	// 稳定顺序：事件顺序可复现，判定标准才能比对。
 	for i := 1; i < len(out); i++ {
 		for j := i; j > 0 && out[j] < out[j-1]; j-- {
 			out[j], out[j-1] = out[j-1], out[j]
@@ -210,7 +210,7 @@ func (d *Device) SetEventBus(bus kernelapi.EventBus) {
 
 // publishChannelsChanged 通知"通道归属变了，需要重建面"（先落盘后调本函数）。
 //
-// ★ 通道变化影响谁：所有实例 —— 判据是"这条通道可能划给任何实例"。
+// ★ 通道变化影响谁：所有实例 —— 判定标准是"这条通道可能划给任何实例"。
 //
 //	与插件变化不同，这里没有"表里含不含 P"可算，所以全量定向通知
 //	（仍按 agentID 逐条发，不是空广播）。

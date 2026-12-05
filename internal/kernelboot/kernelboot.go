@@ -29,7 +29,7 @@
 //
 // ## 本包只做纯逻辑
 //
-// 不依赖任何内核子系统，因此可以用极硬的判据覆盖：
+// 不依赖任何内核子系统，因此可以用极硬的判定标准覆盖：
 // 分层正确性、同层并行、有界并发、三类失败（缺依赖/循环/Init 错）。
 // 真正的模块定义与接线在 Step 4 的后续增量里做（见文档 §6）。
 package kernelboot
@@ -174,7 +174,7 @@ func Build(modules []Module) (*Plan, error) {
 			// 无解：区分"缺依赖"与"循环"
 			return nil, diagnoseUnresolvable(rest, declared, owner, ready)
 		}
-		// 同层内按名字排序：让分层结果**稳定可复现**（便于判据断言与日志对照）。
+		// 同层内按名字排序：让分层结果**稳定可复现**（便于诊断断言与日志对照）。
 		// 并行执行顺序不影响正确性（同层无边），但稳定的输出让"层次变了"这类
 		// 隐式变更容易被发现。
 		sort.Slice(layer, func(i, j int) bool { return layer[i].Name() < layer[j].Name() })
@@ -235,7 +235,7 @@ func diagnoseUnresolvable(pending []Module, declared map[string]bool, owner map[
 // verifyLayerDependencies 核对本层各模块的依赖是否**已由更早的层实际产出**。
 //
 // 返回 nil 表示全部就绪；否则返回 *DependencyNotReadyError（带模块名与缺失设施名）。
-// 判据形状与 satisfied 一致（Requires ⊆ produced），但数据源是 produced（事实）
+// 判定标准形状与 satisfied 一致（Requires ⊆ produced），但数据源是 produced（事实）
 // 而非 Build 里的 ready（声明推演）—— 这正是它能咬住"层顺序被改坏"的原因。
 func verifyLayerDependencies(li int, layer []Module, produced map[string]bool) error {
 	missing := map[string][]string{}
@@ -296,7 +296,7 @@ type RunOptions struct {
 type RunResult struct {
 	// LayerCount 是实际执行的层数。
 	LayerCount int
-	// MaxConcurrent 是观测到的**峰值并发**（用于判据证明并行确实发生）。
+	// MaxConcurrent 是观测到的**峰值并发**（用于判定标准证明并行确实发生）。
 	MaxConcurrent int
 	// Order 是按完成顺序记录的模块名（仅用于诊断/日志，**不作正确性依据**）。
 	Order []string
@@ -315,7 +315,7 @@ type RunResult struct {
 // 模块的 Init 拿到 nil 依赖 → 崩在业务代码里。实测形态：把 lua 排到 llm 之后，
 // llm.buildProviderManager 收到 0x0 的 LuaVM，ConfigureConcurrency 里 SIGSEGV。
 //
-// ⇒ 这条判据的判据对象是**实际执行进度**，不是声明，所以它咬得住"顺序被破坏"。
+// ⇒ 这条判定标准的判定标准对象是**实际执行进度**，不是声明，所以它咬得住"顺序被破坏"。
 type DependencyNotReadyError struct {
 	// Layer 是出问题的层号（0 起）。
 	Layer int
@@ -392,7 +392,7 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 	// Get() 就永远返回 nil —— 而"永远 nil"的症状是**静默不生效**
 	// （插件声明的系统提示词段全部不渲染），不是报错。
 	//
-	// 判据 TestKstateIsMountedByRun 钉住这一点。
+	// 实测确认这一点。
 	kstate.Mount(ks)
 
 	// ★ 执行前把**全部**模块声明的设施登记为"内核注册过"。
@@ -435,7 +435,7 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 		var wg sync.WaitGroup
 		errs := make([]error, len(layer))
 
-		// 峰值并发观测（判据用它证明"并行确实发生了"）
+		// 峰值并发观测（判定标准用它证明"并行确实发生了"）
 		var active, peak int
 		var peakMu sync.Mutex
 

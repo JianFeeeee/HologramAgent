@@ -9,7 +9,7 @@ package agent
 //	句 → 稀疏向量                  何时给一条事件算向量
 //	句 → 稠密向量                  向量存在哪（context.json / ColdDoc / 块表）
 //	图 → 稠密向量                  向量是否落盘、何时失效重算
-//	两个稀疏向量 → 余弦            空间隔离判据（DenseFP == queryFP）
+//	两个稀疏向量 → 余弦            空间隔离判定标准（DenseFP == queryFP）
 //	两个稠密向量 → 余弦            阈值（0.20 / >0.01）、融合权重、FuseVectors
 //	空间身份（provider/失败原因）   文本⊕块向量怎么合
 //
@@ -180,7 +180,7 @@ func (a *Agent) ImageDense(img []byte, mime string) ([]float64, bool) {
 // DenseFingerprint 返回当前稠密空间的指纹（"" ⇒ 未装配/未加载）。
 //
 // ★ 类型用它做**空间隔离**：库里同时可能存在两个空间的块（迁移期），
-// 拿新空间的查询向量比旧空间的块向量，余弦值没有任何意义。判据必须
+// 拿新空间的查询向量比旧空间的块向量，余弦值没有任何意义。判定标准必须
 // 来自**空间对象**而不是库 —— 库只能说明过去，不能说明现在。
 func (a *Agent) DenseFingerprint() string {
 	if a == nil || a.multimodal == nil || !a.multimodal.Loaded() {

@@ -14,7 +14,7 @@
 // 驻留子是整窗不裁、撞窗口上报父；rt 子是滑动窗口、滑无可滑上报父。
 // 它们**一条都用不上**这里的任何东西 —— 所以它从来就不是"standard"。
 //
-// ## 与基座的分工（唯一判据）
+// ## 与基座的分工（唯一判定标准）
 //
 //	基座    5 个纯读数字（ContextLen / TokenOf / AccumulatedTokens /
 //	        ContextWindowTokens / OverflowRatioNow）+ 两个上下文原语

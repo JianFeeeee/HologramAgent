@@ -384,7 +384,7 @@ type AgentConfig struct {
 	// Extractor 是**三元组提取器**（契约在 internal/artifacts，实现在 nlp）。
 	//
 	// ★ 为什么经配置注入而不是让基座 import nlp：那是带 ONNX 的实现包
-	//   （判据 §8 第 3 条）。基座只调 `Extract(text) []Triple` 一件。
+	//   （判定标准 §8 第 3 条）。基座只调 `Extract(text) []Triple` 一件。
 	//
 	// nil ⇒ 归档时跳过通用提取（只写文档元数据三元组）。
 	// Norm 是**归一化判定**（实体名能否落库 / 是否噪声，实现在 memory）。
@@ -399,7 +399,7 @@ type AgentConfig struct {
 	//
 	// ★ 为什么它必须存在：基座要用 CleanText / ExtractKeywords / MediaBlockID /
 	//   SortMode / Situation，而那些函数今天住在 `internal/memory`
-	//   —— 一个带 SQLite 的实现包（判据 §8 第 3 条）。
+	//   —— 一个带 SQLite 的实现包（判定标准 §8 第 3 条）。
 	//
 	// nil ⇒ 各调用点按零值安全处理（见 memoryops_face.go）。
 	// 媒体存储句柄已随 CAS 淘汰（块自带负载）。
@@ -486,7 +486,7 @@ type AgentConfig struct {
 	// 这个字段曾经只能靠 `SetSecurity()` 注入，而生产装配链里**没有任何
 	// 地方调用它** —— 唯一调用方是 4 条测试。于是安全判定在生产中恒走
 	// nil 分支、恒放行，而策略表本身完全正确：这是「机制 ≠ 接线」的教科书
-	// 样本。修复必须同时改三处：图里声明依赖、构造期传入、装配级判据。
+	// 样本。修复必须同时改三处：图里声明依赖、构造期传入、装配级判定标准。
 	//
 	// ## 子 agent 必须继承
 	//
@@ -626,7 +626,7 @@ func New(cfg AgentConfig) *Agent {
 //
 // ★ 为什么单独一个方法（2026-11-20）：IO 现在经 `MountSurface` 挂载，
 // 而不是 `AgentConfig.IO`。挂载点必须自己完成这段接线 —— 否则
-// "通道归属路由"与"L4 夹取"两件事在装配后静默失效（判据当场抓到：
+// "通道归属路由"与"L4 夹取"两件事在装配后静默失效（判定标准当场抓到：
 // 悬空通道的输入没有进 stash，直接落给父了）。
 //
 // 幂等：重复挂载只覆盖（装配期可能重挂）。
@@ -635,7 +635,7 @@ func (a *Agent) wireIO() {
 		return
 	}
 	a.io.SetInputRouter(a.RouteInputByOwner)
-	// ★ 注入侧的**授权夹取**（L4→L3）：判据在安全模块，接线在这里。
+	// ★ 注入侧的**授权夹取**（L4→L3）：判定标准在安全模块，接线在这里。
 	//
 	// 这是"任何 agent 收到的 L4 都可信"的实现点：所有注入必经 io，
 	// 而夹取发生在事件进内核之前。未装配闸门 ⇒ 不夹（与"安全未加载
@@ -804,14 +804,14 @@ func (a *Agent) IsChildAgent() bool {
 	return a != nil && a.cfg.ParentID != ""
 }
 
-// IsOutputAllowed 是**渲染判据**：决定某个输出通道要不要出现在工具表里。
+// IsOutputAllowed 是**渲染判定标准**：决定某个输出通道要不要出现在工具表里。
 //
 // ## 它只用于渲染（用户裁定 2026-11-18）
 //
 //	范围（父声明的白名单） → **渲染**：进不进工具表 → 基座（数据在 agent）
 //	闸门（CheckOutput）    → **调用**：过不过     → 安全模块
 //
-// 这两个判据必须分开：
+// 这两个判定标准必须分开：
 //
 //	· 渲染侧必须**照旧过滤**，即使安全模块未装配 —— 否则模型会看见父明确
 //	  禁用的通道，再在执行时被拒（模型白算一轮，用户看到"工具调用失败"）。
@@ -825,9 +825,9 @@ func (a *Agent) IsOutputAllowed(channel string) bool {
 	//   模块负责吗？」）。agent 只提供事实（`allowedOutputs` 在构造期由父
 	//   声明给安全模块），不再自己比较字段 —— 否则同一个判定有两份实现。
 	//
-	// ★ 无 ID 的 agent（判据里的匿名构造）无法在安全模块的按-agentID 表里
+	// ★ 无 ID 的 agent（判定标准里的匿名构造）无法在安全模块的按-agentID 表里
 	//   定位，因此退回本地事实比较 —— 否则会落到"未声明 ⇒ 放行"，把
-	//   白名单判据变成假绿（实测：`TestOutputAllowlist` 先撞这个）。
+	//   白名单判定标准变成假绿（实测发现）。
 	if g := a.Gate(); g != nil && a.id != "" {
 		return g.CheckOutput(string(a.id), channel).Allowed
 	}
@@ -938,7 +938,7 @@ func (a *Agent) Validate() error {
 // LogIdentityTag 返回本 agent 的日志身份标签（`[main]` / `[resident:<id>]`）。
 func (a *Agent) LogIdentityTag() string { return a.logIdentity.LogTag() }
 
-// AgentCapabilities 返回本 agent 声明的能力面（通道划入的 agent 侧判据）。
+// AgentCapabilities 返回本 agent 声明的能力面（通道划入的 agent 侧判定标准）。
 //
 // ★ 它是**装配期声明的数据事实**（`AgentConfig.AgentCap`），不是类型分支：
 //
@@ -995,7 +995,7 @@ func (a *Agent) DialTool(ctx context.Context, call ToolCall) (string, bool) {
 // 而创建返回成功（本轮实测：`allowed_plugins` 落不进表）。
 //
 // 只在 MountSurface 里写 ⇒ 根实例在"New 之后、MountSurface 之前"有一段
-// 没有事实的窗口（判据与独立工具就在那个窗口里跑）。
+// 没有事实的窗口（判定标准与独立工具就在那个窗口里跑）。
 //
 // 幂等性：`Register` 是 upsert（按 ID），重复调用只会覆盖同一条记录。
 func (a *Agent) recordFacts() {

@@ -380,7 +380,7 @@ func installResidentHooks(a *agent.Agent) {
 			}
 			// 本地水位：拿**未裁剪**的积累上下文估算（拼好的 f.Msgs 已被
 			// 预算裁过，对 90% 阈值永远不成立 —— 那是「要被裁了」而不是
-			// 「已经裁过」的判据）。
+			// 「已经裁过」的判定标准）。
 			if !req.Force && ratioOf(x) < contextFullRatio {
 				return false, 0
 			}
@@ -419,7 +419,7 @@ func residentContextFullText(id string) string {
 // 而子其实处理完了（context.json 的 resp 有值）。
 //
 // 现在记账落在**真正被调用的那条路径**上（`driver.go` 的 `executeNewTask`）。
-// 判据因此不需要：没有第二个入口可以漏。
+// 判定标准因此不需要：没有第二个入口可以漏。
 
 func keysOf(m map[string]interface{}) []string {
 	out := make([]string, 0, len(m))

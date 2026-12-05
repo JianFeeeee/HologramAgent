@@ -18,7 +18,7 @@ package provider
 //	provider → api（纯类型）
 //	provider → lua / security（实现包，允许：本包**就是**实现层）
 //
-// api 侧判据：`go list -deps ./internal/agent/api | grep internal/` = 空。
+// api 侧判定标准：`go list -deps ./internal/agent/api | grep internal/` = 空。
 
 import (
 	"bufio"
@@ -222,7 +222,7 @@ func (p *LuaAdaptedProvider) Chat(ctx context.Context, req *CompletionRequest) (
 
 	// 诊断：tool_calls 存在但参数为空——上游/适配器丢参数，打印原始响应片段定位。
 	//
-	// ★ 判据是 argsLookDropped(tc.RawArguments)，不是 len(tc.Arguments)==0。
+	// ★ 判定标准是 argsLookDropped(tc.RawArguments)，不是 len(tc.Arguments)==0。
 	//
 	//   零参数工具（seq_list / *_list / seq_help，properties 本来就是 {}）
 	//   上游会明确回 "arguments":"{}"。旧判定把"空 map"当"丢了参数"，
@@ -1152,7 +1152,7 @@ type rawToolCall struct {
 //
 // 形状不统一是实测结论：不同上游/网关把同一件事报成 400、413，或
 // invalid_request_error 里带一句人话。所以判别必须是「状态码 + 报文特征」
-// 组合，且**每次接新上游都要用真报文回归验证**（见 provider_test.go）。
+// 组合，且**每次接新上游都要用真报文回归验证**（见 （无自动守护，靠 review）。
 var contextFullMarkers = []string{
 	"context_length_exceeded",
 	"maximum context length",
@@ -1166,7 +1166,7 @@ var contextFullMarkers = []string{
 
 // classifyProviderError 给定状态码与上游报文，判定错误类别。
 //
-// 判据优先级：凭证 → 上下文超限 → 瞬时。
+// 判定标准优先级：凭证 → 上下文超限 → 瞬时。
 // 顺序不能换：401/403 的报文偶尔也会提到 context（网关模板文案），
 // 但凭证错误永远不该按「裁剪重试」处理。
 func classifyProviderError(status int, body string) ErrKind {

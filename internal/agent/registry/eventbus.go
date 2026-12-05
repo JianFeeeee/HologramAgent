@@ -101,7 +101,7 @@ func HandleUnregisterEvent(payload map[string]interface{}, alive []string) error
 // ★ 这里收的是**中立声明**（`pubsdk.AgentTypeDef`），不是内核的 Descriptor：
 //
 //	插件不认识内核类型，组装（含造实例）由 `kernelmod/agenttype` 做。
-//	（判据 `TestPayloadIsNotDeserialized` 钉住"拒绝 map 载荷"。）
+//	（无自动守护，靠 review）
 func decodeRegisterPayload(payload map[string]interface{}) (any, error) {
 	raw, ok := payload[EventPayloadKey]
 	if !ok {

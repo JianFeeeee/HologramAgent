@@ -209,7 +209,7 @@ func sedEscapeRepl(s string) string {
 
 // IsUnderSystemd 报告当前进程是否由 systemd 拉起（用于决定是否提示提权）。
 func IsUnderSystemd() bool {
-	// INVOCATION_ID 由 systemd 注入，是最可靠的判据（容器里也可能有 systemd）。
+	// INVOCATION_ID 由 systemd 注入，是最可靠的判定标准（容器里也可能有 systemd）。
 	if os.Getenv("INVOCATION_ID") != "" {
 		return true
 	}

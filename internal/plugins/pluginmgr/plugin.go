@@ -609,7 +609,7 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 //
 // 拉下来的源码副本留在磁盘上（而不是用完就删）：升级失败时它是现场，
 // 用户能直接进目录看 hmapdev 的报错。目录以 _ 开头，不会被内核当成插件
-// 加载（入口判据是 plugin.json，_src 里没有）。
+// 加载（入口判定标准是 plugin.json，_src 里没有）。
 func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 	dir := p.pluginDir
 	if dir == "" {
@@ -1500,7 +1500,7 @@ func errPackageTooLarge(limit int64) error {
 // 用户改了 max_package_mb 却不生效，且没有任何提示。
 //
 // 兼容其它形态是为了稳健（不同装配路径可能给出不同静态类型），
-// 但 string 是真实路径，必须有判据钉住。
+// 但 string 是真实路径，必须有（无自动守护，靠 review）。
 func parseLimitMB(v interface{}) int64 {
 	var mb int64
 	switch n := v.(type) {

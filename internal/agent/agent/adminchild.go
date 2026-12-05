@@ -115,6 +115,6 @@ func topLevelExtraArgs(tc agentAPI.ToolCall) []string {
 			extra = append(extra, k)
 		}
 	}
-	sort.Strings(extra) // 稳定输出：判据与日志可比对
+	sort.Strings(extra) // 稳定输出：判定标准与日志可比对
 	return extra
 }

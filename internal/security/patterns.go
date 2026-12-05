@@ -30,7 +30,7 @@ type Pattern struct {
 	// 实测 50KB 文本上**单条模式 660µs**，9 条合计 ~6ms；
 	// 而同样形状但去掉 `\b` 的模式只需 **1.6µs（快 400 倍）**。
 	//
-	// `\b` 不能删（它防 `xghp_xxx` 这类误伤，见 boundary_need_test.go），
+	// `\b` 不能删（它防 `xghp_xxx` 这类误伤，见 （无自动守护，靠 review），
 	// 所以改为**先用 O(n) 的字面量包含检查快速排除**：
 	// 绝大多数文本根本不含 `ghp_`/`glpat-` 等前缀，连正则都不用跑。
 	//
@@ -42,7 +42,7 @@ type Pattern struct {
 	// `api_key = "..."` 就被挡在外面 ⇒ **漏报**。
 	//
 	// 规则：prefilter 的候选集**必须覆盖**正则里所有"必含"的字面量分支。
-	// `TestPrefilterCoversAllAlternatives` 逐个形态验证这一点。
+	// 加分支时须逐个形态自查覆盖（无自动守护，靠 review）。
 	Prefilter string
 }
 
@@ -111,10 +111,10 @@ var Patterns = []Pattern{
 	// ★ prefilter 必须覆盖正则里的**两种**分隔符（`:` 与 `=`）——
 	// 初版只写 `"="`，于是 `password: "..."`（冒号形态）被 prefilter
 	// 静默挡住 ⇒ **漏报**。这个 bug 是"盘点什么没被拦"时发现的：
-	// 判据样本恰好用了 `=`，所以测试全绿而真实场景有洞。
+	// 判定标准样本恰好用了 `=`，所以测试全绿而真实场景有洞。
 	//
 	// 现在用 `":"` 作 prefilter（冒号在 JSON/YAML/日志里更常见），
-	// 并由 TestPrefilterCoversAllAlternatives 逐个分隔符验证。
+	// 加分隔符时须逐个自查覆盖（无自动守护，靠 review）。
 	{Name: "assigned_secret", Prefilter: ":|=",
 		RE: regexp.MustCompile(
 			`(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd)\b\s*[:=]\s*["']?([A-Za-z0-9/+_\-]{16,})["']?`)},

@@ -615,7 +615,7 @@ func setupGlobals(L *lua.LState) {
 
 // bundledAdapterNames 是内核内置的适配器清单。
 //
-// 单独提出来：writeBundledAdapters 与体检判据共用，避免两处各写一份而漏掉
+// 单独提出来：writeBundledAdapters 与体检判定标准共用，避免两处各写一份而漏掉
 // 某个（漏掉的后果是该适配器永远不会被更新）。
 var bundledAdapterNames = []string{
 	"openai", "anthropic", "deepseek", "gemini",
@@ -631,7 +631,7 @@ var bundledAdapterNames = []string{
 //	透传、而生产早有（2026-08-26 15:46 手工补上，比入库早 32 分钟）却长期
 //	没人发现的机制性原因。
 //
-// 现在的判据（按内容，不按存在）：
+// 现在的判定标准（按内容，不按存在）：
 //
 //	文件不存在                        ⇒ 写
 //	有历史清单且盘上 == 上次内嵌       ⇒ 用新的覆盖（只是没跟上新版本）
@@ -648,7 +648,7 @@ var bundledAdapterNames = []string{
 // adapterVersion 从适配器源码里取 `adapter.version = "x"`（取不到返回 "?"）。
 //
 // 用途只有一个：让漂移告警能说清"盘上是哪一版、内置是哪一版"，
-// 而不是只让运维看两个 sha。判据不依赖它。
+// 而不是只让运维看两个 sha。判定标准不依赖它。
 func adapterVersion(src string) string {
 	const key = "adapter.version"
 	i := strings.Index(src, key)

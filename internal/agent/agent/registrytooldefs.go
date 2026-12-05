@@ -129,10 +129,10 @@ func (a *Agent) toolGateAllows(name string) bool {
 //	没有登记点可以打标记，所以这是唯一必须靠前缀判定的地方 —— 也是唯一允许有的。
 const outputSendPrefix = "output_send__"
 
-// IsOutputGateTool 是「这个工具属于主动输出门吗」的**唯一判据**。
+// IsOutputGateTool 是「这个工具属于主动输出门吗」的**唯一判定标准**。
 //
 // rtchild / worker 需要剥掉它们（输出走别的管线），主 agent 需要保留它们。
-// 判据 = 注册表标记（`registry.Tool.OutputGate`）+ 动态生成的那一族。
+// 判定标准 = 注册表标记（`registry.Tool.OutputGate`）+ 动态生成的那一族。
 //
 // ★ 为什么集中在这里：原先 rtchild 自己写 `strings.HasPrefix(name, "output_send__")
 //
