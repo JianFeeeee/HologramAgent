@@ -331,6 +331,8 @@ type SortMode string
 const (
 	// SortRecent 按更新时间倒序（同时间按提及次数）。
 	SortRecent SortMode = "recent"
+	// SortRelevance 按「实词命中层级 → 提及次数 → 名字长度」排序。
+	SortRelevance SortMode = "relevance"
 )
 
 type DeleteResult struct {

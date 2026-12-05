@@ -62,8 +62,7 @@ func (a *Agent) MountSemantic(embedder Embedder, multimodal kernelapi.Multimodal
 //
 // 契约在 `internal/artifacts`（叶子包），基座只认识接口 —— 它不知道
 // nlp 的依存句法、也不知道实体名的长度上限。
-func (a *Agent) MountSemanticOps(extractor artifacts.Extractor, norm artifacts.Norm,
-	memOps kernelapi.MemoryOps) {
+func (a *Agent) MountSemanticOps(extractor artifacts.Extractor, norm artifacts.Norm) {
 	if a == nil {
 		return
 	}
@@ -76,9 +75,6 @@ func (a *Agent) MountSemanticOps(extractor artifacts.Extractor, norm artifacts.N
 	//   所以只在真给了判定函数时才覆盖，否则保留零值（行为与历史一致）。
 	if norm.ValidName != nil || norm.IsNoiseEntity != nil {
 		a.norm = norm
-	}
-	if memOps != nil {
-		a.memOps = memOps
 	}
 }
 

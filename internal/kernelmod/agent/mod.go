@@ -34,8 +34,8 @@ import (
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
 
 	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent"
-	mainmem "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/memory"
 	"github.com/JianFeeeee/HologramAgent/internal/artifacts"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/semantic"
 	"github.com/JianFeeeee/HologramAgent/internal/nlp"
 	// ★ 空白导入**主 agent 类型模块**：它的 init 把工厂登记进类型表，
 	//   内核启动时 `Instantiate("main", …)` 才有实例（用户裁定：
@@ -542,7 +542,7 @@ func mountSemanticFacilities(k *kstate.State, a *agentCore.Agent) {
 	} else {
 		extractor = nlp.NewArtifactsExtractor(nil)
 	}
-	a.MountSemanticOps(extractor, mainmem.ArtifactsNorm(), mainmem.NewMemoryOps())
+	a.MountSemanticOps(extractor, semantic.ArtifactsNorm())
 }
 
 // mountRestoreOnReady 把"恢复子 agent"接到**插件全部注册完毕**之后。
