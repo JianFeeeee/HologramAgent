@@ -7,6 +7,7 @@ import (
 	agentProvider "github.com/JianFeeeee/HologramAgent/internal/agent/provider"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/bootstrapargs"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	luapkg "github.com/JianFeeeee/HologramAgent/internal/lua"
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
@@ -14,14 +15,13 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/tracker"
 	"log"
 	"path/filepath"
-	"strings"
+	"sync"
 
 	mainmem "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/memory"
 	internalConfig "github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelboot"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelloop"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/pluginhost"
-	securitymod "github.com/JianFeeeee/HologramAgent/internal/kernelmod/security"
 	"github.com/JianFeeeee/HologramAgent/internal/meta"
 	// ★ 内置插件统一走 internal/plugins 的清单（all.go），**不要**在这里
 	// 单独导入某个插件：
@@ -68,6 +68,14 @@ func main() {
 		opt.dataDir = resolveDataDir(opt.dataDir)
 	}
 
+	// ★ 启动参数交给 bootstrap-args 模块（依赖图第 0 层）。
+	//   模块把它 Provide 成 FacBootArg，下游 config 模块 Requires 它拿 cliDataDir。
+	//   这是"Group 0 数据生产段进图"的第一环（用户裁定）。
+	bootstrapargs.Mount(bootstrapargs.Args{
+		DataDir: opt.dataDir, HTTPAddr: opt.httpAddr,
+		CLISocket: opt.cliSocket, Role: opt.role, Boot: opt.boot,
+	})
+
 	// ---- 心跳：dataDir 一确定就启动（★ 启动竞态的 worker 侧根修）----
 	//
 	// 心跳文件是 guard 判 worker 存活的唯一依据（mtime 新鲜度 + IPC PING）。
@@ -105,95 +113,98 @@ func main() {
 	// 必须在 GetJieba() 首次调用之前设：首次调用会初始化单例并固定目录。
 	mainmem.SetJiebaDataDir(opt.dataDir)
 
-	// ---- 配置中心（SQLite 持久化，唯一配置源） ----
+	// ---- 配置中心：由 config 模块打开（Group 0 进图，2026-12-04）----
 	//
-	// 必须早于 initMemoryStack：蒸馏的生成侧 provider 由配置决定
-	//（core.memory.distill.generation.provider），且要在 distiller.Start()
-	// 之前注入 —— 否则第一个 tick 会白跑一次产出为 0 的 jieba 路。
-	cfgReg := internalConfig.NewConfigRegistry(filepath.Join(opt.dataDir, "config.db"))
-	defer cfgReg.Close()
-	cfgReg.SeedDefaults(opt.dataDir)
+	// 打开 config.db / SeedDefaults / 读 core.daemon.data_dir 定权威目录
+	// 全在 config 模块的 Init 里（它 Requires FacBootArg 拿 cliDataDir）。
+	// 这里不再 New —— 等 RunKernelModules 装配后从设施取回。
+	// （cfgReg 变量在后面多处使用，所以装配后重新绑定，见下。）
 
-	// ========================================================================
-	// ★ 数据目录**权威源**：数据库优先，命令行次之
-	//
-	// 用户 2026-10-28 裁定：`core.daemon.data_dir` 有值时以它为准，没有时
-	// 才用 `-data`。理由是这个键是**运维可改的**（WebUI 就能改），而 `-data`
-	// 写在 systemd 单元里、改它要碰部署配置。让可改的那个赢，才符合直觉。
-	//
-	// ## 为什么必须在 cfgReg 之后、一切重型初始化之前
-	//
-	// 它决定 logDir / cli.sock / 心跳文件 / 各存储的落点。晚一步就出现
-	// "日志已经写进 A、数据写进 B"的分裂。
-	//
-	// ## 为什么只做一次
-	//
-	// cfgReg 是从 <cliDataDir>/config.db 打开的，而它读出的 data_dir 可能是
-	// 另一个目录 —— 那个目录下**也有** config.db。若再次打开去读它，就成了
-	// 自我引用的无限链。所以：库只开一次，键只读一次。
-	// ========================================================================
-	if dbDir := strings.TrimSpace(cfgReg.GetString("core.daemon.data_dir", "")); dbDir != "" {
-		if clean := filepath.Clean(dbDir); clean != filepath.Clean(opt.dataDir) {
-			log.Printf("[homed] data dir: 以数据库 core.daemon.data_dir 为准 → %s（原 -data %s）", clean, opt.dataDir)
-		}
-		opt.dataDir = filepath.Clean(dbDir)
-	}
 	if opt.cliSocket == "" || !filepath.IsAbs(opt.cliSocket) {
 		opt.cliSocket = filepath.Join(opt.dataDir, "cli.sock")
 	}
 	// LLM 配置写前留档（config_set 写 core.llm.* 前自动快照），guard 恢复用基线
 	// ★ 锚点：本块必须在 SetLLMSnapshotFile / ToConfig 之前（两者都会读 core.llm.*）。
 	// ========================================================================
-	// ★ 安全模块必须在**任何读 core.llm.* 的操作之前**装配。
-	//
-	// 实测故障（2026-10-16，自己引入的）：安全块原先放在 ToConfig() 之后。
-	// 于是 ToConfig() 在**没有主密钥**的情况下读 core.llm.*.api_key ——
-	// 密文解不开，key 变成空串，而 initLLMProviders(cfg,...) 用的正是这份
-	// 早期快照 ⇒ 所有 LLM 调用 401 invalid api key。
-	//
-	// 症状极具误导性：日志里只有一行 `Dump 解密 ... 失败: security: 无可用主密钥`，
-	// 而 401 看起来像“key 配错了”。实际是**启动顺序**问题。
-	//
-	// 约束：安全块只依赖 cfgReg（不依赖 cfg），所以可以安全前移。
-	// ========================================================================
-	// ★ 安全模块的装配已迁到 internal/kernelmod/security（正式内核模块）。
-	//
-	// 为什么仍在这里调：密钥与变量库必须早于 `cfgReg.ToConfig()`
-	// （否则读 core.llm.* 的密文解不开 ⇒ 全部 provider 401 invalid api key，
-	// 症状极具误导性）。那是**时序**要求，依赖图表达不了 —— 与 Group 0
-	// 其他动作同性质。模块侧提供幂等的 Prepare()，调度时 Init 会复用同一实例。
-	if _, serr := securitymod.Prepare(opt.dataDir, cfgReg); serr != nil {
-		log.Fatalf("[homed] security module init failed (refusing to start in degraded mode): %v", serr)
-	}
+	// ★ 安全模块装配已完全进图（2026-12-04）：security 模块 Requires
+	//   FacCfgReg + FacDataDir，Init 里调 Prepare（幂等）。此前 main 在这里
+	//   手动 Preapare 是"时序要求依赖图表达不了"的遗留 —— 现在 config 模块
+	//   产出 FacCfgReg/FacDataDir、security 声明依赖它们，顺序由 BFS 保证。
+	//   而 config-snapshot（读 core.llm.* 密文）Requires FacSecurity，确保
+	//   解密能力就绪后才 ToConfig —— 2026-10-16 的 401 事故结构上不可能复发。
 
 	// ========================================================================
-	// ★ 内核装配：公共结构体 + 模块注册表（用户设计）
+	// ★ 内核装配：公共结构体 + 模块注册表。
 	//
-	// Group 0（上面到这里的部分：平台门/心跳/日志/配置库/安全块）目前仍在
-	// main 里顺序执行。★ 遗留：其中大部分**其实能进依赖图**（parseFlags /
-	// ensureDataDirs / NewConfigRegistry / securitymod.Prepare / ToConfig
-	// 都是"产出数据给他"的形态），尤其是 ToConfig 消费 security 的解密能力
-	// ——那正是图最擅长的边。真正不进图的只有 role==guard 分支与心跳首写
-	// （同一二进制里的另一个程序 + 对外部观察者的副作用）。
-	// 收进图的改造见 TODO（原此处引用 （无自动守护，靠 review），但该文件
-	// **从未存在**，是假守卫，已删引用）。
+	// Group 0 的**数据生产段已全部进图**（2026-12-04）：bootstrap-args 产
+	// FacBootArg → config 开 config.db 产 FacCfgReg/FacDataDir → logging 产
+	// FacLogDir → security 产 FacSecurity → config-snapshot 产 FacCfg
+	//（Requires FacSecurity，解密密文）。留在 main 的只有两件不进图的：
+	// role==guard 分支（另一个程序）与心跳首写（对外部观察者的副作用）。
 	//
-	// 从 cfg 起全部改为**模块自声明依赖 + 注册表 + BFS 分层**：
-	//   · 公共数据统一在 kstate.State（不再散落各包包级变量）
-	//   · 每个模块在 internal/kernelmod/<name>/ 里**自己声明** Requires/Provides
-	//   · 注册表是乱序的（顺序无意义，仅供查询"内核有哪些模块"）
+	// 从 cfg 起全部为**模块自声明依赖 + 注册表 + BFS 分层**。
 	ks := kstate.New()
-	ks.CfgReg = cfgReg
-	ks.DataDir = opt.dataDir
+	// ★ CfgReg / DataDir 由 config 模块 Init 填（不再 main 直接赋）。
+	//   AgentWorkDir / CLISocket / HTTPAddr 仍是启动参数派生的裸字段，
+	//   待 ③ 逐步转设施（本轮先保功能不变）。
 	ks.AgentWorkDir = agentWorkDir
 	ks.CLISocket = opt.cliSocket
 	ks.HTTPAddr = opt.httpAddr
 	ks.Ctx, ks.Stop = context.WithCancel(context.Background())
 
-	// ★ Group 0 的最后两步（读 core.llm.*，必须在安全块之后）：
-	//   它们归 config 模块的产物路径，但**执行点**在这里 —— 阶段依赖。
+	// 装配全部内核模块（缺依赖/环/重名 ⇒ 这里就报错，不必等运行期）。
+	//
+	// ★ 插件调度已**归位到内核模块**（`internal/kernelmod/pluginhost`，
+	// 用户方案 A）：它负责扫元数据缓存、按三形态分流、按依赖时机拉起。
+	// main 这里不再有插件调度逻辑 —— 只保留装配后的一点点收尾。
+	// ★★ failback 的插件**白名单必须在装配之前**设置。
+	//
+	// 原因：插件拉起已归位到 plugin-host 模块，而它在**装配期**执行
+	// ⇒ 白名单若在装配后才设，插件早已按全量拉起了（受限启动就失效了）。
+	//
+	// 这是把调度搬进模块后引入的**新时序要求** —— 原先调度在装配后，
+	// 所以把 allowlist 放在装配后也无害。迁移时必须重新核对这类顺序。
+	//
+	// 注意：白名单要的是 plugin.Registry，而它是 stage-host 的产物
+	// ⇒ 装配前拿不到。所以这里传 nil 的 registry 只算白名单名（logged），
+	// 真正的 SetLoadAllowlist 由装配期的钩子在 registry 就绪后执行。
+	// ★ failback 白名单在装配中算（config 模块跑完后 cfgReg 才可用）。
+	//   只在 failback 模式下非空；非 failback 立即返回 nil。
+	var pendingAllowlist []string
+	var allowlistOnce sync.Once
+
+	// 装配全部内核模块（缺依赖/环/重名 ⇒ 这里就报错，不必等运行期）。
+	//
+	// ★ 插件调度已**归位到内核模块**（`internal/kernelmod/pluginhost`，
+	// 用户方案 A）：它负责扫元数据缓存、按三形态分流、按依赖时机拉起。
+	// main 这里不再有插件调度逻辑 —— 只保留装配后的一点点收尾。
+	if _, err := RunKernelModules(ks, kernelAssembleHooks{
+		// 在 stage-host 就绪、插件真正拉起**之前**把白名单设上。
+		OnLayerDone: func(_ int, _ []kernelboot.Module) {
+			allowlistOnce.Do(func() {
+				if cr, ok := kernelmod.MustValueAny(ks, kernelmod.FacCfgReg).(*internalConfig.ConfigRegistry); ok && cr != nil {
+					pendingAllowlist = resolveFailbackAllowlist(cr, opt.boot, opt.dataDir)
+					if pendingAllowlist != nil {
+						if reg, ok := kernelmod.MustValueAny(ks, kernelapi.FacPluginRegistry).(*plugin.Registry); ok && reg != nil {
+							reg.SetLoadAllowlist(pendingAllowlist)
+						}
+					}
+				}
+			})
+		},
+	}); err != nil {
+		log.Fatalf("[homed] kernel assembly failed: %v", err)
+	}
+	defer ks.CloseAll()
+
+	// ★ 装配后从设施取回 cfgReg（由 config 模块 Provide）。
+	//   main 后续多处使用它（failback / compact / startAgentRuntime / shutdown）。
+	cfgReg, _ := kernelmod.MustValueAny(ks, kernelmod.FacCfgReg).(*internalConfig.ConfigRegistry)
+	if cfgReg == nil {
+		log.Fatalf("[homed] config 模块未提供 FacCfgReg（装配缺陷）")
+	}
+	// LLM 配置写前留档（config_set 写 core.llm.* 前自动快照），guard 恢复用基线。
 	cfgReg.SetLLMSnapshotFile(filepath.Join(opt.dataDir, "llm_snapshot.json"))
-	ks.Cfg = cfgReg.ToConfig()
 
 	// ★ 数据目录一致性检查（2026-10-18 接线）。
 	//
@@ -217,43 +228,6 @@ func main() {
 		log.Printf("[homed]    fix command (do not hand-edit the unit; use a drop-in to override ExecStart in production):")
 		log.Printf("[homed]    %s", st.SyncCommand(cdir))
 	}
-
-	// 装配全部内核模块（缺依赖/环/重名 ⇒ 这里就报错，不必等运行期）。
-	//
-	// ★ 插件调度已**归位到内核模块**（`internal/kernelmod/pluginhost`，
-	// 用户方案 A）：它负责扫元数据缓存、按三形态分流、按依赖时机拉起。
-	// main 这里不再有插件调度逻辑 —— 只保留装配后的一点点收尾。
-	// ★★ failback 的插件**白名单必须在装配之前**设置。
-	//
-	// 原因：插件拉起已归位到 plugin-host 模块，而它在**装配期**执行
-	// ⇒ 白名单若在装配后才设，插件早已按全量拉起了（受限启动就失效了）。
-	//
-	// 这是把调度搬进模块后引入的**新时序要求** —— 原先调度在装配后，
-	// 所以把 allowlist 放在装配后也无害。迁移时必须重新核对这类顺序。
-	//
-	// 注意：白名单要的是 plugin.Registry，而它是 stage-host 的产物
-	// ⇒ 装配前拿不到。所以这里传 nil 的 registry 只算白名单名（logged），
-	// 真正的 SetLoadAllowlist 由装配期的钩子在 registry 就绪后执行。
-	pendingAllowlist := resolveFailbackAllowlist(cfgReg, opt.boot, opt.dataDir)
-
-	// 装配全部内核模块（缺依赖/环/重名 ⇒ 这里就报错，不必等运行期）。
-	//
-	// ★ 插件调度已**归位到内核模块**（`internal/kernelmod/pluginhost`，
-	// 用户方案 A）：它负责扫元数据缓存、按三形态分流、按依赖时机拉起。
-	// main 这里不再有插件调度逻辑 —— 只保留装配后的一点点收尾。
-	if _, err := RunKernelModules(ks, kernelAssembleHooks{
-		// 在 stage-host 就绪、插件真正拉起**之前**把白名单设上。
-		OnLayerDone: func(_ int, _ []kernelboot.Module) {
-			if pendingAllowlist != nil {
-				if reg, ok := kernelmod.MustValueAny(ks, kernelapi.FacPluginRegistry).(*plugin.Registry); ok && reg != nil {
-					reg.SetLoadAllowlist(pendingAllowlist)
-				}
-			}
-		},
-	}); err != nil {
-		log.Fatalf("[homed] kernel assembly failed: %v", err)
-	}
-	defer ks.CloseAll()
 
 	// ★ 挂载内核侧升级执行器（第 3 项：执行权归内核）。
 	//

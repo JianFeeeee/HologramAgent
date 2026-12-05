@@ -1008,6 +1008,7 @@ func (a *Agent) recordFacts() {
 	}
 	rec := model.AgentRecord{
 		ID:        string(a.id),
+		Type:      a.cfg.TypeName, // ★ 类型名必须落表：撤销校验按 Type 筛存活实例
 		ParentID:  a.cfg.ParentID,
 		Lifecycle: "running",
 		Arg:       map[string]interface{}{},

@@ -35,46 +35,7 @@
 // 这正是本仓头号缺陷形态「机制存在 ≠ 接线生效」。现在补回。
 package agenttype
 
-import (
-	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
-	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
-	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
-	"github.com/JianFeeeee/HologramAgent/internal/kstate"
-)
-
-// Module 提供"插件类型组装器"。
-type Module struct{}
-
-func (Module) Name() string { return "agent-type" }
-
-// Requires 声明前置：基座（取实例表做撤销校验）。
-func (Module) Requires() []string { return []string{kernelmod.FacAgent} }
-
-func (Module) Provides() []string { return []string{kernelapi.FacAgentTypeHost} }
-
-func (Module) Init(ks *kstate.State) error {
-	ks.Provide(kernelapi.FacAgentTypeHost, New())
-	// ★ 内核自己订阅类型注册/撤销事件（eventbus 是内核模块之间的通道）。
-	//   存活实例由实例表给（实例表归内核），所以经闭包注入。
-	SubscribeTypeEvents(ks, func(typeName string) []string {
-		agentImpl, ok := ks.Require(kernelmod.FacAgent)
-		if !ok {
-			return nil
-		}
-		// 实例表归内核：从根 agent 的实例管理器取。
-		lister, ok := agentImpl.(interface {
-			ListChildren(string) []registry.ChildBrief
-		})
-		if !ok {
-			return nil
-		}
-		var ids []string
-		for _, b := range lister.ListChildren(typeName) {
-			ids = append(ids, b.ID)
-		}
-		return ids
-	})
-	return nil
-}
-
-func init() { kernelmod.Register(Module{}) }
+// ★ 本包原先是一个独立模块（`agent-type`，Provides FacAgentTypeHost）。
+//   用户裁定「agent / agent-type / agent-registry 合入一个 agent 模块」⇒
+//   2026-12-05 模块壳删除，Host 与 SubscribeTypeEvents 由 agent 模块的 Init
+//   直接调用（见 kernelmod/agent/mod.go）。本包只剩**适配逻辑**，不再自注册。
