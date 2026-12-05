@@ -593,7 +593,7 @@ jobs:
   sync-gitcode-main:
     name: Sync main to gitcode (mirror)
     runs-on: ubuntu-latest
-    needs: [go, race, cross, gui, csrc, docs]
+    needs: [go, cross, gui, csrc, docs]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     timeout-minutes: 10
     env:
