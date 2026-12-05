@@ -50,6 +50,9 @@ import (
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent"
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/resident"
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/rtchild"
+	// safemode：安全模式根类型。主 agent 崩溃超限后，根类型被切到它
+	// （见本文件 buildAgent 的 BootMode 覆盖），与其余类型同一张表。
+	_ "github.com/JianFeeeee/HologramAgent/internal/agent/safemode"
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/worker"
 )
 
@@ -219,6 +222,21 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	mainType := strings.TrimSpace(cfgReg.GetString("core.agent.main_type", agentCore.TypeNameMain))
 	if mainType == "" {
 		mainType = agentCore.TypeNameMain
+	}
+	// ★ 安全模式：内核在 failback 启动时，把根类型切到 safemode。
+	//
+	// 这是「根 agent 由配置选出」的直接推论：安全模式 = 一套把 main_type
+	// 指向 safemode 的配置集。放这里覆盖而非分裂配置库的理由：
+	//   · config.db 是**同一个**（安全模式要读同一份配置找 rescue 源）；
+	//   · `-boot=failback` 是**本次启动**的事实（ks.BootMode），只在本次进程
+	//     生效，不改持久化的 core.agent.main_type。normal 不覆盖 ⇒ 逐字不变。
+	if k.BootMode == "failback" {
+		sm := strings.TrimSpace(cfgReg.GetString("core.agent.safemode_type", agentCore.TypeNameSafeMode))
+		if sm == "" {
+			sm = agentCore.TypeNameSafeMode
+		}
+		mainType = sm
+		log.Printf("[agent] failback boot: root agent type overridden to %q", mainType)
 	}
 
 	rootCfg := agentCore.AgentConfig{
@@ -543,6 +561,13 @@ func mountSemanticFacilities(k *kstate.State, a *agentCore.Agent) {
 //
 // 订阅发生在**模块 Init 期**（早于任何插件加载），所以不存在漏收。
 func mountRestoreOnReady(k *kstate.State, agent *agentCore.Agent) {
+	// ★ 安全模式不恢复子 agent：恢复全部子实例是重路径（建面/图库/LLM），
+	//   而安全模式要的是"最小可用 + 能显示状态"，子实例交给交回主 agent 后的
+	//   normal boot 去恢复。这里只跳过**子恢复**，不阻断运行期其他事情。
+	if k.BootMode == "failback" {
+		log.Printf("[agent] failback boot: skip child restore (safemode is minimal)")
+		return
+	}
 	bus, _ := kernelmod.MustValueAny(k, kernelapi.FacEventBus).(kernelapi.EventBus)
 	if bus == nil {
 		// 无事件总线（裁剪版内核 / 判定标准）：立即恢复 ——

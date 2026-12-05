@@ -695,6 +695,15 @@ func (a *Agent) startOnceBody() {
 		}
 		return NewLLMSection(name, n)
 	}})
+	// "agents"：内核内**全部 agent 实例的身份**（根 + 全部子）。
+	//
+	// ★ 类型是**基座持有的事实**：根是 `a.cfg.TypeName`，子实例是
+	//   `a.children` 里每个 `Entry.Kind()/State()`。基座在注册面（与
+	//   security/runtime/llm 同一处）统一注册它，经 SDK 状态面暴露——
+	//   消费方（webui 拓扑）直接读 "编号/类型"，不需自己拼或去登记表猜。
+	a.RegisterStatusSection(StatusSection{Key: "agents", Payload: func() any {
+		return a.agentsStatusSnapshot()
+	}})
 
 	// 跑起来是**类型**的事（它注册 Runtime.Start）；基座只负责通用登记。
 	if r := a.hooks.Runtime; r.Start != nil {

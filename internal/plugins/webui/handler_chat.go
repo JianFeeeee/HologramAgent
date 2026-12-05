@@ -177,7 +177,7 @@ func (h *Handler) subscribeChatEvents() {
 			return nil
 		}
 		h.chatMu.Lock()
-		h.pendingIdx = -1
+		h.setPendingIdxAt(ctx.AgentID, -1)
 		h.chatMu.Unlock()
 		h.addChatMsg(ChatMsg{
 			Role:       "user",
@@ -185,6 +185,9 @@ func (h *Handler) subscribeChatEvents() {
 			Source:     source,
 			Time:       time.Now().Format(time.RFC3339),
 			Attachment: att,
+			AgentID:    ctx.AgentID,
+			AgentType:  ctx.AgentType,
+			IsChild:    ctx.IsChild,
 		})
 		// 拓扑动画：只推通道名与来源，不背正文（用户消息可能几 KB）。
 		if source != "" {
@@ -242,11 +245,11 @@ func (h *Handler) subscribeChatEvents() {
 			Plugin: plugin,
 		}
 		h.chatMu.Lock()
-		msg := h.pendingAssistantLocked()
+		msg := h.pendingAssistantLockedFor(ctx.AgentID)
 		if msg == nil {
-			h.chatHistory = append(h.chatHistory, ChatMsg{Role: "assistant", Seq: h.bumpSeqLocked(), Time: time.Now().Format(time.RFC3339)})
-			h.pendingIdx = len(h.chatHistory) - 1
-			msg = &h.chatHistory[h.pendingIdx]
+			h.chatHistory = append(h.chatHistory, ChatMsg{Role: "assistant", Seq: h.bumpSeqLocked(), Time: time.Now().Format(time.RFC3339), AgentID: ctx.AgentID, AgentType: ctx.AgentType, IsChild: ctx.IsChild})
+			h.setPendingIdxAt(ctx.AgentID, len(h.chatHistory)-1)
+			msg = &h.chatHistory[len(h.chatHistory)-1]
 		}
 		msg.ToolCalls = append(msg.ToolCalls, tc)
 		h.persistChatLocked()
@@ -262,12 +265,17 @@ func (h *Handler) subscribeChatEvents() {
 		if channel == "_consolidation_" {
 			return
 		}
+		// reasoning 事件带 agent 身份吗？内核发 EventReasoning 时若带 agent_id
+		// 则用它，否则落到默认槽（主 agent）。
+		agentID, _ := ev.Payload["agent_id"].(string)
+		agentType, _ := ev.Payload["agent_type"].(string)
+		isChild, _ := ev.Payload["is_child"].(bool)
 		h.chatMu.Lock()
-		msg := h.pendingAssistantLocked()
+		msg := h.pendingAssistantLockedFor(agentID)
 		if msg == nil {
-			h.chatHistory = append(h.chatHistory, ChatMsg{Role: "assistant", Seq: h.bumpSeqLocked(), Time: time.Now().Format(time.RFC3339)})
-			h.pendingIdx = len(h.chatHistory) - 1
-			msg = &h.chatHistory[h.pendingIdx]
+			h.chatHistory = append(h.chatHistory, ChatMsg{Role: "assistant", Seq: h.bumpSeqLocked(), Time: time.Now().Format(time.RFC3339), AgentID: agentID, AgentType: agentType, IsChild: isChild})
+			h.setPendingIdxAt(agentID, len(h.chatHistory)-1)
+			msg = &h.chatHistory[len(h.chatHistory)-1]
 		}
 		msg.ReasoningContent += content
 		h.persistChatLocked()
@@ -276,8 +284,75 @@ func (h *Handler) subscribeChatEvents() {
 
 }
 
-// pendingAssistantLocked 返回 chatHistory 中当前进行中的 assistant 消息（已持有 chatMu）。
+// pendingAssistantLocked 返回 chatHistory 中当前进行中的 assistant 消息（主/默认槽，已持 chatMu）。
 // 仅当最后一条是 assistant 且尚未产出最终内容时视为进行中，避免跨轮次误合并。
+func (h *Handler) pendingAssistantLocked() *ChatMsg {
+	return h.pendingAssistantLockedFor("")
+}
+
+// pendingAssistantLockedFor 按 agentID 返回进行中的 assistant 消息（空 = 主/默认槽）。
+func (h *Handler) pendingAssistantLockedFor(agentID string) *ChatMsg {
+	idx := h.pendingIdxFor(agentID)
+	if idx < 0 || idx >= len(h.chatHistory) {
+		return nil
+	}
+	msg := &h.chatHistory[idx]
+	if msg.Role != "assistant" || msg.Content != "" {
+		return nil
+	}
+	return msg
+}
+
+// pendingIdxFor 读某 agent 的进行中 assistant 索引（空 = 主/默认槽）。
+func (h *Handler) pendingIdxFor(agentID string) int {
+	if agentID == "" {
+		return h.pendingIdx
+	}
+	if h.pendingIdxByAgent == nil {
+		return -1
+	}
+	if v, ok := h.pendingIdxByAgent[agentID]; ok {
+		return v
+	}
+	return -1
+}
+
+// setPendingIdxAt 写某 agent 的进行中 assistant 索引（-1 = 无；空 = 主/默认槽）。
+// 主/默认槽写回 pendingIdx（兼容既有调用），其余进 per-agent map。
+func (h *Handler) setPendingIdxAt(agentID string, idx int) {
+	if agentID == "" {
+		h.pendingIdx = idx
+		return
+	}
+	if h.pendingIdxByAgent == nil {
+		h.pendingIdxByAgent = make(map[string]int)
+	}
+	if idx < 0 {
+		delete(h.pendingIdxByAgent, agentID)
+		return
+	}
+	h.pendingIdxByAgent[agentID] = idx
+}
+
+// shiftPendingLocked 在历史被裁剪 drop 条后，把所有 pending 索引前移。
+// 调用方须持 chatMu。
+func (h *Handler) shiftPendingLocked(drop int) {
+	if h.pendingIdx >= 0 {
+		h.pendingIdx -= drop
+		if h.pendingIdx < 0 {
+			h.pendingIdx = -1
+		}
+	}
+	for k, v := range h.pendingIdxByAgent {
+		v -= drop
+		if v < 0 {
+			delete(h.pendingIdxByAgent, k)
+		} else {
+			h.pendingIdxByAgent[k] = v
+		}
+	}
+}
+
 // chatSaveThrottle 控制写盘频率：变更后延迟这么久落盘，合并连续更新。
 const chatSaveThrottle = 3 * time.Second
 
@@ -382,19 +457,6 @@ func (h *Handler) Close() {
 	})
 }
 
-func (h *Handler) pendingAssistantLocked() *ChatMsg {
-	if h.pendingIdx < 0 || h.pendingIdx >= len(h.chatHistory) {
-		return nil
-	}
-	msg := &h.chatHistory[h.pendingIdx]
-	if msg.Role != "assistant" || msg.Content != "" {
-		return nil
-	}
-	return msg
-}
-
-// bumpSeqLocked 分配下一个聊天序号（调用方须持 chatMu）。
-// 序号单调递增、随记录落盘，作为 /chat/history?after= 的增量游标。
 func (h *Handler) bumpSeqLocked() int64 {
 	h.chatSeq++
 	return h.chatSeq
@@ -407,12 +469,7 @@ func (h *Handler) addChatMsg(msg ChatMsg) {
 	if len(h.chatHistory) > maxChatHistory {
 		drop := len(h.chatHistory) - maxChatHistory
 		h.chatHistory = h.chatHistory[drop:]
-		if h.pendingIdx >= 0 {
-			h.pendingIdx -= drop
-			if h.pendingIdx < 0 {
-				h.pendingIdx = -1
-			}
-		}
+		h.shiftPendingLocked(drop)
 	}
 	h.persistChatLocked()
 	h.chatMu.Unlock()
@@ -441,6 +498,18 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 	if limit > maxChatHistory {
 		limit = maxChatHistory
 	}
+	// agent 过滤（E3）：`?agent=<id>` 只返回该 agent 的消息（按 agent 视图）；
+	// 空 = 全量（兼容旧前端）。子 agent 用其 id，主/未知用 "main"。
+	agentFilter := strings.TrimSpace(q.Get("agent"))
+	agentMatch := func(m ChatMsg) bool {
+		if agentFilter == "" {
+			return true
+		}
+		if agentFilter == "main" {
+			return m.AgentID == "" || m.AgentID == "main"
+		}
+		return m.AgentID == agentFilter
+	}
 
 	// after：**增量游标**。只返回 seq > after 的消息，按 seq 升序。
 	//
@@ -461,7 +530,7 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 		total := len(h.chatHistory)
 		out := make([]ChatMsg, 0, 16)
 		for i := range h.chatHistory {
-			if h.chatHistory[i].Seq > after {
+			if h.chatHistory[i].Seq > after && agentMatch(h.chatHistory[i]) {
 				out = append(out, h.chatHistory[i])
 			}
 		}
@@ -495,6 +564,16 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	result := make([]ChatMsg, end-start)
 	copy(result, h.chatHistory[start:end])
+	// agent 过滤（带 ?agent 时）：从窗口内再筛一次。
+	if agentFilter != "" {
+		filtered := result[:0]
+		for _, m := range result {
+			if agentMatch(m) {
+				filtered = append(filtered, m)
+			}
+		}
+		result = filtered
+	}
 	// last_seq 在锁内取：放锁后再读 h.chatHistory 是数据竞争。
 	var lastSeq int64
 	if total > 0 {
@@ -658,7 +737,9 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 	// 写入侧用短超时(50ms)兜底，比立即丢弃更友好。
 	// ★ 连接登记在插件自己的表里（不是订阅总线）：输出通道 handler 与
 	//   stage handler 通过 `sendToStreams` 扇出到这些 writeCh。
-	writeCh, unregisterStream := h.addStream()
+	// agent 过滤（E2）：`?agent=<id>` 只接收该 agent 的事件；空 = 全量（兼容旧前端）。
+	agentFilter := r.URL.Query().Get("agent")
+	writeCh, unregisterStream := h.addStream(agentFilter)
 	defer unregisterStream()
 	writerDone := make(chan struct{})
 	var writerDoneOnce sync.Once
@@ -873,12 +954,7 @@ func (h *Handler) RecordChannelOutput(payload map[string]interface{}) {
 		if len(h.chatHistory) > maxChatHistory {
 			drop := len(h.chatHistory) - maxChatHistory
 			h.chatHistory = h.chatHistory[drop:]
-			if h.pendingIdx >= 0 {
-				h.pendingIdx -= drop
-				if h.pendingIdx < 0 {
-					h.pendingIdx = -1
-				}
-			}
+			h.shiftPendingLocked(drop)
 		}
 		h.persistChatLocked()
 		h.chatMu.Unlock()
@@ -889,12 +965,12 @@ func (h *Handler) RecordChannelOutput(payload map[string]interface{}) {
 		if channel != "" {
 			msg.Source = channel
 		}
-		h.pendingIdx = -1
+		h.setPendingIdxAt("", -1)
 		h.persistChatLocked()
 		h.chatMu.Unlock()
 		return
 	}
-	h.pendingIdx = -1
+	h.setPendingIdxAt("", -1)
 	h.chatMu.Unlock()
 	if content == "" {
 		return

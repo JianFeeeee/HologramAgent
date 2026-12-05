@@ -946,56 +946,6 @@ function rtOwnerColors() {
 		: RT_OWNER_COLORS;
 }
 
-// rtOwnerGroups 把 inputch 按**归属**分组（owner == 根 agent id 与 "" 归一为根）。
-function rtOwnerGroups(inputs, residents, rootID) {
-	var order = [];
-	var map = {};
-	inputs.forEach((c) => {
-		var o = c.owner || "";
-		if (o === rootID) o = "";
-		if (!map[o]) {
-			map[o] = [];
-			order.push(o);
-		}
-		map[o].push(c);
-	});
-	// 驻留子即使一条 inputch 都没划到也要出现——否则「子存在但看不见」
-	// 与「子不存在」无法区分。
-	residents.forEach((r) => {
-		var o = r.id || "";
-		if (o && o !== rootID && !map[o]) {
-			map[o] = [];
-			order.push(o);
-		}
-	});
-	order.sort((a, b) => {
-		if (a === "") return -1;
-		if (b === "") return 1;
-		return a < b ? -1 : 1;
-	});
-	var ci = 0;
-	var OW = rtOwnerColors();
-	return order.map((o) => {
-		var res = null;
-		residents.forEach((r) => {
-			if (r.id === o) res = r;
-		});
-		var list = map[o] || [];
-		return {
-			owner: o,
-			child: o !== "",
-			label:
-				o === ""
-					? __("根 agent / 内核默认", "root agent / kernel default")
-					: __("驻留子 ", "resident ") + o,
-			color: o === "" ? OW[0] : OW[1 + (ci++ % (OW.length - 1))],
-			list: list,
-			count: list.length,
-			res: res,
-		};
-	});
-}
-
 // ---- 阶段管道滑块 ----
 //
 // 七阶段与内核 sdk.Stage 一一对应（顺序即执行顺序），由 SSE `stage` 事件驱动：
@@ -1219,419 +1169,16 @@ function rtLoadPct(sc, ctxFull) {
 	return Math.max(0, Math.min(100, Math.round(pct)));
 }
 
-// rtAgents 把「inputch 归属 + 驻留子 + 各自的调度器积压」整理成每个 agent 一行。
-// 根 agent 的积压来自 rt.scheduler；驻留子的来自它自己的 ResidentStatus
-// （见 internal/sdk/status.go 的 ReadyQueueDepth 等四项）。
-function rtAgents(rt) {
-	var rootID = rt.agent_id || "";
-	var groups = rtOwnerGroups(
-		rt.input_channels || [],
-		rt.residents || [],
-		rootID,
-	);
-	var outChans = (rt.channels || []).filter(
-		(c) => c.direction === "out" || c.direction === "io",
-	);
-	return groups.map((g) => {
-		var id = g.owner || rootID;
-		var outputs = [];
-		var seen = {};
-		function add(name) {
-			if (!name || seen[name]) return;
-			seen[name] = 1;
-			outputs.push(name);
-		}
-		if (g.child) {
-			// 驻留子：优先用父显式授权的输出；没有授权登记时退回它自己 inputch 的
-			// 默认回程（`output` 字段）。
-			((g.res && g.res.allowed_outputs) || []).forEach(add);
-			if (!outputs.length)
-				g.list.forEach((c) => {
-					add(c.output);
-				});
-		} else {
-			// 根 agent 可以写任何输出通道；上限交给渲染侧截断。
-			outChans.forEach((c) => {
-				add(c.name);
-			});
-		}
-		var load = g.child
-			? rtLoadPct(
-					{
-						ready_queue_depth: g.res && g.res.ready_queue_depth,
-						pending_interrupts: g.res && g.res.pending_interrupts,
-						suspend_stack: g.res && g.res.suspend_stack,
-						interrupt_queues: (g.res && g.res.interrupt_queues) || [],
-					},
-					g.res && g.res.context_full,
-				)
-			: rtLoadPct(rt.scheduler || {}, false);
-		return {
-			id: id,
-			child: g.child,
-			label: g.label,
-			color: g.color,
-			inputs: g.list,
-			outputs: outputs,
-			load: load,
-			res: g.res || null,
-		};
-	});
-}
-
-// 连线路径表：通道名 → path d。光点动画靠它把「哪个通道」翻成一条曲线。
-var _rtEdgeIn = {};
-var _rtEdgeOut = {};
-var RT_SVGNS = "http://www.w3.org/2000/svg";
-
-// rtAgentTopology 画「通道 → agent → 通道」的分带拓扑。
-//
-// 每个 agent 一条横带：左边是归它的 inputch，中间是它自己（圆环 = 负载），
-// 右边是它能写的 outputch。连线即路由；光点沿连线跑表示消息正在流动。
-// 与旧版「归属框 → 单个内核盒」的差别：内核盒只有一个，看不出"这条输入到底
-// 喂给了哪个子"，而子 agent 才是运行态里最该看清的东西。
-// rtTopoWidth 用**实测容器宽**当 viewBox 宽：viewBox 宽与渲染宽一致时缩放才是
-// 1:1。此前固定 640 而容器 ~920，浏览器按 "meet" 把内容顶在左上、右侧空出一大块，
-// 观感就是"间距不对"。
-function rtTopoWidth() {
-	var host = document.getElementById("rt-sec-topo");
-	var w = host ? host.clientWidth : 0;
-	if (!w) {
-		var panel = document.getElementById("rt-panel");
-		w = panel ? panel.clientWidth : 0;
-	}
-	if (!w || w < 360) w = 900;
-	return Math.round(w) - 4;
-}
-
-// rtClip 按估算宽度截断长通道名（SVG 没有 text-overflow，只能自己量）。
-// 全角按 1em、其余按 0.56em 估宽：只求不越界，不求像素级精确。
-function rtClip(text, maxPx, fontPx) {
-	var s = String(text == null ? "" : text);
-	var w = 0;
-	var i = 0;
-	for (; i < s.length; i++) {
-		var cw = s.charCodeAt(i) > 0x2e80 ? fontPx : fontPx * 0.56;
-		if (w + cw > maxPx) break;
-		w += cw;
-	}
-	if (i >= s.length) return s;
-	return s.slice(0, Math.max(1, i - 1)) + "…";
-}
-
-function rtAgentTopology(agents) {
-	var W = rtTopoWidth();
-	var ROW = 30,
-		BOX_H = 20,
-		GAP = 14,
-		NODE_R = 20,
-		MAX_OUT = 8;
-	// 三列按比例分：输入 0~32%，节点居中在 44%，输出 56%~100%，两侧留白对称。
-	var IN_X = 0,
-		IN_W = Math.round(W * 0.32);
-	var NX = Math.round(W * 0.44),
-		OUT_X = Math.round(W * 0.56),
-		OUT_W = W - Math.round(W * 0.56) - 2;
-	var out = [];
-	_rtEdgeIn = {};
-	_rtEdgeOut = {};
-	function esc(s) {
-		return String(s == null ? "" : s).replace(/[<>&]/g, (m) =>
-			m === "<" ? "&lt;" : m === ">" ? "&gt;" : "&amp;",
-		);
-	}
-	function pathD(x1, y1, x2, y2) {
-		var mx = (x1 + x2) / 2;
-		return (
-			"M" +
-			x1 +
-			" " +
-			y1 +
-			" C" +
-			mx +
-			" " +
-			y1 +
-			" " +
-			mx +
-			" " +
-			y2 +
-			" " +
-			x2 +
-			" " +
-			y2
-		);
-	}
-	var y = 8;
-	if (!agents.length) {
-		out.push(
-			'<text class="tp-hint" x="8" y="24">' +
-				__("暂无通道 / agent", "no channels / agents") +
-				"</text>",
-		);
-		y = 44;
-	}
-	agents.forEach((a) => {
-		var nin = a.inputs.length;
-		var nout = Math.min(a.outputs.length, MAX_OUT);
-		var rows = Math.max(nin, nout, 1);
-		var truncated = a.outputs.length > MAX_OUT;
-		// 内容高必须**容得下节点块**（圆环 + 下方标签一行），否则单行带里节点和它的
-		// 名字会溢出到上/下一个带上（"间距不对"的一个来源）。
-		var nodeBlock = NODE_R * 2 + (a.res && a.res.context_full ? 52 : 20);
-		var contentH = Math.max(
-			rows * ROW,
-			nodeBlock,
-			truncated ? nout * ROW + 18 : 0,
-		);
-		var bandH = contentH + GAP;
-		var cy = y + contentH / 2;
-		// 短的一列在带内**居中**：连线短而对称，不再出现"左边挤在上半、右边铺满"的错位感。
-		var inTop = y + (contentH - nin * ROW) / 2;
-		var outTop = y + (contentH - nout * ROW) / 2;
-		out.push(
-			'<rect x="0" y="' +
-				(y - 3) +
-				'" width="' +
-				W +
-				'" height="' +
-				(bandH - 4) +
-				'" rx="10" fill="' +
-				a.color +
-				'" fill-opacity="0.05"/>',
-		);
-		out.push(
-			'<rect x="0" y="' +
-				(y - 3) +
-				'" width="3" height="' +
-				(bandH - 4) +
-				'" rx="1.5" fill="' +
-				a.color +
-				'" fill-opacity="0.7"/>',
-		);
-
-		// 输入通道 → agent
-		a.inputs.forEach((c, i) => {
-			var ry = inTop + i * ROW + ROW / 2;
-			out.push(
-				'<rect x="' +
-					IN_X +
-					'" y="' +
-					(ry - BOX_H / 2) +
-					'" width="' +
-					IN_W +
-					'" height="' +
-					BOX_H +
-					'" rx="7" fill="rgba(255,255,255,0.05)" stroke="' +
-					a.color +
-					'" stroke-opacity="0.35"/>',
-			);
-			out.push(
-				'<text class="tp-name" x="' +
-					(IN_X + 10) +
-					'" y="' +
-					(ry + 4) +
-					'">' +
-					esc(rtClip(c.name, IN_W - 44, 12)) +
-					"<title>" +
-					esc(c.name) +
-					"</title></text>",
-			);
-			if (c.capacity) {
-				out.push(
-					'<text class="tp-sub" x="' +
-						(IN_X + IN_W - 9) +
-						'" y="' +
-						(ry + 4) +
-						'" text-anchor="end">' +
-						esc(c.capacity) +
-						"</text>",
-				);
-			}
-			var d = pathD(IN_X + IN_W, ry, NX - NODE_R - 2, cy);
-			_rtEdgeIn[c.name] = d;
-			out.push(
-				'<path class="tp-edge tp-edge-in" d="' +
-					d +
-					'" stroke="' +
-					a.color +
-					'"/>',
-			);
-		});
-
-		// agent 节点：两圈 + 一段负载弧（stroke-dasharray 画进度）
-		var C = 2 * Math.PI * (NODE_R - 3);
-		out.push(
-			'<circle cx="' +
-				NX +
-				'" cy="' +
-				cy +
-				'" r="' +
-				NODE_R +
-				'" fill="rgba(13,13,22,0.72)" stroke="' +
-				a.color +
-				'" stroke-opacity="0.55"/>',
-		);
-		out.push(
-			'<circle cx="' +
-				NX +
-				'" cy="' +
-				cy +
-				'" r="' +
-				(NODE_R - 3) +
-				'" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="3.5"/>',
-		);
-		out.push(
-			'<circle cx="' +
-				NX +
-				'" cy="' +
-				cy +
-				'" r="' +
-				(NODE_R - 3) +
-				'" fill="none" stroke="' +
-				a.color +
-				'" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="' +
-				((a.load / 100) * C).toFixed(1) +
-				" " +
-				C.toFixed(1) +
-				'" transform="rotate(-90 ' +
-				NX +
-				" " +
-				cy +
-				')"/>',
-		);
-		out.push(
-			'<text class="tp-val" x="' +
-				NX +
-				'" y="' +
-				(cy + 4) +
-				'" text-anchor="middle">' +
-				a.load +
-				"</text>",
-		);
-		out.push(
-			'<text class="tp-lab" x="' +
-				NX +
-				'" y="' +
-				(cy + NODE_R + 15) +
-				'" text-anchor="middle" fill="' +
-				a.color +
-				'">' +
-				esc(rtClip(a.child ? a.id : __("根 agent", "root"), 140, 11)) +
-				"</text>",
-		);
-		if (a.res && a.res.context_full) {
-			out.push(
-				'<text class="tp-warn" x="' +
-					NX +
-					'" y="' +
-					(cy + NODE_R + 30) +
-					'" text-anchor="middle">' +
-					__("上下文已满", "ctx full") +
-					"</text>",
-			);
-		}
-
-		// agent → 输出通道
-		a.outputs.slice(0, MAX_OUT).forEach((name, i) => {
-			var ry = outTop + i * ROW + ROW / 2;
-			out.push(
-				'<rect x="' +
-					OUT_X +
-					'" y="' +
-					(ry - BOX_H / 2) +
-					'" width="' +
-					OUT_W +
-					'" height="' +
-					BOX_H +
-					'" rx="7" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.12)"/>',
-			);
-			out.push(
-				'<text class="tp-name" x="' +
-					(OUT_X + 10) +
-					'" y="' +
-					(ry + 4) +
-					'">' +
-					esc(rtClip(name, OUT_W - 20, 12)) +
-					"<title>" +
-					esc(name) +
-					"</title></text>",
-			);
-			var d = pathD(NX + NODE_R + 2, cy, OUT_X, ry);
-			_rtEdgeOut[a.id + "\u0000" + name] = d;
-			out.push(
-				'<path class="tp-edge tp-edge-out" d="' +
-					d +
-					'" stroke="' +
-					a.color +
-					'"/>',
-			);
-		});
-		if (a.outputs.length > MAX_OUT) {
-			out.push(
-				'<text class="tp-hint" x="' +
-					OUT_X +
-					'" y="' +
-					(outTop + nout * ROW + 11) +
-					'">+' +
-					(a.outputs.length - MAX_OUT) +
-					" " +
-					__("更多", "more") +
-					"</text>",
-			);
-		}
-		y += bandH;
-	});
-	var H = Math.max(60, y);
-	return (
-		'<div class="rt-section-title">' +
-		__("拓扑（圆环 = 负载）", "Topology (ring = load)") +
-		"</div>" +
-		'<div class="rt-svg-wrap"><svg id="rt-topo-svg" class="rt-svg rt-topo-svg" viewBox="0 0 ' +
-		W +
-		" " +
-		H +
-		'" preserveAspectRatio="xMinYMin meet" width="' +
-		W +
-		'" height="' +
-		H +
-		'">' +
-		out.join("") +
-		"</svg></div>"
-	);
-}
-
-// rtSpark 让一个光点沿一条连线跑一趟。
-//
-// 用 SMIL <animateMotion> 而不是 CSS offset-path / rAF：它由浏览器自己按
-// SVG 用户坐标跑，不需要前端维护动画循环，也没有 path() 在缩放 viewBox 下
-// 的坐标换算问题。跑完把节点摘掉，避免 DOM 累积。
-function rtSpark(pathD, color) {
-	if (!pathD) return;
-	var svg = document.getElementById("rt-topo-svg");
-	if (!svg) return;
-	var c = document.createElementNS(RT_SVGNS, "circle");
-	c.setAttribute("r", "3.2");
-	c.setAttribute("fill", color || "#ffffff");
-	c.setAttribute("class", "rt-spark");
-	var am = document.createElementNS(RT_SVGNS, "animateMotion");
-	am.setAttribute("dur", "0.85s");
-	am.setAttribute("path", pathD);
-	am.setAttribute("fill", "freeze");
-	am.setAttribute("begin", "0s");
-	c.appendChild(am);
-	svg.appendChild(c);
-	setTimeout(() => {
-		if (c.parentNode) c.parentNode.removeChild(c);
-	}, 950);
-}
 // 输入：某条 inputch 来消息了（SSE channel_input）。
 function rtSparkInput(source) {
-	rtSpark(_rtEdgeIn[source], "#88c0d0");
+	// 新方块拓扑：用方框边缘高亮（输入路由/抵达），不再跑光点连线。
+	rtFlashInput(source);
 }
 // 输出：某个 agent 往某条 outputch 写了东西（SSE agent_output）。
 function rtSparkOutput(agentID, channel) {
-	if (!channel || !agentID) return;
-	rtSpark(_rtEdgeOut[agentID + "\u0000" + channel], "#ff7fac");
+	if (!channel) return;
+	// 新方块拓扑：高亮目标输出框边缘。
+	rtFlashOutput(agentID, channel);
 }
 
 function renderRuntime() {
@@ -1867,10 +1414,11 @@ function renderRuntime() {
 
 	// ---- 段 5：Agent 拓扑 ----
 	//
-	// 每个 agent 一条横带：左是归它的 inputch、中间是它自己（圆环 = 负载）、
-	// 右是它能写的 outputch，连线即路由。归属、路由、容量、负载全部画进
-	// 同一张 SVG，不再单开"通道分配"一节——那本来就是这个拓扑的一部分。
-	put("topo", rtAgentTopology(rtAgents(rt)));
+	// 每个 agent 一个方块（纯 DOM，无 SVG）：左输入、中卡片（编号/类型/繁忙）、
+	// 右输出；归属/路由/容量/负载全在同一图里。归属动画走方框边缘高亮。
+	put("topo", rtAgentTopologyBlocks(rt));
+	// morph 提交空容器后：键控渲染方块（treemap 布局 + 增删/变形过渡动画）。
+	_rtRenderTiles(rt);
 }
 
 // loadRuntime 拉运行态小快照并就地重绘面板（约 2KB，可秒级轮询）。
@@ -2102,6 +1650,10 @@ var _chatLayoutBuilt = false;
 
 function buildChatLayout() {
 	var cont = document.getElementById("tab-chat");
+	// 草稿保护：重建布局会 innerHTML 覆盖整个聊天页，输入框里的未发送内容
+	// 必须保存并回填 —— 否则“输入到一半被清空”在布局重建路径上仍会发生。
+	var _prevInput = document.getElementById("chat-input");
+	var _draft = _prevInput ? _prevInput.value : "";
 	var k = state.kernel || {};
 	var html = '<div class="chat-layout">';
 	html +=
@@ -2139,6 +1691,9 @@ function buildChatLayout() {
 		// 内核一直在推 agent_llm_chain（带 usage/usage_session），
 		// 前端此前从未订阅 ⇒ 「发了但没人收到」，页面上看不到成本。
 		' <span id="chat-usage" class="badge" style="font-size:10px;font-weight:400;display:none;cursor:help"></span>' +
+		// 归属徐标：webui 输入通道当前由谁持有（主 agent / 某驻留子）。
+		// 输入通道归 root agent 统一管理，本页只**显示**当前归属，不做定向注入。
+		' <span id="chat-owner-badge" class="badge" title="webui 输入当前归属" style="font-size:10px;font-weight:400;display:none"></span>' +
 		'</h2><div class="chat-messages" id="chat-msgs">';
 	if (state.messages.length === 0) {
 		html +=
@@ -2263,6 +1818,11 @@ function buildChatLayout() {
 	html += "</div>";
 	cont.innerHTML = html;
 	_chatLayoutBuilt = true;
+	// 回填草稿（若有）。
+	if (_draft) {
+		var _ni = document.getElementById("chat-input");
+		if (_ni) _ni.value = _draft;
+	}
 }
 
 var CHAN_COLORS = [
@@ -2740,12 +2300,13 @@ function renderChat() {
 	// 否则视口会被重置——这就是"聊天记录跳到顶部"的直接来源。
 	var prevTop = msgsEl.scrollTop;
 	commitChatList(msgsEl, html);
-	if (state.chatStick !== false) {
+	if (state.chatStick === true) {
 		msgsEl.scrollTop = msgsEl.scrollHeight;
 	} else {
 		msgsEl.scrollTop = prevTop;
 	}
 	updateChatBadge();
+	updateChatOwner();
 }
 
 function updateChatBadge() {
@@ -2753,6 +2314,28 @@ function updateChatBadge() {
 	if (!badge) return;
 	badge.textContent = state.chatStage || "";
 	badge.style.display = "none";
+}
+
+// updateChatOwner 显示「webui 输入通道当前归属哪个 agent」。
+// 输入通道归 root agent 统一管理，本页只只读展示归属，不做定向注入。
+// 数据来源：/api/v1/status 的 input_channels（webui 通道的 owner 字段）。
+function updateChatOwner() {
+	var el = document.getElementById("chat-owner-badge");
+	if (!el) return;
+	var s = state.status || {};
+	var ics = s.input_channels || [];
+	var owner = "";
+	for (var i = 0; i < ics.length; i++) {
+		if (ics[i].name === "webui") {
+			owner = ics[i].owner || "";
+			break;
+		}
+	}
+	// owner 为空 = 未分配（归根内核默认）；否则显示目标 agent。
+	var label = owner ? owner : __("主 agent", "main agent");
+	el.textContent =
+		(owner ? __("归属: ", "Owner: ") : __("归属: ", "Owner: ")) + label;
+	el.style.display = "";
 }
 
 // 流式渲染分发：流式增量（只更新最后一条正文）vs 全量重建
@@ -2812,7 +2395,7 @@ function renderChatStreamChunk() {
 			if (tail) textEl.appendChild(document.createTextNode(tail));
 			el.__lastLen = c.length;
 		}
-		if (state.chatStick !== false) {
+		if (state.chatStick === true) {
 			try {
 				msgsEl.scrollTop = msgsEl.scrollHeight;
 			} catch (e) {}
@@ -2825,7 +2408,7 @@ function renderChatStreamChunk() {
 		rcPrev.textContent = last.reasoning_content
 			.replace(/[\s\n]+/g, " ")
 			.slice(0, 60);
-		if (state.chatStick !== false) {
+		if (state.chatStick === true) {
 			try {
 				msgsEl.scrollTop = msgsEl.scrollHeight;
 			} catch (e) {}
@@ -5343,6 +4926,20 @@ function connectSSE() {
 			rerenderChat();
 		} catch (ex) {}
 	});
+	// 内核更新进度/结果：回填「内核运维」卡的更新状态（跨重启的 SSE 事件，
+	// 服务端把 update_check/progress/result 也进了 sseEventRing，重连可补到结局）。
+	function _koUpdateMsg(p, kind) {
+		var s = "";
+		if (p && p.message) s = p.message;
+		else if (p && p.stage) s = p.stage;
+		else if (p && p.version) s = __("版本 ", "version ") + p.version;
+		else s = kind;
+		if (p && p.error) s += " · " + __("错误: ", "error: ") + p.error;
+		kernelUpdateProgress(s);
+	}
+	es.addEventListener("update_check", (e) => { try { _koUpdateMsg(JSON.parse(e.data).payload, "update_check"); } catch (_) {} });
+	es.addEventListener("update_progress", (e) => { try { _koUpdateMsg(JSON.parse(e.data).payload, "update_progress"); } catch (_) {} });
+	es.addEventListener("update_result", (e) => { try { _koUpdateMsg(JSON.parse(e.data).payload, "update_result"); } catch (_) {} });
 	es.addEventListener("terminal_output", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
@@ -6482,7 +6079,64 @@ function renderKernel() {
 		html += '<p style="color:var(--text-muted)">' + __("无", "None") + "</p>";
 	}
 	html += "</div>";
+	// 内核运维：更新 / 重启 / 关机（三动作一卡，无多余说明文字）。
+	html +=
+		'<div class="card"><h2>' + __("内核运维", "Kernel Ops") + "</h2>" +
+		'<div class="ko-row">' +
+		'<div class="ko-item"><div class="ko-lbl">' + __("更新", "Update") + "</div>" +
+		'<div class="ko-actions"><button class="btn btn-sm" onclick="kernelUpdateCheck()" id="ko-update-check">' + __("检查更新", "Check") + "</button>" +
+		'<button class="btn btn-sm btn-primary" onclick="kernelUpdateApply()" id="ko-update-apply">' + __("更新", "Update") + "</button></div>" +
+		'<div class="ko-status" id="ko-update-status"></div></div>' +
+		'<div class="ko-item"><div class="ko-lbl">' + __("重启", "Restart") + "</div>" +
+		'<div class="ko-actions"><button class="btn btn-sm" onclick="kernelRestart()">' + __("重启", "Restart") + "</button></div></div>" +
+		'<div class="ko-item"><div class="ko-lbl">' + __("关机", "Shutdown") + "</div>" +
+		'<div class="ko-actions"><button class="btn btn-sm nav-danger" onclick="kernelShutdown()">' + __("关机", "Shutdown") + "</button></div></div>" +
+		"</div></div>";
 	document.getElementById("tab-kernel").innerHTML = html;
+}
+
+// ===== 内核运维：更新检查 / 执行（进度经 SSE update_* 事件回填）=====
+async function kernelUpdateCheck() {
+	var st = document.getElementById("ko-update-status");
+	var btn = document.getElementById("ko-update-check");
+	if (st) st.textContent = __("检查中…", "Checking…");
+	if (btn) btn.disabled = true;
+	try {
+		var r = await api("/kernel/update", { method: "GET" });
+		if (btn) btn.disabled = false;
+		if (!st) return;
+		if (r && r.reason) { st.textContent = __("检查结果: ", "Result: ") + r.reason; return; }
+		var cur = (r && r.current) || "";
+		var latest = (r && r.latest) || "";
+		var hasUp = !!(r && r.has_update);
+		if (hasUp) {
+			st.innerHTML = __("发现新版本 ", "New version ") + escHtml(latest || "?") +
+				__("（当前 ", " (current ") + escHtml(cur || "?") + "）";
+		} else {
+			st.innerHTML = __("已是最新", "Up to date") +
+				(cur ? "（" + escHtml(cur) + "）" : "") + (latest ? __(" · 远端 ", " · remote ") + escHtml(latest) : "");
+		}
+	} catch (e) {
+		if (btn) btn.disabled = false;
+		if (st) st.textContent = __("检查失败: ", "Check failed: ") + e.message;
+	}
+}
+async function kernelUpdateApply() {
+	if (!confirm(__("立即更新内核？更新会下载并替换内核二进制，随后重启；期间的对话会中断。确认继续？", "Update the kernel now? It downloads and replaces the binary, then restarts; in-flight chats are interrupted. Proceed?"))) return;
+	var st = document.getElementById("ko-update-status");
+	var btn = document.getElementById("ko-update-apply");
+	if (st) st.textContent = __("已提交更新，正在下载/安装…", "Update submitted, downloading/installing…");
+	if (btn) btn.disabled = true;
+	try {
+		var r = await api("/kernel/update", { method: "POST", body: JSON.stringify({ reason: "webui ops page" }) });
+		if (r && r.error) { if (st) st.textContent = __("更新失败: ", "Update failed: ") + r.error; if (btn) btn.disabled = false; return; }
+	} catch (e) {
+		if (st) st.textContent = __("已发起更新（连接中断可能属正常，正在替换/重启）", "Update initiated (connection loss may be normal, replacing/restarting)");
+	}
+}
+function kernelUpdateProgress(msg) {
+	var st = document.getElementById("ko-update-status");
+	if (st) st.textContent = msg;
 }
 
 // ===== Star Map =====
@@ -9140,4 +8794,335 @@ async function waitForKernelBack() {
 		}
 	}
 	toast("内核 60 秒内未恢复。请检查：systemctl status homeagent", true);
+}
+
+
+// ───────────────────────── 通道拓扑（squarified treemap，纯 DOM，无 SVG） ─────────────────────────
+//
+// 用户设计：每个 agent 与它的输入/输出组成一个**正方形块**（左输入/中类型/右输出），
+// 块的大小按**分配的通道数量**定，全部块（含悬空、含空白填充块）共同拼成一个
+// **更大的正方形**且满铺无空洞 —— 即 squarified treemap。
+//
+// 动画：块在数据变化时**就地变换**（left/top/width/height 过渡 ⇒ 生长/收缩/移动），
+// 新块"出现"（缩放淡入）、消失的块"消失"（缩放淡出后再移除）。用**键控 DOM diff**
+// 复用节点，不整块重建 —— 这是"变换"能真正动画的前提。
+//
+// ★ 类型无关：只读 runtime 快照统一的 `agents` 段（id/type/state/channels）；
+//   `rt`=realtime 只是某种类型的能力位声明，前端绝不按类型名分支。
+
+var _rtTiles = {}; // id -> DOM 节点（键控复用，跨渲染保留以做过渡）
+
+function _rtH(s) {
+	return String(s == null ? "" : s).replace(/[<>&"]/g, (m) => m === "<" ? "&lt;" : m === ">" ? "&gt;" : m === "&" ? "&amp;" : "&quot;");
+}
+
+// _rtAgentIndex：把 agents 段 + 输入归属 + resident 段整理成"每个 agent 的输入/输出/繁忙"。
+function _rtAgentIndex(runtimeSnapshot) {
+	var rootID = runtimeSnapshot.agent_id || "";
+	var list = (runtimeSnapshot.agents && runtimeSnapshot.agents.agents) || [];
+	var residents = runtimeSnapshot.residents || [];
+	var resMap = {};
+	residents.forEach((r) => { if (r && r.id) resMap[r.id] = r; });
+	var inputs = runtimeSnapshot.input_channels || [];
+	var outChans = (runtimeSnapshot.channels || []).filter((c) => c.direction === "out" || c.direction === "io");
+
+	var result = [];
+	var byId = {};
+	var colors = rtOwnerColors();
+	function ensure(id, type, state, child, channelsArr) {
+		if (byId[id]) return byId[id];
+		var a = { id: id, type: type || "", state: state || "", child: !!child,
+			inputs: [], outputs: [], load: 0, color: colors[result.length % colors.length],
+			res: resMap[id] || null, ownCh: Array.isArray(channelsArr) ? channelsArr.slice() : [] };
+		byId[id] = a; result.push(a); return a;
+	}
+	list.forEach((x) => { ensure(x.id, x.type, x.state, x.child, x.channels); });
+	if (rootID && !byId[rootID]) ensure(rootID, "", "running", false, null);
+
+	// 输入归属：先按 owner（权威），再按各实例 channels 兜底，剩余进悬空。
+	var claimed = {};
+	inputs.forEach((c) => {
+		var o = c.owner || ""; if (o === rootID) o = "";
+		if (o && byId[o]) { byId[o].inputs.push(c); claimed[c.name] = true; }
+		else if (!o && byId[rootID]) { byId[rootID].inputs.push(c); claimed[c.name] = true; }
+	});
+	inputs.forEach((c) => {
+		if (claimed[c.name]) return;
+		var hit = result.filter((a) => a.ownCh.indexOf(c.name) !== -1)[0];
+		if (hit) { hit.inputs.push(c); claimed[c.name] = true; }
+	});
+	var orphans = inputs.filter((c) => !claimed[c.name]);
+
+	// 输出 + 繁忙。
+	result.forEach((a) => {
+		if (!a.child) {
+			outChans.forEach((c) => { a.outputs.push(c.name); });
+		} else {
+			var allowed = a.res && a.res.allowed_outputs;
+			if (allowed && allowed.length) allowed.forEach((n) => { a.outputs.push(n); });
+			else a.inputs.forEach((c) => { if (c.output) a.outputs.push(c.output); });
+		}
+		a.outputs = a.outputs.filter((v, i, s) => v && s.indexOf(v) === i);
+		if (!a.child) a.load = rtLoadPct(runtimeSnapshot.scheduler || {}, false);
+		else if (a.res) a.load = rtLoadPct({
+			ready_queue_depth: a.res.ready_queue_depth, pending_interrupts: a.res.pending_interrupts,
+			suspend_stack: a.res.suspend_stack, interrupt_queues: a.res.interrupt_queues || [],
+		}, a.res.context_full);
+	});
+	return { agents: result, orphans: orphans, rootID: rootID };
+}
+
+// ---- squarified treemap：把重量列表铺满 0..W,0..H（正方形）----
+// 返回 [{i,x,y,w,h}]（相对像素，未含 gap 内缩），面积与 weight 成正比 ⇒ 满铺。
+function _rtSquarify(items, W, H) {
+	var total = items.reduce((a, it) => a + it.w, 0) || 1;
+	// 归一化到面积 W*H。
+	var area = W * H / total;
+	var nodes = items.map((it, i) => ({ i: i, a: it.w * area }));
+	var out = [];
+	var X = 0, Y = 0, Wc = W, Hc = H;
+
+	function worst(row, side) {
+		if (!row.length) return Infinity;
+		var sum = 0, mx = 0, mn = Infinity;
+		row.forEach((r) => { sum += r.a; if (r.a > mx) mx = r.a; if (r.a < mn) mn = r.a; });
+		var s2 = sum * sum, side2 = side * side;
+		return Math.max((side2 * mx) / s2, s2 / (side2 * mn));
+	}
+	function layoutRow(row, horiz, side, start, fixed) {
+		var sum = row.reduce((a, r) => a + r.a, 0);
+		var thick = sum / side; // 该行厚度
+		var pos = start;
+		row.forEach((r) => {
+			var len = r.a / thick;
+			if (horiz) { r.x = pos; r.y = fixed; r.w = len; r.h = thick; }
+			else { r.x = fixed; r.y = pos; r.w = thick; r.h = len; }
+			pos += len;
+		});
+		return thick;
+	}
+
+	var rest = nodes.slice();
+	while (rest.length) {
+		var horiz = Wc >= Hc;           // 沿长边铺行
+		var side = horiz ? Wc : Hc;     // 行长方向
+		var row = [];
+		var best = Infinity;
+		var idx = 0;
+		while (idx < rest.length) {
+			var cand = row.concat([rest[idx]]);
+			var w = worst(cand, side);
+			if (row.length === 0 || w <= best) { row = cand; best = w; idx++; }
+			else break;
+		}
+		// 铺这一行
+		var fixed = horiz ? Y : X;
+		var start = horiz ? X : Y;
+		var thick = layoutRow(row, horiz, side, start, fixed);
+		if (horiz) { Y += thick; Hc -= thick; } else { X += thick; Wc -= thick; }
+		rest = rest.slice(row.length);
+	}
+	// 从内部坐标整理成输出
+	nodes.forEach((r) => { out.push({ i: r.i, x: r.x, y: r.y, w: r.w, h: r.h }); });
+	return out;
+}
+
+// _rtTileInner 生成一个块的内部内容（左输入 / 中卡片 / 右输出）。
+function _rtTileInner(b, w, h) {
+	// 左右两侧：正方形风格的小格**铺满各自区域**（1fr 网格，无留白、无圆角）；
+	// 某侧没有通道则该侧消失、中间类型块向那侧扩展（中间块不限大小）。
+	// 通道数只决定 agent 大块之间的相对大小（外层 treemap），不影响这里"是否铺满"。
+	var isOrphan = !!b.orphan;
+	var nin = (b.inputs || []).length;
+	var nout = (b.outputs || []).length;
+	var hasIn = nin > 0, hasOut = nout > 0;
+	var sidesN = (hasIn ? 1 : 0) + (hasOut ? 1 : 0);
+
+	// 侧宽：两侧都有各占 34%，仅一侧占 42%，无则 0；剩余给中间块。
+	var sideW = sidesN === 2 ? Math.round(w * 0.34) : (sidesN === 1 ? Math.round(w * 0.42) : 0);
+	if (sideW < 0) sideW = 0;
+	var midW = w - sideW * sidesN;
+	if (midW < 60 && sidesN > 0) { // 中间块至少留一点，否则全是格子
+		var give = Math.max(0, sideW - Math.max(0, (w - 60) / sidesN));
+		sideW -= give; midW = w - sideW * sidesN;
+	}
+
+	// 选列数 k：使格子宽(sideW/k) 与 高(h/rows) 最接近 1（尽量正方形），1..4。
+	function pickK(n) {
+		var best = { k: 1, score: Infinity };
+		var maxK = Math.max(1, Math.min(n, 4));
+		for (var k = 1; k <= maxK; k++) {
+			var rows = Math.ceil(n / k);
+			var cw = sideW / k, ch = h / rows;
+			var score = Math.abs(cw / ch - 1);
+			if (score < best.score) best = { k: k, score: score };
+		}
+		return best.k;
+	}
+	function grid(list, isIn) {
+		if (!list || !list.length) return "";
+		var k = pickK(list.length);
+		var rows = Math.ceil(list.length / k);
+		var cells = list.map(function (ch) {
+			var nm = isIn ? (ch && ch.name != null ? ch.name : ch) : (ch != null ? ch : "");
+			var cap = isIn && ch && ch.capacity ? ch.capacity : "";
+			var tt = _rtH(nm) + (cap ? " · " + _rtH(cap) : "");
+			// 底色/边框一律用 CSS 变量（浅/深主题自动适配）；仅"输入"侧叠一层实例强调色着色。
+			var accent = isIn
+				? "background:color-mix(in srgb, " + b.color + " 16%, var(--bg-input));border-color:color-mix(in srgb, " + b.color + " 45%, var(--border-color))"
+				: "background:var(--bg-input);border-color:var(--border-color)";
+			return '<div class="tp-sq ' + (isIn ? "tp-sq-in" : "tp-sq-out") + '" data-ch="' + _rtH(nm) +
+				'" title="' + tt + '" style="' + accent + '"><span class="tp-sq-lb">' + _rtH(nm) + "</span></div>";
+		}).join("");
+		// 1fr 铺满：格数与行列填满整个网格；grid 自身 width=sideW、height=100%。
+		return '<div class="tp-grid ' + (isIn ? "tp-grid-in" : "tp-grid-out") +
+			'" style="flex:0 0 ' + sideW + "px;grid-template-columns:repeat(" + k +
+			",1fr);grid-template-rows:repeat(" + rows + ',1fr)">' + cells + "</div>";
+	}
+	var inGrid = hasIn ? grid(b.inputs, true) : "";
+	var outGrid = hasOut ? grid(b.outputs, false) : "";
+
+	var mid;
+	if (isOrphan) {
+		mid = '<div class="tp-card tp-card-orphan">' + _rtH(__("悬空", "orphan")) + "</div>";
+	} else {
+		// 类型行：仅当与 id 不同才显示（避免 main/main 这类重复）。
+		var showType = b.type && b.type !== b.id;
+		mid = '<div class="tp-card" data-agent="' + _rtH(b.id) + '" style="--card-accent:' + b.color + '">' +
+			'<div class="tp-card-id" title="' + _rtH(b.id) + '">' +
+			'<i class="tp-dot"></i>' + _rtH(b.id || "—") + "</div>" +
+			(showType ? '<div class="tp-card-type">' + _rtH(b.type) + "</div>" : "") +
+			'<div class="tp-card-bar"><i style="width:' + Math.max(2, b.load || 0) + '%"></i></div>' +
+			'<div class="tp-card-load">' + (b.load || 0) + "% " + _rtH(__("繁忙", "busy")) + "</div></div>";
+	}
+	var midStyle = midW > 0 ? ' style="flex:0 0 ' + midW + 'px"' : ' style="flex:1"';
+	return inGrid + '<div class="tp-mid"' + midStyle + ">" + mid + "</div>" + outGrid;
+}
+
+// _rtClipText 按像素估宽截断（全角按 1em，其余 0.56em）。
+function _rtClipText(text, maxPx, fontPx) {
+	var s = String(text == null ? "" : text), w = 0;
+	for (var i = 0; i < s.length; i++) {
+		var cw = s.charCodeAt(i) > 0x2e80 ? fontPx : fontPx * 0.56;
+		if (w + cw > maxPx) return s.slice(0, Math.max(1, i)) + "…";
+		w += cw;
+	}
+	return s;
+}
+
+// rtAgentTopologyBlocks：返回稳定容器（块由 _rtRenderTiles 键控增删，带过渡动画）。
+function rtAgentTopologyBlocks(runtimeSnapshot) {
+	var title = '<div class="rt-section-title">' +
+		__("通道拓扑", "Channel topology") + "</div>";
+	var idx = _rtAgentIndex(runtimeSnapshot);
+	var has = idx.agents.length || idx.orphans.length;
+	// 容器常驻（即便暂时没数据也保留，便于过渡到空）。
+	return title + '<div id="rt-topo-dom" class="tp-treemap">' +
+		(has ? "" : '<div class="rt-empty">' + __("暂无通道 / agent", "no channels / agents") + "</div>") + "</div>";
+}
+
+// _rtRenderTiles：真正把块键控渲染进容器（morph 提交后调用），带 treemap 布局与过渡。
+function _rtRenderTiles(runtimeSnapshot) {
+	var cont = document.getElementById("rt-topo-dom");
+	if (!cont) return;
+	var idx = _rtAgentIndex(runtimeSnapshot);
+	var boxes = idx.agents.slice();
+	if (idx.orphans.length) boxes.push({ id: "__orphan__", orphan: true, inputs: idx.orphans, outputs: [], color: "#6b7280", load: 0 });
+
+	// 清掉空态占位。
+	var ph = cont.querySelector(".rt-empty"); if (ph) ph.remove();
+
+	var W = cont.clientWidth || 720;
+	if (W < 240) W = 720;
+	var H = W; // 整体正方形
+	var GAP = 8;
+
+	if (!boxes.length) {
+		// 全部消失：让已有块淡出。
+		Object.keys(_rtTiles).forEach((id) => {
+			var el = _rtTiles[id];
+			el.classList.add("tp-leave");
+			((e) => { setTimeout(() => { if (e.parentNode) e.parentNode.removeChild(e); }, 400); })(el);
+		});
+		_rtTiles = {};
+		return;
+	}
+
+	// 重量：通道数量（+1 保底，让没通道的 agent 也有可点面积）。
+	var items = boxes.map((b) => ({ b: b, w: Math.max(1, (b.inputs ? b.inputs.length : 0) + (b.outputs ? b.outputs.length : 0)) }));
+	var rects = _rtSquarify(items, W, H);
+
+	var seen = {};
+	rects.forEach((rc) => {
+		var b = items[rc.i].b;
+		var id = b.id;
+		seen[id] = true;
+		var el = _rtTiles[id];
+		var pw = Math.max(0, rc.w - GAP - 18), ph = Math.max(0, rc.h - GAP - 18);
+		var inner = _rtTileInner(b, pw, ph);
+		var styleObj = {
+			left: (rc.x + GAP / 2) + "px", top: (rc.y + GAP / 2) + "px",
+			width: Math.max(0, rc.w - GAP) + "px", height: Math.max(0, rc.h - GAP) + "px",
+		};
+		if (!el) {
+			// 新增：建节点、先以终态定位，再加"出现"类触发缩放淡入。
+			el = document.createElement("div");
+			el.className = "tp-tile" + (b.orphan ? " tp-box-orphan" : "");
+			el.style.setProperty("--box-accent", b.orphan ? "#6b7280" : b.color);
+			el.innerHTML = inner;
+			Object.keys(styleObj).forEach((k) => { el.style[k] = styleObj[k]; });
+			el.classList.add("tp-enter");
+			cont.appendChild(el);
+			_rtTiles[id] = el;
+		} else {
+			// 复用：内容变了就整体替换（保持外层节点 → 几何过渡生效），否则只切样式。
+			if (el.__inner !== inner) { el.innerHTML = inner; el.__inner = inner; }
+			el.classList.remove("tp-leave");
+			Object.keys(styleObj).forEach((k) => { el.style[k] = styleObj[k]; });
+		}
+		el.__inner = inner;
+	});
+
+	// 消失的块：缩放淡出后移除。
+	Object.keys(_rtTiles).forEach((id) => {
+		if (seen[id]) return;
+		var el = _rtTiles[id];
+		delete _rtTiles[id];
+		el.classList.add("tp-leave");
+		setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 420);
+	});
+
+	// 重建索引（供 SSE 边缘高亮定位）。
+	_rtBoxIn = {}; _rtBoxOut = {}; _rtBoxAgent = {};
+	cont.querySelectorAll(".tp-tile").forEach((tile) => {
+		var card = tile.querySelector(".tp-card[data-agent]");
+		if (card) {
+			var aid = card.getAttribute("data-agent");
+			_rtBoxAgent[aid] = card;
+			tile.querySelectorAll(".tp-chip-out").forEach((c) => {
+				var ch = c.getAttribute("data-ch"); if (ch) _rtBoxOut[aid + "\u0000" + ch] = c;
+			});
+		}
+		tile.querySelectorAll(".tp-chip-in").forEach((c) => {
+			var ch = c.getAttribute("data-ch"); if (ch) _rtBoxIn[ch] = c;
+		});
+	});
+}
+
+// _rtFlashEl 给某个元素闪一下边缘（加类 → 动画结束移除）。
+function _rtFlashEl(el, cls) {
+	if (!el) return;
+	el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+	setTimeout(() => { el.classList.remove(cls); }, 750);
+}
+function rtFlashInput(source) {
+	var el = _rtBoxIn[source];
+	if (!el) return;
+	_rtFlashEl(el, "tp-flash-in");
+	var tile = el.closest && el.closest(".tp-tile");
+	if (tile) { var card = tile.querySelector(".tp-card[data-agent]"); if (card) _rtFlashEl(card, "tp-flash-agent"); }
+}
+function rtFlashOutput(agentID, channel) {
+	var el = _rtBoxOut[agentID + "\u0000" + channel];
+	if (el) _rtFlashEl(el, "tp-flash-out");
 }

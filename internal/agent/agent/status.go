@@ -10,7 +10,9 @@ import (
 
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
+	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	"github.com/JianFeeeee/HologramAgent/internal/meta"
+	"github.com/JianFeeeee/HologramAgent/internal/recovery"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
@@ -128,7 +130,6 @@ func collectKernelStatus(
 	// Tools
 	if toolReg != nil {
 		// ★ 只给**摘要**，不给完整定义（2026-10-26 实测）。
-		//
 		// 原先直接塞 GetToolDefs()：173 个工具的完整 Description + Parameters
 		// JSON ⇒ healthcheck_kernel 单条结果 **98,989 tokens**（预算 65,375 的 151%），
 		// 一轮对话里它就把上下文塞满，还拖慢每一次后续往返。
@@ -170,7 +171,40 @@ func collectKernelStatus(
 		}
 	}
 
+	// Boot：内核启动态（普通 / 安全模式）+ 恢复轮次（guard 经 rounds.json 交接）。
+	// webui 靠它渲染蓝屏页；正常启动下 Mode="normal" + 零轮次。
+	status.Boot = bootStatus()
+
 	return status
+}
+
+// bootStatus 合成内核启动态。
+//
+// 数据来源两处（均在 kstate 挂载点上，未装配时零值）：
+//   - Mode：kstate.BootMode（"normal" | "failback"；failback 对外表现为 safemode）。
+//   - Round/MaxRounds/Exhausted/LastCause/HandoffPending：guard 每轮写的 rounds.json。
+func bootStatus() sdk.BootStatus {
+	b := sdk.BootStatus{Mode: "normal"}
+	ks := kstate.Get()
+	if ks == nil {
+		return b
+	}
+	if ks.BootMode == "failback" {
+		b.Mode = "safemode"
+		b.Recovering = true
+	}
+	if ks.DataDir != "" {
+		r := recovery.LoadRounds(recovery.RoundsPath(ks.DataDir))
+		b.Round = r.Attempt
+		b.MaxRounds = r.MaxAttempts
+		b.Exhausted = r.Exhausted
+		b.LastCause = r.LastCause
+		b.HandoffPending = r.HandoffPending
+		if b.Exhausted {
+			b.Recovering = false // 预算耗尽：不再“正在恢夐”，等用户选择
+		}
+	}
+	return b
 }
 
 // NewRuntimeSection 是**基座注册**的 "runtime" 段（与任何 agent 无关）。
@@ -204,3 +238,45 @@ func NewLLMSection(providerName string, sourceCount int) LLMStatus {
 //   而且入参是驻留子的私有类型（基座不认识它）。
 //   驻留子的状态面由 `resident` 自己的 `SchedulerStatus()` / `ResidentInfo`
 //   提供，经实例登记表读，不经过基座。
+
+// agentsStatusSnapshot 合成内核内**全部 agent 实例的身份列表**（根 + 全部子）。
+//
+// ★ 类型是基座持有的事实：
+//   - 根实例：`a.cfg.TypeName`（建实例时内核填入）
+//   - 子实例：`a.children` 里每个 `Entry.Kind()` / `Entry.State()`
+//
+// 基座在 Start() 的注册面把它注册成 "agents" 段，经 SDK 状态面暴露。
+// 消费方（webui 通道拓扑等）读它拿"编号/类型"，不需自己拼或去登记表猜。
+func (a *Agent) agentsStatusSnapshot() sdk.AgentsStatus {
+	if a == nil {
+		return sdk.AgentsStatus{}
+	}
+	rootType := a.cfg.TypeName
+	if rootType == "" {
+		rootType = TypeNameMain
+	}
+	out := sdk.AgentsStatus{
+		RootID: string(a.id),
+		Agents: []sdk.AgentBrief{{
+			ID:    string(a.id),
+			Type:  rootType,
+			State: "running",
+			Child: false,
+		}},
+	}
+	for _, e := range a.children.All() {
+		b := e.Base()
+		id := ""
+		if b != nil {
+			id = b.ID
+		}
+		out.Agents = append(out.Agents, sdk.AgentBrief{
+			ID:       id,
+			Type:     string(e.Kind()),
+			State:    e.State(),
+			Child:    true,
+			Channels: e.Channels(),
+		})
+	}
+	return out
+}

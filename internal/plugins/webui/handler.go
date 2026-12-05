@@ -167,6 +167,9 @@ type Handler struct {
 	streamMu  sync.Mutex
 	streams   map[int64]chan string
 	streamSeq int64
+	// streamAgent 记录每条 SSE 连接的**订阅过滤**（agent_id；空 = 全量，兼容旧前端）。
+	// E2：`/api/v1/chat/events?agent=<id>` 只推该 agent 的事件；无 ?agent = 全量。
+	streamAgent map[int64]string
 	// deltaSinks 是本进程内**需要 token 级增量**的消费者（SSE 连接、
 	// OpenAI 兼容端点）。它们是插件的内部函数注册，不是事件订阅者 ——
 	// 没有事件类型、没有跨进程、生命周期跟随调用方（defer 注销）。
@@ -175,8 +178,12 @@ type Handler struct {
 
 	chatMu      sync.Mutex
 	chatHistory []ChatMsg
-	pendingIdx  int   // chatHistory 中正在进行的 assistant 消息索引，-1 表示无
-	chatSeq     int64 // 已分配的最大序号；单调递增，作增量查询游标
+	pendingIdx  int // chatHistory 中正在进行的 assistant 消息索引（主/默认槽），-1 表示无
+	// pendingIdxByAgent 是**按 agentID 分槽**的进行中 assistant 索引（E3）。
+	// 主 agent 与并发子 agent 各自有自己的"正在生成的那条"——共用单槽
+	// 会把两条并发流的 toolcall/正文串到一起。空 key = 主/未知（回落到 pendingIdx）。
+	pendingIdxByAgent map[string]int
+	chatSeq           int64 // 已分配的最大序号；单调递增，作增量查询游标
 
 	// history 是聊天记录的独立存储（默认 <data>/webui_chat_history.json，
 	// 插件设置 history_file 可改）。
@@ -220,24 +227,26 @@ func NewHandler(s *sdk.PluginSDK) *Handler {
 		kc = s.KernelControl()
 	}
 	h := &Handler{
-		sdk:          s,
-		supervisor:   sup,
-		adapter:      ad,
-		config:       cfg,
-		startTime:    time.Now(),
-		knowledge:    ks,
-		tracker:      tr,
-		settings:     se,
-		kernelCtl:    kc,
-		pluginMgr:    pm,
-		status:       st,
-		llm:          llm,
-		termView:     pluginview.NewTerminalView(),
-		sessions:     make(map[string]time.Time),
-		loginLimiter: newLoginLimiter(loginMaxFails, loginWindow),
-		pendingIdx:   -1,
-		chatMsgCache: make(map[string]*chatMsgEntry),
-		sseEvents:    newSSEEventRing(200),
+		sdk:               s,
+		supervisor:        sup,
+		adapter:           ad,
+		config:            cfg,
+		startTime:         time.Now(),
+		knowledge:         ks,
+		tracker:           tr,
+		settings:          se,
+		kernelCtl:         kc,
+		pluginMgr:         pm,
+		status:            st,
+		llm:               llm,
+		termView:          pluginview.NewTerminalView(),
+		sessions:          make(map[string]time.Time),
+		streamAgent:       make(map[int64]string),
+		loginLimiter:      newLoginLimiter(loginMaxFails, loginWindow),
+		pendingIdx:        -1,
+		pendingIdxByAgent: make(map[string]int),
+		chatMsgCache:      make(map[string]*chatMsgEntry),
+		sseEvents:         newSSEEventRing(200),
 		// 聊天记录独立存储：默认 <data>/webui_chat_history.json，
 		// 插件设置 history_file 可改（相对路径按 data 目录解析）。
 		history: newHistoryStore(resolveHistoryFile(settingString(se, "history_file"), webDataDir)),
@@ -510,7 +519,10 @@ func (h *Handler) Handler() http.Handler {
 	// gzip 夹在 proxyDispatch 与 logged 之间：proxyDispatch 命中时直接
 	// return，响应来自上游（其 Content-Encoding 由 httputil 处理），
 	// 我们不插手；门户自身的全部响应则都被压缩。
-	return h.proxyDispatch(gzipMW(h.logged(h.mux)))
+	//
+	// ★ safeModeGate 夹在 gzipMW 内侧、logged 外侧：安全模式下几乎所有
+	//   业务路径被拦成蓝屏页（不需要登录即可看到）。
+	return h.proxyDispatch(gzipMW(h.logged(h.safeModeGate(h.mux))))
 }
 
 func (h *Handler) proxyDispatch(next http.Handler) http.Handler {
@@ -534,6 +546,10 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// 危险一个量级 —— 关机之后只能 ssh 上去才能恢复。
 	mux.HandleFunc("/api/v1/kernel/restart", h.requireAPI(h.handleKernelRestart))
 	mux.HandleFunc("/api/v1/kernel/shutdown", h.requireAPI(h.handleKernelShutdown))
+	// 安全模式（蓝屏页）：状态查询 + 「继续尝试」。两者**不套 requireAPI**
+	// —— 蓝屏页本身在未登录时也要能显示（用户此时最需要知道"系统在安全模式"）。
+	mux.HandleFunc("/api/v1/safemode/status", h.handleSafeModeStatus)
+	mux.HandleFunc("/api/v1/safemode/continue", h.handleSafeModeContinue)
 	// 内核更新：GET 检查 / POST 升级 —— 与 agent 工具、CLI 共享
 	// internal/update 同一底层（见 kernel_update.go 头注释）。
 	mux.HandleFunc("/api/v1/kernel/update", h.requireAPI(h.handleKernelUpdate))
@@ -778,32 +794,47 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 // ── 活着的 SSE 连接（插件自己的状态，不是事件总线）──
 
 // addStream 登记一路 SSE 连接，返回其发送通道与注销函数。
-func (h *Handler) addStream() (chan string, func()) {
+//
+// agentFilter 非空 ⇒ 该连接只接收 payload.agent_id 匹配的事件（E2）；
+// 空 ⇒ 全量（兼容旧前端）。
+func (h *Handler) addStream(agentFilter string) (chan string, func()) {
 	ch := make(chan string, 2048)
 	h.streamMu.Lock()
 	if h.streams == nil {
 		h.streams = make(map[int64]chan string)
 	}
+	if h.streamAgent == nil {
+		h.streamAgent = make(map[int64]string)
+	}
 	h.streamSeq++
 	id := h.streamSeq
 	h.streams[id] = ch
+	h.streamAgent[id] = agentFilter
 	h.streamMu.Unlock()
 	return ch, func() {
 		h.streamMu.Lock()
 		delete(h.streams, id)
+		delete(h.streamAgent, id)
 		h.streamMu.Unlock()
 	}
 }
 
-// sendToStreams 把一行 SSE 内容写给**当前所有连接**。
+// sendToStreams 把一行 SSE 内容写给**匹配的**连接。
 //
-// ★ 这是插件的**扇出**，不是发布/订阅：没有事件类型、没有订阅者身份、
-// 也没有跨进程。将来要按连接过滤（例如只推给某个会话页），在这里加参数即可。
+// ★ 按连接过滤（E2）：连接登记了 agentFilter 的，只收到 payload.agent_id
+//
+//	匹配的事件；未登记（空）的收到全量（兼容旧前端）。事件没有 agent_id 的
+//	（如 update_* / system）只推给全量连接 —— 按 agent 订阅的连接看不到
+//	这类内核级通知，避免与“某实例的对话流”混淆。
 func (h *Handler) sendToStreams(eventType, id, data string) {
+	agent := agentIDOfPayload(data)
 	h.streamMu.Lock()
 	targets := make([]chan string, 0, len(h.streams))
-	for _, ch := range h.streams {
-		targets = append(targets, ch)
+	for sid, ch := range h.streams {
+		flt := h.streamAgent[sid]
+		if flt == "" || (agent != "" && flt == agent) {
+			targets = append(targets, ch)
+		}
 	}
 	h.streamMu.Unlock()
 	for _, ch := range targets {
@@ -812,7 +843,6 @@ func (h *Handler) sendToStreams(eventType, id, data string) {
 }
 
 // ── 增量的**内部投递**（插件的函数注册，不是事件订阅）──
-
 // addDeltaSink 登记一个增量消费者，返回注销函数。
 //
 // ★ 与 `addStream` 的分工：stream 是"写 SSE 行"的连接，deltaSink 是

@@ -77,10 +77,41 @@ type KernelStatus struct {
 	// 口径：这是**进程生命周期内跨请求的累计**，与 /v1/chat/completions 回包里的
 	// usage（单次请求）不同，两者不可互换。
 	Usage UsageStatus `json:"usage"`
+
+	// Boot 是**内核启动态**（2026-12-05）：普通启动 / 安全模式，以及安全模式下的
+	// 恢复轮次预算。webui 靠它渲染「蓝屏页」——安全模式常驻时显示恢复进度，
+	// 预算耗尽时显示「继续尝试 / 重启」。
+	//
+	// ★ 为什么不另立设施：boot 状态是「内核当前处于什么启动态」的**只读事实**，
+	// 与 Build/Usage 同层（都是内核自身的元状态）。webui 已经是内核插件、
+	// 经 StatusAPI 读快照，加一个字段即可，不需新接口/新设施。
+	Boot BootStatus `json:"boot"`
+}
+
+// BootStatus 是内核启动态（普通 / 安全模式）与安全模式下的恢复进度。
+// 字段来源：
+//   - Mode：装配期从 kstate.BootMode 填（normal | failback→映射为 safemode）。
+//   - Round/MaxRounds/Exhausted/LastCause：由 guard 每轮写入
+//     <data>/recovery/rounds.json，worker 装配期读回（worker 拿不到 guard 内存）。
+//   - HandoffPending：恢复成功但尚未交回主 agent（下一轮 normal boot）。
+type BootStatus struct {
+	// Mode 是启动模式："normal" | "safemode"。
+	Mode string `json:"mode"`
+	// Recovering 表示恢复梯子/恢复 agent 正在进行。
+	Recovering bool `json:"recovering"`
+	// Round 是当前恢复轮次（从 1 起）。
+	Round int `json:"round"`
+	// MaxRounds 是轮次预算上限（guard.recovery.max_attempts）。
+	MaxRounds int `json:"max_rounds"`
+	// Exhausted 表示轮次预算已耗尽（UI 据此显示「继续尝试 / 重启」选择页）。
+	Exhausted bool `json:"exhausted"`
+	// LastCause 是最近一轮失败的分类原因（healthy/unreachable/network_config/config/...）。
+	LastCause string `json:"last_cause,omitempty"`
+	// HandoffPending 表示恢复成功、待交回主 agent。
+	HandoffPending bool `json:"handoff_pending"`
 }
 
 // UsageStatus 是内核累计用量的对外视图。
-//
 // 字段语义与 agent.core 的 UsageTotals 一致（同一份数据源），
 // 放在 SDK 侧是为了让插件/外部调用方能读（Agent 内部类型不可导出）。
 type UsageStatus struct {
@@ -151,6 +182,31 @@ type SchedulerStatus struct {
 // SchedulerFrame 是中断栈里的一帧（供图形化展示"压了几层现场"）。
 type SchedulerFrame struct {
 	Task SchedulerTask `json:"task"`
+}
+
+// AgentBrief 是一个 agent 实例的身份简报（基座持有并暴露）。
+//
+// 类型来源：根实例是 `AgentConfig.TypeName`，子实例是 `child.Registry`
+// 里每个 Entry 的 `Kind()` —— 二者都是**基座持有的事实**，由基座在状态面
+// 统一注册，不经各类型自己拼、也不让消费方去登记表猜。
+type AgentBrief struct {
+	ID    string `json:"id"`
+	Type  string `json:"type"`  // main / resident / rt / worker / safemode / 插件类型…
+	State string `json:"state"` // running / contextfull / stopped …
+	Child bool   `json:"child"` // true=子实例，false=根实例
+	// Channels 是本实例**持有的输入通道名**（基座 `child.Entry.Channels()`；根为已划给它的）。
+	// 拓扑据此把输入通道归位、并派生输出（用 input_channels 里该通道的 `output` 回程）。
+	Channels []string `json:"channels,omitempty"`
+}
+
+// AgentsStatus 是内核内全部 agent 实例的身份列表（含根 + 全部子）。
+//
+// 放在 SDK 状态面后：webui 的通道拓扑可以按 `(id, type)` 直观展示
+// “编号 / 类型 / 繁忙率”，而不必猜类型。`busy` 是调用方（UI）根据
+// scheduler/resident 段自算的衍生态，基线只给身份。
+type AgentsStatus struct {
+	RootID string       `json:"root_id"`
+	Agents []AgentBrief `json:"agents"`
 }
 
 // ResidentStatus 是驻留式子 agent 的运行时视图。

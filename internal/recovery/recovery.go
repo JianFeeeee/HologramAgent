@@ -236,3 +236,59 @@ func LoadResult(path string) (*Result, error) {
 func ResultPath(dataDir string) string {
 	return filepath.Join(dataDir, "recovery", "recovery_result.json")
 }
+
+// ───────────────────────── 恢复轮次态（guard → worker 交接） ─────────────────────────
+//
+// guard 是 failback 轮次的权威（它决定第几轮、预算上限、是否耗尽）。
+// 而安全模式 worker 拿不到 guard 的内存 —— 所以 guard 在每轮写一份
+// `rounds.json`，worker 装配期读回，填进 KernelStatus.Boot 供 webui 渲染。
+//
+// 与 recovery_task.json / recovery_result.json 同一套文件协议：确定性、
+// 落盘（tmp 不必要 —— 单文件小、写失败不致命，读侧容错当零值）。
+
+// Rounds 是恢复轮次的共享快照（guard 写，worker 读）。
+type Rounds struct {
+	// Attempt 是当前进行中的轮次（1 起）。
+	Attempt int `json:"attempt"`
+	// MaxAttempts 是轮次预算上限（guard.recovery.max_attempts）。
+	MaxAttempts int `json:"max_attempts"`
+	// Exhausted 表示已耗尽：所有预算用完、进入最后手段前。
+	Exhausted bool `json:"exhausted"`
+	// LastCause 是最近一轮失败原因（take from recovery_result.cause）。
+	LastCause string `json:"last_cause,omitempty"`
+	// HandoffPending 表示恢复成功、待交回主 agent。
+	HandoffPending bool `json:"handoff_pending"`
+}
+
+func RoundsPath(dataDir string) string {
+	return filepath.Join(dataDir, "recovery", "rounds.json")
+}
+
+// SaveRounds 原子写回轮次态（tmp + rename）。
+func SaveRounds(path string, r *Rounds) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// LoadRounds 读回轮次态（不存在/损坏 ⇒ 零值，不报错：worker 装配期不该因它中止）。
+func LoadRounds(path string) *Rounds {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return &Rounds{}
+	}
+	var r Rounds
+	if err := json.Unmarshal(data, &r); err != nil {
+		return &Rounds{}
+	}
+	return &r
+}

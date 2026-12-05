@@ -234,6 +234,8 @@ func runGuard(dataDir string) {
 			if err := writeRecoveryTask(dataDir, cfg, failbackRound); err != nil {
 				log.Printf("[guard] write recovery task: %v", err)
 			}
+			// 写轮次态：安全模式 worker 装配期读它填 KernelStatus.Boot。
+			writeRounds(dataDir, failbackRound, cfg.Recovery.MaxAttempts, false, "", false)
 			boot = "failback"
 		} else if failbackDone {
 			boot = "failback"
@@ -283,6 +285,8 @@ func runGuard(dataDir string) {
 		case workerRecovered:
 			// failback 成功：重置失败轮次，交回主 agent（下一轮 normal boot）
 			log.Printf("[guard] failback recovery succeeded, handing back to main agent")
+			// 交回信号：worker 下一轮会 normal boot 拉起主 agent。
+			writeRounds(dataDir, failbackRound, cfg.Recovery.MaxAttempts, false, "", true)
 			failures = 0
 			failbackDone = false
 			failbackRound = 0
@@ -296,6 +300,7 @@ func runGuard(dataDir string) {
 			// failback 轮次内崩溃：读结果判定是否成功
 			if res, err := recovery.LoadResult(recovery.ResultPath(dataDir)); err == nil && res.Success {
 				log.Printf("[guard] failback round %d result success: %s", failbackRound, res.Quote())
+				writeRounds(dataDir, failbackRound, cfg.Recovery.MaxAttempts, false, res.Cause, true)
 				failures = 0
 				failbackDone = false
 				failbackRound = 0
@@ -303,6 +308,12 @@ func runGuard(dataDir string) {
 			}
 			if failbackRound >= cfg.Recovery.MaxAttempts {
 				log.Printf("[guard] failback exhausted after %d rounds, L2 last_resort=%s", failbackRound, cfg.LastResort)
+				// 预算耗尽：worker 侧的蓝屏页据此显示「继续尝试 / 重启」。
+				cause := ""
+				if res, err := recovery.LoadResult(recovery.ResultPath(dataDir)); err == nil {
+					cause = res.Cause
+				}
+				writeRounds(dataDir, failbackRound, cfg.Recovery.MaxAttempts, true, cause, false)
 				if cfg.LastResortCfg.SnapshotBefore {
 					rollbackAgentFS(dataDir)
 				}
@@ -319,6 +330,11 @@ func runGuard(dataDir string) {
 			if err := writeRecoveryTask(dataDir, cfg, failbackRound); err != nil {
 				log.Printf("[guard] write recovery task: %v", err)
 			}
+			cause := ""
+			if res, err := recovery.LoadResult(recovery.ResultPath(dataDir)); err == nil {
+				cause = res.Cause
+			}
+			writeRounds(dataDir, failbackRound, cfg.Recovery.MaxAttempts, false, cause, false)
 			continue
 		}
 
@@ -565,6 +581,22 @@ func writeRecoveryTask(dataDir string, cfg *guardConfig, attempt int) error {
 		}
 	}
 	return recovery.SaveTask(recovery.TaskPath(dataDir), task)
+}
+
+// writeRounds 写恢复轮次态（guard → worker 交接）：worker 装配期读回填
+// KernelStatus.Boot，webui 靠它渲染蓝屏页（第几轮/预算/是否耗尽/原因）。
+// 写失败不致命（只记日志）：轮次态是展示辅助，不该阻断守护流程。
+func writeRounds(dataDir string, round, maxRounds int, exhausted bool, lastCause string, handoff bool) {
+	r := &recovery.Rounds{
+		Attempt:        round,
+		MaxAttempts:    maxRounds,
+		Exhausted:      exhausted,
+		LastCause:      lastCause,
+		HandoffPending: handoff,
+	}
+	if err := recovery.SaveRounds(recovery.RoundsPath(dataDir), r); err != nil {
+		log.Printf("[guard] write rounds: %v", err)
+	}
 }
 
 // rollbackAgentFS L2：guard 在 worker 离线时回滚 agentfs 最近快照（read changesets 逆应用）。
