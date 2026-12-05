@@ -12,6 +12,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	"github.com/JianFeeeee/HologramAgent/internal/supervisor"
+	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )
 
 // Module 提供代理生命周期守护。
@@ -22,7 +23,9 @@ func (Module) Requires() []string { return []string{kernelmod.FacConfig} }
 func (Module) Provides() []string { return []string{kernelmod.FacSupervisor} }
 
 func (Module) Init(ks *kstate.State) error {
-	sup := supervisor.New(ks.Cfg)
+	// ★ 配置从设施取（本模块已声明 Requires{FacConfig}）。
+	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
+	sup := supervisor.New(cfg)
 	if err := sup.Start(); err != nil {
 		log.Fatalf("start supervisor: %v", err)
 	}

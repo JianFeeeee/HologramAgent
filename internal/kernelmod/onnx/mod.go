@@ -14,12 +14,14 @@
 package onnx
 
 import (
+	"fmt"
 	"log"
 	"path/filepath"
 
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	"github.com/JianFeeeee/HologramAgent/internal/nlp"
+	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )
 
 // Module 初始化依存句法分析器。
@@ -30,10 +32,17 @@ func (Module) Requires() []string { return []string{kernelmod.FacConfig} }
 func (Module) Provides() []string { return []string{kernelmod.FacONNX} }
 
 func (Module) Init(ks *kstate.State) error {
+	// ★ 配置从**设施**取（不再读 ks.Cfg 裸字段）：本模块已声明
+	//   Requires{FacConfig} ⇒ 设施必然已 Provide（config 模块的 Init）。
+	//   "谁能读配置"由"你声明了吗"保证，不靠注释。
+	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
+	if cfg == nil {
+		return fmt.Errorf("onnx-parser：FacConfig 未提供 —— config 模块必须先完成")
+	}
 	modelPath := ks.CfgReg.GetString("core.agent.onnx_model_path", "")
 	onnxParser, err := nlp.NewONNXParser(nlp.ONNXConfig{
 		ModelPath: modelPath,
-		DataDir:   filepath.Join(ks.Cfg.Daemon.DataDir, "nlp"),
+		DataDir:   filepath.Join(cfg.Daemon.DataDir, "nlp"),
 	})
 	if err != nil {
 		log.Printf("[homed] warn: ONNX parser init: %v, using fallback", err)
