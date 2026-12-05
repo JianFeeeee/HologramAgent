@@ -21,3 +21,9 @@ package agent
 
 // TypeNameMain 是**主 agent** 的类型名（内核按配置选它拉起）。
 const TypeNameMain = "main"
+
+// TypeNameSafeMode 是**安全模式**根类型的类型名。
+//
+// 内核在 failback 启动时把根类型切到它（见 kernelmod/agent.buildAgent）。
+// 与 TypeNameMain 并列：两者都是"可作为根的类型"，一个走正常、一个走受限。
+const TypeNameSafeMode = "safemode"

@@ -2615,15 +2615,73 @@
        1) 字号统一可读（原来 9–11px 且低对比度，实机很难看清）；
        2) 颜色交给主题变量，切主题/配色时不用重算 SVG。
        长名截断由 JS 的 rtClip 负责（SVG 没有 text-overflow）。 */
-    .rt-topo-svg .tp-name { font-size: 12px; fill: var(--text-primary); }
-    .rt-topo-svg .tp-sub { font-size: 10.5px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
-    .rt-topo-svg .tp-val { font-size: 12.5px; font-weight: 700; fill: var(--text-primary); }
-    .rt-topo-svg .tp-lab { font-size: 11px; font-weight: 600; }
-    .rt-topo-svg .tp-warn { font-size: 10.5px; fill: #ffb86b; }
-    .rt-topo-svg .tp-hint { font-size: 10.5px; fill: var(--text-muted); }
-    .rt-topo-svg .tp-edge { fill: none; }
-    .rt-topo-svg .tp-edge-in { stroke-opacity: 0.45; stroke-width: 1.4; }
-    .rt-topo-svg .tp-edge-out { stroke-opacity: 0.35; stroke-width: 1.2; }
+    /* 通道拓扑：squarified treemap（每个 agent = 方块，纯 DOM，主题变量自适应） */
+    .tp-treemap {
+      position: relative;
+      width: 100%;
+      max-width: 560px;
+      aspect-ratio: 1 / 1;
+      margin: 8px auto 12px;
+    }
+    .tp-tile {
+      position: absolute;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px; padding: 8px;
+      border-radius: var(--radius-md);
+      background: var(--bg-input);
+      border: 1px solid var(--border-color);
+      overflow: hidden;
+      transition: left .45s cubic-bezier(.22,.61,.36,1), top .45s cubic-bezier(.22,.61,.36,1),
+                  width .45s cubic-bezier(.22,.61,.36,1), height .45s cubic-bezier(.22,.61,.36,1),
+                  opacity .3s ease, transform .3s ease, border-color .2s ease;
+      will-change: left, top, width, height;
+    }
+    .tp-tile.tp-enter { animation: tpTileEnter .42s cubic-bezier(.22,.61,.36,1) both; }
+    .tp-tile.tp-leave { opacity: 0; transform: scale(.86); pointer-events: none; }
+    @keyframes tpTileEnter { from { opacity: 0; transform: scale(.82); } to { opacity: 1; transform: scale(1); } }
+    .tp-grid-in, .tp-grid-out {
+      display: grid;
+      gap: 3px;
+      height: 100%;
+      min-width: 0;
+      flex: 0 0 auto;
+    }
+    .tp-sq {
+      display: flex; align-items: center; justify-content: center;
+      box-sizing: border-box;
+      border: 1px solid var(--border-color);
+      border-radius: 0;               /* 无圆角：格子拼接 */
+      overflow: hidden; min-width: 0; min-height: 0;
+      font-size: 13px; font-weight: 600; color: var(--text-primary);
+      transition: box-shadow .15s ease, border-color .15s ease, background .15s ease;
+    }
+    .tp-sq-lb { padding: 0 3px; line-height: 1.1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .tp-mid { display: flex; align-items: stretch; justify-content: center; min-width: 0; height: 100%; }
+    .tp-card {
+      display: flex; flex-direction: column; gap: 3px; align-items: center; justify-content: center;
+      padding: 6px 8px; border-radius: var(--radius-sm); align-self: stretch; height: 100%; width: 100%;
+      background: var(--bg-secondary);
+      border: 1.5px solid color-mix(in srgb, var(--card-accent) 60%, var(--border-color));
+      transition: box-shadow .15s ease, border-color .15s ease;
+    }
+    .tp-card-id { display:flex; align-items:center; gap:6px; font-size: 15px; font-weight: 800; color: var(--text-primary); max-width: 100%; overflow: hidden; white-space: nowrap; }
+    .tp-card-id .tp-dot { flex:0 0 auto; width:8px; height:8px; border-radius:50%; background: var(--card-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--card-accent) 22%, transparent); }
+    .tp-card-id { text-overflow: ellipsis; }
+    .tp-card-type { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+    .tp-card-bar { width: 100%; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text-muted) 22%, transparent); overflow: hidden; }
+    .tp-card-bar > i { display: block; height: 100%; border-radius: 3px; transition: width .4s ease; }
+    .tp-card-load { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+    .tp-card-orphan { color: var(--text-muted); font-size: 16px; font-weight: 700; border-style: dashed; }
+    .tp-box-orphan { border-style: dashed; }
+    @keyframes tpFlashIn { 0% { box-shadow: 0 0 0 2px rgba(var(--accent-rgb),0.9), 0 0 10px rgba(var(--accent-rgb),0.5); } 100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb),0); } }
+    @keyframes tpFlashOut { 0% { box-shadow: 0 0 0 2px rgba(var(--accent-strong-rgb),0.9), 0 0 10px rgba(var(--accent-strong-rgb),0.5); } 100% { box-shadow: 0 0 0 0 rgba(var(--accent-strong-rgb),0); } }
+    @keyframes tpFlashAgent { 0% { box-shadow: 0 0 0 2px var(--accent), 0 0 12px rgba(var(--accent-rgb),0.4); } 100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb),0); } }
+    .tp-flash-in { animation: tpFlashIn .72s ease-out; }
+    .tp-flash-out { animation: tpFlashOut .72s ease-out; }
+    .tp-flash-agent { animation: tpFlashAgent .72s ease-out; }
     /* 排队队列无级别：虚线框已在 .rt-qcell.rt-qcell-queued 处理 */
     /* 中断栈：栈顶在上，做出"层叠现场"的观感 */
     .rt-stack {
@@ -3141,3 +3199,19 @@
 .svc-tag-warn{background:var(--danger,#d1383d);color:#fff}
 .svc-path{color:var(--text-muted,#6e7284);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
 .svc-err{color:var(--danger,#d1383d);font-size:11px;margin-left:auto;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ===== 内核运维卡（更新 / 重启 / 关机）===== */
+.ko-row { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+.ko-item {
+  flex: 1 1 220px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.09);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 18px rgba(0,0,0,0.18) inset, 0 1px 0 rgba(255,255,255,0.05);
+}
+.ko-lbl { font-size: 15px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; }
+.ko-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ko-status { margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); min-height: 1em; word-break: break-word; }

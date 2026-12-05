@@ -297,7 +297,10 @@ func (h *Handler) handleRuntime(w http.ResponseWriter, r *http.Request) {
 		// 的 Sections 注释），基座不再承诺 scheduler/residents 的字段名。
 		"scheduler": sectionRaw(ks, "scheduler"),
 		"residents": sectionRaw(ks, "resident"),
-		"channels":  ks.Channels,
+		// agents：内核内全部 agent 实例身份（根 + 全部子；类型由基座持有并注册）。
+		// 前端拓扑靠它把通道归属的 owner id 换成"编号 + 类型"。
+		"agents":   sectionRaw(ks, "agents"),
+		"channels": ks.Channels,
 		// inputch 的登记与归属（谁注册、划给了哪个 agent、容量、默认回程）。
 		// 只给设备能力（channels）无法回答「这条输入归谁」——驻留子存在时这就是缺口。
 		"input_channels": ks.InputChannels,

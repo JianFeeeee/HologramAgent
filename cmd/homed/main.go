@@ -150,6 +150,13 @@ func main() {
 	ks.AgentWorkDir = agentWorkDir
 	ks.CLISocket = opt.cliSocket
 	ks.HTTPAddr = opt.httpAddr
+	// ★ BootMode 必须真正赋值（此前是「声明了但全仓无赋值」的死字段）。
+	//   两个消费方依赖它：
+	//     ① pluginhost 的内置插件对账（`ks.BootMode != "failback"` 才做全量对账；
+	//        安全模式按 allowlist 装子集，不做对账，否则会因 ExpectedBuiltins 缺失而 panic）；
+	//     ② 安全模式根 agent 的类型选择（failback ⇒ safemode 类型）。
+	//   取值与 `--boot` 一致（normal | failback）。
+	ks.BootMode = opt.boot
 	ks.Ctx, ks.Stop = context.WithCancel(context.Background())
 
 	// 装配全部内核模块（缺依赖/环/重名 ⇒ 这里就报错，不必等运行期）。
@@ -266,12 +273,11 @@ func main() {
 	var memoryCandidate func(kernelloop.OutputEvent)
 	_ = memoryCandidate
 
-	// L1 failback：受限 worker 启动即跑恢复梯子，结果以退出码交回 guard。
-	if opt.boot == "failback" {
-		runFailbackRecovery(opt.dataDir, cfgReg, luaVM,
-			kernelmod.MustValue[*agentProvider.ProviderManager](ks, kernelapi.FacLLM),
-			kernelmod.MustValue[string](ks, kernelapi.FacBaseAPIKey))
-	}
+	// L1 failback（安全模式）：**不在这里同步跑恢复梯子**（旧实现跑到就 os.Exit，
+	// worker 从不进入运行期 ⇒ webui 无机会常驻）。现在安全模式是**常驻**的：
+	// 根 agent 是 safemode 类型（buildAgent 在 failback 下切过去），运行期 + webui
+	// 正常起来；恢复由 worker 侧的轮次循环（runFailbackResident）推进，
+	// 它在下面的运行期起点之后作为 goroutine 启动。
 
 	// ---- 插件已完成调度（plugin-host 模块做的事）----
 	//
@@ -323,6 +329,15 @@ func main() {
 	//   那描述的是一个**已被 lazyKernelControl 修掉的旧需求**，留着只会误导
 	//   下一个人去调装配顺序。
 	pluginReg.SetKernelControl(&kernelControlImpl{restartCh: restartCh})
+
+	// ★ 安全模式常驻恢复：运行期（safemode agent + webui）已起之后，才起恢复循环。
+	//   它在后台推进确定性梯子；成功则 os.Exit(exitRecovered) 交回 guard，
+	//   预算耗尽则写 rounds.json（Exhausted）后常驻等用户选择（继续/重启）。
+	if opt.boot == "failback" {
+		go runFailbackResident(opt.dataDir, cfgReg, luaVM,
+			kernelmod.MustValue[*agentProvider.ProviderManager](ks, kernelapi.FacLLM),
+			kernelmod.MustValue[string](ks, kernelapi.FacBaseAPIKey))
+	}
 
 	log.Printf("[homed] main agent started, model=%s base=%s sources=%d adapters=%d",
 		cfg.LLM.Model, cfg.LLM.BaseURL, len(cfg.LLM.Sources), len(luaVM.ListAdapters()))
