@@ -169,10 +169,14 @@ func main() {
 	// ========================================================================
 	// ★ 内核装配：公共结构体 + 模块注册表（用户设计）
 	//
-	// Group 0（上面到这里的部分：平台门/心跳/日志/配置库/安全块）是
-	// **副作用顺序**要求，不进调度器 —— 依赖图表达不了"此动作必须在
-	// 那个动作之前生效"（图表达的是"我产出数据给他"）。见 kmod_group0 说明
-	// 与 bootstrap_order_test.go 的结构性判据。
+	// Group 0（上面到这里的部分：平台门/心跳/日志/配置库/安全块）目前仍在
+	// main 里顺序执行。★ 遗留：其中大部分**其实能进依赖图**（parseFlags /
+	// ensureDataDirs / NewConfigRegistry / securitymod.Prepare / ToConfig
+	// 都是"产出数据给他"的形态），尤其是 ToConfig 消费 security 的解密能力
+	// ——那正是图最擅长的边。真正不进图的只有 role==guard 分支与心跳首写
+	// （同一二进制里的另一个程序 + 对外部观察者的副作用）。
+	// 收进图的改造见 TODO（原此处引用 bootstrap_order_test.go，但该文件
+	// **从未存在**，是假守卫，已删引用）。
 	//
 	// 从 cfg 起全部改为**模块自声明依赖 + 注册表 + BFS 分层**：
 	//   · 公共数据统一在 kstate.State（不再散落各包包级变量）
@@ -339,10 +343,11 @@ func main() {
 
 	// 内核控制通道（WebUI 的重启/关机按钮走这里）。
 	//
-	// ★ 必须在插件加载**之前**注入：WebUI 在 Start 里取
-	//   s.KernelControl()，注入晚了它拿到 nil ⇒ 按钮永远报"不可用"。
-	//   装配顺序在模块化内核里由依赖图决定，而本行位于 agent 模块之后、
-	//   plugin-host 拉起插件之前 —— 正是需要的位置。
+	// ★ 注入**时序无关**：plghost 用 lazyKernelControl 晚绑定
+	//   （internal/plugin/registry.go:444），每次调用 resolve() 按当前注入值
+	//   解析。旧注释声称"必须在插件加载前注入、晚了按钮永远不可用"——
+	//   那描述的是一个**已被 lazyKernelControl 修掉的旧需求**，留着只会误导
+	//   下一个人去调装配顺序。
 	pluginReg.SetKernelControl(&kernelControlImpl{restartCh: restartCh})
 
 	log.Printf("[homed] main agent started, model=%s base=%s sources=%d adapters=%d",

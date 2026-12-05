@@ -16,7 +16,6 @@ type EventType = events.EventType
 type Event = events.Event
 
 const (
-	EventAgentLLMChain  = events.EventAgentLLMChain
 	EventReasoning      = events.EventReasoning
 	EventSystem         = events.EventSystem
 	EventTerminalOutput = events.EventTerminalOutput
