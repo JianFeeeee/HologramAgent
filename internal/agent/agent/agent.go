@@ -225,12 +225,13 @@ type Agent struct {
 	toolDefs     ToolDefsFace
 	contextStats ContextStats
 	depParser    func() (enabled bool, modelPath string)
-	// ── 主 agent 私有值（MountMainValues 写，基座不解释语义）──
-	fusionCfg    any
-	personality  any
-	personaStore any
-	cancelLLM    context.CancelFunc
-	llmMu        sync.Mutex
+	// ── 主 agent 私有值：已删（2026-12-05）──
+	//
+	// 人格是**配置项**（`core.agent.personal_prompt`），类型经 `a.Cfg()` 自取；
+	// 跨模态融合权重无消费方。基座不再代持任何具体类型的私有值 ——
+	// 用户裁定：「各个 agent 类型是完全一致的，只是内核按照配置自动拉起主 agent」。
+	cancelLLM context.CancelFunc
+	llmMu     sync.Mutex
 
 	// 进行中的**工具调用**取消函数集合（2026-10-31 加）。
 	//

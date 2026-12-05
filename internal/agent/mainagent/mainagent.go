@@ -76,13 +76,11 @@ func mainDescriptor() registry.Descriptor {
 			if err != nil {
 				return "", err
 			}
-			// ★ 主 agent 私有值：随装配料一起进来的（装配点放进 arg）。
-			//
-			// 2026-11-26 新旧对照实测：这一步缺失导致 `personality=false`
-			// （人格一个字节都没进提示词，而所有判定标准都是绿的）。
-			// 挂在这里而不是装配点「造完再挂」——`installState` 跑在
-			// Initialize（`Instantiate` 第②步）里，那时读不到后挂的值。
-			a.MountMainValues(arg["fusionCfg"], arg["personality"], arg["personaStore"])
+			// ★ 人格不走装配料（2026-12-05）：它是**配置项**
+			//   `core.agent.personal_prompt`，与 DistillInterval / MaxContextSize
+			//   等所有配置项同一形态 —— 由本类型经基座的配置读面 `a.Cfg()` 自取
+			//   （见 installState → loadPersonality）。装配点不再往 arg 里塞
+			//   私有键，基座也就不再有 personality / personaStore 字段。
 			// ★ 唯一的差别：根实例交回**内核**（子实例由各自 construct 登记）。
 			//   这不是"主 agent 特殊"，是**宿主不同**：根宿主接收根实例。
 			if rh, ok := host.(*agent.RootHost); ok {

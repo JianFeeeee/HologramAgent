@@ -28,12 +28,9 @@ import (
 	agentCore "github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	agentreg "github.com/JianFeeeee/HologramAgent/internal/agent/agentreg"
 	agentRegistry "github.com/JianFeeeee/HologramAgent/internal/agent/registry"
-	"github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelmod/agent/agenttype"
-	"github.com/JianFeeeee/HologramAgent/pkg/types"
 
-	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent"
 	"github.com/JianFeeeee/HologramAgent/internal/artifacts"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/semantic"
 	"github.com/JianFeeeee/HologramAgent/internal/nlp"
@@ -216,6 +213,14 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	// ★ AgentConfig 只剩**身份与父声明 + 配置读面**（docs §2 的 12 字段）。
 	//   设施句柄一律在构造之后挂载（MountSurface / MountProviders /
 	//   MountSemantic / SetToolExec）—— 那是 §2 结论 4 的落地形态。
+	// ★ 主 agent 的**类型**先由配置定下来（`core.agent.main_type`），
+	//   之后的目录派生、实例化、装配料全都用这个值 —— 不许在别处再写死
+	//   `TypeNameMain`。换一个类型只改配置，装配点一行不动。
+	mainType := strings.TrimSpace(cfgReg.GetString("core.agent.main_type", agentCore.TypeNameMain))
+	if mainType == "" {
+		mainType = agentCore.TypeNameMain
+	}
+
 	rootCfg := agentCore.AgentConfig{
 		ID:      "main",
 		Cfg:     cfgReg,
@@ -231,7 +236,10 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 		// 缺它的后果（实测）：`InstanceDir()` 返回空 ⇒ 上下文 savePath 为空
 		// ⇒ 超长工具结果落盘报「未配置持久化目录」⇒ 340k token 的召回正文
 		// 原样塞进上下文（正是§13 那条 single-event 超预算）。
-		WorkDir: filepath.Join(cfg.Daemon.DataDir, "agents", string(agentCore.TypeNameMain), "main"),
+		//
+		// ★ 目录里的类型段用 `mainType`（配置选中的那个），不是写死的主 agent 常量：
+		//   同一份装配对 resident / rt / worker 一视同仁，换类型只换目录名。
+		WorkDir: filepath.Join(cfg.Daemon.DataDir, "agents", mainType, "main"),
 	}
 
 	// ★ 造主 agent：走**唯一那张类型表的 Construct**（所有 agent 对内核一致）。
@@ -239,10 +247,6 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	// 内核把配置项放进 arg（`arg["cfg"]`），类型的 Construct 自己造实例并交回。
 	// 于是"谁来填这些配置项"的答案只有一个（内核），换主 agent 类型不改装配点。
 	rootHost := agentCore.NewRootHost(rootCfg)
-	mainType := cfgReg.GetString("core.agent.main_type", agentCore.TypeNameMain)
-	if mainType == "" {
-		mainType = agentCore.TypeNameMain
-	}
 	d, okType := agentRegistry.Lookup(mainType)
 	if !okType {
 		return nil, fmt.Errorf("agent: 主 agent 类型 %q 未注册（core.agent.main_type 配错了？已注册: %v）",
@@ -254,12 +258,13 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	//   为什么必须在这一步给：`installState` 跑在 Initialize 期内，而
 	//   `MountMainValues` 若是"造完之后再挂"，人格在 installState 里读到的
 	//   还是 nil（2026-11-26 新旧对照实测 `personality=false`，旧内核 true）。
+	//
+	// ★ 人格不进这里（2026-12-05）：它是配置项 `core.agent.personal_prompt`，
+	//   类型经 `AgentConfig.Cfg`（基座的配置读面）自己读 —— 与其他所有配置项
+	//   同一形态。装配点不替任何类型生产"私有值"。
 	rootArg := map[string]interface{}{
-		"cfg":          rootCfg,
-		"id":           "main",
-		"fusionCfg":    nil,
-		"personality":  loadPersonality(cfg, cfgReg),
-		"personaStore": config.RegistryPersonaStore{Reg: cfgReg},
+		"cfg": rootCfg,
+		"id":  "main",
 	}
 	if _, _, cerr := agentRegistry.Instantiate(d, rootHost, rootArg); cerr != nil {
 		return nil, fmt.Errorf("agent: 造主 agent（类型 %q）失败: %w", mainType, cerr)
@@ -435,36 +440,6 @@ func wirePluginSDK(k *kstate.State) {
 	}
 }
 
-// loadPersonality 载入人格（原 cmd/homed 的整块平移）。
-func loadPersonality(cfg *types.Config, cfgReg *config.ConfigRegistry) *agentPkg.Personality {
-	personalPath := filepath.Join(cfg.Daemon.DataDir, "personal", "personal.md")
-	personality, err := agentPkg.LoadPersonality(personalPath)
-	if err != nil {
-		log.Printf("[homed] warning: load personality: %v", err)
-	}
-	if personality != nil && personality.Content != "" {
-		log.Printf("[homed] persona source=file %s (takes precedence over config), %d bytes", personalPath, len(personality.Content))
-		if hints := agentPkg.PersonaStaleHints(personality.Content); len(hints) > 0 {
-			log.Printf("[homed] warning: persona file contains content that will rot %v -- migrate to config entry core.agent.personal_prompt "+
-				"(the default template has no version number; when asked for the version, use the runtime snapshot)", hints)
-		}
-	} else if pv := cfgReg.GetString("core.agent.personal_prompt", config.DefaultPersonaPrompt); strings.TrimSpace(pv) != "" {
-		personality = &agentPkg.Personality{Content: pv, Path: "(core.agent.personal_prompt)"}
-		log.Printf("[homed] persona source=config entry core.agent.personal_prompt, %d bytes", len(pv))
-	} else {
-		log.Printf("[homed] persona source=none (config entry empty and no persona file)")
-	}
-	return personality
-}
-
-// errMissing 报告"依赖的模块产物为 nil"。
-//
-// ★ 为什么立刻报错而不是让 nil 传下去：nil 读出零值后 continue 会在**很远
-// 的地方**变成模糊症状（如"模型没有配置"）。这里点出**是哪个模块的哪个
-// 产物缺失**，把排查成本从"追几小时"降到"看一行"。
-//
-// 措辞刻意点出"依赖图本应保证它非 nil" —— 若真出现，说明
-// ① 模块忘了声明依赖，或 ② Requires/Provides 设施名不一致（拼写漂移）。
 func errMissing(moduleName, facility string) error {
 	return fmt.Errorf("模块 %s 依赖的设施 %q 对应的数据为 nil —— "+
 		"依赖图本应保证它已就绪。两种可能：① 该模块没在 Requires 里声明这个依赖；"+
