@@ -24,7 +24,6 @@ import (
 	"unicode"
 
 	"github.com/JianFeeeee/HologramAgent/internal/artifacts"
-	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
 )
 
@@ -251,28 +250,6 @@ func IsValidEntityName(name string) bool {
 	}
 	return false
 }
-
-// ───────────────────────── MemoryOps 契约实现 ─────────────────────────
-
-// MemoryOps 实现 kernelapi.MemoryOps（零状态，可全局共用一实例）。
-//
-// ★ 它是**内核能力**，不是某个 agent 类型的私有物：任何类型经基座
-// （`Agent.CleanText` / `ExtractKeywords` / ...）使用同一份实现。
-type MemoryOps struct{}
-
-// NewMemoryOps 构造能力面（装配点 Provide 一次）。
-func NewMemoryOps() MemoryOps { return MemoryOps{} }
-
-var _ kernelapi.MemoryOps = MemoryOps{}
-
-func (MemoryOps) CleanText(text string) string                             { return CleanText(text) }
-func (MemoryOps) ExtractKeywords(text string) []string                     { return ExtractKeywords(text) }
-func (MemoryOps) MediaBlockID(mime string, data []byte) string             { return MediaBlockID(mime, data) }
-func (MemoryOps) SentenceBlockID(text string) string                       { return SentenceBlockID(text) }
-func (MemoryOps) ParseSortMode(s string) string                            { return ParseSortMode(s) }
-func (MemoryOps) SortRecent() string                                       { return string(model.SortRecent) }
-func (MemoryOps) SituationKeys(s model.Situation) []string                 { return SituationKeys(s) }
-func (MemoryOps) NewSituation(f ...model.SituationFeature) model.Situation { return NewSituation(f...) }
 
 // ───────────────────────── artifacts.Norm 归属判定 ─────────────────────────
 
