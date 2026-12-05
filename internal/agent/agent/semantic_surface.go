@@ -397,22 +397,6 @@ func (a *Agent) MountTypeFaces(toolDefs ToolDefsFace, stats ContextStats,
 	}
 }
 
-// MountMainValues 挂载**主 agent 私有值**（人格 / 人格落库面 / 跨模态融合权重）。
-//
-// ★ 基座只是"代为持有"：它读不出这些值的语义（`any` 形态），
-//
-//	类型自己用 `Wrap(a).st` 取回真值。这样基座包不 import 主 agent 的类型。
-func (a *Agent) MountMainValues(fusionCfg any, personality any, personaStore any) {
-	if a == nil {
-		return
-	}
-	a.semanticMu.Lock()
-	defer a.semanticMu.Unlock()
-	a.fusionCfg = fusionCfg
-	a.personality = personality
-	a.personaStore = personaStore
-}
-
 // toolDefsFace 返回类型交出的工具清单渲染面（nil ⇒ 用内核工具表兜底）。
 func (a *Agent) toolDefsFace() ToolDefsFace {
 	if a == nil {
@@ -441,27 +425,6 @@ func (a *Agent) depParserFace() func() (bool, string) {
 	a.semanticMu.RLock()
 	defer a.semanticMu.RUnlock()
 	return a.depParser
-}
-
-// MainValuesView 是主 agent 私有值的只读视图（基座不解释语义，只代为持有）。
-type MainValuesView struct {
-	FusionCfg    any
-	Personality  any
-	PersonaStore any
-}
-
-// MainValues 返回主 agent 私有值的只读视图（未挂载 ⇒ 全 nil）。
-func (a *Agent) MainValues() MainValuesView {
-	if a == nil {
-		return MainValuesView{}
-	}
-	a.semanticMu.RLock()
-	defer a.semanticMu.RUnlock()
-	return MainValuesView{
-		FusionCfg:    a.fusionCfg,
-		Personality:  a.personality,
-		PersonaStore: a.personaStore,
-	}
 }
 
 // PluginDirPath 返回插件目录（plgreload 用；未挂载 ⇒ ""）。

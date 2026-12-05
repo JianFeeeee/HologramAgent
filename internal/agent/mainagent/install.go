@@ -7,7 +7,6 @@ package mainagent
 import (
 	"time"
 
-	agentPkg "github.com/JianFeeeee/HologramAgent/internal/agent"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	mainmem "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/memory"
@@ -106,17 +105,16 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	//   `m.hasPluginSurface()`；需要跑阶段时用 `m.a.RunStage(...)`。
 	st.pluginReg = m.a.PluginHost()
 	st.pluginDir = m.a.PluginDirPath()
-	// ★ 主 agent 私有值由**本类型**装配（不经 AgentConfig，docs §2 结论）。
-	//   基座侧只留一份 `any` 以便状态面/工具面取用，语义归本包。
-	if v, ok := m.a.MainValues().FusionCfg.(CrossModalFusionConfig); ok {
-		st.fusionCfg = v
-	}
-	if p, ok := m.a.MainValues().Personality.(*agentPkg.Personality); ok {
-		st.personality = p
-	}
-	if v, ok := m.a.MainValues().PersonaStore.(PersonaStore); ok {
-		st.personaStore = v
-	}
+	// ★ 人格是**配置项**（`core.agent.personal_prompt`），由基座的配置读面
+	//   `a.Cfg()` 提供 —— 与 DistillInterval / MaxContextSize 等其他配置项
+	//   完全同一形态（用户裁定 2026-12-05）。
+	//
+	//   人格文件 `<DataDir>/personal/personal.md` 优先于配置项（现场改文件
+	//   立刻生效，运维实际用法）。两者都没有 ⇒ 无人格段。
+	st.personality = loadPersonality(m.a.Cfg(), m.a.DataDir())
+	st.personaStore = personaStoreOf(m.a.Cfg())
+	// fusionCfg（跨模态融合权重）保持零值：基座不再代持任何私有值，
+	// 需要时可在这里经 `m.a.Cfg().GetXxx("core.modal.fusion...")` 现读。
 	// ★ 蒸馏器的语义验证用**基座 syscall 的适配器**（docs §3.4）：
 	// 它需要"句 → 向量"，而词嵌入是内核设施（全进程一份）。
 	// 传实现对象会让本类型持有内核资产 —— 传适配器则只是一次转发。
