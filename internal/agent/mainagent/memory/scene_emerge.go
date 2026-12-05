@@ -3,6 +3,7 @@ package memory
 import (
 	"database/sql"
 	"fmt"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/semantic"
 	"sort"
 	"strings"
 	"time"
@@ -60,72 +61,19 @@ const (
 
 // SituationFeature 是一轮交互里的一个可观察信号，形如 `chan:qq`、`peer:group_1027`。
 
-// FeatureKey 返回规范化的特征串。Kind 与 Value 都过场景键归一化，
-// 保证 `chan:QQ` 与 `chan:qq` 是同一个特征。
-//
-// ★ 它原本是 `SituationFeature` 的方法。DTO 的声明已搬到
-// internal/kernelapi/model（纯数据、零业务依赖），而 Go 不允许在别的包上
-// 定义方法 ⇒ 按用户裁定（«funcs_in_memory»）降为**本包的包级函数**，
-// 行为逐字不变（归一化与权重表都属于本实现侧的语义知识）。
-func FeatureKey(f SituationFeature) string {
-	kind := NormalizeSceneKey(f.Kind)
-	val := NormalizeSceneKey(f.Value)
-	if kind == "" || val == "" {
-		return ""
-	}
-	return kind + ":" + val
-}
+// FeatureKey 转调 semantic.FeatureKey（情景签名纯计算全仓唯一一份）。
+func FeatureKey(f SituationFeature) string { return semantic.FeatureKey(f) }
 
-// Weight 返回该特征的权重（按 Kind）。
-func WeightOf(f SituationFeature) float64 {
-	switch NormalizeSceneKey(f.Kind) {
-	case "chan":
-		return wFeatChan
-	case "peer", "peer_group":
-		// 群与私聊都是「对话对象」这一维：都是最强的同一性信号。
-		// 分开 kind 是为了让 `peer:group_1` 与 `peer:user_1` 不互相命中，
-		// 不是让群身份降级成软信号（漏掉这里它就只剩 topic 权重 0.4）。
-		return wFeatPeer
-	case "tool":
-		return wFeatTool
-	case "topic":
-		return wFeatTopic
-	case "part":
-		return wFeatPart
-	default:
-		return wFeatTopic
-	}
-}
+// WeightOf 转调 semantic.WeightOf。
+func WeightOf(f SituationFeature) float64 { return semantic.WeightOf(f) }
 
 // Situation 是一轮交互的场面指纹（去重、上限裁剪后的特征集合）。
 
-// NewSituation 由若干特征构造指纹：归一化、去重、按权重降序裁剪到上限。
-func NewSituation(features ...SituationFeature) Situation {
-	seen := make(map[string]bool, len(features))
-	out := make([]SituationFeature, 0, len(features))
-	for _, f := range features {
-		k := FeatureKey(f)
-		if k == "" || seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, f)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return WeightOf(out[i]) > WeightOf(out[j]) })
-	if len(out) > maxSituationFeatures {
-		out = out[:maxSituationFeatures]
-	}
-	return Situation{Features: out}
-}
+// NewSituation 转调 semantic.NewSituation。
+func NewSituation(features ...SituationFeature) Situation { return semantic.NewSituation(features...) }
 
-// Keys 返回指纹的特征串列表。
-func SituationKeys(s Situation) []string {
-	out := make([]string, 0, len(s.Features))
-	for _, f := range s.Features {
-		out = append(out, FeatureKey(f))
-	}
-	return out
-}
+// SituationKeys 转调 semantic.SituationKeys。
+func SituationKeys(s Situation) []string { return semantic.SituationKeys(s) }
 
 // Empty 表示指纹里没有任何可判定的信号。
 func SituationEmpty(s Situation) bool { return len(s.Features) == 0 }

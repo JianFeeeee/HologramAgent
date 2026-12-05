@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/semantic"
 	"log"
 	"sort"
 	"strings"
@@ -826,14 +827,7 @@ const (
 //
 // 刻意不接受任何"看起来像"的字符串：这里只服务显式入参，
 // 认错会让调用方以为自己按时间排序了、实际拿到相关性顺序。
-func ParseSortMode(s string) SortMode {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "recent", "time", "newest":
-		return SortRecent
-	default:
-		return SortRelevance
-	}
-}
+func ParseSortMode(s string) SortMode { return SortMode(semantic.ParseSortMode(s)) }
 
 // Recall 保持原签名（相关性排序），委托给 RecallSorted。
 func (g *GraphDB) Recall(keywords []string, seedEntities []string, depth int, sessionFilter string) (*RecallResult, error) {

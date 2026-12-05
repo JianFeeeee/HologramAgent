@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/semantic"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -46,25 +45,10 @@ const archivedContextSource = "context_archived"
 //
 // 开放类词（「报告 / 对话 / 处理」这类真名词真动词）不在此列：它们在别的
 // 语境下可能是有意义的实体，挡不挡属于领域决策，不该由这个函数替使用者拍板。
-func IsNoiseEntity(name string) bool {
-	n := strings.TrimSpace(name)
-	if n == "" {
-		return true
-	}
-	if semantic.IsStopWord(n) {
-		return true
-	}
-	if n == archivedContextSource {
-		return true
-	}
-	return IsTemplateSummaryName(n)
-}
+func IsNoiseEntity(name string) bool { return semantic.IsNoiseEntity(name) }
 
-// IsTemplateSummaryName 判断实体名是否为模板摘要串（供调用方单独使用）。
-func IsTemplateSummaryName(name string) bool {
-	n := strings.TrimSpace(name)
-	return strings.HasPrefix(n, templateSummaryPrefix) && strings.Contains(n, templateSummaryMarker)
-}
+// IsTemplateSummaryName 转调 semantic（供调用方单独使用）。
+func IsTemplateSummaryName(name string) bool { return semantic.IsTemplateSummaryName(name) }
 
 // FilterNoiseTriples 丢弃任一端为噪音实体的三元组，保持原顺序。
 //
@@ -124,7 +108,7 @@ func FilterNoiseTriples(triples []Triple) []Triple {
 // ⇒ 两条判定线分开：IsNoiseEntity 管「像不像噪音词」（保守），
 //
 //	IsValidEntityName 管「能不能落库」（与 graph 层同一实现）。
-func IsValidEntityName(name string) bool { return validEntityName(name) }
+func IsValidEntityName(name string) bool { return semantic.IsValidEntityName(name) }
 
 // NoiseEntities 列出库中现存的噪音实体，按 mention_count 降序。
 func (g *GraphDB) NoiseEntities() ([]Entity, error) {

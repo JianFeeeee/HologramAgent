@@ -3,10 +3,10 @@ package memory
 import (
 	"database/sql"
 	"fmt"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/semantic"
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // ──────────────────────────────────────────────
@@ -45,83 +45,17 @@ import (
 //
 // 因此：规则即实现，不再有转发层；`ChannelScene` / `ToolScene` 是
 // 本包对外的场景键入口（测试与类型内部都用它）。
-// MaxKeyLen 是场景键的长度上限。场景键要进索引、要参与前缀比较，
-// 过长只说明有人把正文塞进了键里（那就该用句子/实体，而不是场景）。
-const MaxKeyLen = 96
+// MaxKeyLen 是场景键的长度上限（声明点已搬 semantic）。
+const MaxKeyLen = semantic.MaxKeyLen
 
-// Normalize 规范化场景键：按 `/` 分层、每层小写、层内空白与非法字符
-// 归一成 `_`（连续多个只留一个）。
-//
-// 为什么要归一：场景键是**索引键**，`chan:QQ` 与 `chan:qq` 必须是同一个场景，
-// 否则同一条规则会因为写入时大小写不同而分裂成两个召不齐的场景。
-//
-// 归一结果为空（全是非法字符）时返回空串，调用方应视为「没有场景」。
-func Normalize(key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	key = strings.ToLower(key)
+// Normalize 转调 semantic.Normalize（场景归一化全仓唯一一份）。
+func Normalize(key string) string { return semantic.Normalize(key) }
 
-	parts := strings.Split(key, "/")
-	segs := make([]string, 0, len(parts))
-	for _, p := range parts {
-		seg := normalizeSegment(p)
-		if seg != "" {
-			segs = append(segs, seg)
-		}
-	}
-	out := strings.Join(segs, "/")
-	if len(out) > MaxKeyLen {
-		out = strings.TrimRight(out[:MaxKeyLen], "/")
-	}
-	return out
-}
+// Channel 转调 semantic.Channel。
+func Channel(source string) string { return semantic.Channel(source) }
 
-// normalizeSegment 归一单层场景：小写、空白与非法字符 → `_`（压缩连续）。
-func normalizeSegment(seg string) string {
-	var b strings.Builder
-	lastUnderscore := false
-	for _, r := range seg {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r >= '\u4e00' && r <= '\u9fff',
-			r == ':' || r == '-' || r == '.':
-			b.WriteRune(r)
-			lastUnderscore = false
-		case r == '_' || unicode.IsSpace(r):
-			if !lastUnderscore && b.Len() > 0 {
-				b.WriteRune('_')
-				lastUnderscore = true
-			}
-		default:
-			// 其它字符（标点、表情）归一成 `_` 而不是静默丢弃：
-			// 「A/B」与「A_B」是两个不同的来源，不能塌成一个场景。
-			if !lastUnderscore && b.Len() > 0 {
-				b.WriteRune('_')
-				lastUnderscore = true
-			}
-		}
-	}
-	return strings.Trim(b.String(), "_")
-}
-
-// Channel 由输入/输出通道名构造场景键（`qq` → `chan:qq`）。
-func Channel(source string) string {
-	s := Normalize(source)
-	if s == "" {
-		return ""
-	}
-	return "chan:" + s
-}
-
-// Tool 由工具名构造场景键（`qq_get_message` → `tool:qq_get_message`）。
-func Tool(tool string) string {
-	s := Normalize(tool)
-	if s == "" {
-		return ""
-	}
-	return "tool:" + s
-}
+// Tool 转调 semantic.Tool。
+func Tool(tool string) string { return semantic.Tool(tool) }
 
 // NormalizeSceneKey 是 Normalize 的本包名（调用点在类型内部，语义更清楚）。
 func NormalizeSceneKey(key string) string { return Normalize(key) }

@@ -209,7 +209,6 @@ type Agent struct {
 	llm       kernelapi.LLMClient
 	extractor artifacts.Extractor
 	norm      artifacts.Norm
-	memOps    kernelapi.MemoryOps
 	// embedder 是**稀疏词嵌入**（fastText 词向量 + jieba）。零状态之外的一个
 	// 只读内存表，全进程一份 —— 装配点从 `FacEmbedder` 取，这里只按窄接口持用。
 	embedder Embedder
@@ -548,8 +547,13 @@ func New(cfg AgentConfig) *Agent {
 	a := &Agent{
 		id: cfg.ID,
 
-		// extractor / norm / memOps 是**语义计算能力**（docs §2 结论 4：
+		// extractor / norm 是**语义计算能力**（docs §2 结论 4：
 		// AgentConfig 不许放设施句柄）⇒ 由装配点在 New 之后 MountSemantic 挂载。
+		//
+		// ★ memOps 已删（2026-12-05）：记忆算子是**零状态纯函数**，
+		//   基座直接转调 `kernelapi/semantic`，不进实例字段 ——
+		//   于是所有类型/层级天然共用同一份实现（用户裁定：内核提供的是存算子，
+		//   通过基座暴露给类型，任何类型都可以使用）。
 		kernelSource: cfg.KernelSource,
 		parentID:     cfg.ParentID,
 		taskPrompt:   cfg.TaskPrompt,

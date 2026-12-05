@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/semantic"
 	"strings"
 	"time"
 )
@@ -29,10 +30,7 @@ import (
 //	都需要它。两边同一条规则、同一份实现（这里转调同形函数）——
 //	不 import 基座（那会成环），所以两边各自写**同一个哈希**：
 //	输入相同 ⇒ 输出逐字相同（无自动守护，靠 review）。
-func SentenceBlockID(text string) string {
-	h := sha256.Sum256([]byte(strings.TrimSpace(text)))
-	return "blk_src_" + hex.EncodeToString(h[:12])
-}
+func SentenceBlockID(text string) string { return semantic.SentenceBlockID(text) }
 
 // SentenceBlockSource 是原句块的 source 标记。
 const SentenceBlockSource = "sentence"
@@ -255,13 +253,7 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 // ★ 为何把 MIME 也掺进去：同样字节在不同 MIME 下是不同的媒体
 // （同一段字节按 image/png 与 application/octet-stream 解读得到不同结果），
 // 且 MIME 参与向量计算，掺入可避免「先入者定 MIME」的静默错配。
-func MediaBlockID(mime string, data []byte) string {
-	h := sha256.New()
-	h.Write([]byte(strings.TrimSpace(mime)))
-	h.Write([]byte{0})
-	h.Write(data)
-	return "blk_media_" + hex.EncodeToString(h.Sum(nil)[:12])
-}
+func MediaBlockID(mime string, data []byte) string { return semantic.MediaBlockID(mime, data) }
 
 // BlockByIDPrefix 按块 ID 的**前缀**取块（前缀唯一时命中）。
 //
