@@ -27,7 +27,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 )
 
-// compressNote 是折叠说明的正文（判据按它断言"折叠留下了可读痕迹"）。
+// compressNote 是折叠说明的正文（判定标准按它断言"折叠留下了可读痕迹"）。
 const compressNote = "[已折叠 %d 轮工具调用（共 %d 条消息）—— 这些工作已经做完，不必重做]"
 
 // compressWorkerContext 把中段折叠成一条说明，返回新切片（不改入参）。

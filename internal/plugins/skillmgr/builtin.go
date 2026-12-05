@@ -101,7 +101,7 @@ func materializeBuiltinSkills(skillsDir string) int {
 				// 没有 stamp / 内容被改过 ⇒ 默认保留（人可能改过措辞）。
 				//
 				// ★ 但有一种情况必须升级：这个是**内核在 stamp 机制之前写的**
-				// 旧版本。判据 = 磁盘上的 frontmatter version 明确低于内嵌版本。
+				// 旧版本。判定标准 = 磁盘上的 frontmatter version 明确低于内嵌版本。
 				//
 				// 为什么需要这一条（实测缺陷）：stamp 机制由 387ae94 引入，
 				// 而生产机上 kernel-plugins 是更早的内核写的（mtime 2026-10-26），
@@ -183,9 +183,9 @@ func sha256Hex(b []byte) string {
 //
 // 只在没有 stamp 时才被调用（有 stamp 的走 unmodified 判定）。
 //
-// 判据：磁盘文件的 frontmatter `version` 严格低于内嵌版本。
+// 判定标准：磁盘文件的 frontmatter `version` 严格低于内嵌版本。
 //
-// ## 为什么这条判据是安全的
+// ## 为什么这条判定标准是安全的
 //
 // 它只在"两份都能解析出版本号"且"磁盘更低"时返回 true：
 //
@@ -213,7 +213,7 @@ func builtinSkillOutdated(dir string, embedded []byte) bool {
 // skillVersionOf 从 SKILL.md 的 frontmatter 里取 version。
 //
 // 只认 frontmatter 块（首个 --- 到闭合 ---），不扫正文 —— 正文里的
-// `version:` 可能是示例代码，误读会让判据做出错误决定。
+// `version:` 可能是示例代码，误读会让判定标准做出错误决定。
 func skillVersionOf(content string) string {
 	lines := strings.Split(content, "\n")
 	in := false
@@ -252,7 +252,7 @@ func compareVersion(a, b string) int {
 	for i := 0; i < n; i++ {
 		// ★ 缺失段必须视为 "0"，不能留空串。
 		//
-		// 判据实测抓到过：留空串时 Atoi("") 失败 ⇒ 落到字符串比较
+		// 判定标准实测抓到过：留空串时 Atoi("") 失败 ⇒ 落到字符串比较
 		// ⇒ `"" < "0"` ⇒ "1.0" 被判成低于 "1.0.0"（错误，二者等价）。
 		// 后果是版本号少写一段的 skill 会被无谓地重复升级。
 		av, bv := "0", "0"

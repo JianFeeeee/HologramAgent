@@ -124,7 +124,7 @@ func logEvtHits(where string, evts []model.Evt) {
 //   · 把 `turnEvt.ToolResults` 改成深拷贝（很自然的"防御性拷贝"改动），
 //   · 或调整 Append 与 emitMemoryCandidate 的先后顺序，
 //   · 或新增一条不经过 Append 的写入路径，
-// 记忆侧就会静默恢复泄漏，而没有任何判据会报红。
+// 记忆侧就会静默恢复泄漏，而没有任何自动守卫会报红。
 //
 // `scrubMemoryCandidate` 是**显式契约**：无论上游怎么排版，记忆候选本身
 // 必须自己清洗。幂等（已是别名的不会再命中），代价只是一次正则扫描。

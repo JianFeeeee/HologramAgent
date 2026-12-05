@@ -127,7 +127,7 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 		//   两个旧引用可能映射到**同一个块**（生产快照实测 0 例，
 		//   但那是巧合不是保证）⇒ 直接 UPDATE 会撞约束让整个迁移回滚。
 		//
-		//   判据 TestSceneRef_迁移映射完整 造的就是这种情形
+		//   相关行为迁移映射完整 造的就是这种情形
 		//   （两条 entity 引用都指向 blkA）—— 首次实现直接撞了约束。
 		res, err := tx.Exec(`UPDATE scene_refs
 			SET kind = 'block', ref_text = ?, ref_id = 0
@@ -237,9 +237,9 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 		return moved, err
 	}
 
-	// ★ 跳过的必须显式报出 —— 「完整迁移」是判据的硬要求，
+	// ★ 跳过的必须显式报出 —— 「完整迁移」是判定标准的硬要求，
 	//   静默跳过会让 scene 在旧表退场后指向虚无。
-	// ★ 三类异常都要显式报出：「完整迁移」是判据的硬要求，
+	// ★ 三类异常都要显式报出：「完整迁移」是判定标准的硬要求，
 	//   静默处理会让 scene 在旧表退场后指向虚无，且没人知道。
 	if entSkipped > 0 || relSkipped > 0 || entDedup > 0 || relDedup > 0 {
 		log.Printf("[scene] reference migration: %d done"+

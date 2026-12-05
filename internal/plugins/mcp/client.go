@@ -136,9 +136,9 @@ func (s *Server) CallTool(name string, args map[string]interface{}) (string, err
 
 // classifyCallResult 把 tools/call 的响应判成（文本, error）。
 //
-// 抽成独立函数是为了让判据能**直接拿真实回包驱动它**，而不必起一个
+// 抽成独立函数是为了让判定标准能**直接拿真实回包驱动它**，而不必起一个
 // 真的 MCP 子进程（第三方二进制 + 真实凭证，环境依赖太重）。
-// 生产路径与判据走的是同一份逻辑。
+// 生产路径与判定标准走的是同一份逻辑。
 func classifyCallResult(serverName, toolName string, resp *rpcResponse) (string, error) {
 	if resp == nil {
 		return "", fmt.Errorf("mcp %s tools/call %s: 无响应（连接已断开或服务端崩溃）", serverName, toolName)

@@ -6,7 +6,7 @@ package agent
 //
 // 状态面要报"依存句法分析器启用了吗、模型路径是什么"（`ONNXStatus.DepParser`）。
 // 而 `internal/nlp` 是带 ONNX 的实现包 —— 基座为一句状态查询 import 它，
-// 就是判据 §8 第 3 条要消灭的形态。
+// 就是判定标准 §8 第 3 条要消灭的形态。
 //
 // 形态与 `Extractor` 相同：**契约在叶子、实现在 nlp、接线在装配点**。
 

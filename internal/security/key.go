@@ -31,7 +31,7 @@ package security
 //
 // 密钥变了 ⇒ 已落盘的变量全部解不开。这时**不能静默重建库**
 //（那会看起来"一切正常"而实际所有凭据都丢了）。
-// 判据 TestWrongKeyFailsLoudly 固化这个行为。
+// 实测确认这个行为。
 
 import (
 	"crypto/rand"

@@ -51,7 +51,7 @@ import ()
 // （见 stages.go 的 `h.secretStore().FillMap(args)`）。
 //
 // 只留一个测试调用它们 ⇒ 测的是没人用的代码路径，绿了也不代表任何
-// 生产行为正确（engineering-lessons §1.1「判据要钉真实路径」）。
+// 生产行为正确（engineering-lessons §1.1「判定标准要钉真实路径」）。
 
 // MustStore 构造并加载一个变量库（装配/测试用），失败直接返回 error。
 //

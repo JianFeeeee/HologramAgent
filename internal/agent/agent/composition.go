@@ -57,7 +57,7 @@ import (
 //	装配     SetProviderSecretStore(st)   变量库注入（本函数保留）
 //	运行期   CompleteLLM / StreamLLM      类型只用这三个
 //
-// 判据：`TestBaseExposesNoRawProviderHandle`（reflect 方法集）。
+// 判定标准：相关行为（reflect 方法集）。
 // SetProviderSecretStore 把变量库注入源表（装配侧调用）。
 //
 // ★ 由基座转发而不是让类型拿 `ProviderManager()` 自己 SetSecretStore：
@@ -133,7 +133,7 @@ func (a *Agent) Config() AgentConfig {
 // ── 类型模块用到、但语义上是**内核事实**的读入口 ──
 //
 // ★ 这些不是"类型私有状态"：它们要么是内核设施（LLM 客户端、工具取消栈），
-//   要么是层级事实（taskPrompt / kernelSource），要么是并发判据用的锁。
+//   要么是层级事实（taskPrompt / kernelSource），要么是并发判定标准用的锁。
 //   类型只是**用**它们，不拥有它们。
 
 // LLM 返回内核注入的 LLM 客户端（重试/fallback/记账都在它内部）。

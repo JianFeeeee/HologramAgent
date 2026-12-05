@@ -206,7 +206,7 @@ func (m *Module) ContextTopKForProtected(protected int) int {
 	// ★ fallback 刻意是 **0**（不是 30）：未注入配置管理器时（独立工具/单测）
 	//   要保持改造前的零值语义 —— 那时 `mainState.maxContextSize` 因装配
 	//   短路而恒为 0，hardCap 落到 1。给 30 会**改变**未装配场景的行为
-	//   （实测：`TestL1RenderKeepsNewestTurnsUnderBudget` 因此红）。
+	//   （实测发现）。
 	//   生产路径永远有配置管理器 ⇒ 读到的是真实值。
 	hardCap := m.a.CfgInt(agent.CfgKeyMaxContextSize, 0) - 1
 	if hardCap < protected+1 {
@@ -259,7 +259,7 @@ func (m *Module) ContextTopK() int {
 	// ★ fallback 刻意是 **0**（不是 30）：未注入配置管理器时（独立工具/单测）
 	//   要保持改造前的零值语义 —— 那时 `mainState.maxContextSize` 因装配
 	//   短路而恒为 0，hardCap 落到 1。给 30 会**改变**未装配场景的行为
-	//   （实测：`TestL1RenderKeepsNewestTurnsUnderBudget` 因此红）。
+	//   （实测发现）。
 	//   生产路径永远有配置管理器 ⇒ 读到的是真实值。
 	hardCap := m.a.CfgInt(agent.CfgKeyMaxContextSize, 0) - 1 // 运维配置的上限（历史语义：-1 因为要留 protected）
 	if hardCap < 1 {

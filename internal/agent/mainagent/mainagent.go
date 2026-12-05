@@ -79,7 +79,7 @@ func mainDescriptor() registry.Descriptor {
 			// ★ 主 agent 私有值：随装配料一起进来的（装配点放进 arg）。
 			//
 			// 2026-11-26 新旧对照实测：这一步缺失导致 `personality=false`
-			// （人格一个字节都没进提示词，而所有判据都是绿的）。
+			// （人格一个字节都没进提示词，而所有判定标准都是绿的）。
 			// 挂在这里而不是装配点「造完再挂」——`installState` 跑在
 			// Initialize（`Instantiate` 第②步）里，那时读不到后挂的值。
 			a.MountMainValues(arg["fusionCfg"], arg["personality"], arg["personaStore"])
@@ -193,7 +193,7 @@ func InitRuntime(a *agent.Agent) error {
 	// ★ 装在这里而不是 `New`（2026-11-28）：四个内置类型统一在
 	//   `Initialize` 里装上下文钩子。改造前 main 是唯一在 `New()` 里装的，
 	//   于是只跑 `Initialize` 的装配点读到的策略全是 nil —— 那正是本仓
-	//   "机制存在、接线没生效"的形态（判据当场抓到 rt/worker 缺失的那批
+	//   "机制存在、接线没生效"的形态（判定标准当场抓到 rt/worker 缺失的那批
 	//   是同一类问题）。
 	//
 	// overflow 的三件（阈值 1.25、恢复预算 2、"frame/水页"判定、剔除顺序、
@@ -226,7 +226,7 @@ func InitRuntime(a *agent.Agent) error {
 	// ★ 不在这里起运行期：Initialize 只**装配**，Start（Runtime.Start 钩子）
 	//   才起循环与恢复。曾经在这里调 StartMainRuntime，后果是
 	//   `Instantiate` 就恢复了子 agent —— 于是"重启恢复"这件事在装配期
-	//   已经发生，调用方再调一次只会得到"已存在 ⇒ 0 个"（判据当场抓到）。
+	//   已经发生，调用方再调一次只会得到"已存在 ⇒ 0 个"（判定标准当场抓到）。
 	installState(mm, cfg)
 	// NormalizeNilServices 已删：谁注入谁归一（装配侧的事）
 	mm.InjectSecretStore()

@@ -38,7 +38,7 @@ package sched
 // L4 之上没有更高级别，链到此为止。超限只可能是内核 bug，因此只做防御性计数，
 // **不降级、不丢弃帧**。
 //
-// 判据见 interrupt_invariant_test.go。
+// （无自动守护，靠 review）。
 
 import (
 	"sync/atomic"

@@ -52,6 +52,48 @@ func main() {
 		os.Exit(1)
 	}
 	mods := kernelmod.Registered()
+
+	// ★★ SDK Facility 契约校验（2026-12-04）：公开 SDK 声明的每个设施名
+	//   必须有内核模块 Provide，否则插件声明 requires_facilities 时
+	//   **静默永不启动**（本仓反复吃亏的形态）。与模块查账进同一份制品 hash。
+	{
+		orphan, perr := checkSDKFacilities("third_party/hologramagentsdk", mods)
+		if perr != nil {
+			fmt.Fprintf(os.Stderr, "homed-depgraph: SDK facility 校验失败: %v\n", perr)
+			os.Exit(3)
+		}
+		if len(orphan) > 0 {
+			fmt.Fprintf(os.Stderr,
+				"homed-depgraph: ★ SDK 声明的设施无人提供（插件会静默永不启动）：%v\n", orphan)
+			os.Exit(3)
+		}
+	}
+
+	// ★★ 编译期查账：声明的设施必须真的 Provide（2026-12-04，用户裁定
+	//   「对账写进编译脚本，不要运行期 grep」）。缺一个 ⇒ 构建失败。
+	//   FacConfig 曾空了一整个重构周期、update/onnx 各有一个假声明，
+	//   全靠这道理查出来。
+	{
+		var bad []string
+		for _, m := range mods {
+			miss, perr := provideReport(m)
+			if perr != nil {
+				fmt.Fprintf(os.Stderr, "homed-depgraph: 查账 %q 失败: %v\n", m.Name(), perr)
+				os.Exit(3)
+			}
+			for _, f := range miss {
+				bad = append(bad, fmt.Sprintf("%s 声明提供 %s 但 Init 未 Provide", m.Name(), f))
+			}
+		}
+		if len(bad) > 0 {
+			sort.Strings(bad)
+			fmt.Fprintf(os.Stderr,
+				"homed-depgraph: ★ 声明/实际 Provide 对账失败（下游会拿到 nil，症状在很远的地方才出现）：\n  %s\n",
+				strings.Join(bad, "\n  "))
+			os.Exit(3)
+		}
+	}
+
 	if len(mods) == 0 {
 		fmt.Fprintln(os.Stderr,
 			"homed-depgraph: 没有任何模块被登记 —— 拒绝产出空图。\n"+

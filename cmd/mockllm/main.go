@@ -233,10 +233,10 @@ func decide(req chatReq, sc *script, rs *roundStats) decision {
 	//	[06] user     "请根据以上工具结果继续。"   ← **内核自己加的**
 	//
 	// ★ 关键：`[06]` 是内核在工具返回后追加的 user 消息。所以
-	//   "最后一条是 user ⇒ 新一轮" 的判据必错 —— 它会把"工具结果回来"
+	//   "最后一条是 user ⇒ 新一轮" 的判定标准必错 —— 它会把"工具结果回来"
 	//   误判成"新用户指令"，于是重复调工具（我踩了三次）。
 	//
-	// 正确判据：**最后一条 role=tool（或它之后只有内核注入的提示）⇒ 本轮
+	// 正确判定标准：**最后一条 role=tool（或它之后只有内核注入的提示）⇒ 本轮
 	// 工具已返回**；最后一条 assistant(tool_calls) ⇒ 工具还没回来。
 	lastRole := ""
 	if n := len(req.Messages); n > 0 {
@@ -377,7 +377,7 @@ func main() {
 	model := flag.String("model", "mock-llm", "对外报告的模型名")
 	flag.Float64Var(&failRate, "fail-rate", 0, "按比例返回 500（0~1，测重试/回退）")
 	flag.DurationVar(&globalDelay, "delay", 0, "每次响应的固定延迟（测超时/取消）")
-	flag.StringVar(&dumpPath, "dump", "", "把内核真实发出的对话结构追加到这个文件（写 mock 判据用）")
+	flag.StringVar(&dumpPath, "dump", "", "把内核真实发出的对话结构追加到这个文件（写 mock 判定标准用）")
 	flag.BoolVar(&toolsDump, "dump-tools", false, "dump 时同时记录完整工具名清单（新旧内核工具集对照用）")
 	flag.Parse()
 
@@ -451,8 +451,8 @@ func handle(w http.ResponseWriter, r *http.Request, sc *script, rs *roundStats, 
 
 // dumpReq 把一次请求的**对话骨架**记下来（role 序列 + 工具调用名 + 内容摘要）。
 //
-// 用途：写 mock 判据时必须知道内核真实发出的 messages 长什么样 ——
-// 靠猜 role 顺序写出来的判据会在"看起来一样的对话"上给出错误决策。
+// 用途：写 mock 判定标准时必须知道内核真实发出的 messages 长什么样 ——
+// 靠猜 role 顺序写出来的判定标准会在"看起来一样的对话"上给出错误决策。
 var (
 	dumpPath  string
 	toolsDump bool

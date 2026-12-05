@@ -118,7 +118,7 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 
 // ownsTool 报告某工具是否由**基座层**执行。
 //
-// 判据是 `registry` 里这条工具有没有 Handle —— 有就是有人登记了执行体。
+// 判定标准是 `registry` 里这条工具有没有 Handle —— 有就是有人登记了执行体。
 // 类型私有工具不在这张表里（它们由类型自己执行，不进 RunToolBatch）。
 func (a *Agent) ownsTool(name string) bool {
 	t, ok := registry.LookupTool(name)

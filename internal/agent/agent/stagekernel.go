@@ -149,7 +149,7 @@ func (a *Agent) RunKernelDrivenStage(stage sdk.Stage, ctx *sdk.StageContext) boo
 	}
 	// ★ 与 `RunStage` 同一套分层判断，方向相反：这里只接受 **LayerTool**。
 	//
-	// 用层（而不是 `DriverOfStage`）作判据的理由：层是**声明**，driver 是
+	// 用层（而不是 `DriverOfStage`）作判定标准的理由：层是**声明**，driver 是
 	// 从层推出来的派生结论。判层不会出现"两者不一致时信谁"的问题；
 	// 而未登记的 stage 会在这里被明确拒绝，而不是被当作"非 tool 层"放过去。
 	layer, known := a.stageLayerOf(stage)

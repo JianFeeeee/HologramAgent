@@ -240,7 +240,7 @@ func buildGroup(rg rawGroup) (Group, error) {
 //
 // ⚠️ `;` **仅在 brace/bracket 深度为 0 且不在字符串内**时才是分隔符。
 // 这一点是必需的、不是装饰：线上实测模型写出的 command 参数里**大量**含分号
-// （见 core/stream_accumulate_test.go 里取自日志原文的 fixture），裸切分会把
+// （见 core/（无自动守护，靠 review） 里取自日志原文的 fixture），裸切分会把
 // 一条命令切成六个工具。被 `{…}` 包裹后，命令里的分号在字符串内 ⇒ 天然无歧义。
 func splitToolList(s string) ([]ToolCall, error) {
 	if strings.TrimSpace(s) == "" {

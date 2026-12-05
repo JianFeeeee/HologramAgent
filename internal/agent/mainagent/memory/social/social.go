@@ -143,7 +143,7 @@ func (s *SocialStore) GetTrait(name, trait string) (string, bool) {
 	//
 	//   症状极具迷惑性：第 17 行 `return r.SourceName` 在
 	//   「SourceID != personID」时**无条件**执行，于是 GetTrait 返回
-	//   **人物自己的名字**当特质值（判据里是 got "张三" 而非空串）——
+	//   **人物自己的名字**当特质值（判定标准里是 got "张三" 而非空串）——
 	//   看不出是 ID 空间错配，只像是数据错了。
 	wantRel := traitPrefix + trait
 	for _, r := range result.Relations {

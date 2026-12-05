@@ -82,7 +82,7 @@ type MemoryBlock struct {
 	// 对应旧 entities.type 与 Triple.SubjectType/ObjectType。
 	//
 	// ★ 2026-10-04 加入。此前 Triple 标注的类型只写旧表，块侧完全没有 ——
-	//   判据 TestGraphCommit_CarriesAllFields 抓到：
+	//   实测确认：
 	//   Commit 标注的 (Person, Animal) 读回来是 ("block","block")。
 	SemanticType string `json:"semantic_type,omitempty"`
 
@@ -110,7 +110,7 @@ type MemoryBlock struct {
 	//
 	// 同一 FrameTS 的块不管走到哪层，**整批待在同一层**。原因不是洁癖：
 	// 帧是最小可渲染单元，拆开就会出现"有 call 没 result"的破帧。
-	// 判据见 §C7。
+	// （无自动守护，靠 review）。
 	//
 	// ★ 旧数据（FrameTS 为零值）视为"独立帧"，各自成帧、不参与配对校验。
 	//   这是迁移的兼容路径：不能因为它们没有帧号就拒绝写入或丢弃。
@@ -847,7 +847,7 @@ type SecretPattern struct {
 // 路径。漏一处就是残留：同名重建继承上一代的 longtime 档（**提权**）、
 // 继承上一代的输出授权、表单调增长。今天的正确性**靠人记得**。
 //
-// 现在：一张记录表，事实只有一份。判据是「删掉任何一处清理点，同名重建
+// 现在：一张记录表，事实只有一份。判定标准是「删掉任何一处清理点，同名重建
 // 必须立刻红」。
 type AgentFacts struct {
 	// AllowedOutputs 是输出通道白名单（空 = 完整授权，存量 fail-open 契约）。

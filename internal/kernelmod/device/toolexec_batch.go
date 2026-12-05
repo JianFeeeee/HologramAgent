@@ -19,7 +19,7 @@ package device
 //
 // 所以现在只剩：`(ctx, agentID, isChild, calls)`。
 //
-// # 并发判据
+// # 并发判定标准
 //
 // 全部由**工具声明**决定（`ParallelSafe` / `Serial`），不由调用方喊：
 //

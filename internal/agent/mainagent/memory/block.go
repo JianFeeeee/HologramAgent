@@ -287,7 +287,7 @@ func (g *GraphDB) MemoryBlocks() ([]MemoryBlock, error) {
 // ------------------
 // BFSBlocks（edge_entity.go）也要读块。若它自己写一份 Scan，
 // 将来加列时**两处都要改** —— 而我只加了 schema 列忘了扩读取端
-// 已经犯过一次（属性静默变零值，被 TestEdge_承载关系属性 抓到）。
+// 已经犯过一次（属性静默变零值，被 相关行为承载关系属性 抓到）。
 // 共用扫描让「加列漏改」不再可能。
 // blockColumns 是 memory_blocks 的完整列清单，**必须与 scanBlockRow 的
 // Scan 顺序逐列一致**。
@@ -420,7 +420,7 @@ func (g *GraphDB) AddMemoryBlockEdge(sourceKind, sourceID, targetKind, targetID,
 	// 而 OR IGNORE 的去重**正是靠那个 UNIQUE 实现的** ——
 	// 约束一去，重复调用就会插出两条一样的 contains 边。
 	//
-	// 实测后果：distill 幂等与迁移幂等两个判据当场红了。
+	// 实测后果：distill 幂等与迁移幂等两个判定标准当场红了。
 	//
 	// ⇒ 结构边（contains 等）在这里显式查；关系边走
 	//   AddRelationBlockEdge，它**刻意**不查重（可并存多条）。

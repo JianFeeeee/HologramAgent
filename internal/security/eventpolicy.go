@@ -82,8 +82,8 @@ func DefaultEventPolicy() EventPolicy {
 
 			// ★ update_request：**有资格请求内核升级**。
 			//
-			// 这个事件以前被明确列为“不得发布”（见 eventpolicy_test.go
-			// 与 sdk/events_test.go 的 RejectsUnlistedPublish）。那两个判据
+			// 这个事件以前被明确列为“不得发布”（见 （无自动守护，靠 review）
+			// 与 sdk/（无自动守护，靠 review） 的 RejectsUnlistedPublish）。那两个判定标准
 			// 的意图是“不能让任意插件驱动升级”，而实现手段是“全部禁止”，
 			// 结果连真正该发起的（WebUI 按钮 / agent 工具）也发不了。
 			//
@@ -100,7 +100,7 @@ func DefaultEventPolicy() EventPolicy {
 			// 空间）」。因为注册载荷携带的是**真正的 Go 函数值**（Construct /
 			// Admin / Help）—— 跨进程插件（lua/proc）在结构上就送不进函数值。
 			//
-			// 这是一个**静态策略表表达不了**的判据（它是运行期事实），所以：
+			// 这是一个**静态策略表表达不了**的判定标准（它是运行期事实），所以：
 			//
 			//	本表：允许发布（不靠主体名收窄）
 			//	订阅侧（agent 类型注册表）：再查一次 IsBuiltinPlugin

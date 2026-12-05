@@ -373,5 +373,5 @@ func (m *Module) chatModalFallbackBatch(srcName, kind string, urls, details []st
 // 类型断言。这样 adapter/装饰器漏实现方法也不会让能力凭空消失。
 func (m *Module) providerCanVision() bool { return m.a.LLMSourceSupports("image") }
 
-// providerCanAudio 判定**当前主 provider** 能否听音频。判据与视觉同源。
+// providerCanAudio 判定**当前主 provider** 能否听音频。判定标准与视觉同源。
 func (m *Module) providerCanAudio() bool { return m.a.LLMSourceSupports("audio") }

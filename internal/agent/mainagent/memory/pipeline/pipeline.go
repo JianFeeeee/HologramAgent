@@ -65,7 +65,7 @@ type Distiller struct {
 	//（defaultParser 为 nil，POS 模板抽不出），于是图记忆里的 188 个实体
 	// 全部是模型主动调 memory_commit 写进来的**整句复合值**
 	//（admin服务端口8861·billing服务端口8499·oauth服务端口8271）。
-	// 后果是跨维度检索全失效：严格判据下基线 0/5。
+	// 后果是跨维度检索全失效：严格判定标准下基线 0/5。
 	//
 	// splitter 为 nil 时回退 extractKeyTriples（现有 jieba 路），
 	// 保持蒸馏不停摆 —— 哪怕产出 0 条也比整体失败好。
@@ -317,7 +317,7 @@ func (d *Distiller) Pause() error {
 	// 等在途的那一次结束（最多等到 ctx 取消）
 	//
 	// ★ 用 safeclose.Safe 而不是裸 close：本仓 close 纪律要求"只要调 close
-	// 就要有前置检查"（见 internal/safeclose 的判据）。这里虽然当前只有
+	// 就要有前置检查"（见 internal/safeclose 的判定标准）。这里虽然当前只有
 	// 一个 goroutine 会 close，但将来加一条错误/超时/重连路径就可能变成两次，
 	// 而那次改动看起来与 close 无关 ⇒ 退出路径 panic。
 	done := make(chan struct{})

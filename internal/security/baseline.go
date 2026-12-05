@@ -154,7 +154,7 @@ func RestoreFileFromBaseline(dataDir, path string) (bool, error) {
 	}
 	// ★ WriteFile 的 perm **只在新建时生效** —— 目标已存在（正是被改坏那种）
 	// 时它沿用旧 mode，所以必须显式 chmod。实测：不加这一行，
-	// 原本 0600 的文件还原后仍是 644（TestRestorePreservesFileMode 抓到）。
+	// 原本 0600 的文件还原后仍是 644（实测确认）。
 	if err := os.Chmod(path, perm); err != nil {
 		return false, fmt.Errorf("restore mode for %s: %w", path, err)
 	}

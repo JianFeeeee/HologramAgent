@@ -36,7 +36,7 @@ const (
 	//	EventContentDelta    → 输出通道逐 chunk 调用（payload{"delta": true}）
 	//	EventReasoningDelta  → 同上（payload{"kind": "reasoning"}）
 	//
-	// 判据：它们是 agent 状态，不是内核事实。总线只服务**内核模块之间**。
+	// 判定标准：它们是 agent 状态，不是内核事实。总线只服务**内核模块之间**。
 
 	// skill_detected：clawhubadapter（OpenClaw 兼容层）扫描 skills 目录时
 	// 发现纯 SKILL 类型插件后发布，由原生 skillmgr 插件订阅并接管注册。

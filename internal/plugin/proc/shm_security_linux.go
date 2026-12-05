@@ -20,7 +20,7 @@ import (
 // homed 自身的映射不算（它本来就该有一份）。
 //
 // 局限：/proc/<pid>/maps 需要同 UID/同命名空间读。读不到的 PID 直接跳过，
-// 返回 ok=true 但少计——审计是告警不是判据，宁缺毋滥。
+// 返回 ok=true 但少计——审计是告警不是判定标准，宁缺毋滥。
 func (h *Host) countOurShmMappings() (int, bool) {
 	if h.sup == nil {
 		return 0, false

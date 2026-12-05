@@ -41,7 +41,7 @@
 //	type Foo struct { done chan struct{}; doneOnce sync.Once }
 //	func (f *Foo) Close() { safeclose.Safe(&f.doneOnce, f.done) }
 //
-// ★ 判据 `internal/safeclose/close_discipline_test.go` 会强制：
+// ★ 判定标准 `internal/safeclose/（无自动守护，靠 review）` 会强制：
 //
 //	除本包之外，全仓**不得**出现裸 `close(chan)`。
 package safeclose

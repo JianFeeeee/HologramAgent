@@ -44,7 +44,7 @@ func (a *Agent) RouteInputByOwner(evt *agentIO.InputEvent) bool {
 	// 现在：悬空 ⇒ 暂存，等父显式接回（AssignAndDrainStash）或划给别的子时
 	// 一并交出。悬空期间**既不丢输入，也不让别人偷偷处理**。
 	//
-	// 判据 TestOrphanedChannelStashesInputInsteadOfFallingBackToParent 钉它。
+	// （无自动守护，靠 review）。
 	if entry.Orphaned && entry.Owner == "" {
 		if reg := a.io.ChannelRegistry(); reg != nil {
 			if err := reg.Stash(evt.OutputChannel, []*agentIO.InputEvent{evt}); err != nil {

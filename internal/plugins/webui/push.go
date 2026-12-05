@@ -30,7 +30,7 @@ import (
 // PushChannelOutput 把一个输出通道调用（args）转成对浏览器的推送。
 //
 // ★ 生产路径：插件的 `RegisterOutputChannel("webui", ...)` handler 调它。
-// ★ 判据路径：测试用同一个入口（device.Execute("output", args) → 这里）。
+// ★ 判定标准路径：测试用同一个入口（device.Execute("output", args) → 这里）。
 func (h *Handler) PushChannelOutput(args map[string]interface{}) {
 	if h == nil || args == nil {
 		return
@@ -156,7 +156,7 @@ func addStageAgent(frame map[string]interface{}, ctx *sdk.StageContext) {
 //	SSE 帧只推**新增的那部分**（前端做 append），所以这里做 diff ——
 //	那是显示层的事，不是协议的一部分。
 //
-// PushLLMDelta 消费一次 `on_llm_call` 阶段（生产与判据共用同一个处理体）。
+// PushLLMDelta 消费一次 `on_llm_call` 阶段（生产与判定标准共用同一个处理体）。
 func (h *Handler) PushLLMDelta(ctx *sdk.StageContext) { h.pushLLMDelta(ctx) }
 
 func (h *Handler) pushLLMDelta(ctx *sdk.StageContext) {

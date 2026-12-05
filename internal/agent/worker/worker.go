@@ -21,7 +21,7 @@ import (
 //
 // 现在只有下面这张表。定义侧走 workerToolAllowed，
 // 执行侧走 workerToolReject，两者都从同一份 runnerForbidden 派生。
-// 判据 TestWorkerToolDenyListIsSingleSource 钉住"不许再长出第二份"。
+// 实测确认"不许再长出第二份"。
 
 // workerDenyRule 是一条工具禁令：匹配方式 + 给模型看的解释。
 //
@@ -64,7 +64,7 @@ const workerOutputDenyHint = "结果请直接作为最终答复返回，父会�
 
 // workerDenyRuleFor 返回命中的禁令（nil = 允许）。
 //
-// ★ 输出门的判定走 `agent.IsOutputGateTool`（**唯一判据**，读注册表标记
+// ★ 输出门的判定走 `agent.IsOutputGateTool`（**唯一判定标准**，读注册表标记
 //   - 动态生成族），不在本表里写第二份前缀规则 —— 两个类型两份前缀判定
 //     是本仓反复踩的形态。
 func workerDenyRuleFor(name string) *workerDenyRule {
@@ -182,8 +182,8 @@ const defaultChildMaxTurns = 5
 //	child_3 done: 我将逐校用官方渠道核实。先并行检索四校的招生专业目录信息。
 //	child_5 done: I'll start by reading the existing artifacts.
 //
-// 根因是退出判据只看「模型有没有返回 tool_calls」（spawn.go 的 `len(resp.ToolCalls) == 0`）：
-// 模型一输出「I'll start by...」就再无 tool_calls，循环立即判定完成。**该判据未改动**
+// 根因是退出判定标准只看「模型有没有返回 tool_calls」（spawn.go 的 `len(resp.ToolCalls) == 0`）：
+// 模型一输出「I'll start by...」就再无 tool_calls，循环立即判定完成。**该判定标准未改动**
 // （它是对的：模型确实不再要求工具了），所以要靠提示词让模型**不要**在拿到结果前
 // 停止调用工具。
 //

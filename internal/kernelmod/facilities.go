@@ -44,13 +44,6 @@ const (
 	// 混在一起会让"内核内部标记"被误当成"插件可选设施"
 	// ⇒ 插件可能声明它（然后永远等不到 —— 因为它的就绪时机是装配中途）。
 
-	// FacVersion 标记"内核版本自检与升级回滚判定已完成"（update 模块提供）。
-	//
-	// 语义：读到它时，内核版本已经是**回滚后的最终版本**。
-	// 需要按版本行事的模块（healthcheck 上报版本、pluginhost 判插件兼容性）
-	// 应 Requires 它，否则可能读到升级前那个已被回滚的版本。
-	FacVersion = "kernel.version"
-
 	// FacSyncBus 是内核就绪状态总线（kernelboot 提供）。
 	//
 	// ★ 消费方用它等"插件就绪"（PluginsReady），而不是靠模块层序 ——
@@ -77,7 +70,7 @@ const (
 // ★ 取不到时返零值：调用点由模块的 Requires 声明保证（依赖图先验），
 // 若仍为 nil 就是**装配缺陷**，由消费方自己的 nil 检查/构造期校验响亮暴露。
 // 刻意不做 panic：模块装配期 panic 会让整机启动失败却丢失"哪个设施缺"的
-// 精确信息（判据也不好写）。
+// 精确信息（判定标准也不好写）。
 func MustValue[T any](ks *kstate.State, name string) T {
 	var zero T
 	if ks == nil {

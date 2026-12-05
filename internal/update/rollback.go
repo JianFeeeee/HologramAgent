@@ -26,7 +26,7 @@ package update
 //
 // ## 为什么不用 TTL / 重启次数
 //
-// 那些是 guard 已有的机制（failback），但判据是"崩了几次"，不是"这次升级
+// 那些是 guard 已有的机制（failback），但判定标准是"崩了几次"，不是"这次升级
 // 该不该撤销"。用重启次数会在"新版本偶发崩溃"时误回滚 —— 而那种情况该修的
 // 是崩溃，不是回退版本。这里只认一个事实：**上次升级留下的版本没能启动成功**。
 
@@ -65,7 +65,7 @@ type PendingRecord struct {
 
 	// Digests 是升级前各目标文件的 sha256（key 为**绝对路径**）。
 	//
-	// ★ 为什么不能用 `--version` 当回滚判据：旧内核（1.3.x 及以前）
+	// ★ 为什么不能用 `--version` 当回滚判定标准：旧内核（1.3.x 及以前）
 	//   **没有 --version flag**，而旧内核恰恰是最常见的回滚目标。
 	//   强行要求它自报版本 = 从旧版本升级失败后永远回滚不了（strict
 	//   回读失败 → 拒绝启动 → 下次启动仍同一条路径）。
@@ -268,7 +268,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	// 而这条缺陷是**环境相关**的：没装 homed/waiter 的机器（如 CI）会绿，
 	// 生产装了就会红 —— 最难查的那一类。所以不能靠"本机恰好有没有"来验。
 	//
-	// 判据只有一条：这个文件自己能不能报出版本。报不出 ⇒ confirmed=false
+	// 判定标准只有一条：这个文件自己能不能报出版本。报不出 ⇒ confirmed=false
 	// ⇒ 走回滚。绝不用推断值去证明"新版已跑起来"。
 	confirmed := false
 	if cur, cerr := readBinVersionStrict(binPath); cerr == nil {
@@ -323,7 +323,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 		return false, "", "", fmt.Errorf("回滚二进制: %w（marker 保留，下次启动会再试）", err)
 	}
 
-	// ★★★ 回滚的可信性判据：**digest**，不是 `--version`。
+	// ★★★ 回滚的可信性判定标准：**digest**，不是 `--version`。
 	//
 	// ## 为什么不能要求 `--version`（这是 PR #31 引入的兼容性回归）
 	//
@@ -336,7 +336,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	// ⇒ **从旧版本升级失败后永久回滚不了**，而 marker 保留使其卡在
 	// 同一个循环里。
 	//
-	// ## digest 为什么是更强的判据
+	// ## digest 为什么是更强的判定标准
 	//
 	// 要证明的不是“它能报版本”，而是“恢复的就是升级前那一份”。
 	// marker 里记了升级前每个文件的 sha256，回滚后逐一校对 ——
@@ -350,7 +350,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 			verr, binPath)
 	}
 
-	// ★★★ 回读校验：这是"回滚成功"的**唯一**判据。
+	// ★★★ 回读校验：这是"回滚成功"的**唯一**判定标准。
 	//
 
 	// 回滚 depgraph.bin（必须与 homed 同批）
@@ -380,7 +380,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 
 // verifyRestored 校验回滚后的状态，返回它现在报的版本（仅作日志用）。
 //
-// 判据优先级（新 marker 走 digest，旧 marker 降级）：
+// 判定标准优先级（新 marker 走 digest，旧 marker 降级）：
 //
 //	① marker 里有 Digests[binPath] ⇒ 逐字节 sha256 比对（最可靠）
 //	② 没有 digest（旧 marker）⇒ 至少要求能执行且版本 == FromVer
@@ -440,7 +440,7 @@ func verifyRestored(rec *PendingRecord, binPath string) (string, error) {
 	// 旧 marker 没有 digest，内容比对是唯一可用的间接证据，但它对
 	// 「备份本身就是零字节/截断」这种情况失效 —— 拷过去仍是零字节，
 	// 两边 sha256 相等，于是判成"回滚成功"，机器带着不可执行的二进制
-	// 继续启动且 marker 已清（实测事故形态，见 TestRollback_RefusesCorruptBackup）。
+	// 继续启动且 marker 已清（实测事故形态，见相关行为约定）。
 	//
 	// 因此补一道**最低可用性**检查：非空且带可执行位。
 	// 刻意**不**要求 `--version`：老内核（1.3.x 及以前）没有这个 flag，

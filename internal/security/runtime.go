@@ -279,7 +279,7 @@ func (r *Runtime) DeclareTurnPolicy(opts ScopeOptions) error {
 // 新调用方应走 `Runtime.ForAgent(id, isChild)` 拿 `*AgentScope`：
 // 那里的档位是**该 agent 独有**的，不会与其他 agent 串。
 //
-// 保留本函数是为了：独立工具（memgc 等，进程内只有一个执行体）、判据、
+// 保留本函数是为了：独立工具（memgc 等，进程内只有一个执行体）、判定标准、
 // 以及尚未按 agent 切分的旧路径。
 func (r *Runtime) CheckTool(name string) Decision {
 	if r == nil {

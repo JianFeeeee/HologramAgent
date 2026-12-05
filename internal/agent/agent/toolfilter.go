@@ -116,11 +116,11 @@ func toolNameOfDef(raw interface{}) string {
 	return ""
 }
 
-// ToolAllowedForRender 是对外可用的"这个工具要不要渲染进清单"判据。
+// ToolAllowedForRender 是对外可用的"这个工具要不要渲染进清单"判定标准。
 //
-// ★ 为什么导出：**类型自己的渲染面**要按同一个判据过滤（docs §6.2 第三条
+// ★ 为什么导出：**类型自己的渲染面**要按同一个判定标准过滤（docs §6.2 第三条
 // 硬规则 —— 主 agent 在 admin_child 创建子 agent 时用参数划定暴露哪些
-// 槽内工具）。类型不能自己实现一份，否则两处判据必然漂移。
+// 槽内工具）。类型不能自己实现一份，否则两处判定标准必然漂移。
 func (a *Agent) ToolAllowedForRender(name string) bool {
 	return a.toolAllowedForRender(name)
 }

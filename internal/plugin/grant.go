@@ -141,7 +141,7 @@ func tableOf(all, allow, add, deny []string) []string {
 
 // visibleIn 回答单个名字是否在表运算结果里（不需要构造整张表）。
 //
-// 与 tableOf 必须**逐字等价** —— 两处判据漂移会出现"渲染看得见、执行被拒"
+// 与 tableOf 必须**逐字等价** —— 两处判定标准漂移会出现"渲染看得见、执行被拒"
 // 或反过来。所以它的逻辑与 tableOf 严格对应：
 //
 //	deny 命中              ⇒ 不在

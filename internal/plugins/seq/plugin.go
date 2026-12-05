@@ -1,7 +1,7 @@
 // Package seq 的插件层：把序列能力暴露为模型可调用的 seq_* 工具。
 //
 // 本文件只做「接线」：工具定义、参数校验、调用 Store/执行引擎。
-// 语义全在 parse.go / exec.go / store.go，三者各自有判据。
+// 语义全在 parse.go / exec.go / store.go，三者各自有判定标准。
 package seq
 
 import (
@@ -13,7 +13,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
-// toolDefInfo 是本包内部用的工具声明视图（判据也用它）。
+// toolDefInfo 是本包内部用的工具声明视图（判定标准也用它）。
 type toolDefInfo = sdk.ToolDef
 
 // blacklisted 判断某工具名是否**禁止**被序列调用。
@@ -40,7 +40,7 @@ func blacklisted(name string) bool {
 
 // seqRunner 是执行引擎对内核工具的依赖。
 //
-// 刻意**不**直接依赖 sdk.ToolAPI，而是收窄成两个方法——这样判据能用
+// 刻意**不**直接依赖 sdk.ToolAPI，而是收窄成两个方法——这样判定标准能用
 // 假实现驱动，而不必构造整个内核。
 type seqRunner interface {
 	call(name string, args map[string]interface{}) (string, error)
@@ -143,7 +143,7 @@ func renderResult(v interface{}) string {
 	return compactJSON(v)
 }
 
-// toolDefs 返回已注册的工具定义（判据与内部都读它，保证同一真相）。
+// toolDefs 返回已注册的工具定义（判定标准与内部都读它，保证同一真相）。
 func (p *Plugin) toolDefs() map[string]toolDefInfo {
 	out := map[string]toolDefInfo{}
 	for _, d := range seqToolDefs() {
@@ -178,7 +178,7 @@ func (p *Plugin) dispatch(name string, args map[string]interface{}) (interface{}
 	case "seq_create":
 		return p.seqCreate(args)
 	case "seq_help":
-		// 纯查询：返回格式说明 + 可照抄示例（示例由判据校验其**自己解析得过**）
+		// 纯查询：返回格式说明 + 可照抄示例（示例由判定标准校验其**自己解析得过**）
 		return seqHelpText(), nil
 	case "seq_list":
 		return p.seqList()

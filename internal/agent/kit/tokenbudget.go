@@ -45,7 +45,7 @@ func TruncateByTokens(s string, maxTokens int) string {
 // （利用率对所有窗口都真的等于 UtilizationPercent）。
 //
 // 零值语义（升级安全）：全部字段为 0 时，结果与硬编码时代**逐值相同**。
-// 详见 context_tuning_test.go 的 TestContextTuningZeroValueEqualsLegacy。
+// 零值语义须与硬编码时代逐值相同（无自动守护，靠 review）。
 type ContextTuning struct {
 	// UtilizationPercent 是目标窗口利用率（百分比，1-100）。
 	// 0 ⇒ 用历史默认 80。

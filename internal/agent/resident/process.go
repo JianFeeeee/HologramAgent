@@ -81,7 +81,7 @@ func isContinuationPlaceholder(m agentAPI.Message) bool {
 // 在向量化，所以这里必须过它（此前只在构建事件向量时用了，裁剪查询漏了）。
 //
 // Cleaner 未注册或 RPC 失败时回退原文（清洗是计算层优化，不能因此丢内容）；
-// 返回空串时也回退——空串会让查询向量退化成零向量，裁剪就失去判据。
+// 返回空串时也回退——空串会让查询向量退化成零向量，裁剪就失去判定标准。
 func (m *M) toolOutputForQuery(toolName, raw string) string {
 	// ★ 工具的**清洗器**是注册事实（全量表里有），不是"可见性"。
 	//   可见性已由执行链在调用前判过（本函数只处理"结果已拿到"的情形），
@@ -169,7 +169,7 @@ func chatStreamWithFallback(ctx context.Context, a *agent.Agent, req *agentAPI.C
 		// 回退意味着再发一次完整请求，而这时用户已经按了停止（或请求已超时），
 		// 结果是“按了停止又跑了一遍”——停止按钮看起来毫无反应的一个真实成因。
 		//
-		// 判据取 **ctx.Err()** 而不是“错误是不是 context.Canceled”：很多 provider
+		// 判定取 **ctx.Err()** 而不是“错误是不是 context.Canceled”：很多 provider
 		// 不支持流式时也回 Canceled 表示“请走非流式”（仓里大量假 provider 即如此），
 		// 那种情况必须继续回退，否则会把“不支持流式”误当成“已被取消”。
 		if ctx.Err() != nil {
@@ -318,7 +318,7 @@ func accumulateStream(ctx context.Context, ch <-chan agentAPI.StreamChunk, a *ag
 	// （不可复现的外部行为）；对 tool_call_id 配对虽无影响（靠 id 而非位置），
 	// 但让「同一输入产生同一执行序列」这条最基本的可复现性失守。
 	//
-	// 排序也让判据可写：stream_flush_order_test 断言输出严格按 index 升序。
+	// 排序也让行为可观测：stream_flush_order_test 断言输出严格按 index 升序。
 	flushAll := func() {
 		idxs := make([]int, 0, len(accs))
 		for idx := range accs {

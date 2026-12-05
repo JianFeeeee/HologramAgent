@@ -196,7 +196,7 @@ func (m *Module) pumpInbox() {
 // 它不经 io.InputChan（那是外部/插件输入），而是直接向调度器登记一条内核中断：
 // 级别固定 L4、不夹取、不受插件声明影响。这正是“L4 只有内核持有”的落点。
 //
-// 能否抢占由调度器按统一判据决定；若会抢占，则顺手取消可取消的 LLM 流式步骤
+// 能否抢占由调度器按统一判定标准决定；若会抢占，则顺手取消可取消的 LLM 流式步骤
 // （与 interceptLoop 对插件中断的处理完全一致）。
 func (m *Module) raiseKernelInterrupt(source, channel, text string) {
 	m.raiseKernelInterruptAt(source, channel, text, sched.LevelCritical)

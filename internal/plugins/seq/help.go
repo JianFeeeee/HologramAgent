@@ -10,9 +10,8 @@ package seq
 // 这三处都是**格式细节**，塞不进工具描述（有长度限制），却恰恰是模型最容易
 // 错的地方。散落在六个描述里等于没有集中入口。
 //
-// ⚠️ 下面的示例**由判据校验其自身能被 Parse 接受**
-// （plugin_test.go: TestSeqHelpIncludesCopyableExample）——
-// 模型是照抄的，示例自己解析不过就是给模型挖坑。
+// ⚠️ 下面的示例**必须自身能被 Parse 接受** ——
+// 模型是照抄的，示例自己解析不过就是给模型挖坑（无自动守护，靠 review）。
 
 // seqHelpText 返回帮助文本。
 func seqHelpText() string {
@@ -104,5 +103,5 @@ const helpExample = `
   seq_create(name="巡检三节点", groups=[上面那个数组])
   seq_run(name="巡检三节点", args={"host":"node-a"})
 
-⚠️ 这段示例由判据校验其**自身能被解析器接受**（model 照抄不会踩坑）。
+⚠️ 这段示例由判定标准校验其**自身能被解析器接受**（model 照抄不会踩坑）。
 `

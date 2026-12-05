@@ -58,7 +58,7 @@ version: 1.0.0
 把 ` + "`cd && echo && ls && grep`" + ` 这类复合命令塞进 terminal_create，命令跑完终端就退出，
 接下来 terminal_read 只会撞 ` + "`read /dev/ptmx: input/output error`" + `。
 
-## 一句话判据
+## 一句话判定标准
 
 **跑完就结束 → cmd_run。要一直活着、要看屏幕、要按键 → terminal。**
 
@@ -72,7 +72,7 @@ version: 1.0.0
 | ` + "`python`" + ` / ` + "`node`" + ` 开 REPL 逐条试 | terminal |
 | 长驻服务（` + "`npm run dev`" + `）要看持续输出 | terminal（配 notify） |
 
-判据的关键不是"命令长不长"，而是**命令结束后你还需不需要这个会话**。
+判定标准的关键不是"命令长不长"，而是**命令结束后你还需不需要这个会话**。
 不需要就是一次性，用 cmd_run。
 
 ## cmd_run 不存在时

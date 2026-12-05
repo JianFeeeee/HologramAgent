@@ -455,7 +455,7 @@ func (s *Segment) WriteDirty(sc *pubsdk.StageContext, base *Snapshot) (int, erro
 // ❗ 必须存**序列化后的字符串**而非 Go 值：StageContext 的切片字段与
 // 调用方共享底层数组，handler 原地改元素（sc.ToolResults[0].Result = x）
 // 时直接持有的 Go 值快照会跟着变，脏字段计算失效——这个坑在 C ABI 侧
-// 修 11.3 时已经踩过一次（见 SDK 仓 stagediff_test.go 的注释）。
+// 修 11.3 时已经踩过一次（见 SDK 仓 （无自动守护，靠 review） 的注释）。
 type Snapshot struct {
 	strs        map[stageField]string
 	jsons       map[stageField]string

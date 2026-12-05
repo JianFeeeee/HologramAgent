@@ -136,7 +136,7 @@ func (p *OutputPump) Close() {
 	p.wg.Wait()
 }
 
-// Stats 返回（剩余队列深度，丢弃片数）—— 诊断与判据用。
+// Stats 返回（剩余队列深度，丢弃片数）—— 诊断与判定标准用。
 func (p *OutputPump) Stats() (depth int, dropped uint64) {
 	if p == nil {
 		return 0, 0

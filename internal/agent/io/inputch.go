@@ -35,7 +35,7 @@ var (
 
 	// ErrChannelNotRealtime 是 ErrChannelLacksCapability 在 rt 场景下的具名别名。
 	//
-	// ★ 保留它是因为既有调用方与判据按名字断言；新代码一律用前者。
+	// ★ 保留它是因为既有调用方与判定标准按名字断言；新代码一律用前者。
 	ErrChannelNotRealtime = ErrChannelLacksCapability
 )
 
@@ -156,7 +156,7 @@ func (r *ChannelRegistry) Register(ch InputChannel) error {
 	// 为什么在这里映射而不是让插件直接填能力位：公开 SDK 的 ChannelDef 是
 	// 插件能碰到的唯一结构（插件不依赖内核），能力位（OutputCapability）是
 	// 内核侧类型。两侧各自表达同一件事，由登记表做**唯一一次**转换。
-	// 判据 TestRTChannel_SDKRealtimeBecomesCapRT 钉它。
+	// （无自动守护，靠 review）。
 	if ch.Def.Realtime {
 		ch.Capabilities |= CapRT
 	}

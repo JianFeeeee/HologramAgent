@@ -114,14 +114,13 @@ func (t *toolImpl) ToolDefByName(name string) *ToolDef {
 // CanUse 报告「执行该工具是否被授权」（D4）。
 //
 // 实现要点：**必须与 core.executeToolCallInner 里的那道闸同源同语义**，
-// 否则两条路径判定不同，本身就是漏洞。判据 core.TestCanUseAgreesWithInnerPath
+// 否则两条路径判定不同，本身就是漏洞。
 // 逐例比对两条路径的结论。
 //
-// 判据只有一条：设备类工具按 `device/<id>` 查当前 agent 的 allowedOutputs。
+// 判定标准只有一条：设备类工具按 `device/<id>` 查当前 agent 的 allowedOutputs。
 //
-// ⚠️ device_id 缺失时**放行**（fail-open）——这是内核现状
-// （core 的 TestDeviceToolAuth_* 依赖它）。两处行为已由
-// TestCanUseMatchesInnerFailOpenOnMissingDeviceID 钉住；若将来要改成
+// ⚠️ device_id 缺失时**放行**（fail-open）——这是内核现状。
+// 两处行为必须一致（无自动守护，靠 review）；若将来要改成
 // fail-closed，**必须两处同时改**，否则两条路径不一致。
 func (t *toolImpl) CanUse(toolName string, args map[string]interface{}) bool {
 	if t == nil || t.iom == nil {

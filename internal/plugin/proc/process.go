@@ -313,7 +313,7 @@ func (p *Process) handshake(timeout time.Duration) error {
 		return fmt.Errorf("proc: %s arena 协议版本不匹配（插件 %d，内核 %d）——插件必须用配套 hmapdev 重编",
 			p.name, res.ArenaVersion, arenaVersion)
 	}
-	// 主版本号是唯一兼容判据：跨主版本必是被破坏性变更分开的两端。
+	// 主版本号是唯一兼容判定标准：跨主版本必是被破坏性变更分开的两端。
 	if want, got := MajorVersion(meta.Version), MajorVersion(res.SDKVersion); want != got {
 		return fmt.Errorf("proc: %s 主版本不匹配（插件 SDK %s，内核 %s）——请用配套 hmapdev 重编",
 			p.name, res.SDKVersion, meta.Version)
@@ -691,7 +691,7 @@ func (p *Process) deliverResponse(resp *Response) {
 		c.ch <- resp
 	case c.transitionTo(callCanceled, callDone):
 		// ★ 正面信号：插件收到了 cancel 并且停手了。要把"取消无响应"的
-		// 连续计数清零——判据是"**连续** N 次"而不是"累计 N 次"。
+		// 连续计数清零——判定标准是"**连续** N 次"而不是"累计 N 次"。
 		if p.onCancelHonored != nil {
 			p.onCancelHonored(c.id)
 		}
@@ -772,11 +772,11 @@ func (p *Process) abandon(c *call, cause error) {
 //	业务超时  = 这次任务跑太久   → 正常现象，只说明该换个更小的任务
 //	取消超时  = 喊停之后还不停   → **异常信号**，说明插件卡死/失去响应
 //
-// 只有后者才该被当成"插件不稳定"。business 超时本身不能作为判据：
+// 只有后者才该被当成"插件不稳定"。business 超时本身不能作为判定标准：
 // 长任务本来就该超时，那是调用方给的时间不够，不是插件的错。
 //
 // 取 5 秒：取消是软信号，插件可能正在收尾（写盘、断开连接）。
-// 正常模板收到 call.cancel 后 ms 级就退出（取消判据实测 < 100ms），
+// 正常模板收到 call.cancel 后 ms 级就退出（取消判定标准实测 < 100ms），
 // 5 秒足够覆盖任何合理收尾，又远短于业务超时上限（10 分钟）。
 const cancelGrace = 5 * time.Second
 

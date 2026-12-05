@@ -48,8 +48,8 @@ const minLexSignal = 0.02
 //  4. **词法全空时接管**：查询里没有任何可命中的词
 //
 // 换嵌入器（比如换成语义更强的 MLLM 型）后本策略应当重测 —— 那时稠密路
-// 的名次可能反超，权重需要跟着改。判据见 identifier_recall_test.go 与
-// dense_recall_quality_test.go。
+// 的名次可能反超，权重需要跟着改。（无自动守护，靠 review）。 与
+// （无自动守护，靠 review）。
 func fuseLexPrimary(lex, dense []scoreHit) []scoreHit {
 	if len(lex) == 0 {
 		return dense

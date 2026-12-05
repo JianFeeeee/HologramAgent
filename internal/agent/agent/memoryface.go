@@ -57,7 +57,7 @@ type GraphMemory interface {
 	// ★ fingerprint 是**向量空间隔离键**（2026-10-04）。
 	//   它不在 SDK 的公开契约里，只在 core 内部这个接口上 ——
 	//   加它是因为「兜底召回路径绕过向量空间隔离」是真回归
-	//   （判据 TestMemoryRecall_指纹不匹配的块被跳过）。
+	//   。
 	RecallSorted(keywords []string, seedEntities []string, depth int, sessionFilter, fingerprint string, mode model.SortMode) (*model.RecallResult, error)
 
 	// Commit 写入三元组（子的实现只落自己的 temp 空间）。

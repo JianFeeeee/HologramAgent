@@ -65,7 +65,7 @@ func HasEvents(d *ColdDoc) bool { return colddoc.HasEvents(d) }
 // 2026-10-22 把输入从 `Summary + Content` 改成"事件正文"后，指纹不变
 // ⇒ 存量文档全部命中 `DenseFP == 指纹` 的跳过条件 ⇒ **永不重算**，
 // 修复对已有数据完全无效（实测：1055 篇存量仍是旧分数 0.78/0.79/0.76，
-// 区分度 0.003，与新算法的判据结果不符）。
+// 区分度 0.003，与新算法的判定标准结果不符）。
 //
 // 所以把算法版本编进 DenseFP：算法一变，指纹后缀变，存量自动重算一次。
 //
@@ -546,7 +546,7 @@ func (s *Store) QueryScored(text string, topK int) []ColdHit {
 	// 此前在 RLock 下直接 `d.AccessCount++` / `d.LastAccess = time.Now()`，
 	// 与 FindColdContexts / flush 的读并发构成数据竞争（-race 实测），且不置脏 ——
 	// 计数只在内存里涨，优雅关停也不落盘，FindColdContexts 的「≤2 次访问」
-	// 冷度判据跨重启失真。
+	// 冷度判定标准跨重启失真。
 	s.markAccess(hits)
 	return hits
 }

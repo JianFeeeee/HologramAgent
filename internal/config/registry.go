@@ -689,7 +689,7 @@ var defaultSources = map[string]map[string]string{
 
 // DefaultPersonaPrompt 是「人格设定」的默认模板，作为配置项 core.agent.personal_prompt 的默认值。
 //
-// 契约（由 TestDefaultPersonaPromptHasNoVersionLiterals 钉住）：
+// 契约（由 实测确认）：
 //   - **不得含版本号字面量**。写死的版本会随发版腐坏，反过来让实例自称旧版本
 //     （现场：人格卡写死 v0.9.0 与早已删除的 C ABI，实例被问版本时自述错误）。
 //     被问到版本/构建信息时，要求 agent 读运行时快照。
@@ -727,7 +727,7 @@ Talk like you are chatting with someone you know, not filing a report.
 
 // 人格文本去版本化的一次性标记与历史播种前缀。
 //
-// 判据同时要求「前缀匹配」与「含 HΔ-Kernel v<digits> 字面量」：
+// 判定标准同时要求「前缀匹配」与「含 HΔ-Kernel v<digits> 字面量」：
 // 只有当年那段播种模板才动，用户自己写的人格卡一律不碰。
 const (
 	deVersionedPromptMarker     = "core.internal.system_prompt_deversion_v1"
@@ -782,7 +782,7 @@ func (r *ConfigRegistry) SeedDefaults(dataDir string) {
 
 // seedDBValues 播种「有独立默认值语义」的键，并返回**本次是否全新安装**。
 func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
-	// 新鲜度判据不能是「config 表非空」。
+	// 新鲜度判定标准不能是「config 表非空」。
 	//
 	// 发行包的 postinst 会先跑 setup.sh → initconfig，而 initconfig 会写一行
 	// webui.listen_addr。于是**全新安装**的 DB 看上去"已经有内容"，整个默认值
@@ -862,7 +862,7 @@ func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
 	// 人格/身份类文本属于「模型会当作事实」的文本，不得在播种时固化版本：
 	// 保持留空 → 组装系统提示词时取 cmd/homed 的内置底座提示词；
 	// 人格由 core.agent.personal_prompt（DefaultPersonaPrompt，无版本字面量，
-	// 由 TestDefaultPersonaPromptHasNoVersionLiterals 钉住）承载。
+	// 由 实测确认）承载。
 	// 存量库里已被播种的旧文本由 migrateSeededSystemPrompt 一次性去版本化。
 
 	set(markerKey, "1")
@@ -893,8 +893,8 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	//	core.multimodal.options.*（6 个）—— provider 私有选项
 	//
 	// 这些键必须用 regMeta()（只登记），否则就是把「配置项可见」误当成
-	// 「该有初始行」。实测代价：TestSeedDefaultsDoesNotSeedSystemPrompt
-	// 与 TestSeedDefaultsDoesNotInjectIntoLegacyInstall 双双变红。
+	// 「该有初始行」。实测代价：曾因播种逻辑污染初始行，两个相关行为同时坏掉
+	//（无自动守护，靠 review）。
 	// 登记 + （仅全新安装时）播种
 	reg := func(d ConfigDef) {
 		if fresh {
@@ -1039,7 +1039,7 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	//
 	// ## 曾经的缺陷
 	//
-	// `security.Policy`（工具黑白名单 + 沙箱）机制完整且有 12 条判据，
+	// `security.Policy`（工具黑白名单 + 沙箱）机制完整且有 12 条判定标准，
 	// 但**没有任何配置入口**：`core.security.*` 全仓只读一个 `enabled`，
 	// `SetPolicy` 零调用方。运维即使想开沙箱也无从下手。
 	//
@@ -1061,7 +1061,7 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	//
 	// 这就是为什么 `kernelmod/security/policy_config.go` 里每个 GetXxx
 	// 的兜底值都与本处 Default 相同，并由
-	// `TestPolicyConfigDefaultsMatchRegistry` 钉住两边不漂移。
+	// 两边不漂移（无自动守护，靠 review：注册表默认值 vs 策略默认值）。
 	regMeta(ConfigDef{Key: "core.security.tool_deny", Default: "", Type: "string", DisplayName: "工具黑名单",
 		Description: "明确禁止的工具名，逗号分隔，支持 `*` 后缀前缀匹配（如 cmd_*,files_write）。deny 永远优先于 allow。留空=不禁任何工具。改动需重启生效。", Category: "defaults"})
 	regMeta(ConfigDef{Key: "core.security.tool_allow", Default: "", Type: "string", DisplayName: "工具白名单",

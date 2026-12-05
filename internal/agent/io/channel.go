@@ -145,7 +145,7 @@ type ToolDef struct {
 	// **并发执行**。零值 false = 不可并发（保守默认，见 SDK 注释）。
 	ParallelSafe bool `json:"parallel_safe,omitempty"`
 	// Serial 与 SDK 的 ToolDef.Serial 同义：声明此设备工具**必须**串行。
-	// 判据优先级高于 ParallelSafe（显式声明不允许被任何默认值覆盖）。
+	// 判定标准优先级高于 ParallelSafe（显式声明不允许被任何默认值覆盖）。
 	//
 	// 对设备工具尤其重要：设备侧（C 实现）工具的并发安全性内核无从审核，
 	// "没声明"可能只是因为那套接口里压根没这个字段 —— 显式给出
@@ -557,8 +557,8 @@ func (m *IOManager) InjectInterruptOpts(source, channel string, payload map[stri
 
 // clampInterruptPriority 在**注入时刻**把声明的级别夹到允许范围。
 //
-// 特权来源（编译期内置插件 / 父 agent）由装配点给的判据决定；
-// 判据本身在安全模块（ClampPriority），io 只把"谁在注入"这一事实递过去。
+// 特权来源（编译期内置插件 / 父 agent）由装配点给的判定标准决定；
+// 判定标准本身在安全模块（ClampPriority），io 只把"谁在注入"这一事实递过去。
 //
 // ★ 失败方向是收紧：夹取函数缺失时**不夹**（单测/独立工具无闸门），
 //

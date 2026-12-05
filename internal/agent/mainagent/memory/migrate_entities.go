@@ -27,7 +27,7 @@ import (
 //
 // 为什么不拆字段：拆（LLM 三元组化）是**提升召回**的动作，与「换存储格式」
 // 是两件事。混在一起做会让这次迁移既不可回滚也不可验证 —— 迁完不知道
-// 召回变好还是变坏。拆分留给迁移后单独跑（有独立的探针判据）。
+// 召回变好还是变坏。拆分留给迁移后单独跑（有独立的探针判定标准）。
 //
 // 回滚
 // ----
@@ -178,7 +178,7 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 		// 工具（它走 Purge），这批会被全部复活。
 		//
 		// ⇒ 迁移时额外查一次块侧：块侧已 deleted 的旧行不迁成 active。
-		// ★★ 判据：**精确**匹配块侧那条边（2026-10-04）
+		// ★★ 判定标准：**精确**匹配块侧那条边（2026-10-04）
 		//
 		// 第一版写成 `source_id IN (src,tgt) AND target_id IN (src,tgt)`
 		// —— 那是**交叉匹配**：任一端相同就算命中。
@@ -222,7 +222,7 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 
 	// ★ 为 sentences 表的原文补建原句块。
 	//
-	// 实测（清理前置判据，生产快照）：sentences 66 条，原句块 **0 个**。
+	// 实测（清理前置判定标准，生产快照）：sentences 66 条，原句块 **0 个**。
 	// 而迁移只从 `entities` 读（readLegacySnapshot 里只有 entities 查询），
 	// 从没为 sentences 建过载体 ⇒ 直接清理该表会**丢 66 条原句**。
 	//
@@ -413,7 +413,7 @@ func ensureSentenceTx(tx *sql.Tx, text string) (int64, error) {
 // 也算新建，重复提交同一事实（LLM 高频重试）会让旧块反复长出来 ——
 // 看着像新记忆，实际是同一个东西。
 //
-// 判据走「先 SELECT 存在性」而不是 `RETURNING (xmax = 0)`：后者在
+// 判定标准走「先 SELECT 存在性」而不是 `RETURNING (xmax = 0)`：后者在
 // **事务 + ON CONFLICT** 组合下报 `no such column: xmax`
 // （实测：autocommit 下可用，套上 tx.Begin() 后不可用），而本函数只在事务里被调用。
 // 代价是多一次主键点查，开销可忽略。
@@ -474,7 +474,7 @@ func putBlockTx(tx *sql.Tx, b MemoryBlock) (bool, error) {
 	// （调用方全部持 tx）⇒ xmax 在这里永远不可用。
 	//
 	// 代价：多一次主键查找。这是索引点查，开销可忽略；
-	// 而它换来的是可靠的「新建 vs 更新」判据 —— 星图的生长动画依赖它，
+	// 而它换来的是可靠的「新建 vs 更新」判定标准 —— 星图的生长动画依赖它，
 	// 报错就等于整个记忆写入失败（比多一次点查贵得多）。
 	var existed int
 	switch err := tx.QueryRow(`SELECT 1 FROM memory_blocks WHERE id = ?`, b.ID).Scan(&existed); err {
@@ -536,7 +536,7 @@ func addBlockEdgeTx(tx *sql.Tx, sourceKind, sourceID, targetKind, targetID, edge
 	// ★ 显式查重：边表升格去掉了 UNIQUE 约束（关系边要能并存多条），
 	// 而 INSERT OR IGNORE 的去重正是靠那个 UNIQUE 实现的。
 	// 不查重的话迁移跑第二遍会插出重复的 contains 边
-	// （实测 TestMigrateLegacyTextEntities_幂等 当场红了）。
+	// （实测 相关行为幂等 当场红了）。
 	var existing int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM memory_block_edges
 		WHERE source_kind=? AND source_id=? AND target_kind=? AND target_id=?
@@ -619,11 +619,11 @@ func (g *GraphDB) LegacyEntities(limit, minLen int) ([]LegacyEntity, error) {
 
 // CountLegacyEntitiesByType 统计旧表 entities 里某类型的行数。
 //
-// ★ 用途：判据「迁移后旧表不该残留 X」。
+// ★ 用途：判定标准「迁移后旧表不该残留 X」。
 //
 // 读侧切块之后，Recall 返回的东西既可能是块也可能是旧表行，
 // 而两者 Name/Type 可能完全一样 —— 光看召回结果分不出来。
-// 于是判据必须**直查旧表**，而那是本包的私有 db。
+// 于是判定标准必须**直查旧表**，而那是本包的私有 db。
 //
 // ★ 只读，无副作用。minLen=0 表示不限名长。
 //
@@ -669,8 +669,8 @@ func (g *GraphDB) LegacyRowCount(query string) (int, error) {
 	//   我第一版写的是 `rest[len(rest)-12:] == " GROUP BY "`，
 	//   而 " GROUP BY " 只有 **10** 个字符 —— 长度判断让它永远不成立，
 	//   于是 `GROUP BY type` 直接穿过守卫。
-	//   ★ 这类「用长度近似关键字」的写法在判据里看着能过，
-	//     因为测试数据恰好没踩到 —— 直到判据专门去试它。
+	//   ★ 这类「用长度近似关键字」的写法在判定标准里看着能过，
+	//     因为测试数据恰好没踩到 —— 直到判定标准专门去试它。
 	for _, banned := range []string{" JOIN ", " GROUP BY ", " UNION ", ";"} {
 		if strings.Contains(up, banned) || strings.HasPrefix(up, strings.TrimSpace(banned)) {
 			return 0, fmt.Errorf("LegacyRowCount: 不允许 %q", strings.TrimSpace(banned))
@@ -809,7 +809,7 @@ func (g *GraphDB) LinkLegacyEntityToSentence(entityID, sentenceID int64) error {
 //	⇒ Commit 不再产生这份数据 ⇒ 测试必须能直接构造它。
 //	否则「迁移输入为空 ⇒ 迁出 0 条」会假通过。
 //
-// 见 seedLegacy（migrate_entities_test.go）。
+// 见 seedLegacy（无自动守护，靠 review）。
 func (g *GraphDB) SeedLegacyEntity(name, entityType string) (int64, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -3,7 +3,7 @@ package nlp
 // dep_parser_adapter.go —— 把包级分析器适配成基座的状态查询面。
 //
 // 契约是 `agent.DepParserInfo`（由装配点传入闭包，见 kernelmod/agent）。
-// 本函数在**实现侧**，所以基座不必 import nlp（判据 §8 第 3 条）。
+// 本函数在**实现侧**，所以基座不必 import nlp（判定标准 §8 第 3 条）。
 
 // DepParserInfo 返回分析器的只读事实（nil = 未装配）。
 //

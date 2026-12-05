@@ -58,7 +58,7 @@ var builtinToolOwner = map[string]string{
 	//	llm_* / secret_* / plgreload / get_plugin_tools / output_*
 	//	                   → 基座（kernel_tooldefs.go / iotooldefs.go）
 	//
-	// 判据：本表里出现一个"能被 registry 查到归属"的名字 ⇒ 红。
+	// 判定标准：本表里出现一个"能被 registry 查到归属"的名字 ⇒ 红。
 	"toolresult_read": "core",
 }
 

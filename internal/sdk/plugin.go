@@ -513,7 +513,7 @@ type SDKConfig struct {
 	// 单例绕开了内核统一挂载点（kstate.State.Security），且 sdk 不能
 	// import kstate（kstate 依赖 sdk，会成环）。
 	//
-	// 本判据的由来（2026-11-04）：原实现让 sdk 自己取单例，导致
+	// 本判定标准的由来（2026-11-04）：原实现让 sdk 自己取单例，导致
 	// "单例装的时机"与"插件加载的时机"隐式耦合 —— 装晚了插件就用默认
 	// 最小策略，而日志里一个字都没有。
 	SecurityRuntime *security.Runtime

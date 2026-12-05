@@ -151,7 +151,7 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 	//
 	// 必须在并行执行落地之后才加：反序会让本段对模型说谎 —— 说"并发"而
 	// 内核仍串行，模型据此推断安全性并写出真正依赖顺序的调用。
-	// ⚠️ 措辞必须与 batchRunnable 的**真实**判据一致。
+	// ⚠️ 措辞必须与 batchRunnable 的**真实**判定标准一致。
 	out = append(out, kernelSection{
 		order: orderKernelToolOrder, section: "kernel.tool_order",
 		content: "[Tool order] Calls in one reply run **in parallel** by default. **Never depend on order**: if one needs another's result, use two turns. " +
@@ -177,7 +177,7 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 	// 先看同名技能"，seq 的"什么时候用"写在 skill 正文里会被这条规则正确带到
 	// 模型面前。再加一块提示词 = 同一件事记两处，且必然漂移。
 	//
-	// 副作用证据：加块后 TestSystemPromptStaysCompact 报 2022 > 2000。
+	// 副作用证据：加块后 相关行为 报 2022 > 2000。
 	// 那个超限**本身就是信号** —— 该去掉的是内容，不是调高上限。
 
 	// 首启人格门禁（跨通道唯一闸口）：人格未确认时要求模型主动询问用户。
@@ -219,7 +219,7 @@ func kernelOutputRules() string {
 	// 先回执后结论、同时通知多个通道都合法）。此前这里写着"每轮对话通常只需
 	// 调用一次 output_send" —— 那是一条**凭空的限制**，会让模型自己收起合理
 	// 的多次输出。真正需要提醒的只有两件事：单条长度上限（超长拆成完整段落）
-	// 与"别反复重发完全相同的内容"（自律，不是判据）。
+	// 与"别反复重发完全相同的内容"（自律，不是判定标准）。
 	_, _ = b.WriteString("- **You choose how many outputs and which channels.** **No \"one output per turn\" limit.** Keep messages whole; don't resend identical content.\n")
 	_, _ = b.WriteString("- Multi-step work: acknowledge on the current channel **first**, then run the real tools. An acknowledgement is not completion - finish and report.")
 	return b.String()
@@ -284,10 +284,10 @@ var _ = promptsec.Section{}
 
 // mergePluginSections 按**本实例的插件可见性**剔除插件段。
 //
-// # 为什么裁剪必须在这里（而且必须是生产与判据共用的同一入口）
+// # 为什么裁剪必须在这里（而且必须是生产与判定标准共用的同一入口）
 //
-// 过滤写了但没人接——本仓头号缺陷形态。这条判据最初就写成假判据：
-// 它只调纯判定函数，删掉生产路径的调用它仍然是绿的。现在生产路径与判据
+// 过滤写了但没人接——本仓头号缺陷形态。这条判定标准最初就写成假判定标准：
+// 它只调纯判定函数，删掉生产路径的调用它仍然是绿的。现在生产路径与判定标准
 // 共用 `mergePluginSections` 这一个入口，删调用即红。
 //
 // # 语义（三条，都是刻意的）

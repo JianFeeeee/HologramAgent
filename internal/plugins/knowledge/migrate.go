@@ -12,7 +12,7 @@ package knowledgeplugin
 // 数据目录整理（它知道自己的目录、自己的命名规则）。放在插件 Start 里，
 // "先迁移再扫盘"就是两行顺序，不依赖任何跨模块排序。
 //
-// ★ 判据：删掉 kernelmod/knowledge 之后，`FacMigrated` 在仓库里零消费。
+// ★ 判定标准：删掉 kernelmod/knowledge 之后，`FacMigrated` 在仓库里零消费。
 //   "顺序约束藏在依赖图里"被换成了"顺序约束在同一函数内" —— 后者才看得见。
 
 import "log"

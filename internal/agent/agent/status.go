@@ -35,7 +35,7 @@ type ResidentStatus = sdk.ResidentStatus
 //	MemoryStatus / TextMemoryStatus / KnowledgeStatus / DocumentStatus / SocialStatus
 //
 // 归**主 agent 的状态面**（它持有记忆实现）。基座不该有这些概念 ——
-// 判据 §13「基座不认识图记忆」正是要 grep 到 0。主 agent 直接引用
+// 判定标准 §13「基座不认识图记忆」正是要 grep 到 0。主 agent 直接引用
 // `sdk.XxxStatus`（它们本来就是 SDK 的公开类型，别名只是转发）。
 type LLMStatus = sdk.LLMStatus
 type RuntimeStatus = sdk.RuntimeStatus

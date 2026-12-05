@@ -67,14 +67,14 @@ func (m *Module) StopMainRuntime() {}
 // 返回成功恢复的数量。单个失败不阻断其余（一个类型的 Construct 有问题
 // 不该让全部子 agent 起不来）。
 //
-// ★ 单独成函数而不是塞进 StartMainRuntime 的正文：判据要能只测恢复，
+// ★ 单独成函数而不是塞进 StartMainRuntime 的正文：判定标准要能只测恢复，
 //
 //	不必把调度器/中断循环一起拉起来。
 //
 // RestoreChildren 恢复上次运行时的子 agent（实例表驱动）。
 //
 // ★ 生产路径**不再调它**（2026-11-25）：恢复由内核 `InstanceManager.Restore`
-// 统一执行，包括根实例自己。本方法保留给"显式要求重建子"的场景（判据/运维），
+// 统一执行，包括根实例自己。本方法保留给"显式要求重建子"的场景（判定标准/运维），
 // 它不是启动流程的一部分。
 func (m *Module) RestoreChildren() int {
 	im := m.a.EnsureInstanceManager()

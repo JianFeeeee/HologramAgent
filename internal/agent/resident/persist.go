@@ -220,7 +220,7 @@ func (rc *residentChild) toAdminArg() map[string]interface{} {
 // ★ 为什么由调用方显式调、而不塞进 Agent.Start()：
 // 重建要在插件就绪之后（inputch 得先存在）。Agent.Start() 的时机由
 // bootstrap 决定，本函数跟着同一个时机即可 —— 但**不能**自动跑，
-// 因为判据与独立工具构造 Agent 时不希望它去读生产目录。
+// 因为判定标准与独立工具构造 Agent 时不希望它去读生产目录。
 func (m *M) RestoreResidents() int {
 	// ① 首次升级路径：老版本只有 <data>/residents/registry.json。
 	//    把它迁进实例表后再删旧文件（否则下轮又会被读一遍）。

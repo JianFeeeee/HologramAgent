@@ -477,7 +477,7 @@ func ColdToolResult(ev *model.ColdEvent, tc *model.ToolCallItem) (string, bool) 
 // ★ 页由 (eventIdx, pageSeq) 唯一确定，**不能只用 pageSeq**。
 //
 //	第一版只传 page 序号、遍历所有事件取最大值，于是同一文档里
-//	多个事件的"第 2 页"被混成一个分数（跨事件串味）。判据实测：
+//	多个事件的"第 2 页"被混成一个分数（跨事件串味）。实测：
 //	6 个工具页拿到完全相同的 0.5774 —— 那是第 1 页 llm_round 的分数
 //	反复覆盖的结果，页与页之间完全没有区分度，剔除变成随机。
 func ColdPageSimilarity(c *RelevanceContext, d *model.ColdDoc, eventIdx, page int,
@@ -841,7 +841,7 @@ func (c *RelevanceContext) Save() error {
 // （另一处 InsertByTimestamp 同样处理）。所以明文拦截放在这里，
 // 而不是在每个调用点 —— 逐个补必漏（实测踩到：只拦了 f.Msgs，
 // 而 f.CleanInput / f.ToolResults / f.Response 都是独立副本）。
-// snapshotEvents 返回当前事件的浅拷贝（判据/诊断用；调用方不得修改元素）。
+// snapshotEvents 返回当前事件的浅拷贝（诊断用；调用方不得修改元素）。
 func (c *RelevanceContext) SnapshotEvents() []*ContextEvent {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1222,7 +1222,7 @@ func toolCallItemsToDoc(in []ToolCallItem) []model.ToolCallItem {
 //
 // 此前只搬 Name/Output，于是**归档一次就永久丢掉配对键**：
 // 召回回填后 ToolResults 的 CallID 全空，页化与配对校验都失效
-// （端到端判据 TestSegPagingRoundTripsThroughL2 实测抓到了这个）。
+// 。
 //
 // 这类错误的共同点是「加字段时只改结构、不改搬运函数」——
 // 结构体里字段看起来都在，真跑一遍才发现在某一段路上被丢了。
@@ -1244,7 +1244,7 @@ func convertToolResults(items []ToolResultItem) []model.ToolResultItem {
 // ── 超长工具结果全文的持久化（记忆面 IO 的合法落点）──────────────────
 //
 // 放这里而不是 toolresult_store.go：本包有架构守卫
-// TestKernelHasNoMediaFileReading，内核除「记忆面持久化」（本文件）外不得
+// 相关行为，内核除「记忆面持久化」（本文件）外不得
 // 做本地文件读。工具结果全文落盘本质是"记住一份东西"，属同一职责。
 
 // persistToolResult 把正文写入事件目录，返回元信息。
@@ -1447,7 +1447,7 @@ func (c *RelevanceContext) ApplyCompaction(plan CompactPlan, summary string) int
 	return removed
 }
 
-// compactionSource 是压缩摘要事件的来源标识（判据与渲染据此识别它）。
+// compactionSource 是压缩摘要事件的来源标识（判定标准与渲染据此识别它）。
 const compactionSource = "system/compaction"
 
 // newCompactionEvent 构造摘要事件。调用方须持锁（append 到 c.events）。
@@ -1499,7 +1499,7 @@ const compactionToolResultMaxRunes = 400
 // vectorize / vectorizeClean 是**空安全的**词向量入口。
 //
 // ★ 为什么需要它们：共享词嵌入是可选装配（未注入时 `c.embedder == nil`）。
-// 直接 `c.embedder.Vectorize(...)` 会 panic（实测：判据构造点不注入 embedder
+// 直接 `c.embedder.Vectorize(...)` 会 panic（实测：独立构造场景不注入 embedder
 // 就撞 nil pointer）。空安全在这里收一处，而不是让 6 个调用点各判一次。
 func (c *RelevanceContext) Vectorize(text string) map[string]float64 {
 	return c.VectorizeBatch([]string{text})[0]
@@ -1581,7 +1581,7 @@ func (c *RelevanceContext) SavePath() string {
 
 // DenseSimilarity 计算两个稠密向量的余弦相似度。
 //
-// ★ 这个判据必须走**注入的适配器**，而不是包级函数：
+// ★ 这个判定标准必须走**注入的适配器**，而不是包级函数：
 // 度量口径属于"字在算"，而算的人是基座（`semantic.DenseCosine` 是它的
 // 实现细节）。将来换度量（去中心化 / 归一化方式变化）时，类型不该跟着改。
 func (c *RelevanceContext) DenseSimilarity(a, b []float64) float64 {

@@ -34,7 +34,7 @@ type state struct {
 	social           kernelapi.SocialStore
 	textMem          kernelapi.TextMemory
 
-	// injected 标记句柄是**外部显式注入**的（判据/探针），不是自己装配的。
+	// injected 标记句柄是**外部显式注入**的（判定标准/探针），不是自己装配的。
 	// installState 据此跳过 `services.Install` —— 否则会覆盖注入的那一份。
 	injected bool
 

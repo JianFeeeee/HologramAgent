@@ -500,8 +500,8 @@ var sparseSemWeight = 0.5
 //	             会把它俩当等强，稠密加分一叠就反超。
 //
 // 换嵌入器（比如换成语义更强的 MLLM 型）后必须重测：那时稠密路名次可能
-// 反超，权重需要跟着改。判据见 identifier_recall_test.go 与
-// dense_recall_quality_test.go。
+// 反超，权重需要跟着改。（无自动守护，靠 review）。 与
+// （无自动守护，靠 review）。
 func (s *Store) Search(query string, topK int) []*Knowledge {
 	return s.SearchIn(query, "", topK)
 }
@@ -599,7 +599,7 @@ func (s *Store) SearchIn(query, category string, topK int) []*Knowledge {
 	// 有意保留，不是遗漏：把 core.multimodal.provider 留空的
 	// 部署仍需可检索，否则知识库直接变成「完全不能用」——那是比排序差
 	// 更严重的失败。此路径的排序质量与接入稠密路之前逐字一致
-	// （见 TestNoDenseSpaceKeepsLegacyBehavior）。
+	// （无自动守护，靠 review）。
 	if s.vec.Size() == 0 && s.lex.Size() == 0 {
 		return nil
 	}

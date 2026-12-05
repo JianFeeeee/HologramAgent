@@ -170,7 +170,7 @@ func (Module) Init(ks *kstate.State) error {
 	//
 	// ⇒ 修法：**不再自己判时机**，全部交给 `kernelboot.Scheduler`
 	// ——它已正确实现 §2.6.5（空声明 ⇒ 等 `KernelComplete()`）与
-	// §2.6.6（`!AutoStart` ⇒ 不自动拉起），且有完整判据。
+	// §2.6.6（`!AutoStart` ⇒ 不自动拉起），且有完整判定标准。
 	// 我只需要提供"拉起一个插件"的动作。
 	//
 	// 这样声明的插件仍在依赖就绪时尽早启动（本步的核心收益不变），
@@ -250,13 +250,21 @@ func (Module) Init(ks *kstate.State) error {
 			log.Printf("[pluginhost] kernel fully initialized -> loaded remaining plugins (%d built-in)",
 				len(noManifest))
 
-			// ★ 内置插件清单对账（2026-12-04，替代旧的进程内判据）。
+			// ★ 内置插件清单对账：缺失**拒绝启动**（2026-12-04）。
 			//
 			// `internal/plugins/all.go` 的空白 import 漏一行 ⇒ 该插件整体能力
-			// 静默消失：go build 通过、日志只少一行 "loaded: xxx"。
-			// 这里把"期望清单"与"实际已加载"对一次，缺任何一个响亮报错。
+			// 静默消失：go build 通过、日志只少一行 "loaded: xxx"。没有任何
+			// 进程内判定标准之后，这一道运行时对账是**唯一防线** —— 所以它必须
+			// 真的挡住启动，log.Printf 等于不存在（旧实现就是这个错）。
 			//
-			// 限制：非 failback 正常启动才做（failback 按设计只装载子集）。
+			// ★ 为什么用 panic 而不是返回 error：loadRest 是 syncbus.OnUpdate
+			//   的回调（返回 void），又是 `loadOnce.Do` 闭包，结构上无法把 error
+			//   传回 Init。本仓对"装配计划错误"有 panic 先例（类型注册冲突）：
+			//   这是**计划错误**（漏 import），不是"某个插件暂时加载失败"那种
+			//   可重试的运行期故障 —— 后者才该记日志继续。
+			//
+			// ★ 覆盖范围：failback 按设计只装载子集，**不在这里对账** ——
+			//   failback 漏插件不会被这道守卫发现（它有自己的 allowlist）。
 			if ks.BootMode != "failback" {
 				loaded := map[string]bool{}
 				for _, n := range pluginReg.ListLoadedPlugins() {
@@ -269,8 +277,8 @@ func (Module) Init(ks *kstate.State) error {
 					}
 				}
 				if len(missing) > 0 {
-					log.Printf("[pluginhost] ★★ 内置插件清单不完整，缺失 %v —— "+
-						"internal/plugins/all.go 可能漏了空白 import。缺失的插件能力会静默消失。", missing)
+					panic(fmt.Sprintf("[pluginhost] 内置插件清单不完整，缺失 %v —— "+
+						"internal/plugins/all.go 漏了空白 import？这些插件能力会静默消失，拒绝启动", missing))
 				}
 			}
 
@@ -332,11 +340,11 @@ func buildSpecs(c *PluginCatalog, g formGroups) []kernelboot.PluginSpec {
 
 // buildSkipSet 计算"不能让全量 LoadSkipping 碰"的插件名集合。
 //
-// ## ★ 为什么抽成独立函数（判据要求）
+// ## ★ 为什么抽成独立函数（约定要求
 //
-// 初版把这段逻辑内联在 Init 里 ⇒ 判据只能查源码字符串 ⇒
-// 删掉代码但注释仍在时**判据不咬**（实测）。
-// 抽出来后可**真的调用它**做行为断言（TestBuiltinsAreNotSkipped）。
+// 初版把这段逻辑内联在 Init 里 ⇒ 判定标准只能查源码字符串 ⇒
+// 删掉代码但注释仍在时**判定标准不咬**（实测）。
+// 抽出来后可**真的调用它**做行为断言（相关行为）。
 //
 // ## 集合语义（三形态 + 内置插件的边界）
 //

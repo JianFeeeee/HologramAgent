@@ -34,7 +34,7 @@ import (
 const defaultToolResultWarnDivisor = 8
 
 // toolResultReporter 报告一次「工具结果过大」。
-// 抽成接口是为了让判据能观测报告内容，而不必去抓日志。
+// 抽成接口是为了让判定标准能观测报告内容，而不必去抓日志。
 type toolResultReporter interface {
 	report(tool string, tokens, budget int, msg string)
 }
@@ -83,7 +83,7 @@ func (m *Module) checkToolResultSize(tool, result string) bool {
 		return false // 正常，不打扰
 	}
 	// ⚠️ 文案**必须带工具名**：报告是给日志/状态面看的，不带名字就无法
-	// 判断是哪个工具在稳定产出超大结果（判据 TestReportIsActionable 钉住）。
+	// 判断是哪个工具在稳定产出超大结果。
 	msg := fmt.Sprintf("工具 %s 的结果约 %d token，超出单条上限 %d（占预算 %.0f%%）。"+
 		"建议：收窄查询条件、分页取、或把大结果转存后只取摘要。**结果未被裁剪**，模型看到的是完整内容。",
 		tool, tokens, limit, percentOf(tokens, limit))

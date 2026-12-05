@@ -8,7 +8,7 @@ package resident
 // **显式 step 游标 + ResidentFrame**。目的不是加能力，而是让「现场」变成数据——
 // 之后 M3 才能把帧存进 suspendStack 并在安全点恢复。
 //
-// 行为等价的判据：既有全部 agent 测试通过，且 R3/X3（见设计文档 §11）通过。
+// 行为等价的判定标准：既有全部 agent 测试通过，且 R3/X3（见设计文档 §11）通过。
 //
 // 本文件**不引入**优先级、抢占、队列与并发；那些在 M2 起逐层加上。
 //
@@ -985,10 +985,10 @@ func (m *M) runOneTool(f *ResidentFrame, idx int) batchItemResult {
 	// 实测后果（真二进制）：`output_list_channels` / `llm_list_sources` /
 	// `secret_list` / `get_plugin_tools` 四个工具全部返回同一句"归属声明缺失"
 	// —— 而它们的归属本来就是内核。串行路径（stepToolExec）走的是
-	// `executeOrDelegateTool`，所以**两条路径的判据不一致**：
+	// `executeOrDelegateTool`，所以**两条路径的判定标准不一致**：
 	// 批路径能用的只有恰好落在私有 switch 里的那几个。
 	//
-	// 现在两条路径都走这里：判据只有一处。
+	// 现在两条路径都走这里：判定只有一处。
 	outcome := m.executeOrDelegateTool(tc, f.OutputChannel, turn.Keys)
 	res.text = outcome.Text
 	res.raw = outcome.Raw
@@ -1153,9 +1153,9 @@ func (m *M) stepToolExec(f *ResidentFrame) Outcome {
 		m.A.ScrubForLog(result, "tool_result:"+f.CurTool.Name))
 
 	// Success 此前是**唯一**赋值点且硬编码 true ⇒ 该字段恒真、结构上不可能为
-	// false。工具失败是以 nil error + 错误**值**返回的，所以判据必须看返回值。
+	// false。工具失败是以 nil error + 错误**值**返回的，所以判定标准必须看返回值。
 	// ⚠️ kit.IsToolError 必须同时覆盖存量插件的两种失败约定与「成功不误判」，
-	// 否则升级会把存量插件的成功判成失败（见 toolerror_test.go）。
+	// 否则升级会把存量插件的成功判成失败（见 （无自动守护，靠 review）。
 	toolCtxFor(f, f.ToolIdx).ToolResults = []sdk.ToolResult{{
 		CallID: f.CurTool.ID, Name: f.CurTool.Name, Plugin: f.CurToolPlugin,
 		Success: !kit.IsToolError(outcome.Raw), Result: outcome.Raw,
@@ -1241,7 +1241,7 @@ func (m *M) stepToolAfter(f *ResidentFrame) Outcome {
 	//
 	// 走的是第三条路：正文完整保存到事件目录，上下文里换成
 	// 「预览 + 句柄 + 总量」+ toolresult_read 工具按需取区间。
-	// 取哪一段由模型决定，信息不丢（判据要求分段拼回逐字节相同）。
+	// 取哪一段由模型决定，信息不丢（约定要求。
 	// ★ 超大结果落盘 + toolresult_read 是**主 agent 的记忆面**
 	//   （它拥有事件目录）。驻留子没有 ⇒ 原样交给模型（不截断，也不落盘）。
 
