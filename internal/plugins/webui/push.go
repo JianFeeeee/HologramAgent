@@ -164,9 +164,17 @@ func (h *Handler) pushLLMDelta(ctx *sdk.StageContext) {
 		return
 	}
 	streaming, _ := ctx.Extra["streaming"].(bool)
+	// ★ key 必须含 round：agent loop 每轮 LLM 往返都会重新从空累积
+	//   LLMText/ReasoningContent，而 PushLLMFinal 才清 llmShown。若某轮
+	//   没有 final 帧（流中断 / 异常 / 用户中断），残留的"已推送长度"会把
+	//   下一轮的前缀整段吞掉 —— 表现为流式内容缺失。按 agent+round 分槽，
+	//   每轮独立从 0 开始算增量。
 	key := ctx.AgentID
 	if key == "" {
 		key = "_"
+	}
+	if r, ok := ctx.Extra["round"].(int); ok && r > 0 {
+		key = fmt.Sprintf("%s#%d", key, r)
 	}
 
 	h.llmShownMu.Lock()

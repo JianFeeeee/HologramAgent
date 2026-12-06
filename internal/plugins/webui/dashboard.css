@@ -1452,6 +1452,14 @@
       .msg-content .msg-bubble + .msg-bubble {
         margin-top: 6px;
       }
+      /* 时序块：正文块与工具卡交替排列，彼此留间距。 */
+      .msg-content .msg-bubble.blk-text {
+        margin: 6px 0;
+      }
+      .msg-content .tool-card + .msg-bubble.blk-text,
+      .msg-content .msg-bubble.blk-text + .tool-card {
+        margin-top: 8px;
+      }
       .msg-channel {
         align-self: flex-start;
       }
