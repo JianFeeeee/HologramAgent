@@ -51,30 +51,30 @@ var staticFS embed.FS
 var dashboardHTML string
 
 const loginHTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>HologramAgent 登录</title><style>
-:root{--sakura-300:#ffb3c8;--sakura-400:#ff7fac;--sakura-500:#f33b7c;--frost-300:#88c0d0;--text-primary:#e8e6ee;--text-secondary:#a0a3b5;--text-muted:#6e7284;--bg-primary:#0d0d16;--bg-card:rgba(24,24,38,0.72);--bg-input:rgba(13,13,22,0.6);--border-color:rgba(255,255,255,0.09);--glass-border:rgba(255,255,255,0.12);--glass-blur:20px;--radius-lg:18px;--radius-md:12px;--radius-pill:999px;--shadow-glow:0 0 18px rgba(243,59,124,0.35);--ease-out:cubic-bezier(.22,.61,.36,1)}
-[data-theme="light"]{--text-primary:#23252e;--text-secondary:#5b5f73;--text-muted:#9aa0b5;--bg-primary:#f6f3f8;--bg-card:rgba(255,255,255,0.72);--bg-input:rgba(255,255,255,0.8);--border-color:rgba(35,37,46,0.1);--glass-border:rgba(255,255,255,0.75);--shadow-glow:0 0 18px rgba(243,59,124,0.28)}
+:root{--sakura-300:#ffb3c8;--sakura-400:#ff7fac;--sakura-500:#f33b7c;--frost-300:#88c0d0;--text-primary:#e8e6ee;--text-secondary:#a0a3b5;--text-muted:#6e7284;--bg-primary:#0d0d16;--bg-card:rgba(24,24,38,0.72);--bg-input:rgba(13,13,22,0.6);--border-color:rgba(255,255,255,0.09);--glass-border:rgba(255,255,255,0.12);--glass-bg:rgba(24,24,38,0.5);--glass-blur:22px;--radius-lg:18px;--radius-md:12px;--radius-pill:999px;--shadow-glow:0 0 18px rgba(243,59,124,0.35);--ease-out:cubic-bezier(.22,.61,.36,1)}
+[data-theme="light"]{--glass-bg:rgba(255,255,255,0.5);--text-primary:#23252e;--text-secondary:#5b5f73;--text-muted:#9aa0b5;--bg-primary:#f6f3f8;--bg-card:rgba(255,255,255,0.72);--bg-input:rgba(255,255,255,0.8);--border-color:rgba(35,37,46,0.1);--glass-border:rgba(255,255,255,0.75);--shadow-glow:0 0 18px rgba(243,59,124,0.28)}
 *{box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;background:radial-gradient(1200px 800px at 15% 0%,rgba(243,59,124,.22),transparent 55%),radial-gradient(1000px 700px at 90% 10%,rgba(136,192,208,.18),transparent 55%),radial-gradient(900px 600px at 50% 110%,rgba(163,184,255,.14),transparent 60%),var(--bg-primary);background-attachment:fixed;color:var(--text-primary);display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;transition:background .3s,color .2s;overflow:hidden}
 body::before{content:'';position:fixed;inset:0;pointer-events:none;background-image:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px);background-size:28px 28px}
 .login-wrap{width:100%;max-width:400px;position:relative;z-index:1}
-.login-card{background:var(--bg-card);backdrop-filter:blur(var(--glass-blur)) saturate(1.4);-webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.4);border:1px solid var(--glass-border);border-radius:var(--radius-lg);padding:36px 32px 28px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
-.logo{width:84px;height:84px;margin:0 auto 16px;border-radius:50%;overflow:hidden;border:2px solid rgba(255,255,255,.25);box-shadow:0 8px 24px rgba(243,59,124,.35);background:#F8FAFC;display:flex;align-items:center;justify-content:center}
+.login-card{background:var(--glass-bg);backdrop-filter:blur(var(--glass-blur)) saturate(1.5);-webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.5);border:0;border-radius:var(--radius-lg);padding:36px 32px 28px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -1px 0 rgba(136,192,208,.06),0 24px 60px rgba(0,0,0,.35)}
+.logo{width:84px;height:84px;margin:0 auto 16px;border-radius:50%;overflow:hidden;border:0;box-shadow:0 10px 28px rgba(243,59,124,.32),inset 0 0 0 1.5px rgba(255,255,255,.18);background:#F8FAFC;display:flex;align-items:center;justify-content:center}
 .logo img{width:100%;height:100%;object-fit:cover;display:block}
 h1{margin:0 0 6px;font-size:22px;font-weight:700;text-align:center;letter-spacing:-.01em;background:linear-gradient(120deg,var(--sakura-400),var(--frost-300));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 .sub{margin:0 0 24px;font-size:12px;color:var(--text-muted);text-align:center}
 label{display:block;font-size:11px;color:var(--text-secondary);margin:14px 0 6px;font-weight:500;letter-spacing:.03em}
-input{width:100%;padding:11px 14px;border-radius:var(--radius-md);border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary);font-size:14px;outline:none;transition:border .15s,box-shadow .15s}
-input:focus{border-color:var(--sakura-400);box-shadow:var(--shadow-glow)}
+input{width:100%;padding:11px 14px;border-radius:var(--radius-md);border:0;background:var(--glass-bg);box-shadow:inset 0 0 0 1.5px var(--glass-border),0 2px 8px rgba(0,0,0,.06);color:var(--text-primary);font-size:14px;outline:none;transition:box-shadow .15s,background .2s}
+input:focus{background:var(--bg-input);box-shadow:inset 0 0 0 1.5px var(--sakura-400),var(--shadow-glow)}
 input::placeholder{color:var(--text-muted)}
-button{width:100%;margin-top:22px;padding:12px 14px;border:none;border-radius:var(--radius-md);background:linear-gradient(120deg,var(--sakura-500),var(--sakura-400));color:#fff;font-size:14px;font-weight:600;cursor:pointer;letter-spacing:.08em;transition:transform .15s var(--ease-out),box-shadow .2s,filter .2s}
-button:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 8px 24px rgba(243,59,124,.4)}
-button:active{transform:translateY(0) scale(.98)}
+button{width:100%;margin-top:22px;padding:12px 14px;border:none;border-radius:var(--radius-md);background:linear-gradient(120deg,var(--sakura-500),var(--sakura-400));color:#fff;font-size:14px;font-weight:600;cursor:pointer;letter-spacing:.08em;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 20px rgba(243,59,124,.34);transition:transform .2s cubic-bezier(.34,1.56,.64,1),box-shadow .2s,filter .2s}
+button:hover{transform:translateY(-1px) scale(1.02);filter:brightness(1.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 28px rgba(243,59,124,.46)}
+button:active{transform:scale(.97)}
 button:disabled{opacity:.6;cursor:not-allowed;transform:none}
 .err{margin-top:14px;color:#ff6b6b;font-size:13px;text-align:center;min-height:18px;transition:opacity .2s}
 .foot{margin-top:20px;font-size:11px;color:var(--text-muted);text-align:center}
 .foot svg{width:12px;height:12px;vertical-align:-2px}
 @media(max-width:480px){.login-card{padding:28px 22px 22px}}
-</style></head><body><div class="login-wrap"><div class="login-card"><div class="logo"><img src="/logo.svg" alt="HologramAgent"></div><h1>HologramAgent</h1><p class="sub">智能家居助手控制台</p><form id="login-form"><label>用户名</label><input id="username" autocomplete="username" placeholder="请输入用户名" required><label>密码</label><input id="password" type="password" autocomplete="current-password" placeholder="请输入密码" required><button type="submit" id="submit-btn">登 录</button><div id="err" class="err"></div></form></div><div class="foot">HologramAgent &middot; NapCat Theme</div></div><script>
+</style></head><body><div class="login-wrap"><div class="login-card"><div class="logo"><img src="/logo.svg" alt="HologramAgent"></div><h1>HologramAgent</h1><p class="sub">智能家居助手控制台</p><form id="login-form"><label>用户名</label><input id="username" autocomplete="username" placeholder="请输入用户名" required><label>密码</label><input id="password" type="password" autocomplete="current-password" placeholder="请输入密码" required><button type="submit" id="submit-btn">登 录</button><div id="err" class="err"></div></form></div><div class="foot">HologramAgent</div></div><script>
 (function(){var m=window.matchMedia('(prefers-color-scheme: light)');function apply(){document.documentElement.setAttribute('data-theme',m.matches?'light':'dark')}apply();m.addEventListener('change',apply)})();
 document.getElementById('login-form').addEventListener('submit',async(e)=>{e.preventDefault();const username=document.getElementById('username').value.trim();const password=document.getElementById('password').value;const err=document.getElementById('err');const btn=document.getElementById('submit-btn');err.textContent='';if(!username||!password){err.textContent='请输入用户名和密码';return}btn.disabled=true;btn.textContent='登录中...';try{const r=await fetch('/api/v1/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});if(r.ok){location.href='/';return}let data={};try{data=await r.json()}catch(_){}err.textContent=data.error||'登录失败'}catch(_){err.textContent='网络错误,请重试'}finally{btn.disabled=false;btn.textContent='登 录'}});
 document.getElementById('password').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('login-form').dispatchEvent(new Event('submit'))});
@@ -553,6 +553,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// 内核更新：GET 检查 / POST 升级 —— 与 agent 工具、CLI 共享
 	// internal/update 同一底层（见 kernel_update.go 头注释）。
 	mux.HandleFunc("/api/v1/kernel/update", h.requireAPI(h.handleKernelUpdate))
+	// 运维页诊断：goroutine 堆栈 + 日志尾部（只读，见 ops_diag.go）。
+	mux.HandleFunc("/api/v1/ops/goroutines", h.requireAPI(h.handleOpsGoroutinesV2))
+	mux.HandleFunc("/api/v1/ops/logs", h.requireAPI(h.handleOpsLogs))
 	// 数据目录一致性（两处来源不等价，不一致会数据分裂；见 datadir_status.go）
 	mux.HandleFunc("/api/v1/system/data-dir", h.requireAPI(h.handleDataDirStatus))
 	mux.HandleFunc("/api/v1/agents", h.requireAPI(h.handleAgents))
@@ -576,6 +579,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// 知识库的树形只读面（供外部 agent / skill 按分类导航）。
 	// 路由顺序无关：Go 1.22+ 的 ServeMux 取**最长前缀匹配**
 	// （/knowledge/ 只是子树通配，不会吃掉 /knowledge/tree）。go.mod 要求 1.25。
+	mux.HandleFunc("/api/v1/knowledge/content", h.requireAPI(h.handleKnowledgeContent))
 	mux.HandleFunc("/api/v1/knowledge/tree", h.requireAPI(h.handleKnowledgeTree))
 	mux.HandleFunc("/api/v1/knowledge/tree/", h.requireAPI(h.handleKnowledgeTree))
 	mux.HandleFunc("/api/v1/adapters", h.requireAPI(h.handleAdapters))
