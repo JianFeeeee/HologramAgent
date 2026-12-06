@@ -3200,18 +3200,6 @@
 .svc-path{color:var(--text-muted,#6e7284);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
 .svc-err{color:var(--danger,#d1383d);font-size:11px;margin-left:auto;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* ===== 内核运维卡（更新 / 重启 / 关机）===== */
-.ko-row { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
-.ko-item {
-  flex: 1 1 220px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: rgba(255,255,255,0.04);
-  border: 1px solid rgba(255,255,255,0.09);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 18px rgba(0,0,0,0.18) inset, 0 1px 0 rgba(255,255,255,0.05);
-}
-.ko-lbl { font-size: 15px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; }
+/* ===== 运维页（ops）：更新 / 重启 / 关机 ===== */
 .ko-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .ko-status { margin-top: 10px; font-size: 12.5px; color: var(--text-secondary); min-height: 1em; word-break: break-word; }

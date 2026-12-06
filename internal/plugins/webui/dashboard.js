@@ -55,6 +55,7 @@ window._i18n = {
 	navPlugins: ["插件", "Plugins"],
 	navSettings: ["设置", "Settings"],
 	navAdapters: ["适配器", "Adapters"],
+	navOps: ["运维", "Ops"],
 	navKernel: ["内核", "Kernel"],
 	navLogout: ["退出登录", "Logout"],
 	themeToggle: ["切换亮色/暗色模式", "Toggle theme"],
@@ -558,6 +559,8 @@ var TABS = {
 	},
 	settings: { fetch: ["settings", "status"], render: ["renderOneSettings"] },
 	adapters: { fetch: ["status"], render: ["renderAdapters"] },
+	// ops：独立「更新/重启/关机」操作页。不拉数据，纯操作 + 状态回填（SSE update_*）。
+	ops: { fetch: ["status"], render: ["renderOps"] },
 	kernel: { fetch: ["status", "kernel", "runtime"], render: ["renderKernel"] },
 };
 
@@ -6079,20 +6082,31 @@ function renderKernel() {
 		html += '<p style="color:var(--text-muted)">' + __("无", "None") + "</p>";
 	}
 	html += "</div>";
-	// 内核运维：更新 / 重启 / 关机（三动作一卡，无多余说明文字）。
-	html +=
-		'<div class="card"><h2>' + __("内核运维", "Kernel Ops") + "</h2>" +
-		'<div class="ko-row">' +
-		'<div class="ko-item"><div class="ko-lbl">' + __("更新", "Update") + "</div>" +
-		'<div class="ko-actions"><button class="btn btn-sm" onclick="kernelUpdateCheck()" id="ko-update-check">' + __("检查更新", "Check") + "</button>" +
-		'<button class="btn btn-sm btn-primary" onclick="kernelUpdateApply()" id="ko-update-apply">' + __("更新", "Update") + "</button></div>" +
-		'<div class="ko-status" id="ko-update-status"></div></div>' +
-		'<div class="ko-item"><div class="ko-lbl">' + __("重启", "Restart") + "</div>" +
-		'<div class="ko-actions"><button class="btn btn-sm" onclick="kernelRestart()">' + __("重启", "Restart") + "</button></div></div>" +
-		'<div class="ko-item"><div class="ko-lbl">' + __("关机", "Shutdown") + "</div>" +
-		'<div class="ko-actions"><button class="btn btn-sm nav-danger" onclick="kernelShutdown()">' + __("关机", "Shutdown") + "</button></div></div>" +
-		"</div></div>";
+	// 内核运维（更新/重启/关机）已迁至独立「运维」页（ops），此处不再重复。
 	document.getElementById("tab-kernel").innerHTML = html;
+}
+
+// ===== 运维页（ops）：更新 / 重启 / 关机，独立操作页 =====
+// 与内核信息页解耦：本页只做操作与状态回填，更新进度经 SSE update_* 事件驱动。
+function renderOps() {
+	var k = state.kernel || {};
+	var b = k.build || {};
+	var html =
+		'<div class="card"><h2>' + __("更新", "Update") + "</h2>" +
+		'<div class="kv-row"><span class="key">' + __("当前版本", "Current") +
+		'</span><span class="val">' + escHtml(b.version ? "v" + b.version : "-") + "</span></div>" +
+		'<div class="ko-actions" style="margin-top:10px">' +
+		'<button class="btn btn-sm" onclick="kernelUpdateCheck()" id="ko-update-check">' + __("检查更新", "Check") + "</button>" +
+		'<button class="btn btn-sm btn-primary" onclick="kernelUpdateApply()" id="ko-update-apply">' + __("立即更新", "Update now") + "</button></div>" +
+		'<div class="ko-status" id="ko-update-status"></div>' +
+		"</div>" +
+		'<div class="card"><h2>' + __("重启", "Restart") + "</h2>" +
+		'<div class="ko-actions"><button class="btn btn-sm" onclick="kernelRestart()">' + __("重启内核", "Restart kernel") + "</button></div>" +
+		"</div>" +
+		'<div class="card"><h2>' + __("关机", "Shutdown") + "</h2>" +
+		'<div class="ko-actions"><button class="btn btn-sm nav-danger" onclick="kernelShutdown()">' + __("关机", "Shutdown") + "</button></div>" +
+		"</div>";
+	document.getElementById("tab-ops").innerHTML = html;
 }
 
 // ===== 内核运维：更新检查 / 执行（进度经 SSE update_* 事件回填）=====
@@ -8963,7 +8977,7 @@ function _rtTileInner(b, w, h) {
 		if (!list || !list.length) return "";
 		var k = pickK(list.length);
 		var rows = Math.ceil(list.length / k);
-		var cells = list.map(function (ch) {
+		var cells = list.map((ch) => {
 			var nm = isIn ? (ch && ch.name != null ? ch.name : ch) : (ch != null ? ch : "");
 			var cap = isIn && ch && ch.capacity ? ch.capacity : "";
 			var tt = _rtH(nm) + (cap ? " · " + _rtH(cap) : "");
