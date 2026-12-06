@@ -56,6 +56,10 @@ func (Module) Requires() []string {
 		kernelmod.FacSecurity,       // 安全闸（工具授权 / 路径 / 网络 / 审查）
 		kernelapi.FacPluginRegistry, // plghost（插件可见性）
 		kernelmod.FacToolReg,        // 插件工具表
+		// ★ FacDataDir（本轮补）：SetPendingRestore / SaveChannels 要写通道归属
+		//   落盘文件。此前没声明，只靠"device 在 config 之后"的偶然层序拿
+		//   ks.DataDir；一旦有人调整层序就静默拿空目录 ⇒ 归属丢失。
+		kernelmod.FacDataDir,
 		// ★ FacStageHost（2026-11-30 补）：device 是"tool + ch + **stage** + plugin"
 		//   四合一的内化层，虚拟阶段管道也由它派生。
 		//   不声明就会读到 nil（运行期报"未提供"，而不是图把它排后面）。
@@ -140,9 +144,11 @@ func (Module) Init(ks *kstate.State) error {
 			dev.SubscribePluginsChanged(bus)
 		}
 	}
+	// dataDir 从设施取（Requires 已声明 FacDataDir），不再裸读 ks.DataDir。
+	dataDir := kernelmod.MustValue[string](ks, kernelmod.FacDataDir)
 	if reg := iom.ChannelRegistry(); reg != nil {
 		// 登记"归属恢复"任务，等 tools_ready（插件把通道注册完）再执行。
-		dev.SetPendingRestore(ks.DataDir, reg)
+		dev.SetPendingRestore(dataDir, reg)
 		reg.SetOnChange(func() {
 			// ★ 恢复完成前**不落盘**（启动期插件注册会触发 onChange，
 			//   那会把"还没恢复归属的空表"写盘覆盖旧 Owner），
@@ -150,7 +156,7 @@ func (Module) Init(ks *kstate.State) error {
 			//   才出现，父的面若在这条通知里不重算，inputs 永远是空的
 			//   （真内核 e2e: admin_child 划 inputch cli 报"不在授权范围"）。
 			if dev.restoreDone.Load() {
-				_ = SaveChannels(ks.DataDir, reg)
+				_ = SaveChannels(dataDir, reg)
 			}
 			dev.publishChannelsChanged()
 		})
