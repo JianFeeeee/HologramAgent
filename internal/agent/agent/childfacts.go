@@ -35,10 +35,10 @@ func ChildInboundChannel(childID string) string {
 //
 //	父的 agentloop 从自己的 io 里读到它。
 func (a *Agent) RegisterInboundChannel(ch, plugin string) {
-	if a == nil || ch == "" || a.io == nil {
+	if a == nil || ch == "" {
 		return
 	}
-	reg := a.io.ChannelRegistry()
+	reg := a.channelReg()
 	if reg == nil {
 		return
 	}

@@ -75,7 +75,7 @@ func (a *Agent) ExecuteInputChannels(tc agentAPI.ToolCall) string {
 	}
 }
 
-func (a *Agent) channelRegistry() *agentIO.ChannelRegistry { return a.io.ChannelRegistry() }
+func (a *Agent) channelRegistry() *agentIO.ChannelRegistry { return a.channelReg() }
 
 // renderInputChannels 渲染一组 inputch 的一行式概览。
 func (a *Agent) renderInputChannels(list []agentIO.InputChannel, title string) string {

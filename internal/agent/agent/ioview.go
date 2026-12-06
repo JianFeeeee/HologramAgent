@@ -41,11 +41,9 @@ func (a *Agent) IOView() *agentIO.IOView {
 	//   设备与通道都登记在内核那一份 io 上（插件注册在父的 io 上，而父的
 	//   io 就是内核那份）。`a.io` 是实例自己的**队列**（输入入口 + 输出分发），
 	//   不是资源登记表。
+	// ★ 无内核 io（独立/单测）⇒ 无资源表可裁，返回 nil。
+	//   绝不退回 a.io —— 那是实例自己的队列，不是通道/设备登记表。
 	real := a.kernelIO()
-	if real == nil {
-		// 未装配内核 io（单测/独立工具）：退回自己的队列视图，行为不变。
-		real = a.io
-	}
 	if real == nil {
 		return nil
 	}
@@ -68,7 +66,7 @@ func (a *Agent) kernelIO() *agentIO.IOManager {
 	return iom
 }
 
-// channelReg 取内核真实的通道登记表（未装配 ⇒ 退回自己的队列登记表）。
+// channelReg 取内核真实的通道登记表（未装配 ⇒ nil）。
 //
 // ★ 基座内部所有"通道归属/状态"读写都走这里，不走 `a.io.ChannelRegistry()`：
 //
@@ -80,9 +78,6 @@ func (a *Agent) channelReg() *agentIO.ChannelRegistry {
 	}
 	if real := a.kernelIO(); real != nil {
 		return real.ChannelRegistry()
-	}
-	if a.io != nil {
-		return a.io.ChannelRegistry()
 	}
 	return nil
 }

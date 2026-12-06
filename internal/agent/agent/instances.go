@@ -126,14 +126,13 @@ func NewInstanceManager(host InstanceHost) *InstanceManager {
 			// UnregisterInbound：注销该子在父侧登记的入站 inputch。
 			// 通道名由子的 Entry 自己给出（那是类型知识），这里只按名注销。
 			UnregisterInbound: func(channelName string) {
-				if a.io == nil || a.io.ChannelRegistry() == nil {
-					return
+				if reg := a.channelReg(); reg != nil {
+					reg.Unregister(channelName)
 				}
-				a.io.ChannelRegistry().Unregister(channelName)
 			},
 		}
-		if a.io != nil {
-			m.deps.ChannelRegistry = a.io.ChannelRegistry()
+		if reg := a.channelReg(); reg != nil {
+			m.deps.ChannelRegistry = reg
 		}
 		m.deps.RouteTo = func(agentID string, evt *agentIO.InputEvent) bool {
 			return a.RouteInputTo(agentID, evt)

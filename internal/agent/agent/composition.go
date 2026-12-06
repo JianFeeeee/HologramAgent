@@ -26,7 +26,6 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
-	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 )
 
@@ -111,15 +110,6 @@ func (a *Agent) SystemPrompt() string {
 // 类型的 agentloop **阻塞地**消费这条流直到 Done —— 那一轮结束才进下一轮。
 func (a *Agent) StreamLLM(ctx context.Context, req *agentAPI.CompletionRequest) (<-chan agentAPI.StreamChunk, error) {
 	return a.streamLLM(ctx, req)
-}
-
-// IOBusDevice 返回注册在**本 agent io** 上的输出设备面（按通道名取）。
-func (a *Agent) IOBusDevice(channel string) (agentIO.Device, bool) {
-	if a == nil || a.io == nil {
-		return nil, false
-	}
-	d := a.io.GetDevice(channel)
-	return d, d != nil
 }
 
 // Config 返回**归一化后的**构造参数（类型模块组装自己的句柄时读它）。
