@@ -53,7 +53,34 @@ func (h *Handler) handleKernel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "kernel status provider not available"})
 		return
 	}
-	writeJSON(w, http.StatusOK, h.status.GetKernelStatus())
+	ks := h.status.GetKernelStatus()
+	// ★ 补 knowledge 段（2026-12-06）：
+	//   knowledge 是**独立插件进程**。它在自己进程里 s.Status().RegisterSection
+	//   注册的段落在它自己的进程内全局表里；主内核 GetKernelStatus 的
+	//   CollectPluginStatusSections() 只看得到同进程的段 ⇒ /kernel 里根本没有
+	//   knowledge 段。webui 进程的 KnowledgeAPI 也没跨进程接到知识库插件。
+	//   所以这里读它落盘的索引文件（<data>/knowledge/.index.json）兜底统计，
+	//   形状与插件自注册段保持一致：{available, stats:{knowledge_count,...}}。
+	if ks != nil {
+		if _, ok := ks.Sections["knowledge"]; !ok {
+			if items, cats, ok := knowledgeCountFromIndex(h.kernelDataDir()); ok {
+				if ks.Sections == nil {
+					ks.Sections = map[string]json.RawMessage{}
+				}
+				if b, err := json.Marshal(map[string]interface{}{
+					"available": true,
+					"stats": map[string]interface{}{
+						"knowledge_count": items,
+						"category_count":  cats,
+						"source":          "index_file",
+					},
+				}); err == nil {
+					ks.Sections["knowledge"] = json.RawMessage(b)
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, ks)
 }
 
 // 人格设定：配置项键，以及「首启向导已经问过」的一次性标记。
