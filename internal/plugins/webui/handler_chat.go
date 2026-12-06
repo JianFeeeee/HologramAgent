@@ -59,6 +59,12 @@ type Attachment struct {
 }
 
 type ChatToolCall struct {
+	// CallID 是这次工具调用的**唯一标识**（LLM 给的 id）。
+	//
+	// ★ 为何必须有：on_toolcall（执行前）先追加一条卡，after_toolcall（执行后）
+	//   要把结果回填到**同一条**。没它只能按名字找，而同一个工具一轮里可能调
+	//   多次（admin_child_help 调两次），按名字回填会串到前一条上。
+	CallID string      `json:"call_id,omitempty"`
 	Tool   string      `json:"tool"`
 	Name   string      `json:"name,omitempty"`
 	Args   interface{} `json:"args,omitempty"`
@@ -229,20 +235,16 @@ func (h *Handler) subscribeChatEvents() {
 			"plugin": tc0.Plugin,
 		})
 		args := interface{}(tc0.Arguments)
-		var result interface{}
-		if len(ctx.ToolResults) > 0 {
-			result = ctx.ToolResults[0].Result
-		}
-		status := "ok"
-		plugin := tc0.Plugin
-		_ = args
 		tc := ChatToolCall{
+			CallID: tc0.ID,
 			Tool:   tool,
 			Name:   tool,
 			Args:   args,
-			Result: result,
-			Status: status,
-			Plugin: plugin,
+			// ★ 执行前阶段没有结果：状态置 "running"（不再谎报 "ok"）。
+			// 前端按「无 result && status!="denied"」判“调用中”，真实结果
+			// 由 after_toolcall 阶段回填（见下）。
+			Status: "running",
+			Plugin: tc0.Plugin,
 		}
 		h.chatMu.Lock()
 		msg := h.pendingAssistantLockedFor(ctx.AgentID)
@@ -253,6 +255,58 @@ func (h *Handler) subscribeChatEvents() {
 		}
 		msg.ToolCalls = append(msg.ToolCalls, tc)
 		h.persistChatLocked()
+		h.chatMu.Unlock()
+		return nil
+	})
+	// ★ 工具结果回填 **after_toolcall 阶段**（2026-12-06）：on_toolcall 是执行前，
+	//   拿不到结果；结果只在 after_toolcall 的 ctx.ToolResults 里。按 call_id
+	//   定位同一条卡，写回 result 与终态（ok / error）。这样卡片才会从「调用中」
+	//   收尾为「完成/失败」并显示结果。
+	h.sdk.RegisterStage(sdk.StageAfterToolcall, func(ctx *sdk.StageContext) error {
+		if ctx == nil || len(ctx.ToolCalls) == 0 || len(ctx.ToolResults) == 0 {
+			return nil
+		}
+		tc0 := ctx.ToolCalls[0]
+		tr0 := ctx.ToolResults[0]
+		if tc0.Name == "" {
+			return nil
+		}
+		if ch, _ := ctx.Extra["output_channel"].(string); ch == "_consolidation_" {
+			return nil
+		}
+		status := "ok"
+		if !tr0.Success {
+			status = "error"
+		}
+		h.chatMu.Lock()
+		if msg := h.pendingAssistantLockedFor(ctx.AgentID); msg != nil {
+			matched := false
+			for i := range msg.ToolCalls {
+				// 优先按 call_id 精确定位；无 id（旧路径）时按名字找最后一条仍 running 的。
+				if tc0.ID != "" {
+					if msg.ToolCalls[i].CallID == tc0.ID {
+						msg.ToolCalls[i].Result = tr0.Result
+						msg.ToolCalls[i].Status = status
+						matched = true
+						break
+					}
+				} else if (msg.ToolCalls[i].Tool == tc0.Name || msg.ToolCalls[i].Name == tc0.Name) && msg.ToolCalls[i].Status == "running" {
+					msg.ToolCalls[i].Result = tr0.Result
+					msg.ToolCalls[i].Status = status
+					matched = true
+					break
+				}
+			}
+			// 找不到对应卡（漏了 on_toolcall / 子 agent 交错）：补一条已完成的卡，
+			// 不让结果凭空消失。
+			if !matched {
+				msg.ToolCalls = append(msg.ToolCalls, ChatToolCall{
+					CallID: tc0.ID, Tool: tc0.Name, Name: tc0.Name,
+					Args: interface{}(tc0.Arguments), Result: tr0.Result, Status: status, Plugin: tc0.Plugin,
+				})
+			}
+			h.persistChatLocked()
+		}
 		h.chatMu.Unlock()
 		return nil
 	})

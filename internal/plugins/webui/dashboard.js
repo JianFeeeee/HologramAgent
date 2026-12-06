@@ -15,6 +15,11 @@ const state = {
 	pipelinePhase: "", // 当前阶段（SSE stage 事件驱动总览页）
 	pipelineTimer: null,
 	stageTrail: [], // 本轮已发生的事件轨迹（工具/输出调用，供阶段管道展示循环）
+	// agentStages：按 agentID 分桶的阶段进度（虚拟化的多 agent 现场）。
+	//   buckets[id] = { phase: "...", trail: [...] }。
+	//   SSE stage 帧带 agent_id 时进对应桶；无 agent_id 时落根/默认桶。
+	// 运行态面板按它渲染「每个 agent 一条阶段管道」。
+	agentStages: {},
 	toolFlash: false, // 本轮新到一条工具调用：本轮渲染后给「工具」格放一次滑入动画
 	healthResult: null,
 	starmapInit: false,
@@ -1068,7 +1073,7 @@ function rtChipEl(t) {
 // 「现在走到哪一步」，尺寸也远小于旁边的 KPI 框。现在与中断队列、KPI 用同
 // 一套视觉语言（等大框 + 大号加粗标题），并且事件直接落在它所属的框里，
 // 所以「这一步发生了什么」不需要靠颜色或图例去猜。
-function rtPipelineHtml(phase, trail) {
+function rtPipelineHtml(phase, trail, hideTitle) {
 	var g = rtPhaseGroup(phase);
 	var cells = RT_PIPE_GROUPS.map((s, i) => {
 		var items = (trail || []).filter((t) => (t.g | 0) === i);
@@ -1124,10 +1129,12 @@ function rtPipelineHtml(phase, trail) {
 		);
 	}).join("");
 	return (
-		'<div class="rt-section-title">' +
-		__("阶段管道", "Stage pipeline") +
-		(g < 0 ? "　" + __("（空闲）", "(idle)") : "") +
-		"</div>" +
+		(hideTitle
+			? ""
+			: '<div class="rt-section-title">' +
+				__("阶段管道", "Stage pipeline") +
+				(g < 0 ? "　" + __("（空闲）", "(idle)") : "") +
+				"</div>") +
 		'<div class="rt-pipe-row' +
 		(g < 0 ? " rt-pipe-idle" : "") +
 		'">' +
@@ -1139,8 +1146,25 @@ function rtPipelineHtml(phase, trail) {
 // rtTrailPush 把一条「本轮发生过的事」落到它实际发生的阶段列里。
 // 同一阶段重复出现同一条（如同一工具连调 3 次）只累加计数，不刷屏。
 function rtTrailPush(g, kind, label, short) {
-	if (!state.stageTrail) state.stageTrail = [];
-	var arr = state.stageTrail;
+	rtTrailPushTo(rtAgentBucket(""), g, kind, label, short);
+}
+
+// rtAgentBucket 取/建某个 agent 的阶段桶（虚拟化的多 agent 现场）。
+// 空 key = 根/默认桶（与旧无 agent_id 的 stage 帧兼容）。
+function rtAgentBucket(agentID) {
+	if (!state.agentStages) state.agentStages = {};
+	var k = agentID || "";
+	var b = state.agentStages[k];
+	if (!b) b = state.agentStages[k] = { phase: "", trail: [], timer: null };
+	if (!b.trail) b.trail = [];
+	return b;
+}
+
+// rtTrailPushTo 往指定 agent 桶的阶段轨迹里落一条（同阶段同项累加计数）。
+function rtTrailPushTo(bucket, g, kind, label, short) {
+	if (!bucket) return;
+	if (!bucket.trail) bucket.trail = [];
+	var arr = bucket.trail;
 	var last = arr.length ? arr[arr.length - 1] : null;
 	if (last && last.g === g && last.kind === kind && last.short === short) {
 		last.n = (last.n || 1) + 1;
@@ -1226,13 +1250,8 @@ function renderRuntime() {
 		residents,
 		channels,
 		inputs,
-		state.pipelinePhase,
-		(state.stageTrail || [])
-			.map(
-				(t) =>
-					t.g + ":" + t.kind + ":" + (t.short || t.label) + "x" + (t.n || 1),
-			)
-			.join(","),
+		(rt.agents && rt.agents.agents) || [],
+		state.agentStages || {},
 	]);
 	if (sig === _rtSig) return;
 	_rtSig = sig;
@@ -1242,15 +1261,12 @@ function renderRuntime() {
 	// 为什么不是整块 innerHTML：设备通道列表这类数据本来就会来回变（实测远程设备
 	// 通道 11→9 条），整块重建会把没变的段落（含条形 transition）也推倒重来，
 	// 视觉上就是「一闪一闪」。逐段比较后只替换真正变了的那一段。
-	if (!document.getElementById("rt-sec-tiles")) {
+	if (!document.getElementById("rt-sec-agents")) {
 		el.innerHTML =
 			'<div class="card"><h2>' +
 			__("运行态", "Runtime") +
 			"</h2>" +
-			'<div id="rt-sec-tiles"></div>' +
-			'<div id="rt-sec-pipe"></div>' +
-			'<div id="rt-sec-levels"></div>' +
-			'<div id="rt-sec-stack"></div>' +
+			'<div id="rt-sec-agents"></div>' +
 			'<div id="rt-sec-topo"></div>' +
 			"</div>";
 	}
@@ -1262,183 +1278,99 @@ function renderRuntime() {
 		morph(n, html);
 	}
 
-	var q = sc.interrupt_queues || [0, 0, 0, 0, 0];
-	var pending = sc.pending_interrupts || 0;
-	var ready = sc.ready_queue_depth || 0;
-	var stack = sc.suspend_stack || 0;
-	var maxStack = sc.max_suspend_depth || 4;
-	var frames = sc.suspend_frames || [];
-	var byLv = sc.interrupts_by_level || [];
-	var preLv = sc.preempts_by_level || [];
-
-	// ---- 段 1：四个数字块 ----
-	var h = '<div class="rt-grid">';
-	h += rtTile(
-		ready,
-		__("排队", "Ready"),
-		"",
-		ready ? Math.min(100, ready * 20) : 0,
-		ready > 0,
-	);
-	h += rtTile(
-		pending,
-		__("中断", "Pending"),
-		"",
-		pending ? Math.min(100, pending * 25) : 0,
-		pending > 0,
-		pending > 0,
-	);
-	h += rtTile(
-		stack + "/" + maxStack,
-		__("栈", "Stack"),
-		"",
-		(stack / (maxStack || 4)) * 100,
-		stack > 0,
-	);
-	var rFull = residents.filter((r) => r.context_full).length;
-	h += rtTile(
-		residents.length,
-		__("子代理", "Subagents"),
-		rFull ? rFull + __("满", " full") : "",
-		residents.length ? Math.min(100, residents.length * 20) : 0,
-		residents.length > 0,
-		rFull > 0,
-	);
-	h += "</div>";
-	// 「累计：入队 … 执行 … 抢占 …」那一整行纯文字被去掉了：它对"现在忙不忙"
-	// 没有帮助，却占掉一整行，是总览里最大的一坨文字。
-	put("tiles", h);
-
-	// ---- 段 2：阶段管道（滑块，SSE stage 事件驱动）----
-	put("pipe", rtPipelineHtml(state.pipelinePhase, state.stageTrail));
-
-	// ---- 段 3：队列（四级中断 + 一条排队）----
+	// ★ 只保留「按 agent 的阶段管道」，删掉四个数字块 / 队列 / 栈。
 	//
-	// 设计是「四条中断队列（L1–L4）+ 一条排队队列」共五个，所以必须画五行：
-	// 只画四条会让「排队输入」这条线在运行态里凭空消失，而它正是
-	// 「不需要及时处理」的那一半输入。排队队列**无级别**，故用不同配色 + 虚线。
-	h = '<div class="rt-section-title">' + __("队列", "Queues") + "</div>";
-	var maxQ = Math.max(1, ready, q[1] || 0, q[2] || 0, q[3] || 0, q[4] || 0);
-	var maxReg = 1;
-	var maxPre = 1;
-	RT_LEVELS.forEach((L) => {
-		maxReg = Math.max(maxReg, byLv[L.lv] || 0);
-		maxPre = Math.max(maxPre, preLv[L.lv] || 0);
-	});
-	// 槽位数按全场最大深度缩放（且至少 5 格）：0 时也有可见形状，不空着。
-	var qSlots = Math.max(5, Math.min(16, maxQ));
-	// 五个**等大表框**（四级中断 + 一条排队），与阶段管道同一套视觉语言。
-	// 此前是五行扁条，四级中断全为 0 时四行几乎全是空白，又占高度又难看。
-	h += '<div class="rt-queues">';
-	RT_LEVELS.forEach((L) => {
-		var depth = q[L.lv] || 0;
-		var reg = byLv[L.lv] || 0;
-		var pre = preLv[L.lv] || 0;
-		h +=
-			'<div class="rt-qcell ' +
-			L.cls +
-			(depth ? " rt-active" : "") +
-			'" title="' +
-			escHtml(L.desc) +
-			'">' +
-			'<div class="rt-qhead"><b>' +
-			L.name +
-			"</b><span>" +
-			escHtml(L.desc) +
-			"</span></div>" +
-			'<div class="rt-qnum">' +
-			depth +
-			"</div>" +
-			rtSlots(depth, qSlots, L.cls) +
-			'<div class="rt-qmeta">' +
-			rtMini(reg, maxReg, __("登记", "registered")) +
-			rtMini(pre, maxPre, __("抢占", "preempted")) +
-			"</div></div>";
-	});
-	// 第五条：排队队列（无级别，纯 FIFO）。
-	// 它不是优先级而是另一**类别**（排队 vs 中断），所以用虚线框区分。
-	h +=
-		'<div class="rt-qcell rt-qcell-queued rt-lv-q' +
-		(ready ? " rt-active" : "") +
-		'" title="' +
-		__("排队（无级别，纯 FIFO）", "queued (no priority, FIFO)") +
-		'">' +
-		'<div class="rt-qhead"><b>' +
-		__("排队", "queued") +
-		"</b><span>FIFO</span></div>" +
-		'<div class="rt-qnum">' +
-		ready +
-		"</div>" +
-		rtSlots(ready, qSlots, "rt-lv-q") +
-		'<div class="rt-qmeta">' +
-		__("无级别", "no priority") +
-		"</div></div>";
-	h += "</div>";
-	if (sc.immediate) {
-		h +=
-			'<div class="rt-frame">' +
-			RT_ICO.bolt +
-			" " +
-			__("立即运行", "immediate") +
-			"：" +
-			escHtml(sc.immediate.kind || "") +
-			" #" +
-			sc.immediate.id +
-			'<span class="rt-frame-top">L' +
-			(sc.immediate.level || 0) +
-			"</span></div>";
-	}
-	put("levels", h);
+	// 为何删（用户裁定 2026-12-06）：那些部件（排队/中断/栈深度/L1–L4 队列）
+	// 假设了一种具体的调度模型（四级中断 + 可抢占栈）。而重构后的内核是
+	// **虚拟化、按 agentID 划分**的：每个 agent 各有自己的现场与进度，不存在
+	// 一个全局的“栈顶”或“四级队列”可看。强行画全局调度图会把多 agent 的
+	// 并发现场抹成一个不存在的单线程。所以运行态只回答“每个 agent 走到哪一步”。
+	put("agents", rtAgentPipelinesHtml(rt));
 
-	// ---- 段 4：中断栈 ----
-	h = '<div class="rt-section-title">' + __("栈", "Stack") + "</div>";
-	// 深度先给一条进度条（"压了几层 / 上限几层"一眼可读），下面再列具体帧。
-	h += rtSlider(stack, maxStack, __("深度", "depth"), stack + " / " + maxStack);
-	if (frames.length) {
-		h += '<div class="rt-stack">';
-		frames.forEach((f, i) => {
-			var t = (f && f.task) || {};
-			h +=
-				'<div class="rt-frame">' +
-				escHtml(t.kind || "") +
-				" #" +
-				(t.id || "?") +
-				'<span class="rt-frame-top">L' +
-				(t.level || 0) +
-				(i === frames.length - 1 ? " · " + __("栈顶", "top") : "") +
-				"</span></div>";
-		});
-		h += "</div>";
-	} else {
-		h +=
-			'<div class="rt-empty">' +
-			__(
-				"中断栈为空（当前无被抢占的现场）",
-				"stack empty (nothing preempted)",
-			) +
-			"</div>";
-	}
-	if (sc.running) {
-		h +=
-			'<div class="rt-empty">' +
-			__("正在运行", "running") +
-			"：" +
-			escHtml(sc.running.kind || "") +
-			" #" +
-			sc.running.id +
-			" (L" +
-			(sc.running.level || 0) +
-			")</div>";
-	}
-	put("stack", h);
-
-	// ---- 段 5：Agent 拓扑 ----
+	// ---- Agent 拓扑 ----
 	//
 	// 每个 agent 一个方块（纯 DOM，无 SVG）：左输入、中卡片（编号/类型/繁忙）、
 	// 右输出；归属/路由/容量/负载全在同一图里。归属动画走方框边缘高亮。
 	put("topo", rtAgentTopologyBlocks(rt));
 	// morph 提交空容器后：键控渲染方块（treemap 布局 + 增删/变形过渡动画）。
 	_rtRenderTiles(rt);
+}
+
+// rtAgentPipelinesHtml：按 agentID 分组渲染阶段管道。
+//
+// 每个 agent 一张卡（id + 类型徽标），里面是它自己那份 5 段管道与轨迹。
+// 数据来自 state.agentStages（由 SSE stage 帧按 agent_id 分桶），
+// 没有阶段数据的 agent 也显示空管道（读者能看到“它还没动”而不是“它不存在”）。
+function rtAgentPipelinesHtml(rt) {
+	var agents = (rt && rt.agents && rt.agents.agents) || [];
+	var rootID = (rt && rt.agent_id) || "";
+	var buckets = state.agentStages || {};
+	// 无 agent_id 的 stage 帧落空 key 桶；展示时归到根 agent 名下。
+	var rootBucket = buckets[rootID] || buckets[""] || null;
+
+	// 收集要显示的 agent 集：内核报的 agents ∪ 有阶段数据的 agent。
+	var order = [];
+	var seen = {};
+	function push(id) {
+		if (!id || seen[id]) return;
+		seen[id] = true;
+		order.push(id);
+	}
+	if (rootID) push(rootID);
+	agents.forEach((a) => push(a.id));
+	Object.keys(buckets).forEach((id) => {
+		if (id === "") return; // 空 key 桶归根，不单列
+		push(id);
+	});
+	if (!order.length) {
+		return (
+			'<div class="rt-section-title">' +
+			__("阶段管道", "Stage pipeline") +
+			"</div>" +
+			'<div class="rt-empty">' +
+			__("暂无 agent", "no agents") +
+			"</div>"
+		);
+	}
+
+	var meta = {};
+	agents.forEach((a) => (meta[a.id] = a));
+
+	var cards = order
+		.map((id) => {
+			var b = id === rootID && rootBucket ? rootBucket : buckets[id] || {};
+			var a = meta[id] || {};
+			var type = a.type || "";
+			var isRoot = id === rootID || a.child === false;
+			var badges =
+				(type && type !== id
+					? '<span class="rt-agent-type">' + escHtml(type) + "</span>"
+					: "") +
+				(isRoot
+					? '<span class="rt-agent-type rt-agent-root">' +
+						__("根", "root") +
+						"</span>"
+					: "");
+			return (
+				'<div class="rt-agent-pipe">' +
+				'<div class="rt-agent-pipe-head"><b>' +
+				escHtml(id) +
+				"</b>" +
+				badges +
+				"</div>" +
+				rtPipelineHtml(b.phase || "", b.trail || [], true) +
+				"</div>"
+			);
+		})
+		.join("");
+	return (
+		'<div class="rt-section-title">' +
+		__("阶段管道", "Stage pipeline") +
+		"</div>" +
+		'<div class="rt-agent-pipes">' +
+		cards +
+		"</div>"
+	);
 }
 
 // loadRuntime 拉运行态小快照并就地重绘面板（约 2KB，可秒级轮询）。
@@ -5101,15 +5033,24 @@ function connectSSE() {
 			var tool = p.tool || "";
 			if (p.channel === "_consolidation_") return;
 			console.log("[SSE] stage event", phase, tool);
-			// 驱动总览页的"阶段管道"滑块：滑到当前阶段；一轮跑完（或 2.5s 无新
-			// 事件）自动回到空闲，避免留下一个永远停在 after_output 的假状态。
+			// ★ 按 agentID 分桶（虚拟化的多 agent 现场）：每个 agent 有自己的
+			//   阶段进度与轨迹，不能合成一条流。无 agent_id 时落根/默认桶。
+			var aid = p.agent_id || "";
+			var bucket = rtAgentBucket(aid);
 			// 阶段轨迹：本轮真实发生过什么，交给阶段管道画成 chip 序列。
 			// 工具调用会反复出现（多轮 toolcall），output_* 单独配色。
 			if (phase === "on_input") {
-				state.stageTrail = [];
-				rtTrailPush(0, "stage", __("输入", "input"), __("输入", "input"));
+				bucket.trail = [];
+				rtTrailPushTo(
+					bucket,
+					0,
+					"stage",
+					__("输入", "input"),
+					__("输入", "input"),
+				);
 			} else if (phase === "pre_action") {
-				rtTrailPush(
+				rtTrailPushTo(
+					bucket,
 					1,
 					"stage",
 					__("组装上下文并思考", "assemble context and think"),
@@ -5117,17 +5058,25 @@ function connectSSE() {
 				);
 			} else if (phase === "before_toolcall" && tool) {
 				var isOut = tool.indexOf("output_") === 0;
-				rtTrailPush(2, isOut ? "output" : "tool", tool, rtShortTool(tool));
+				rtTrailPushTo(
+					bucket,
+					2,
+					isOut ? "output" : "tool",
+					tool,
+					rtShortTool(tool),
+				);
 				state.toolFlash = true;
 			} else if (phase === "before_output") {
-				rtTrailPush(
+				rtTrailPushTo(
+					bucket,
 					3,
 					"stage",
 					__("生成回复", "generate reply"),
 					__("生成", "gen"),
 				);
 			} else if (phase === "after_output") {
-				rtTrailPush(
+				rtTrailPushTo(
+					bucket,
 					4,
 					"stage",
 					__("本轮完成", "turn complete"),
@@ -5136,13 +5085,13 @@ function connectSSE() {
 			}
 			// 星图跟随：阶段推进也作为活动信号（工具名优先匹配节点）。
 			starmapPulse("stage", tool || phase);
-			state.pipelinePhase = phase;
-			if (state.pipelineTimer) clearTimeout(state.pipelineTimer);
-			state.pipelineTimer = setTimeout(() => {
-				state.pipelinePhase = "";
-				if (document.getElementById("rt-sec-pipe")) renderRuntime();
+			bucket.phase = phase;
+			if (bucket.timer) clearTimeout(bucket.timer);
+			bucket.timer = setTimeout(() => {
+				bucket.phase = "";
+				if (document.getElementById("rt-sec-agents")) renderRuntime();
 			}, 2500);
-			if (document.getElementById("rt-sec-pipe")) renderRuntime();
+			if (document.getElementById("rt-sec-agents")) renderRuntime();
 			// 渲染后再放动画：morph 已经把 chip 文本更新成最新那条。
 			if (state.toolFlash) {
 				state.toolFlash = false;
