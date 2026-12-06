@@ -3005,12 +3005,15 @@
          内联样式优先级高于普通规则 ⇒ 圆角必须 !important 才盖得住。 */
       #sm-container-chat canvas {
         display: block;
+        /* 与容器同值，避免容器圆角与 canvas 圆角错位露出一条缝 */
         border-radius: var(--radius-lg) !important;
+        overflow: hidden;
       }
       /* 标签覆盖层 canvas 同理（绝对定位盖在 WebGL canvas 上） */
       #sm-container-chat > canvas + canvas,
       #sm-labels {
         border-radius: var(--radius-lg) !important;
+        overflow: hidden;
       }
       /* 星图容器：独立页签 / 总览页 / 聊天面板三处共用同一套样式。
          position:relative 是必需的 —— hover 角标（#sm-label）绝对定位在容器上。*/
