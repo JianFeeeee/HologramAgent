@@ -704,6 +704,13 @@ func (p *LuaAdaptedProvider) ChatStream(ctx context.Context, req *CompletionRequ
 		}
 
 		debugSSE := os.Getenv("HOMED_DEBUG_SSE") == "1"
+		_start := time.Now()
+		_dataLines := 0
+		var _firstAt time.Duration
+		defer func() {
+			log.Printf("[provider:%s] stream summary: dataLines=%d firstDataAt=%s total=%s",
+				p.name, _dataLines, _firstAt, time.Since(_start).Truncate(time.Millisecond))
+		}()
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" || !strings.HasPrefix(line, "data:") {
@@ -712,6 +719,10 @@ func (p *LuaAdaptedProvider) ChatStream(ctx context.Context, req *CompletionRequ
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "" {
 				continue
+			}
+			_dataLines++
+			if _dataLines == 1 {
+				_firstAt = time.Since(_start).Truncate(time.Millisecond)
 			}
 			if debugSSE && strings.Contains(data, "tool_calls") {
 				log.Printf("[provider:%s] SSE raw tool_call line: %s", p.name, truncateForLog(data, 400))
