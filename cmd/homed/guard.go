@@ -30,7 +30,8 @@ import (
 // guardConfig 父守护配置：独立于 config.db，避开被改坏的配置数据库。
 type guardConfig struct {
 	MaxRestarts       int              `yaml:"max_restarts"`       // 连续 normal 崩溃重试上限
-	HeartbeatTimeout  string           `yaml:"heartbeat_timeout"`  // 心跳多久未更新判定卡死（如 30s）
+	HeartbeatTimeout  string           `yaml:"heartbeat_timeout"`  // 心跳多久未更新判定卡死（如 30s，**运行期** liveness）
+	StartupGrace      string           `yaml:"startup_grace"`      // 启动宽限：新 worker 冷启动允许多久不判（默认 180s，覆盖 onnx+26 插件+Python skill 装配）
 	HeartbeatInterval string           `yaml:"heartbeat_interval"` // 期待 worker 心跳频率（仅日志）
 	LLMSnapshot       string           `yaml:"llm_snapshot"`       // LLM 配置基线文件，为空用 <data>/llm_snapshot.json
 	FailbackEnabled   bool             `yaml:"failback_enabled"`   // 崩溃超限后是否进入受限 failback 启动
@@ -44,6 +45,7 @@ type guardConfig struct {
 
 	heartbeatTimeout  time.Duration
 	heartbeatInterval time.Duration
+	startupGrace      time.Duration
 	rebootGrace       time.Duration
 }
 
@@ -85,6 +87,7 @@ func defaultGuardConfig(dataDir string) *guardConfig {
 	cfg := &guardConfig{
 		MaxRestarts:       3,
 		HeartbeatTimeout:  "30s",
+		StartupGrace:      "180s",
 		HeartbeatInterval: "5s",
 		LLMSnapshot:       filepath.Join(dataDir, "llm_snapshot.json"),
 		FailbackEnabled:   true,
@@ -130,6 +133,7 @@ func defaultGuardConfig(dataDir string) *guardConfig {
 	}
 	cfg.heartbeatTimeout = parseDur(cfg.HeartbeatTimeout, 30*time.Second)
 	cfg.heartbeatInterval = parseDur(cfg.HeartbeatInterval, 5*time.Second)
+	cfg.startupGrace = parseDur(cfg.StartupGrace, 180*time.Second)
 	cfg.rebootGrace = parseDur(cfg.RebootGrace, 10*time.Second)
 	cfg.Recovery.attemptTimeout = parseDur(cfg.Recovery.AttemptTimeout, 120*time.Second)
 	if len(cfg.Recovery.Plugins) == 0 {
@@ -164,6 +168,7 @@ func loadGuardConfig(dataDir string) *guardConfig {
 	}
 	cfg.heartbeatTimeout = parseDur(cfg.HeartbeatTimeout, 30*time.Second)
 	cfg.heartbeatInterval = parseDur(cfg.HeartbeatInterval, 5*time.Second)
+	cfg.startupGrace = parseDur(cfg.StartupGrace, 180*time.Second)
 	cfg.rebootGrace = parseDur(cfg.RebootGrace, 10*time.Second)
 	cfg.Recovery.attemptTimeout = parseDur(cfg.Recovery.AttemptTimeout, 120*time.Second)
 	if cfg.MaxRestarts < 1 {
@@ -356,7 +361,7 @@ const (
 // spawnWorkerOnce 拉起一个 worker 并监控到其退出。
 // 返回 (outcome workerOutcome, spawnErr error)；spawnErr 非 nil 表示未能拉起进程。
 func spawnWorkerOnce(exe, dataDir, boot, hbPath string, cfg *guardConfig, sigCh chan os.Signal) (workerOutcome, error) {
-	cmd := exec.Command(exe, "--role=agent", "--data="+dataDir, "--boot="+boot)
+	cmd := exec.Command(exe, "--role=agent", "--data="+dataDir, "--boot="+boot, "--startup-grace="+cfg.StartupGrace)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = nil
@@ -370,14 +375,16 @@ func spawnWorkerOnce(exe, dataDir, boot, hbPath string, cfg *guardConfig, sigCh 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	// ★ 启动宽限期：新 worker 要先做完全部重型初始化（graph/文本/向量/
-	// 多模态空间/知识库，实测冷启动约 5–8s）才开始写心跳（main.go:190）。
-	// 而 heartbeat 文件保存的是**上一代 worker** 的 mtime——停机 >heartbeatTimeout
-	// 后，新 worker 还没启动、文件就已"过期"。若无宽限，guard 的 heartbeatInterval
-	// ticker 先到、拿旧 mtime 判 stale → 把还在正常加载的 worker SIGKILL，
-	// 循环重启抖动（2026-10-12 部署实测触发：连续 6 次 failback Safe-Mode）。
-	// 宽限 = 给 worker 完整的启动时长再开始心跳判定。
-	startupGrace := cfg.heartbeatTimeout
+	// ★ 启动宽限期：新 worker 冷启动要做完重型装配（onnx 多模态空间 + 26 个外部
+	// 插件 + Python skill 子进程实例化，实测 40s+）才开始写心跳。此宽限**独立于**
+	// heartbeat_timeout（那个是运行期 liveness 判定，300s 用来覆盖慢启动是错配）。
+	// 宽限由 guard.yaml 的 startup_grace 配置（默认 180s），并经 --startup-grace
+	// 传给 worker：worker 在装配期**早期**就开始写心跳（不再等运行期循环），
+	// guard 侧同时用这个宽限兜底——两层独立生效。
+	startupGrace := cfg.startupGrace
+	if startupGrace <= 0 {
+		startupGrace = 180 * time.Second
+	}
 	startupDeadline := time.Now().Add(startupGrace)
 
 	hbTicker := time.NewTicker(cfg.heartbeatInterval)
