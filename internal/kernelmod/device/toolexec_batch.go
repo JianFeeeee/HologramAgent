@@ -44,7 +44,7 @@ func runBatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScop
 	}
 
 	results := make([]agentAPI.BatchResult, len(calls))
-	if !batchParallelSafe(calls, deps) {
+	if !batchParallelSafe(calls, deps, scope) {
 		for i := range calls {
 			results[i] = runOne(ctx, deps, h, scope, calls[i])
 		}
@@ -133,7 +133,7 @@ func runStage(h AgentHandle, stage sdk.Stage, tc agentAPI.ToolCall, result *sdk.
 }
 
 // batchParallelSafe 判这批工具能否并发（全部由**工具声明**决定）。
-func batchParallelSafe(calls []agentAPI.ToolCall, deps *ExecDeps) bool {
+func batchParallelSafe(calls []agentAPI.ToolCall, deps *ExecDeps, scope ExecScope) bool {
 	if len(calls) <= 1 {
 		return false
 	}
@@ -142,11 +142,17 @@ func batchParallelSafe(calls []agentAPI.ToolCall, deps *ExecDeps) bool {
 		if !toolParallelSafe(deps, tc.Name) {
 			return false
 		}
-		if ch, isOut := outputChannelOf(tc.Name); isOut {
-			if seenOut[ch] {
-				return false // 同通道多次输出必须保序
+		// 同通道多次输出必须保序。通道归属**查设备表**（与 dispatch 的分发
+		// 判定同一出处：`DeviceOfTool` 反查"这工具由哪条通道提供"），
+		// 不再按 `output_send__` 前缀自己拼名字 —— 前缀是同一个知识的
+		// 第二份实现，一旦通道命名规则变了就会静默失配。
+		if scope.IO != nil {
+			if ch, isOut := scope.IO.DeviceOfTool(tc.Name); isOut {
+				if seenOut[ch] {
+					return false
+				}
+				seenOut[ch] = true
 			}
-			seenOut[ch] = true
 		}
 	}
 	return true
@@ -163,15 +169,6 @@ func toolParallelSafe(deps *ExecDeps, name string) bool {
 	}
 	safe, found := tr.ConcurrencySafeOf(name)
 	return found && safe
-}
-
-// outputChannelOf 从 output_send__<通道> 里取通道名。
-func outputChannelOf(name string) (string, bool) {
-	const p = "output_send__"
-	if len(name) <= len(p) || name[:len(p)] != p {
-		return "", false
-	}
-	return name[len(p):], true
 }
 
 // toolDefOf 取工具的完整声明（标记的真实来源）。
