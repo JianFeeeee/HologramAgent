@@ -62,6 +62,28 @@ type memRelationRow struct {
 	Confidence   float64 `json:"confidence,omitempty"`
 }
 
+// memBlockRow / memBlockEdgeRow 是星图（可视化）所需的最小块/边形状。
+//
+// 为何单列：真实记忆在 memory_blocks（旧 entities/relations 自 2026-10-04
+// 停双写，不再增长）。星图必须读块表，且只需渲染字段，不带稠密向量。
+// text 取 text_content（表里没有名为 text 的列）；不含 status（边表无此列）。
+type memBlockRow struct {
+	ID           string `json:"id"`
+	Modality     string `json:"modality"`
+	Text         string `json:"text"`
+	MIME         string `json:"mime,omitempty"`
+	Source       string `json:"source,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	Scene        string `json:"scene,omitempty"`
+	SemanticType string `json:"semantic_type,omitempty"`
+}
+
+type memBlockEdgeRow struct {
+	SourceID string `json:"source_id"`
+	TargetID string `json:"target_id"`
+	EdgeType string `json:"edge_type,omitempty"`
+}
+
 // recallMemory 按关键词查实体与关系（只读 SQL）。
 func recallMemory(dataDir string, keywords []string, depth int) ([]memEntityRow, []memRelationRow, error) {
 	db, err := openMemRO(dataDir)
@@ -221,6 +243,48 @@ func graphDataFromDB(dataDir string) (map[string]interface{}, error) {
 		}
 		relRows.Close()
 		out["relations"] = rels
+	}
+	// ★ memory_blocks / memory_block_edges：星图**真正的数据源**。
+	//   旧 entities/relations 自 2026-10-04 停双写不再增长，星图读它们永远空
+	//   （前端按 memory_blocks 判空，见 loadChatStarmapData / smAdaptGraph）。
+	//   限制最近的 800 个块（按 updated_at 倒序）避免把 2.5 万块全量塞给 3D 图。
+	const blockLimit = 800
+	blockRows, berr := db.Query(`SELECT id, COALESCE(modality,''), COALESCE(text_content,''), COALESCE(mime,''), COALESCE(source,''), COALESCE(tool,''), COALESCE(scene,''), COALESCE(semantic_type,'')
+	    FROM memory_blocks ORDER BY updated_at DESC LIMIT ?`, blockLimit)
+	if berr == nil {
+		var bvs []memBlockRow
+		for blockRows.Next() {
+			var b memBlockRow
+			if err := blockRows.Scan(&b.ID, &b.Modality, &b.Text, &b.MIME, &b.Source, &b.Tool, &b.Scene, &b.SemanticType); err == nil {
+				bvs = append(bvs, b)
+			}
+		}
+		blockRows.Close()
+		out["memory_blocks"] = bvs
+		// 边：只保留两端都在本次块集里的（端缺失畫不出来）。
+		if len(bvs) > 0 {
+			inSet := make(map[string]struct{}, len(bvs))
+			for i := range bvs {
+				inSet[bvs[i].ID] = struct{}{}
+			}
+			edgeRows, eerr := db.Query(`SELECT source_id, target_id, COALESCE(edge_type,'')
+			    FROM memory_block_edges ORDER BY id DESC LIMIT ?`, blockLimit*4)
+			if eerr == nil {
+				var evs []memBlockEdgeRow
+				for edgeRows.Next() {
+					var e memBlockEdgeRow
+					if err := edgeRows.Scan(&e.SourceID, &e.TargetID, &e.EdgeType); err == nil {
+						if _, ok1 := inSet[e.SourceID]; ok1 {
+							if _, ok2 := inSet[e.TargetID]; ok2 {
+								evs = append(evs, e)
+							}
+						}
+					}
+				}
+				edgeRows.Close()
+				out["memory_block_edges"] = evs
+			}
+		}
 	}
 	return out, nil
 }

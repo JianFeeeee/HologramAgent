@@ -34,7 +34,7 @@ func (h *Handler) handleMemory(w http.ResponseWriter, r *http.Request) {
 	if depth <= 0 {
 		depth = 2
 	}
-	entities, relations, err := recallMemory(h.settings.DataDir(), keywords, depth)
+	entities, relations, err := recallMemory(h.kernelDataDir(), keywords, depth)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
@@ -123,7 +123,7 @@ func (h *Handler) handleMemoryGraph(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	data, err := graphDataFromDB(h.settings.DataDir())
+	data, err := graphDataFromDB(h.kernelDataDir())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -167,7 +167,7 @@ func (h *Handler) handleMemoryGraphPulse(w http.ResponseWriter, r *http.Request)
 	if secs <= 0 {
 		secs = int(defaultGraphPulseWindow.Seconds())
 	}
-	blocks, err := blocksChangedSince(h.settings.DataDir(), secs, 200)
+	blocks, err := blocksChangedSince(h.kernelDataDir(), secs, 200)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -494,7 +494,7 @@ func mediaKindOf(m string) string {
 func (h *Handler) handleTextMemory(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		recent, stats, _ := recentTextMemory(h.settings.DataDir(), 50)
+		recent, stats, _ := recentTextMemory(h.kernelDataDir(), 50)
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"stats":  stats,
 			"recent": recent,

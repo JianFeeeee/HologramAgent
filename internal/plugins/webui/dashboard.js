@@ -612,6 +612,23 @@ async function starmapFetchBlock(name) {
 		case "kernel":
 			try {
 				state.kernel = await api("/kernel");
+				// ★ sections 兼容层（2026-11-18 重构回归修）：
+				// 内核把 runtime/llm/memory/documents/text_memory/knowledge 等从
+				// KernelStatus 顶层字段改成了「持有者注册段」(ks.sections[key])。
+				// 但 /kernel 原样返回快照，而前端仍读顶层 k.runtime/k.llm/...，
+				// 于是全显示 “—”。这里把 sections 平铺到顶层（仅当顶层缺失），
+				// 让现有读法继续工作，无需逐处改写、也不改 /kernel 契约。
+				if (state.kernel && state.kernel.sections) {
+					var _sec = state.kernel.sections;
+					for (var _k in _sec) {
+						if (
+							Object.hasOwn(_sec, _k) &&
+							state.kernel[_k] === undefined
+						) {
+							state.kernel[_k] = _sec[_k];
+						}
+					}
+				}
 			} catch (e) {}
 			// 初次进页就用 /kernel 的累计把徐标填上，不等第一条消息。
 			// 口径说明：/kernel 的 usage 是**进程生命周期累计**，
