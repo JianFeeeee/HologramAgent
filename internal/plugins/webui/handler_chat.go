@@ -246,6 +246,7 @@ func (h *Handler) subscribeChatEvents() {
 			return nil
 		}
 		tool := tc0.Name
+		log.Printf("[webui][on_toolcall] agent=%q tool=%q callid=%q", ctx.AgentID, tool, tc0.ID)
 		// 终端视图归并（cmd_run 历史 / terminal_create 归并）：原先订阅
 		// EventToolCall 的那段逻辑搬到这里 —— 数据来源换成 stage ctx。
 		h.termView.OnToolCall(map[string]interface{}{
@@ -272,8 +273,14 @@ func (h *Handler) subscribeChatEvents() {
 		//   一列孤立的「调用中」块（正是用户看到的现象）。
 		msg := h.pendingAssistantLockedFor(ctx.AgentID)
 		if msg == nil {
+			// 回溯**本轮**的 assistant：遇到 user（本轮输入边界）就停，
+			// 绝不跨过本轮 user 去挂到上一轮的旧 assistant 上（否则工具卡会
+			// 被塞进历史深处的旧消息，当前这轮看起来"没有工具调用"）。
 			for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
 				m := &h.chatHistory[mi]
+				if m.Role == "user" {
+					break
+				}
 				if m.Role == "assistant" && m.AgentID == ctx.AgentID {
 					msg = m
 					break
@@ -1016,19 +1023,23 @@ func (h *Handler) recordFinalReply(ctx *sdk.StageContext) {
 		return
 	}
 	text := strings.TrimSpace(ctx.FinalText)
+	log.Printf("[webui][recordFinalReply] agent=%q finalTextLen=%d", ctx.AgentID, len(text))
 	if text == "" {
 		return
 	}
 	agentID := ctx.AgentID
 	h.chatMu.Lock()
 	defer h.chatMu.Unlock()
-	// 找该 agent 最近一条 assistant 消息。
+	// ★ 只回填「最后一条消息**本身就是** assistant」（本轮已在 on_toolcall 建好的
+	//   那张工具卡消息）。若最后一条是 user（本轮无工具、或工具卡没建），必须
+	//   **新建** assistant —— 否则会回溯到很久以前的一条旧 assistant，把本轮
+	//   正文写进那条老消息（用户看到"回复丢失"的真实原因：新回复被塞进历史
+	//   深处的旧消息里，尾部 user 之后依然什么都没有）。
 	var target *ChatMsg
-	for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
-		m := &h.chatHistory[mi]
-		if m.Role == "assistant" && m.AgentID == agentID {
-			target = m
-			break
+	if n := len(h.chatHistory); n > 0 {
+		last := &h.chatHistory[n-1]
+		if last.Role == "assistant" && last.AgentID == agentID {
+			target = last
 		}
 	}
 	if target != nil && strings.TrimSpace(target.Content) != "" {

@@ -2346,7 +2346,13 @@ function rerenderChat(full) {
 	if (!full && state.chatLoading) {
 		var msgs = state.messages;
 		var last = msgs.length ? msgs[msgs.length - 1] : null;
-		if (last && last.role === "assistant" && !last._final) {
+		// 有工具块/blocks 的复杂消息不做增量（正文可能不在第一个 .text 里），
+		// 直接走全量，避免增量更新错节点。
+		var _complex =
+			last &&
+			((last.tool_calls && last.tool_calls.length) ||
+				(last.blocks && last.blocks.length));
+		if (last && last.role === "assistant" && !last._final && !_complex) {
 			if (_rerenderTimer) return; // 已有排程的增量更新
 			_rerenderTimer = setTimeout(() => {
 				_rerenderTimer = null;
@@ -2381,8 +2387,17 @@ function renderChatStreamChunk() {
 		renderChat();
 		return;
 	}
+	// 找正文容器。注意：流式**首块**到达时，DOM 里最后那条 assistant 气泡
+	// 往往还是「正在输入」的空壳（renderChat 对空内容只画 liveRow，不含
+	// .text 容器）——此时 querySelector 取不到 .text，增量就无处可写，
+	// 直到下一次全量 renderChat 才整段蹦出来（"不是流式"的直接原因）。
+	// 取不到就做一次全量重渲，把 .text 建出来，后续增量才有落点。
 	var textEl = el.querySelector(".msg-bubble .text");
 	var c = last.content || "";
+	if (!textEl && c) {
+		renderChat();
+		return;
+	}
 	if (textEl && c) {
 		var now = Date.now();
 		var lastParse = el.__lastParse || 0;
