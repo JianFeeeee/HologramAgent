@@ -96,7 +96,7 @@ func collectKernelStatus(
 	providerName string,
 	sourceCount int,
 	toolReg *kit.ToolRegistry,
-	iom *agentIO.IOManager,
+	deviceFace kernelapi.DeviceFace,
 	pluginReg kernelapi.PluginHost,
 ) *KernelStatus {
 	status := &KernelStatus{
@@ -152,15 +152,17 @@ func collectKernelStatus(
 		status.Tools = summary
 	}
 
-	// Channels + inputch 归属
-	if iom != nil {
-		for _, ch := range iom.ListChannels() {
+	// Channels + inputch 归属：**经虚拟设备面**（本实例可见的那批）。
+	//
+	// ★ 此前这里直连 `iom.ListChannels()` / `iom.InputChannels()`（全局表）：
+	//   子实例的状态页会显示它根本用不了的通道 —— 渲染面与执行面又分了家。
+	if deviceFace != nil {
+		for _, ch := range deviceFace.Channels() {
 			status.Channels = append(status.Channels, channelInfoFromIO(ch))
 		}
 		// inputch 登记与归属：与 Channels（设备能力）互补——那条回答「能做什么」，
-		// 这条回答「这条输入归谁」。登记表是根 agent 与驻留子共用的，所以驻留子
-		// 划走的 inputch（owner=子 id）也会出现在这里。
-		for _, ic := range iom.InputChannels() {
+		// 这条回答「这条输入归谁」。面已按 Owner 裁过。
+		for _, ic := range deviceFace.InputChannels() {
 			status.InputChannels = append(status.InputChannels, InputChannelInfo{
 				Name:     ic.Name,
 				Plugin:   ic.Plugin,

@@ -30,7 +30,11 @@ func (a *Agent) RouteInputByOwner(evt *agentIO.InputEvent) bool {
 	//   ① 判定归属（它读的是通道登记表，这是内核数据，不是 agent 私有状态）
 	//   ② 把事件交给循环登记的投递口
 	//   —— rt 的"单槽覆盖"等语义由 rtchild 的投递口自己实现（类型知识不进内核）。
-	entry, ok := a.io.LookupInputChannel(evt.OutputChannel)
+	reg := a.channelReg()
+	if reg == nil {
+		return false
+	}
+	entry, ok := reg.Lookup(evt.OutputChannel)
 	if !ok {
 		return false // 通道不存在 ⇒ 走兜底（下面有日志）
 	}
@@ -46,7 +50,7 @@ func (a *Agent) RouteInputByOwner(evt *agentIO.InputEvent) bool {
 	//
 	// （无自动守护，靠 review）。
 	if entry.Orphaned && entry.Owner == "" {
-		if reg := a.io.ChannelRegistry(); reg != nil {
+		{
 			if err := reg.Stash(evt.OutputChannel, []*agentIO.InputEvent{evt}); err != nil {
 				log.Printf("[route] orphaned inputch %s: stash failed (%v) — input handled by fallback %s",
 					evt.OutputChannel, err, a.id)

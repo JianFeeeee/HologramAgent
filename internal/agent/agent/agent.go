@@ -44,7 +44,9 @@ type Agent struct {
 	startedAt       time.Time
 	provider        agentAPI.Provider
 	providerManager *agentProvider.ProviderManager
-	io              *agentIO.IOManager
+	// ★ 类型是 Queue（纯队列面），不是 *IOManager：
+	//   设备表/通道登记表是 device 的事实，基座不能从 a.io 直连（见 io/queue.go）。
+	io agentIO.Queue
 
 	// kernelSource/parentID/taskPrompt/dataDir：驻留子相关的层级信息（见 AgentConfig）。
 	kernelSource string
@@ -867,10 +869,12 @@ func (a *Agent) IsOutputAllowed(channel string) bool {
 //
 // ok=false 表示该输出通道由传输层（device 通道，如 qq/webui）自行处理。
 func (a *Agent) ResolveOutputTarget(channel string) (agentIO.OutputTarget, bool) {
-	if a.io == nil || a.io.ChannelRegistry() == nil {
+	// 登记表是内核事实 ⇒ 走 channelReg()（它优先内核那份），不是 a.io。
+	reg := a.channelReg()
+	if reg == nil {
 		return agentIO.OutputTarget{}, false
 	}
-	return a.io.ChannelRegistry().ResolveOutputTarget(channel)
+	return reg.ResolveOutputTarget(channel)
 }
 
 // IsDuplicateInput 判断是否为短窗口内的重复输入（防 webui/GUI 断线重连消息重放）。

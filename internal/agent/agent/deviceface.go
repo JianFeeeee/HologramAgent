@@ -454,10 +454,8 @@ func (a *Agent) ChannelDefOf(name string) (agentIO.ChannelDef, bool) {
 	if df := a.DeviceFaceOf(); df != nil {
 		return df.InputChannelDef(name)
 	}
-	if a.io == nil {
-		return agentIO.ChannelDef{}, false
-	}
-	return a.io.GetInputChannelDef(name)
+	// 无面（独立/单测）⇒ 无通道策略可答；不再退回 a.io 的表（那是资源直连）。
+	return agentIO.ChannelDef{}, false
 }
 
 // TakeToolBlocks 取走本实例上一批工具执行留下的原始内容块（未装配 ⇒ nil）。

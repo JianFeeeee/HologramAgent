@@ -34,7 +34,7 @@ func (a *Agent) GetKernelStatus() *KernelStatus {
 	//   运维页「运行时长」永远显示接近 0。
 	ks := collectKernelStatus(
 		a.startedAt, string(a.id), providerName, sourceCount,
-		ToolRegistryOf(), a.io, a.pluginRegForStatus(),
+		ToolRegistryOf(), a.DeviceFaceOf(), a.pluginRegForStatus(),
 	)
 	ks.Usage = a.usageStatusSnapshot()
 
