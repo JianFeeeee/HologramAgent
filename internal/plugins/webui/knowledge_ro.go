@@ -18,8 +18,10 @@ package webui
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // knowledgeIndexPath 返回知识库索引路径。
@@ -84,4 +86,75 @@ func knowledgeCountFromIndex(dataDir string) (items, cats int, ok bool) {
 		return 0, 0, false
 	}
 	return countKnowledgeItems(&root), len(root.Children), true
+}
+
+// knowledgeContentPath 返回某条知识正文的落盘路径。
+//
+// 知识条目落盘形态（见 internal/plugins/knowledge/knowledge.go 的 Add）：
+//
+//	<root>/<name 各段作为目录>/content.md
+//
+// name 本身用 "/" 分层（如 "cangjie/central-repo/agreement/privacy"），
+// 所以目录树就是分类树。
+func knowledgeContentPath(dataDir, name string) string {
+	root := knowledgeRootDir(dataDir)
+	if root == "" || name == "" {
+		return ""
+	}
+	// 防目录穿越：name 里不允许出现 ".." 段。
+	for _, seg := range strings.Split(filepath.ToSlash(name), "/") {
+		if seg == ".." || seg == "." || seg == "" {
+			return ""
+		}
+	}
+	return filepath.Join(root, filepath.FromSlash(name), "content.md")
+}
+
+// knowledgeRootDir 返回知识库 root（插件目录优先，回落旧目录）。
+func knowledgeRootDir(dataDir string) string {
+	if dataDir == "" {
+		return ""
+	}
+	for _, p := range []string{
+		filepath.Join(dataDir, "plugin_data", "knowledge", "knowledge"),
+		filepath.Join(dataDir, "knowledge"),
+	} {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// handleKnowledgeContent 按名称返回一条知识的完整正文。
+//
+// 为什么需要它：SDK 的 KnowledgeAPI 只有 Search/Add/List/Remove，没有单条读取；
+// 而分类树（/knowledge/tree）的条目只带 preview（预览），看不了全文。
+// 正文就在盘上（<root>/<name>/content.md），所以直接读文件。
+func (h *Handler) handleKnowledgeContent(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		return
+	}
+	path := knowledgeContentPath(h.kernelDataDir(), name)
+	if path == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid name"})
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "content not found: " + err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"success": true,
+		"name":    name,
+		"content": string(data),
+		"size":    len(data),
+	})
 }

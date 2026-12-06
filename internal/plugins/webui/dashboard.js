@@ -56,7 +56,6 @@ const state = {
 window._i18n = {
 	navOverview: ["概览", "Overview"],
 	navChat: ["对话", "Chat"],
-	navStarmap: ["星图", "Star Map"],
 	navPlugins: ["插件", "Plugins"],
 	navSettings: ["设置", "Settings"],
 	navAdapters: ["适配器", "Adapters"],
@@ -438,6 +437,25 @@ async function api(p, o) {
 	return r.text();
 }
 
+// ★ 聊天流随**页面**滚动（2026-12-06）：#chat-msgs 不再是内层 scroll 容器，
+//   所以“贴底 / 触顶懒加载 / 位置补偿”都改走页面滚动（window）。
+function chatScrollToBottom(smooth) {
+	var doc = document.documentElement;
+	var top = doc.scrollHeight;
+	try {
+		window.scrollTo({ top: top, behavior: smooth ? "smooth" : "auto" });
+	} catch (e) {
+		window.scrollTo(0, top);
+	}
+}
+function chatAtBottom() {
+	var doc = document.documentElement;
+	return doc.scrollHeight - window.scrollY - window.innerHeight < 120;
+}
+function chatScrollTop() {
+	return window.scrollY || document.documentElement.scrollTop || 0;
+}
+
 // ===== Navigation =====
 function switchTab(n) {
 	document.querySelectorAll(".tab-content").forEach((e) => {
@@ -463,33 +481,8 @@ function switchTab(n) {
 	}
 	if (n === "chat") {
 		state.chatStick = true;
-		var msgsEl = document.getElementById("chat-msgs");
-		if (msgsEl) {
-			msgsEl.scrollTop = msgsEl.scrollHeight;
-		}
+		chatScrollToBottom(false);
 		initChatDragDrop();
-	}
-	if (n === "starmap") {
-		// 独立星图页签：把 canvas 搬过来并按新容器尺寸重算。
-		// 必须在 renderAll 之前做，否则 renderChatStarmap 会按上一次的
-		// 活跃容器（总览页）算尺寸。
-		var sc = document.getElementById("sm-container-page");
-		if (sc) {
-			if (starmapRen) {
-				if (starmapRen.domElement.parentElement !== sc) {
-					sc.appendChild(starmapRen.domElement);
-					starmapRen.domElement.style.display = "block";
-				}
-				onStarmapResize();
-			} else if (!state.starmapInit && !state.starmapLoading) {
-				loadChatStarmapData();
-			}
-			// ★ 重新点火渲染循环。
-			//
-			// 循环在不可见时会自行 return（见 starmapAnimate，修「非常卡」），
-			// 所以切回星图必须显式唤醒——否则图冻在切走前的那一帧。
-			starmapWake();
-		}
 	}
 	// 总览页与聊天面板也内嵌星图：回到它们时同样要唤醒。
 	if (n === "overview" || n === "chat") starmapWake();
@@ -549,7 +542,6 @@ var TABS = {
 		fetch: ["status", "proxyServices", "terminals", "cmdHistory"],
 		render: ["renderChat"],
 	},
-	starmap: { fetch: [], render: ["renderStarmapTab"] },
 	plugins: {
 		// ★ proxyServices 必须在这里：renderPlugins 的第一行就是
 		//   renderProxyServicesCard()（读 state.proxyServices）。
@@ -656,6 +648,10 @@ async function starmapFetchBlock(name) {
 				state.settings = s2.settings || {};
 				state.meta = s2.meta || {};
 				state.settingsPlugins = s2.plugins || ["core"];
+			// ★ 插件配置已迁到插件页：设置页若停在某个插件分区，切回 core。
+			if (state.selectedSection !== "appearance" && state.selectedSection !== "core") {
+				state.selectedSection = "core";
+			}
 				state.pluginMeta = s2.plugin_meta || {};
 				state.disabledPlugins = s2.disabled_plugins || [];
 			} catch (e) {}
@@ -722,13 +718,6 @@ async function renderAll(force) {
 			renderChatStarmap();
 		} catch (e) {
 			console.error("renderChatStarmap", e);
-		}
-		if (tab === "starmap") {
-			try {
-				renderStarmapTab();
-			} catch (e) {
-				console.error("renderStarmapTab", e);
-			}
 		}
 	}
 	// 3) 聊天页的子面板（终端/运行中命令）只在聊天页重建
@@ -1266,9 +1255,7 @@ function renderRuntime() {
 	// 视觉上就是「一闪一闪」。逐段比较后只替换真正变了的那一段。
 	if (!document.getElementById("rt-sec-agents")) {
 		el.innerHTML =
-			'<div class="card"><h2>' +
-			__("运行态", "Runtime") +
-			"</h2>" +
+			'<div class="card">' +
 			'<div id="rt-sec-agents"></div>' +
 			'<div id="rt-sec-topo"></div>' +
 			"</div>";
@@ -1475,20 +1462,10 @@ function renderOverview() {
 			ovKpi("docs", OV_ICONS.file, __("文档", "Docs")) +
 			ovKpi("runtime", OV_ICONS.cpu, __("运行时", "Runtime")) +
 			"</div></div>" +
-			// 星图搬到主页：作为总览的门面，跟随 agent 活动脉动。
-			// 开源许可单独成框：之前在 KPI 卡底部只是一行小链接（.ov-foot），
-			// 几乎看不见，也看不出是许可证还是别的什么。
-			'<div class="card"><h2>' +
-			__("记忆星图", "Memory Star Map") +
-			' <span class="badge" id="sm-home-badge" style="font-size:10px;font-weight:400"></span></h2>' +
-			'<div id="sm-container-home" style="height:360px"></div></div>' +
+			// ★ 星图已从主页移除（用户裁定 2026-12-06）：只在聊天页的「星图」子面板保留。
 			'<div class="card" id="ov-legal"></div>';
 	}
 	updateOverview();
-	// 星图在主页常驻：容器已建好，首次就拉数据 + 初始化 3D。
-	if (document.getElementById("sm-container-home") && !state.starmapInit) {
-		renderChatStarmap();
-	}
 }
 
 function ovSet(id, text) {
@@ -1544,10 +1521,6 @@ function updateOverview() {
 			: "—",
 	);
 	// 开源许可卡：协议标识 + 协议全文 + 源码仓库。
-	//
-	// 为什么单独成框、且三者都给：AGPL-3.0 §13 的义务是「向网络使用者提供
-	// 取得 Corresponding Source 的机会」——只给一个仓库链接、不写协议名，
-	// 使用者看不出这受什么许可约束，也看不出网络服务场景下还有 §13 的义务。
 	// 内容对一次构建是常量，所以填一次就够（__html 比对避免重复重建）。
 	var legal = document.getElementById("ov-legal");
 	if (legal) {
@@ -1580,19 +1553,8 @@ function updateOverview() {
 				escHtml(src) +
 				"</a></span></div>";
 		}
-		// 网络条款只在 AGPL 系的许可下才成立，所以按标识判断，不硬写协议名。
-		var note =
-			lic && lic.toUpperCase().indexOf("AGPL") >= 0
-				? '<p class="ov-legal-note">' +
-					__(
-						"网络服务条款（§13）：把修改后的版本作为网络服务对外提供时，必须向使用者提供取得对应源码的途径。",
-						"Network clause (section 13): offering a modified version as a network service requires giving users a way to obtain the Corresponding Source.",
-					) +
-					"</p>"
-				: "";
-		var want = rows
-			? "<h2>" + __("开源许可", "License") + "</h2>" + rows + note
-			: "";
+		// ★ 网络服务条款（§13）说明已删除（用户裁定 2026-12-06）。
+		var want = rows || "";
 		if (legal.__html !== want) {
 			legal.__html = want;
 			legal.innerHTML = want;
@@ -1619,17 +1581,8 @@ function buildChatLayout() {
 		"<span onclick=\"switchChatPanel('starmap',this)\">" +
 		__("星图", "Star Map") +
 		"</span>" +
-		"<span onclick=\"switchChatPanel('terminal',this)\">" +
-		__("终端", "Terminal") +
-		"</span>" +
 		"<span onclick=\"switchChatPanel('cmd',this)\">" +
-		__("运行中命令", "Running Commands") +
-		"</span>" +
-		"<span onclick=\"switchChatPanel('memory',this)\">" +
-		__("记忆", "Memory") +
-		"</span>" +
-		"<span onclick=\"switchChatPanel('context',this)\">" +
-		__("上下文", "Context") +
+		__("命令", "Commands") +
 		"</span>" +
 		"<span onclick=\"switchChatPanel('knowledge',this)\">" +
 		__("知识", "Knowledge") +
@@ -1637,9 +1590,9 @@ function buildChatLayout() {
 	html +=
 		'<div class="chat-panel active" id="chat-panel-chat"><div class="chat-main">';
 	html +=
-		'<div class="card"><h2>' +
-		__("对话", "Chat") +
-		' <span id="chat-stage" class="badge" style="font-size:10px;font-weight:400;display:none">' +
+		// ★ 不再自建页面标题（顶栏面包屑已显示当前页签）；只留有信息的徽标行。
+		'<div class="card"><h2 class="panel-badges">' +
+		'<span id="chat-stage" class="badge" style="font-size:10px;font-weight:400;display:none">' +
 		escHtml(state.chatStage || "") +
 		"</span>" +
 		// 用量徐标：本会话累计 token 与缓存命中率。
@@ -1679,95 +1632,64 @@ function buildChatLayout() {
 		"</button>" +
 		"</div></div></div></div>";
 	html +=
-		'<div class="chat-panel" id="chat-panel-starmap"><div class="card"><h2>' +
-		__("星图", "Star Map") +
-		"</h2>" +
+		'<div class="chat-panel" id="chat-panel-starmap"><div class="card">' +
 		'<div id="sm-container-chat" style="display:flex;align-items:center;justify-content:center;min-height:480px"><div class="loading-spinner"></div></div></div></div>';
+	// ★ 终端 + 运行中命令合并为一个「命令」页（2026-12-06）：上栏命令历史，
+	//   下栏终端会话。原来两个页签各自只有一个列表，切换成本高、内容也单薄。
 	html +=
-		'<div class="chat-panel" id="chat-panel-terminal"><div class="card"><h2>' +
-		__("终端", "Terminal") +
-		' <span id="term-count-badge" class="badge badge-blue">0</span></h2>' +
-		'<div id="term-list" style="max-height:60vh;overflow-y:auto;font-size:12px"></div></div></div>';
+		'<div class="chat-panel" id="chat-panel-cmd"><div class="card">' +
+		'<div class="cmd-split">' +
+		'<div class="cmd-col">' +
+		'<div class="cmd-col-head">' + __("命令历史", "Command history") +
+		' <span id="cmd-count-badge" class="badge badge-blue">0</span></div>' +
+		'<div id="cmd-list" class="cmd-list"></div>' +
+		"</div>" +
+		'<div class="cmd-col">' +
+		'<div class="cmd-col-head">' + __("终端会话", "Terminal sessions") +
+		' <span id="term-count-badge" class="badge badge-blue">0</span></div>' +
+		'<div id="term-list" class="cmd-list"></div>' +
+		"</div>" +
+		"</div></div></div>";
 	html +=
-		'<div class="chat-panel" id="chat-panel-cmd"><div class="card"><h2>' +
-		__("命令历史", "Command History") +
-		' <span id="cmd-count-badge" class="badge badge-blue">0</span></h2>' +
-		'<div id="cmd-list" style="max-height:60vh;overflow-y:auto;font-size:12px"></div></div></div>';
-	html +=
-		'<div class="chat-panel" id="chat-panel-memory"><div class="card"><h2>' +
-		__("记忆", "Memory") +
-		"</h2>" +
-		'<div class="kv-row"><span class="key">' +
-		__("实体", "Entities") +
-		'</span><span class="val">' +
-		(k?.memory?.entity_count || "-") +
-		"</span></div>" +
-		'<div class="kv-row"><span class="key">' +
-		__("关系", "Relations") +
-		'</span><span class="val">' +
-		(k?.memory?.relation_count || "-") +
-		"</span></div>" +
-		'<div style="margin-top:8px">' +
-		'<input id="mem-query" placeholder="' +
-		__("关键词查询", "Keyword query") +
-		'">' +
-		'<button class="btn btn-primary btn-sm" onclick="queryMemoryChat()">' +
-		__("查询", "Query") +
-		"</button>" +
-		'</div><div id="mem-result-chat" style="margin-top:8px;max-height:180px;overflow:auto"></div>' +
-		"</div></div>";
-	html +=
-		'<div class="chat-panel" id="chat-panel-context"><div class="card"><h2>' +
-		__("上下文", "Context") +
-		"</h2>" +
-		'<div style="margin-top:8px">' +
-		'<input id="ctx-query" placeholder="' +
-		__("输入当前话题", "Enter current topic") +
-		'">' +
-		'<button class="btn btn-primary btn-sm" onclick="queryMemoryContext()">' +
-		__("获取上下文", "Get Context") +
-		"</button>" +
-		'</div><div id="ctx-result" style="margin-top:8px;max-height:200px;overflow:auto"></div>' +
-		"</div></div>";
-	html +=
-		'<div class="chat-panel" id="chat-panel-knowledge"><div class="card"><h2>' +
-		__("知识", "Knowledge") +
-		"</h2>" +
-		'<div class="kv-row"><span class="key">' +
-		__("项目", "Items") +
-		'</span><span class="val" id="know-count">' +
+		// ★ 知识库页双栏（2026-12-06）：左栏分类树 + 计数 + 「+」，右栏搜索与结果。
+		//   原来全部竖排：计数、折叠树、搜索框、结果堆成一列，分类树一展开就把
+		//   搜索结果挤到屏外。
+		'<div class="chat-panel" id="chat-panel-knowledge"><div class="card">' +
+		'<div class="know-split">' +
+		// ── 左栏：计数 + 添加 + 分类树 ──
+		'<div class="know-side">' +
+		'<div class="know-add-row">' +
+		'<button class="know-add-btn" onclick="openKnowledgeAdd()" title="' +
+		__("添加知识", "Add knowledge") +
+		'" aria-label="' +
+		__("添加知识", "Add knowledge") +
+		'">+</button>' +
+		'<span class="know-count"><b id="know-count">' +
 		(k?.knowledge?.item_count ?? "-") +
-		"</span></div>" +
-		'<details id="know-tree-box" style="margin-top:8px">' +
-		'<summary style="cursor:pointer;font-size:12px;opacity:.8">' +
-		__("按分类浏览", "Browse by category") +
-		"</summary>" +
-		'<div id="know-tree" style="margin-top:6px;max-height:200px;overflow:auto;font-size:12px"></div>' +
-		"</details>" +
-		'<div style="margin-top:8px;display:flex;gap:4px;flex-wrap:wrap;align-items:center">' +
+		"</b> " +
+		__("条知识", "items") +
+		"</span>" +
+		"</div>" +
+		'<div class="know-side-title">' + __("分类", "Categories") + "</div>" +
+		'<div id="know-tree" class="know-tree"></div>' +
+		"</div>" +
+		// ── 右栏：搜索 + 结果 ──
+		'<div class="know-main">' +
+		'<div class="know-search">' +
 		'<input id="know-query" placeholder="' +
 		__("搜索知识", "Search knowledge") +
-		'" style="flex:1;min-width:120px">' +
-		'<span id="know-cat-scope" style="font-size:11px;opacity:.7"></span>' +
+		'">' +
 		'<button class="btn btn-primary btn-sm" onclick="searchKnowledgeChat()">' +
 		__("搜索", "Search") +
 		"</button>" +
-		'<button class="btn btn-sm" onclick="clearKnowledgeCategory()">' +
+		'<button class="btn btn-sm btn-ghost" onclick="clearKnowledgeCategory()">' +
 		__("全库", "All") +
 		"</button>" +
-		'</div><div id="know-result-chat" style="margin-top:8px;max-height:220px;overflow:auto"></div>' +
-		'<div style="margin-top:12px;border-top:1px solid var(--border-color);padding-top:8px">' +
-		'<input id="know-name" placeholder="' +
-		__("知识名称", "Knowledge name") +
-		'" style="margin-bottom:4px">' +
-		'<textarea id="know-content" placeholder="' +
-		__("内容", "Content") +
-		'" style="min-height:50px;margin-bottom:4px"></textarea>' +
-		'<input type="file" id="know-media" multiple accept="image/*,audio/*,video/*,.md,.txt" style="margin-bottom:6px;font-size:11px">' +
-		'<div><button class="btn btn-primary btn-sm" onclick="createKnowledgeChat()">' +
-		__("创建", "Create") +
-		"</button>" +
-		'<span id="know-media-hint" style="margin-left:6px;font-size:11px;opacity:.7"></span>' +
+		"</div>" +
+		'<div id="know-cat-scope" class="know-scope"></div>' +
+		'<div id="know-result-chat" class="know-results"></div>' +
+		'<span id="know-media-hint" class="know-add-hint"></span>' +
+		"</div>" +
 		"</div>" +
 		"</div></div></div>";
 	html += "</div>";
@@ -1875,27 +1797,30 @@ function renderChat() {
 	if (!msgsEl) return;
 	if (!msgsEl._stickBound) {
 		msgsEl._stickBound = true;
-		msgsEl.addEventListener(
-			"scroll",
-			() => {
-				state.chatStick =
-					msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
-				// 触顶（近顶部 60px）且服务端还有更早历史 → 向上懒加载下一页
-				if (msgsEl.scrollTop < 60 && state.chatHasMore) {
-					loadOlderChat();
-				}
-			},
-			{ passive: true },
-		);
-		msgsEl.addEventListener(
-			"load",
-			() => {
-				if (state.chatStick === true) {
-					msgsEl.scrollTop = msgsEl.scrollHeight;
-				}
-			},
-			true,
-		);
+		// ★ 滚动源是页面（window），不是 #chat-msgs。
+		if (!window._chatScrollBound) {
+			window._chatScrollBound = true;
+			window.addEventListener(
+				"scroll",
+				() => {
+					if (!document.getElementById("chat-msgs")) return;
+					state.chatStick = chatAtBottom();
+					// 触顶且服务端还有更早历史 → 向上懒加载下一页
+					if (chatScrollTop() < 60 && state.chatHasMore) {
+						loadOlderChat();
+					}
+				},
+				{ passive: true },
+			);
+			// 图片加载完会改变文档高度：仍贴底则重新滚到底
+			window.addEventListener(
+				"load",
+				() => {
+					if (state.chatStick === true) chatScrollToBottom(false);
+				},
+				true,
+			);
+		}
 		// 图片加载失败：**必须用捕获阶段**的委托，不能写成内联 onerror。
 		//
 		// ## 原来坏在哪（2026-10-30 实测）
@@ -1963,7 +1888,7 @@ function renderChat() {
 		(state.pendingTools || []).join(",");
 	if (msgsEl._chatSig === sig && msgsEl.childElementCount > 0) {
 		if (state.chatStick === true) {
-			msgsEl.scrollTop = msgsEl.scrollHeight;
+			chatScrollToBottom(false);
 		}
 		return;
 	}
@@ -2302,12 +2227,12 @@ function renderChat() {
 	}
 	// 重建前记住阅读位置：非粘底（用户正向上翻）时，innerHTML 重建后必须把位置还回去，
 	// 否则视口会被重置——这就是"聊天记录跳到顶部"的直接来源。
-	var prevTop = msgsEl.scrollTop;
+	var prevTop = chatScrollTop();
 	commitChatList(msgsEl, html);
 	if (state.chatStick === true) {
-		msgsEl.scrollTop = msgsEl.scrollHeight;
+		chatScrollToBottom(false);
 	} else {
-		msgsEl.scrollTop = prevTop;
+		window.scrollTo(0, prevTop);
 	}
 	updateChatBadge();
 	updateChatOwner();
@@ -2415,9 +2340,7 @@ function renderChatStreamChunk() {
 			el.__lastLen = c.length;
 		}
 		if (state.chatStick === true) {
-			try {
-				msgsEl.scrollTop = msgsEl.scrollHeight;
-			} catch (e) {}
+			chatScrollToBottom(false);
 		}
 		return;
 	}
@@ -2428,9 +2351,7 @@ function renderChatStreamChunk() {
 			.replace(/[\s\n]+/g, " ")
 			.slice(0, 60);
 		if (state.chatStick === true) {
-			try {
-				msgsEl.scrollTop = msgsEl.scrollHeight;
-			} catch (e) {}
+			chatScrollToBottom(false);
 		}
 		return;
 	}
@@ -3845,25 +3766,6 @@ async function interruptChat() {
 	}
 }
 
-async function queryMemoryChat() {
-	var q = document.getElementById("mem-query")?.value;
-	var r = document.getElementById("mem-result-chat");
-	if (!r || !q) return;
-	r.innerHTML = '<div class="loading"></div>';
-	try {
-		var data = await api("/memory?q=" + encodeURIComponent(q) + "&depth=2");
-		r.innerHTML =
-			'<pre style="font-size:11px">' +
-			escHtml(JSON.stringify(data, null, 2)) +
-			"</pre>";
-	} catch (e) {
-		r.innerHTML =
-			'<p style="color:#fca5a5">' +
-			__("查询失败: ", "Query failed: ") +
-			escHtml(e.message) +
-			"</p>";
-	}
-}
 
 async function queryMemoryContext() {
 	var q = document.getElementById("ctx-query")?.value;
@@ -3998,8 +3900,13 @@ function renderKnowledgeResults(views, q) {
 		html +=
 			'<div class="know-item" style="padding:6px 0;border-bottom:1px solid var(--border-color)">';
 		html += '<div style="display:flex;gap:6px;align-items:baseline">';
+		// ★ 名称可点开看完整正文（与分类树条目一致）。
 		html +=
-			'<strong style="font-size:12px;flex:1;word-break:break-all">' +
+			'<strong class="know-result-name" onclick="openKnowledgeContent(' +
+			JSON.stringify(v.name).replace(/"/g, "&quot;") +
+			')" title="' +
+			knowEsc(v.name) +
+			'">' +
 			knowEsc(v.name) +
 			"</strong>";
 		if (v.size) {
@@ -4026,8 +3933,11 @@ function renderKnowledgeResults(views, q) {
 			html += "</div>";
 		}
 		if (v.preview) {
+			// 预览区同样可点开看全文
 			html +=
-				'<div style="font-size:11px;opacity:.8;margin-top:3px;white-space:pre-wrap;max-height:80px;overflow:auto">' +
+				'<div class="know-result-preview" onclick="openKnowledgeContent(' +
+				JSON.stringify(v.name).replace(/"/g, "&quot;") +
+				')">' +
 				knowEsc(v.preview) +
 				"</div>";
 		}
@@ -4043,49 +3953,116 @@ function renderKnowledgeResults(views, q) {
 // 是一步的事，而不是要求用户手打分类名。
 var _knowCat = ""; // 当前分类的完整 path；"" = 全库
 
+// 分类树：分类可**折叠展开**，条目可**点开看正文**（2026-12-06）。
+// 之前条目只显示名字、无任何交互，分类也不能收起 —— 树一大就没法用。
+var _knowCollapsed = {}; // path → true 表示已收起
+
+function toggleKnowCat(path) {
+	if (_knowCollapsed[path]) delete _knowCollapsed[path];
+	else _knowCollapsed[path] = true;
+	// 只重画树，不重新拉数据
+	var box = document.getElementById("know-tree");
+	if (box && box.__tree) box.innerHTML = renderKnowTree(box.__tree, 0);
+}
+
 function renderKnowTree(node, depth) {
 	var html = "";
-	// 本节点的条目
+	// 本节点的条目：点开看正文
 	(node.items || []).forEach((it) => {
 		html +=
-			'<div style="padding-left:' +
-			(depth * 12 + 4) +
-			'px;padding-top:1px;padding-bottom:1px">' +
-			'<span style="opacity:.7">▸</span> ' +
-			'<span style="word-break:break-all">' +
+			'<div class="know-item" style="padding-left:' +
+			(depth * 12 + 16) +
+			'px">' +
+			'<span class="know-item-name" onclick="openKnowledgeContent(\'' +
+			knowEsc(it.name).replace(/'/g, "&#39;") +
+			'\')" title="' +
 			knowEsc(it.name) +
+			'">' +
+			knowEsc(it.name.split("/").pop()) +
 			"</span>" +
 			(it.size
-				? ' <span style="opacity:.5;font-size:10px">' + it.size + "B</span>"
+				? '<span class="know-item-size">' + it.size + "B</span>"
 				: "") +
 			(it.media && it.media.length
-				? ' <span style="opacity:.6;font-size:10px">[' +
+				? '<span class="know-item-media">[' +
 					it.media.length +
 					__(" 媒体", " media") +
 					"]</span>"
 				: "") +
 			"</div>";
 	});
-	// 子分类
+	// 子分类：可折叠
 	(node.children || []).forEach((c) => {
 		var isCur = _knowCat === c.path;
-		var mark = isCur ? "● " : "";
+		var folded = !!_knowCollapsed[c.path];
+		var hasKids =
+			(c.children && c.children.length) || (c.items && c.items.length);
 		html +=
-			'<div style="padding-left:' +
+			'<div class="know-cat' +
+			(isCur ? " on" : "") +
+			'" style="padding-left:' +
 			depth * 12 +
-			'px"><span onclick="selectKnowledgeCategory(\'' +
+			'px">' +
+			'<span class="know-cat-caret" onclick="toggleKnowCat(\'' +
 			knowEsc(c.path).replace(/'/g, "&#39;") +
-			'\')" style="cursor:pointer;user-select:none">' +
-			mark +
+			'\')">' +
+			(hasKids ? (folded ? "▸" : "▾") : "·") +
+			"</span>" +
+			'<span class="know-cat-name" onclick="selectKnowledgeCategory(\'' +
+			knowEsc(c.path).replace(/'/g, "&#39;") +
+			'\')">' +
 			knowEsc(c.name) +
-			' <span style="opacity:.55;font-size:10px">' +
+			"</span>" +
+			'<span class="know-cat-count">' +
 			c.item_count +
 			"/" +
 			c.total_count +
-			"</span></span></div>";
-		html += renderKnowTree(c, depth + 1);
+			"</span>" +
+			"</div>";
+		if (!folded) html += renderKnowTree(c, depth + 1);
 	});
 	return html;
+}
+
+// openKnowledgeContent：点条目 → 弹框显示完整正文（读盘上的 content.md）。
+async function openKnowledgeContent(name) {
+	var ov = document.createElement("div");
+	ov.className = "confirm-overlay";
+	ov.id = "know-content-overlay";
+	ov.style.display = "flex";
+	ov.innerHTML =
+		'<div class="confirm-box know-content-box">' +
+		'<div class="know-content-head">' +
+		"<h3>" +
+		escHtml(name) +
+		"</h3>" +
+		'<button class="btn btn-sm btn-ghost" onclick="closeKnowledgeContent()">' +
+		escHtml(__("关闭", "Close")) +
+		"</button>" +
+		"</div>" +
+		'<div class="know-content-body" id="know-content-body">' +
+		'<div class="loading-spinner"></div>' +
+		"</div></div>";
+	document.body.appendChild(ov);
+	ov.addEventListener("click", function (e) {
+		if (e.target === ov) closeKnowledgeContent();
+	});
+	var body = document.getElementById("know-content-body");
+	try {
+		var d = await api("/knowledge/content?name=" + encodeURIComponent(name));
+		body.innerHTML =
+			'<div class="know-content-md">' + renderMd(d.content || "") + "</div>";
+	} catch (e) {
+		body.innerHTML =
+			'<p style="color:var(--error)">' +
+			escHtml(__("读取失败: ", "Read failed: ") + e.message) +
+			"</p>";
+	}
+}
+
+function closeKnowledgeContent() {
+	var ov = document.getElementById("know-content-overlay");
+	if (ov) ov.remove();
 }
 
 async function loadKnowledgeTree() {
@@ -4101,6 +4078,7 @@ async function loadKnowledgeTree() {
 				"</p>";
 			return;
 		}
+		box.__tree = d.tree;
 		box.innerHTML = renderKnowTree(d.tree, 0);
 	} catch (e) {
 		box.innerHTML =
@@ -4178,6 +4156,48 @@ async function deleteKnowledge(name) {
 	}
 }
 
+// openKnowledgeAdd：点「+」弹出添加知识的玻璃弹框。
+// 表单（名称/内容/媒体）只在弹框里出现，面板上只留一个悬浮 + 按钮。
+function openKnowledgeAdd() {
+	if (document.getElementById("know-add-overlay")) return;
+	var ov = document.createElement("div");
+	ov.className = "confirm-overlay";
+	ov.id = "know-add-overlay";
+	ov.style.display = "flex";
+	ov.innerHTML =
+		'<div class="confirm-box know-add-box">' +
+		"<h3>" +
+		escHtml(__("添加知识", "Add knowledge")) +
+		"</h3>" +
+		'<input id="know-name" placeholder="' +
+		escHtml(__("知识名称", "Knowledge name")) +
+		'">' +
+		'<textarea id="know-content" rows="6" placeholder="' +
+		escHtml(__("内容", "Content")) +
+		'"></textarea>' +
+		'<input type="file" id="know-media" multiple accept="image/*,audio/*,video/*,.md,.txt">' +
+		'<div class="confirm-actions">' +
+		'<button class="btn btn-ghost btn-sm" onclick="closeKnowledgeAdd()">' +
+		escHtml(__("取消", "Cancel")) +
+		"</button>" +
+		'<button class="btn btn-primary btn-sm" onclick="createKnowledgeChat()">' +
+		escHtml(__("创建", "Create")) +
+		"</button>" +
+		"</div></div>";
+	document.body.appendChild(ov);
+	// 点遮罩空白处关闭
+	ov.addEventListener("click", function (e) {
+		if (e.target === ov) closeKnowledgeAdd();
+	});
+	var ni = document.getElementById("know-name");
+	if (ni) ni.focus();
+}
+
+function closeKnowledgeAdd() {
+	var ov = document.getElementById("know-add-overlay");
+	if (ov) ov.remove();
+}
+
 async function createKnowledgeChat() {
 	var name = document.getElementById("know-name")?.value;
 	var content = document.getElementById("know-content")?.value;
@@ -4207,6 +4227,7 @@ async function createKnowledgeChat() {
 				body: JSON.stringify({ name: name, content: content }),
 			});
 		}
+		closeKnowledgeAdd();
 		var msg = __("知识「", 'Knowledge "') + name + __("」已创建", '" created');
 		if (r && r.media)
 			msg += __("，含 ", " with ") + r.media + __(" 个媒体", " media item(s)");
@@ -4239,10 +4260,7 @@ function switchChatPanel(tab, el) {
 	var panels = {
 		chat: document.getElementById("chat-panel-chat"),
 		starmap: document.getElementById("chat-panel-starmap"),
-		terminal: document.getElementById("chat-panel-terminal"),
 		cmd: document.getElementById("chat-panel-cmd"),
-		memory: document.getElementById("chat-panel-memory"),
-		context: document.getElementById("chat-panel-context"),
 		knowledge: document.getElementById("chat-panel-knowledge"),
 	};
 	Object.keys(panels).forEach((k) => {
@@ -4257,6 +4275,13 @@ function switchChatPanel(tab, el) {
 			});
 			el.classList.add("active");
 		}
+	}
+	// ★ 顶栏面包屑要跟着对话页内部页签变（之前只有侧栏 switchTab 会更新，
+	//   所以切到「记忆/知识」时顶部还写着「对话」）。
+	var _crumb = document.querySelector(".crumb-current");
+	if (_crumb) {
+		var _label = el ? (el.textContent || "").trim() : "";
+		if (_label) _crumb.textContent = _label;
 	}
 	if (tab === "starmap") {
 		if (!state.starmapInit) {
@@ -4275,16 +4300,8 @@ function switchChatPanel(tab, el) {
 	}
 	if (tab === "chat") {
 		state.chatStick = true;
-		var msgsEl = document.getElementById("chat-msgs");
-		if (msgsEl) {
-			try {
-				msgsEl.scrollTo({ top: msgsEl.scrollHeight, behavior: "smooth" });
-			} catch (e) {
-				msgsEl.scrollTop = msgsEl.scrollHeight;
-			}
-		}
+		chatScrollToBottom(true);
 	}
-	if (tab === "context") queryMemoryContext();
 }
 
 // 首屏分段加载条数：只拉最新 N 条，向上滚动触顶时再拉更早的。
@@ -4446,9 +4463,9 @@ var _loadingOlder = false;
 async function loadOlderChat() {
 	if (_loadingOlder || !state.chatHasMore) return;
 	_loadingOlder = true;
-	var msgsEl = document.getElementById("chat-msgs");
-	var prevH = msgsEl ? msgsEl.scrollHeight : 0;
-	var prevTop = msgsEl ? msgsEl.scrollTop : 0;
+	var doc = document.documentElement;
+	var prevH = doc.scrollHeight;
+	var prevTop = chatScrollTop();
 	try {
 		var before = state.chatOffset || 0;
 		if (before <= 0) {
@@ -4464,10 +4481,8 @@ async function loadOlderChat() {
 			state.chatHasMore = !!data.has_more;
 			state.chatStick = false; // 向上翻页时不自动粘底
 			renderChat();
-			if (msgsEl) {
-				// 补偿新增内容高度，保持用户视觉位置不变
-				msgsEl.scrollTop = prevTop + (msgsEl.scrollHeight - prevH);
-			}
+			// 补偿新增内容高度，保持用户视觉位置不变
+			window.scrollTo(0, prevTop + (document.documentElement.scrollHeight - prevH));
 		} else {
 			state.chatHasMore = false;
 		}
@@ -4698,7 +4713,17 @@ function renderTerminals() {
 		return;
 	}
 	var html = "";
+	// ★ 按 agentID 分组（2026-12-06）：多 agent 并发时一眼看出哪个 agent 开的会话。
+	var _lastAgent = null;
 	list.forEach((t, i) => {
+		var ag = t.agent_id || "";
+		if (ag !== _lastAgent) {
+			_lastAgent = ag;
+			html +=
+				'<div class="cmd-agent-head">' +
+				escHtml(ag || __("未归属", "unassigned")) +
+				"</div>";
+		}
 		var detailId = "term-detail-" + i;
 		var scr = (state.termScreens && state.termScreens[t.id]) || null;
 		var running = scr ? scr.running : !!t.running;
@@ -4797,6 +4822,8 @@ function renderCmdHistory() {
 			'<table style="font-size:10px"><tr><th>' +
 			__("命令", "Command") +
 			"</th><th>" +
+			__("Agent", "Agent") +
+			"</th><th>" +
 			__("状态", "Status") +
 			"</th><th>" +
 			__("时间", "Time") +
@@ -4817,6 +4844,9 @@ function renderCmdHistory() {
 					'<td style="font-family:monospace;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
 					escHtml(c.command || "-") +
 					"</td>" +
+					'<td><span class="badge badge-gray">' +
+					escHtml(c.agent_id || "-") +
+					"</span></td>" +
 					'<td><span class="badge ' +
 					badge +
 					'">' +
@@ -4831,7 +4861,7 @@ function renderCmdHistory() {
 				out = out.trim();
 				if (out) {
 					html +=
-						'<tr><td colspan="3" style="padding:0 0 4px 0">' +
+						'<tr><td colspan="4" style="padding:0 0 4px 0">' +
 						'<pre style="margin:0;padding:4px 8px;max-height:120px;overflow:auto;background:var(--bg-input);border-radius:4px;font-size:10px;color:var(--text-secondary);white-space:pre-wrap">' +
 						escHtml(out.substring(0, 2000)) +
 						(out.length > 2000 ? "\n… (truncated)" : "") +
@@ -5344,7 +5374,7 @@ function connectSSE() {
 	//
 	// ★ 原来这段是**无条件**的 5s 轮询（浏览器实测：停在总览页 40s 内
 	// 打了 8 次 /terminals + 8 次 /cmd/history）。但这两个面板只存在于
-	// **聊天页**（buildChatLayout 里的 chat-panel-terminal / -cmd），
+	// **聊天页**（buildChatLayout 里的 chat-panel-cmd），
 	// 在总览/设置/内核页渲染它们既没人看也只改看不见的 DOM。
 	//
 	// 改为「仅聊天页可见时才轮询」，且错过的那一拍在切回聊天页时由
@@ -5382,9 +5412,8 @@ async function fetchTerminalsAndCmd() {
 // 不带 token 会 401（这是刻意的受保护默认）。页面已登录，此处复用同一把 key。
 function renderProxyServicesCard() {
 	var svcs = state.proxyServices || [];
-	var base = state.proxyBaseDomain || "localhost";
 	var html =
-		'<div class="card"><h2>' + __("服务入口", "Service Entry Points") + "</h2>";
+		'<div class="card">';
 	if (!svcs.length) {
 		return (
 			html +
@@ -5397,20 +5426,6 @@ function renderProxyServicesCard() {
 		);
 	}
 	var token = state.settings?.["plugin.webui.api_key"] || "";
-	html +=
-		'<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">' +
-		__(
-			"插件服务经 HologramAgent 同一端口反代。子域形态需要 DNS 能解析 ",
-			"Proxied through the same port. The subdomain form needs DNS for ",
-		) +
-		"<b>" +
-		escHtml("*." + base) +
-		"</b>" +
-		__(
-			"；路径形态无 DNS 依赖，穿透场景下更可靠（点「打开」优先用它）。",
-			"; the path form has no DNS dependency and is more reliable behind a tunnel (Open prefers it).",
-		) +
-		"</div>";
 	html += '<div class="svc-list">';
 	svcs.forEach((s) => {
 		var url = s.url || "";
@@ -5433,9 +5448,9 @@ function renderProxyServicesCard() {
 					__("未保护", "unprotected") +
 					"</span>"
 				: "") +
-			'<span class="svc-path">' +
-			escHtml(s.host + "." + base) +
-			"</span>";
+			// ★ 不再展示 <host>.<base_domain>：那是部署者的私有域名，
+			//   面板不该把它印在页面上。入口用「打开」按钮即可。
+			"";
 		// 「打开」优先用**路径形态**（url_portal）：
 		//   - 它没有 DNS 依赖，单端口穿透 / 子域无证书时都能用；
 		//   - 子域形态要求 DNS 能解析 <host>.<基域名>，而这些域名
@@ -5484,6 +5499,153 @@ async function loadProxyServices() {
 	}
 }
 
+// openPluginConfig：点插件行「配置」→ 弹框显示该插件的全部配置项。
+// 设置页只放内核配置；插件配置按插件归口到这里（2026-12-06）。
+async function openPluginConfig(name) {
+	var ov = document.createElement("div");
+	ov.className = "confirm-overlay";
+	ov.id = "plugin-cfg-overlay";
+	ov.style.display = "flex";
+	ov.innerHTML =
+		'<div class="confirm-box plugin-cfg-box">' +
+		"<h3>" +
+		escHtml(name) +
+		"</h3>" +
+		'<div class="plugin-cfg-body"><div class="loading-spinner"></div></div>' +
+		'<div class="confirm-actions">' +
+		'<button class="btn btn-ghost btn-sm" onclick="closePluginConfig()">' +
+		escHtml(__("关闭", "Close")) +
+		"</button>" +
+		"</div></div>";
+	document.body.appendChild(ov);
+	ov.addEventListener("click", function (e) {
+		if (e.target === ov) closePluginConfig();
+	});
+	var body = ov.querySelector(".plugin-cfg-body");
+	try {
+		// 按插件前缀拉：键形如 plugin.<name>.<key>
+		var data = await api("/settings?prefix=plugin." + encodeURIComponent(name));
+		var vals = data.settings || {};
+		var meta = data.meta || {};
+		var keys = Object.keys(vals).sort();
+		if (!keys.length) {
+			body.innerHTML =
+				'<p style="color:var(--text-muted)">' +
+				escHtml(__("该插件没有可配置项", "This plugin has no settings")) +
+				"</p>";
+			return;
+		}
+		var html = "";
+		keys.forEach(function (k) {
+			var v = vals[k];
+			var sv = typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
+			var m = meta[k] || {};
+			var label = m.display_name || k.split(".").pop().replace(/_/g, " ");
+			var desc = m.description || "";
+			var typ = m.type || "string";
+			var ph = m.placeholder || "";
+			var inpId = "inp-" + k.replace(/\./g, "_");
+			var inp;
+			if (typ === "bool") {
+				inp =
+					'<label class="pcfg-bool"><input type="checkbox" id="' +
+					inpId +
+					'" ' +
+					(sv === "true" ? "checked" : "") +
+					' style="width:auto;margin:0"> ' +
+					escHtml(label) +
+					"</label>";
+			} else if (typ === "select" && m.options) {
+				inp =
+					'<select id="' +
+					inpId +
+					'">' +
+					m.options
+						.map(function (o) {
+							return (
+								'<option value="' +
+								escHtml(String(o)) +
+								'"' +
+								(String(o) === sv ? " selected" : "") +
+								">" +
+								escHtml(String(o)) +
+								"</option>"
+							);
+						})
+						.join("") +
+					"</select>";
+			} else {
+				inp =
+					'<input id="' +
+					inpId +
+					'" value="' +
+					escHtml(sv) +
+					'" placeholder="' +
+					escHtml(ph) +
+					'">';
+			}
+			html +=
+				'<div class="pcfg-row">' +
+				(typ === "bool" ? "" : '<div class="pcfg-label">' + escHtml(label) + "</div>") +
+				inp +
+				(desc ? '<div class="pcfg-desc">' + escHtml(desc) + "</div>" : "") +
+				'<button class="btn btn-sm btn-primary" onclick="savePluginConfig(\'' +
+				escHtml(k) +
+				'\')">' +
+				escHtml(__("保存", "Save")) +
+				"</button>" +
+				"</div>";
+		});
+		body.innerHTML = html;
+		// 记住这批键，供保存时读 meta（bool/select 判定）
+		state.pluginCfgMeta = meta;
+	} catch (e) {
+		body.innerHTML =
+			'<p style="color:var(--error)">' +
+			escHtml(__("加载失败: ", "Load failed: ") + e.message) +
+			"</p>";
+	}
+}
+
+function closePluginConfig() {
+	var ov = document.getElementById("plugin-cfg-overlay");
+	if (ov) ov.remove();
+}
+
+// savePluginConfig：保存弹框里的单个配置项（键形如 plugin.<name>.<key>）。
+async function savePluginConfig(k) {
+	var inp = document.getElementById("inp-" + k.replace(/\./g, "_"));
+	if (!inp) return;
+	if (isSecretPlaceholderValue(inp.value)) return; // 未改动密钥：静默跳过
+	var m = (state.pluginCfgMeta || {})[k] || {};
+	var val;
+	if (m.type === "bool") {
+		val = inp.checked ? "true" : "false";
+	} else if (m.type === "select") {
+		val = inp.value;
+	} else {
+		var raw = inp.value;
+		try {
+			val = JSON.parse(raw);
+		} catch (e) {
+			val = raw;
+		}
+	}
+	try {
+		var r = await api("/settings", {
+			method: "PUT",
+			body: JSON.stringify({ key: k, value: val }),
+		});
+		if (r.status === "ok") {
+			toast(__("已保存: ", "Saved: ") + k);
+		} else {
+			toast(__("保存失败: ", "Save failed: ") + (r.error || "unknown"), true);
+		}
+	} catch (e) {
+		toast(__("保存失败: ", "Save failed: ") + e.message, true);
+	}
+}
+
 function renderPlugins() {
 	var k = state.kernel;
 	var plugins = k?.plugins || [];
@@ -5491,9 +5653,7 @@ function renderPlugins() {
 	var installed = state.installedPlugins || [];
 	var html = renderProxyServicesCard();
 	html +=
-		'<div class="card"><h2>' +
-		__("安装插件", "Install Plugin") +
-		"</h2>" +
+		'<div class="card">' +
 		'<div style="display:flex;gap:8px;margin-bottom:8px">' +
 		'<input id="plugin-url" placeholder=".hmap ' +
 		__("包下载 URL", "Package URL") +
@@ -5528,11 +5688,7 @@ function renderPlugins() {
 		allPluginNames[n] = true;
 	});
 	html +=
-		'<div class="card"><h2>' +
-		__("所有插件", "All Plugins") +
-		" (" +
-		Object.keys(allPluginNames).length +
-		")</h2>";
+		'<div class="card">';
 	var names = Object.keys(allPluginNames).sort();
 	if (names.length === 0) {
 		html +=
@@ -5636,6 +5792,13 @@ function renderPlugins() {
 					__("启动", "Start") +
 					"</button>";
 			}
+			// ★ 配置按钮：插件配置已从设置页迁到插件页（2026-12-06）。
+			actionsHtml +=
+				'<button class="btn btn-sm btn-ghost" onclick="openPluginConfig(\'' +
+				escHtml(name) +
+				"')\">" +
+				__("配置", "Config") +
+				"</button>";
 			if (isExternal) {
 				actionsHtml +=
 					'<button class="btn btn-sm btn-danger" onclick="removePlugin(\'' +
@@ -5660,11 +5823,7 @@ function renderPlugins() {
 	html += "</div>";
 	if (installed.length > 0) {
 		html +=
-			'<div class="card"><h2>' +
-			__("已安装外部插件", "Installed Plugins") +
-			" (" +
-			installed.length +
-			")</h2>" +
+			'<div class="card">' +
 			"<table><tr><th>" +
 			__("名称", "Name") +
 			"</th><th>" +
@@ -5700,11 +5859,7 @@ function renderPlugins() {
 	}
 	if (state.pluginInfo) {
 		html +=
-			'<div class="card"><h2>' +
-			__("插件详情", "Plugin Details") +
-			": " +
-			escHtml(state.pluginInfo.name) +
-			"</h2>" +
+			'<div class="card">' +
 			"<pre>" +
 			escHtml(JSON.stringify(state.pluginInfo, null, 2)) +
 			"</pre>" +
@@ -5714,11 +5869,7 @@ function renderPlugins() {
 	}
 	if (tools.length > 0) {
 		html +=
-			'<div class="card"><h2>' +
-			__("已注册工具", "Registered Tools") +
-			" (" +
-			tools.length +
-			")</h2>" +
+			'<div class="card">' +
 			'<div style="display:flex;flex-wrap:wrap;gap:4px">';
 		tools.forEach((t) => {
 			html +=
@@ -5731,16 +5882,13 @@ function renderPlugins() {
 		html += "</div></div>";
 	}
 	html +=
-		'<div class="card"><h2>' +
-		__("系统操作", "System Operations") +
-		"</h2>" +
+		'<div class="card">' +
 		'<button class="btn btn-primary" onclick="reloadPlugins()">' +
 		__("重载插件", "Reload Plugins") +
 		"</button></div>";
 	html +=
-		'<div class="card health-card"><div class="health-head"><h2>' +
-		__("健康检查", "Health Check") +
-		'</h2><button class="btn btn-ghost btn-sm" onclick="runHealthcheck()">' +
+		'<div class="card health-card"><div class="health-head">' +
+		'<button class="btn btn-ghost btn-sm" onclick="runHealthcheck()">' +
 		__("运行", "Run") +
 		'</button></div><div id="health-panel">';
 	if (state.healthResult) {
@@ -6085,9 +6233,7 @@ function renderKernel() {
 	}
 	var b = k.build || {};
 	var html =
-		'<div class="card"><h2>' +
-		__("构建", "Build") +
-		"</h2>" +
+		'<div class="card">' +
 		'<div class="kv-row"><span class="key">' +
 		__("内核", "Kernel") +
 		'</span><span class="val">' +
@@ -6122,9 +6268,7 @@ function renderKernel() {
 			: "") +
 		"</div>";
 	html +=
-		'<div class="card"><h2>' +
-		__("运行时", "Runtime") +
-		"</h2>" +
+		'<div class="card">' +
 		'<div class="kv-row"><span class="key">Goroutines</span><span class="val">' +
 		(k?.runtime?.goroutines || "-") +
 		"</span></div>" +
@@ -6139,7 +6283,7 @@ function renderKernel() {
 		(k?.runtime?.go_version || "-") +
 		"</span></div></div>";
 	html +=
-		'<div class="card"><h2>LLM</h2>' +
+		'<div class="card">' +
 		'<div class="kv-row"><span class="key">Provider</span><span class="val">' +
 		(k.llm?.provider || __("未配置", "Not configured")) +
 		"</span></div>" +
@@ -6156,9 +6300,7 @@ function renderKernel() {
 		(k.llm?.available ? __("运行中", "Running") : __("不可用", "Unavailable")) +
 		"</span></div></div>";
 	html +=
-		'<div class="card"><h2>' +
-		__("记忆", "Memory") +
-		"</h2>" +
+		'<div class="card">' +
 		'<div class="kv-row"><span class="key">' +
 		__("图记忆", "Graph Memory") +
 		'</span><span class="val">' +
@@ -6205,11 +6347,7 @@ function renderKernel() {
 			: __("未初始化", "Uninitialized")) +
 		"</span></div></div>";
 	html +=
-		'<div class="card"><h2>' +
-		__("插件", "Plugins") +
-		" (" +
-		(k.plugins?.length || 0) +
-		")</h2>";
+		'<div class="card">';
 	if (k.plugins?.length) {
 		html += '<div style="display:flex;flex-wrap:wrap;gap:4px">';
 		k.plugins.forEach((p) => {
@@ -6229,22 +6367,203 @@ function renderKernel() {
 function renderOps() {
 	var k = state.kernel || {};
 	var b = k.build || {};
+	var rt = k.runtime || {};
 	var html =
-		'<div class="card"><h2>' + __("更新", "Update") + "</h2>" +
-		'<div class="kv-row"><span class="key">' + __("当前版本", "Current") +
-		'</span><span class="val">' + escHtml(b.version ? "v" + b.version : "-") + "</span></div>" +
-		'<div class="ko-actions" style="margin-top:10px">' +
+		// ── 顶栏：版本 + 运行时数字 + 内核动作（横向排布，不再三个孤零零的竖排卡片）──
+		'<div class="ops-top">' +
+		'<div class="ops-stat"><span class="ops-stat-k">' + __("当前版本", "Version") + '</span>' +
+		'<span class="ops-stat-v">' + escHtml(b.version ? "v" + b.version : "-") + "</span></div>" +
+		'<div class="ops-stat"><span class="ops-stat-k">Goroutines</span>' +
+		'<span class="ops-stat-v" id="ops-goroutines">-</span></div>' +
+		'<div class="ops-stat"><span class="ops-stat-k">' + __("运行时长", "Uptime") + '</span>' +
+		'<span class="ops-stat-v">' + escHtml(rt.uptime || "-") + "</span></div>" +
+		'<div class="ops-actions">' +
 		'<button class="btn btn-sm" onclick="kernelUpdateCheck()" id="ko-update-check">' + __("检查更新", "Check") + "</button>" +
-		'<button class="btn btn-sm btn-primary" onclick="kernelUpdateApply()" id="ko-update-apply">' + __("立即更新", "Update now") + "</button></div>" +
+		'<button class="btn btn-sm btn-primary" onclick="kernelUpdateApply()" id="ko-update-apply">' + __("立即更新", "Update now") + "</button>" +
+		'<button class="btn btn-sm btn-warning" onclick="kernelRestart()">' + __("重启内核", "Restart") + "</button>" +
+		'<button class="btn btn-sm btn-danger" onclick="kernelShutdown()">' + __("关机", "Shutdown") + "</button>" +
+		"</div>" +
 		'<div class="ko-status" id="ko-update-status"></div>' +
 		"</div>" +
-		'<div class="card"><h2>' + __("重启", "Restart") + "</h2>" +
-		'<div class="ko-actions"><button class="btn btn-sm" onclick="kernelRestart()">' + __("重启内核", "Restart kernel") + "</button></div>" +
+		// ── 主体：左实时日志、右 Go 堆栈，两栏铺满 ──
+		'<div class="ops-main">' +
+		'<div class="ops-pane">' +
+		'<div class="ops-pane-head">' +
+		'<span class="ops-pane-title">' + __("实时日志", "Live logs") + "</span>" +
+		'<span class="ops-pane-meta" id="ops-log-meta"></span>' +
+		'<label class="ops-toggle"><input type="checkbox" id="ops-log-follow" checked style="width:auto;margin:0">' +
+		__("跟随", "Follow") + "</label>" +
+		'<button class="btn btn-sm btn-ghost" onclick="opsLogsClear()">' + __("清空", "Clear") + "</button>" +
 		"</div>" +
-		'<div class="card"><h2>' + __("关机", "Shutdown") + "</h2>" +
-		'<div class="ko-actions"><button class="btn btn-sm nav-danger" onclick="kernelShutdown()">' + __("关机", "Shutdown") + "</button></div>" +
+		'<pre class="ops-log" id="ops-log"></pre>' +
+		"</div>" +
+		'<div class="ops-pane">' +
+		'<div class="ops-pane-head">' +
+		'<span class="ops-pane-title">' + __("Go 堆栈", "Go stacks") + "</span>" +
+		'<span class="ops-pane-meta" id="ops-stack-meta"></span>' +
+		'<button class="btn btn-sm btn-ghost" onclick="opsLoadStacks()">' + __("刷新", "Refresh") + "</button>" +
+		"</div>" +
+		'<pre class="ops-log ops-stack" id="ops-stack"></pre>' +
+		"</div>" +
 		"</div>";
 	document.getElementById("tab-ops").innerHTML = html;
+	opsStartPolling();
+}
+
+// ===== 运维页：实时日志 + goroutine 堆栈 =====
+//
+// 日志走后端 /ops/logs（读 <data>/log 下最新的 homed_*.log 尾部），
+// 前端每 2s 轮询增量（offset = 已显示行数），"跟随"开启时自动滚到底。
+var _opsTimer = null;
+var _opsLogLines = [];
+var _opsLogFile = "";
+
+function opsStopPolling() {
+	if (_opsTimer) {
+		clearInterval(_opsTimer);
+		_opsTimer = null;
+	}
+}
+
+function opsStartPolling() {
+	opsStopPolling();
+	_opsLogLines = [];
+	_opsLogFile = "";
+	opsLoadLogs();
+	opsLoadStacks();
+	_opsTimer = setInterval(function () {
+		var host = document.getElementById("tab-ops");
+		if (!host || !host.classList.contains("active")) {
+			opsStopPolling(); // 离开运维页就停，别在后台空转
+			return;
+		}
+		opsLoadLogs();
+	}, 2000);
+}
+
+async function opsLoadLogs() {
+	var pre = document.getElementById("ops-log");
+	var meta = document.getElementById("ops-log-meta");
+	if (!pre) return;
+	try {
+		var data = await api("/ops/logs?lines=400&offset=" + _opsLogLines.length);
+		var lines = data.lines || [];
+		if (meta) {
+			meta.textContent =
+				(data.file || "-") +
+				(data.fileCount ? " · " + data.fileCount + __(" 个日志文件", " log files") : "") +
+				(data.modified ? " · " + data.modified : "");
+		}
+		// 日志文件换了（重启）⇒ 整体重置，避免新旧两段拼乱
+		if (_opsLogFile && data.file && data.file !== _opsLogFile) {
+			_opsLogLines = [];
+		}
+		if (data.file) _opsLogFile = data.file;
+		if (!lines.length) return;
+		_opsLogLines = _opsLogLines.concat(lines);
+		if (_opsLogLines.length > 4000) _opsLogLines = _opsLogLines.slice(-4000);
+		pre.textContent = _opsLogLines.join("\n");
+		var follow = document.getElementById("ops-log-follow");
+		if (!follow || follow.checked) pre.scrollTop = pre.scrollHeight;
+	} catch (e) {
+		if (meta) meta.textContent = __("读取失败: ", "read failed: ") + e.message;
+	}
+}
+
+function opsLogsClear() {
+	_opsLogLines = [];
+	var pre = document.getElementById("ops-log");
+	if (pre) pre.textContent = "";
+}
+
+// opsStateLabel 把 Go 的内部状态名翻成人话。
+function opsStateLabel(st) {
+	var m = {
+		running: __("运行中", "running"),
+		"chan receive": __("等通道接收", "waiting on channel"),
+		"chan send": __("等通道发送", "sending to channel"),
+		"IO wait": __("等 IO", "waiting on IO"),
+		select: __("select 等待", "in select"),
+		sleep: __("sleep", "sleeping"),
+		"sync.Mutex.Lock": __("等互斥锁", "waiting on mutex"),
+		"sync.RWMutex.RLock": __("等读锁", "waiting on read lock"),
+		"sync.RWMutex.Lock": __("等写锁", "waiting on write lock"),
+		"sync.Cond.Wait": __("等条件变量", "waiting on cond"),
+		"semacquire": __("等信号量", "waiting on semaphore"),
+		"gcBgMarkWorker": __("GC 后台标记", "GC background mark"),
+		"force gc (idle)": __("GC 待命", "GC idle"),
+		"finalizer wait": __("等终结器", "waiting on finalizer"),
+	};
+	return m[st] || st || "-";
+}
+
+async function opsLoadStacks() {
+	var box = document.getElementById("ops-stack");
+	var meta = document.getElementById("ops-stack-meta");
+	if (!box) return;
+	try {
+		var d = await api("/ops/goroutines?max_bytes=524288");
+		var list = d.list || [];
+		if (meta) {
+			meta.textContent =
+				(d.goroutines || 0) +
+				" goroutines" +
+				(d.truncated ? __("（已截断）", " (truncated)") : "") +
+				" · " +
+				(d.at || "");
+		}
+		var gEl = document.getElementById("ops-goroutines");
+		if (gEl) gEl.textContent = d.goroutines || "-";
+
+		// 状态聚合条：一眼看出「多少个在等 IO / 等通道」
+		var html = '<div class="ops-sum">';
+		(d.summary || []).forEach(function (s) {
+			html +=
+				'<span class="ops-sum-chip"><b>' +
+				s.count +
+				'</b> ' +
+				escHtml(opsStateLabel(s.state)) +
+				"</span>";
+		});
+		html += "</div>";
+
+		// goroutine 卡片：栈顶函数 + 位置 + 等待时长；点开看完整栈
+		list.forEach(function (g) {
+			var wait = g.wait
+				? '<span class="ops-g-wait">' + escHtml(g.wait) + "</span>"
+				: "";
+			html +=
+				'<details class="ops-g">' +
+				'<summary class="ops-g-head">' +
+				'<span class="ops-g-id">#' +
+				g.id +
+				"</span>" +
+				'<span class="ops-g-state">' +
+				escHtml(opsStateLabel(g.state)) +
+				"</span>" +
+				'<span class="ops-g-top">' +
+				escHtml(g.top || "-") +
+				"</span>" +
+				'<span class="ops-g-file">' +
+				escHtml(g.topFile || "") +
+				"</span>" +
+				wait +
+				"</summary>" +
+				'<div class="ops-g-frames">';
+			(g.frames || []).forEach(function (f) {
+				html +=
+					'<div class="ops-g-frame"><span class="ops-g-fn">' +
+					escHtml(f.func) +
+					'</span><span class="ops-g-loc">' +
+					escHtml(f.file || "") +
+					"</span></div>";
+			});
+			html += "</div></details>";
+		});
+		box.innerHTML = html;
+	} catch (e) {
+		if (meta) meta.textContent = __("读取失败: ", "read failed: ") + e.message;
+	}
 }
 
 // ===== 内核运维：更新检查 / 执行（进度经 SSE update_* 事件回填）=====
@@ -7190,63 +7509,10 @@ function starmapLabelHide() {
 // 父节点，同时往两处渲染就会一边黑屏。每次切页签都把 canvas 搬到
 // 当前该显示的地方，是单一 renderer 前提下最干净的做法。
 function starmapActiveContainer() {
-	var tab = document.getElementById("tab-starmap");
-	if (tab && tab.classList.contains("active")) {
-		var c = document.getElementById("sm-container-page");
-		if (c) return c;
-	}
-	var ov = document.getElementById("tab-overview");
-	if (ov && ov.classList.contains("active")) {
-		var h = document.getElementById("sm-container-home");
-		if (h) return h;
-	}
-	return (
-		document.getElementById("sm-container-chat") ||
-		document.getElementById("sm-container-home") ||
-		null
-	);
+	// ★ 星图只剩聊天页一处（主页与独立页签都已移除）。
+	return document.getElementById("sm-container-chat") || null;
 }
 
-// renderStarmapTab 渲染独立星图页签（只建一次骨架，不重复重建）。
-function renderStarmapTab() {
-	var host = document.getElementById("tab-starmap");
-	if (!host) return;
-	if (!document.getElementById("sm-container-page")) {
-		var rt = state.runtime || {};
-		var sc = rt.scheduler || {};
-		var pend = (sc.ready_queue_depth || 0) + (sc.pending_interrupts || 0);
-		host.innerHTML =
-			'<div class="card"><h2>' +
-			__("记忆星图", "Memory Star Map") +
-			' <span class="badge" id="sm-page-stat" style="font-size:10px;font-weight:400"></span></h2>' +
-			'<div id="sm-container-page" style="height:calc(100vh - 260px);min-height:420px"></div>' +
-			'<div id="sm-legend" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--text-secondary)"></div>' +
-			'<div style="margin-top:8px;font-size:11px;color:var(--text-muted)">' +
-			__(
-				"星图显示图记忆的实时状态：大小/亮度 = 被引用程度；agent 读写记忆时对应块会提亮（按真实块 ID，不靠名字猜）；新增记忆生长、删除消散、合入则源块消失、目标重生。点节点看详情。",
-				"Live graph memory: size/brightness = how referenced; blocks glow when the agent reads/writes them (by real block ID, not name guessing); new memories grow, deletions dissolve, merges fade the source and rebirth the target. Click a node for details.",
-			) +
-			"</div></div>";
-	}
-	// 页签每次激活都把 canvas 搬过来 + 重新按容器尺寸 resize。
-	if (document.getElementById("sm-container-page")) {
-		if (!state.starmapInit && !state.starmapLoading) loadChatStarmapData();
-		else if (starmapRen) {
-			var cont = document.getElementById("sm-container-page");
-			if (starmapRen.domElement.parentElement !== cont) {
-				cont.appendChild(starmapRen.domElement);
-				starmapRen.domElement.style.display = "block";
-			}
-			onStarmapResize();
-		}
-	}
-	// ★ 图例也要在这里重算，而不只是 initChatStarmap 里算一次：
-	//   首屏时星图是在**总览页**初始化的（那时 #sm-legend 还不存在，
-	//   smLegend 内部 getElementById 返回 null 直接返回），而本函数的
-	//   容器骨架恰恰是此刻才建的。不在这里补一次，图例就永远是空的。
-	smLegend();
-	smUpdateStat();
-}
 
 // smLegendLabel 把内部类型名转成可读标签。
 var SM_TYPE_LABELS = {
@@ -7942,7 +8208,10 @@ function renderSettingsSidebar() {
 		renderOneSettings();
 	};
 	el.appendChild(ap);
+	// ★ 设置页只放**内核配置**（core）+ 外观（webui 自己的）。
+	//   插件配置已迁到「插件」页 —— 每个插件行有「配置」按钮（2026-12-06）。
 	state.settingsPlugins.forEach((p) => {
+		if (p !== "core") return;
 		var a = document.createElement("span");
 		a.textContent = pluginDisplayName(p);
 		if (p === state.selectedSection) a.className = "active";
@@ -7978,9 +8247,7 @@ function appearanceHtml() {
 	var img = localStorage.getItem("ha-bg-img") || "";
 	var blur = localStorage.getItem("ha-bg-blur") || "0";
 	return (
-		'<div class="card"><h2>' +
-		__("外观", "Appearance") +
-		"</h2>" +
+		'<div class="card">' +
 		'<div class="kv-row"><span class="key">' +
 		__("主题", "Theme") +
 		'</span><span class="val">' +
@@ -8096,9 +8363,7 @@ function renderOneSettings() {
 		state.selectedSection !== "plugin.mcp"
 	) {
 		html +=
-			'<div class="card"><h2>' +
-			escHtml(state.selectedSection) +
-			'</h2><p style="color:var(--text-muted)">' +
+			'<div class="card"><p style="color:var(--text-muted)">' +
 			__("暂无设置项", "No settings") +
 			"</p></div>";
 	} else {
@@ -8290,7 +8555,7 @@ function renderOneSettings() {
 					},
 				];
 				var headerLabel = mL10n(src, "LLM Source: " + src);
-				html += '<div class="card"><h2>' + escHtml(headerLabel) + "</h2>";
+				html += '<div class="card">';
 				fields.forEach((f) => {
 					var fk = baseKey + "." + f.key;
 					var fv = state.settings?.[fk] || "";
@@ -8379,9 +8644,7 @@ function renderOneSettings() {
 			Object.keys(mcpServerMap).length > 0
 		) {
 			html +=
-				'<div class="card"><h2>' +
-				__("MCP 服务器", "MCP Servers") +
-				'</h2><p style="font-size:11px;color:var(--text-muted);margin-bottom:8px">' +
+				'<div class="card"><p style="font-size:11px;color:var(--text-muted);margin-bottom:8px">' +
 				__(
 					"配置 Model Context Protocol 服务端连接",
 					"Configure Model Context Protocol server connections",
@@ -8409,7 +8672,7 @@ function renderOneSettings() {
 							type: "text",
 						},
 					];
-					html += '<div class="card"><h2>' + escHtml(srv) + "</h2>";
+					html += '<div class="card">';
 					fields.forEach((f) => {
 						var fk = baseKey + "." + f.key;
 						var fv = state.settings?.[fk] || "";
@@ -8527,9 +8790,7 @@ function isSecretPlaceholderValue(v) {
 
 function renderConfigDisabled() {
 	document.getElementById("tab-settings").innerHTML =
-		'<div class="card"><h2>' +
-		__("设置", "Settings") +
-		'</h2><p style="color:var(--text-muted)">' +
+		'<div class="card"><p style="color:var(--text-muted)">' +
 		__("设置面板已加载", "Settings panel loaded") +
 		"</p></div>";
 	renderOneSettings();
@@ -8710,11 +8971,7 @@ async function renderAdapters() {
 		var adapters = r.adapters || [];
 		window._adapters = adapters;
 		html +=
-			'<div class="card"><h2>' +
-			__("已加载的适配器", "Loaded Adapters") +
-			" (" +
-			adapters.length +
-			")</h2>";
+			'<div class="card">';
 		if (adapters.length === 0) {
 			html +=
 				'<p style="color:var(--text-muted)">' +
@@ -8746,9 +9003,7 @@ async function renderAdapters() {
 		}
 		html += "</div>";
 		html +=
-			'<div class="card"><h2>' +
-			__("上传新适配器", "Upload New Adapter") +
-			"</h2>" +
+			'<div class="card">' +
 			"<label>" +
 			__("适配器名称（不带 .lua）", "Adapter name (without .lua)") +
 			"</label>" +

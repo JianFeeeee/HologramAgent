@@ -250,9 +250,10 @@ func (h *Handler) subscribeChatEvents() {
 		// 终端视图归并（cmd_run 历史 / terminal_create 归并）：原先订阅
 		// EventToolCall 的那段逻辑搬到这里 —— 数据来源换成 stage ctx。
 		h.termView.OnToolCall(map[string]interface{}{
-			"tool":   tool,
-			"args":   tc0.Arguments,
-			"plugin": tc0.Plugin,
+			"tool":     tool,
+			"args":     tc0.Arguments,
+			"plugin":   tc0.Plugin,
+			"agent_id": ctx.AgentID, // 终端/命令按 agent 归属（2026-12-06）
 		})
 		args := interface{}(tc0.Arguments)
 		tc := ChatToolCall{

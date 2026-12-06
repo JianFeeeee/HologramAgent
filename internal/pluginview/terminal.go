@@ -38,7 +38,10 @@ type TermState struct {
 	Output    string `json:"output"`
 	CreatedAt string `json:"created_at"`
 	Uptime    string `json:"uptime"`
-	created   time.Time
+	// AgentID 是发起该会话的 agent（2026-12-06）。terminal_output 事件
+	// 不带 agent_id，归属在 terminal_create 那一刻记下，后续按 id 继承。
+	AgentID string `json:"agent_id"`
+	created time.Time
 }
 
 // CmdExec 与 WebUI 的 CmdExec 同字段（/cmd/history 口径）。
@@ -49,6 +52,8 @@ type CmdExec struct {
 	ExitCode int    `json:"exit_code"`
 	Status   string `json:"status"`
 	Time     string `json:"time"`
+	// AgentID 是执行这条命令的 agent（2026-12-06）。
+	AgentID string `json:"agent_id"`
 }
 
 const (
@@ -76,6 +81,7 @@ func (r *TerminalView) OnToolCall(payload map[string]interface{}) {
 			Command: getStr2(args, "command"),
 			Status:  status,
 			Time:    time.Now().Format(time.RFC3339),
+			AgentID: getStr2(payload, "agent_id"),
 		})
 		if len(r.cmds) > maxCmdHistory {
 			r.cmds = r.cmds[len(r.cmds)-maxCmdHistory:]
@@ -93,17 +99,22 @@ func (r *TerminalView) OnToolCall(payload map[string]interface{}) {
 		if cmd == "" {
 			cmd = mapFieldFromResultPayload(payload, "command")
 		}
+		agentID := getStr2(payload, "agent_id")
 		r.mu.Lock()
 		if old, ok := r.terms[id]; ok {
 			old.Command = cmd
 			old.Running = true
 			old.created = time.Now()
+			if agentID != "" {
+				old.AgentID = agentID
+			}
 		} else {
 			r.terms[id] = &TermState{
 				ID:        id,
 				Command:   cmd,
 				Running:   true,
 				CreatedAt: time.Now().Format(time.RFC3339),
+				AgentID:   agentID,
 				created:   time.Now(),
 			}
 		}
@@ -184,6 +195,7 @@ func (r *TerminalView) Snapshot() ([]sdk.TerminalStatus, []sdk.CmdExecStatus) {
 			Output:    t.Output,
 			CreatedAt: t.CreatedAt,
 			Uptime:    time.Since(t.created).Round(time.Second).String(),
+			AgentID:   t.AgentID,
 		})
 	}
 	cmds := make([]sdk.CmdExecStatus, len(r.cmds))
