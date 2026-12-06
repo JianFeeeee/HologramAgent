@@ -394,11 +394,12 @@ func resolveWebUIOverride(cfgReg *internalConfig.ConfigRegistry, httpAddr string
 
 // options 是 worker 的命令行参数。
 type options struct {
-	dataDir   string
-	httpAddr  string
-	cliSocket string
-	role      string
-	boot      string
+	dataDir      string
+	httpAddr     string
+	cliSocket    string
+	role         string
+	boot         string
+	startupGrace string
 }
 
 // parseFlags 解析命令行参数。
@@ -408,6 +409,10 @@ func parseFlags() options {
 	cliSocket := flag.String("socket", "", "cli unix socket path (default: <data>/cli.sock)")
 	role := flag.String("role", "agent", "process role: guard (父守护) | agent (工作进程)")
 	boot := flag.String("boot", "normal", "agent boot mode: normal | failback (受限启动，仅 failback 插件集)")
+	// --startup-grace：guard 把 guard.yaml 的 startup_grace 传给 worker。
+	// worker 会在装配期**早期**开始写心跳（不等运行期循环），此参数留作
+	// 未来 worker 侧细化使用（当前仅透传记录）。空则用默认。
+	startupGrace := flag.String("startup-grace", "", "startup grace duration passed by guard (e.g. 180s)")
 	// --version：打印版本后退出，不启动任何模块。
 	//
 	// ★ 为 OTA 而加：升级前要能**问一个二进制它是什么版本**，否则只能先替换
@@ -423,7 +428,7 @@ func parseFlags() options {
 			meta.Version, meta.Commit, meta.BuildTime, meta.SDKCompatibleVersion)
 		os.Exit(0)
 	}
-	return options{dataDir: *dataDir, httpAddr: *httpAddr, cliSocket: *cliSocket, role: *role, boot: *boot}
+	return options{dataDir: *dataDir, httpAddr: *httpAddr, cliSocket: *cliSocket, role: *role, boot: *boot, startupGrace: *startupGrace}
 }
 
 // compactConfigDB 在空闲页够多时压缩配置库；失败只告警（不影响启动）。

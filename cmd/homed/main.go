@@ -159,6 +159,14 @@ func main() {
 	ks.BootMode = opt.boot
 	ks.Ctx, ks.Stop = context.WithCancel(context.Background())
 
+	// ★ 装配期心跳：必须在 RunKernelModules **之前**启动。
+	//   RunKernelModules 里会加载 26 个外部插件 + 实例化 Python skill 子进程，
+	//   冷启动实测 40s+；运行期事件循环要等它完全结束才起。若心跳等到那时，
+	//   guard 会在装配中途把 worker 判卡死 SIGKILL（2026-12-06 部署实测：
+	//   加载到第 6 个插件就被杀，循环重启）。心跳唯一职责是让 guard 看到 mtime 变新，
+	//   与装配/事件循环无关，可以且必须早启；运行期循环起来后停掉它，避免双写。
+	stopAssemblyHeartbeat := startHeartbeat(opt.dataDir, ks.Ctx)
+
 	// 装配全部内核模块（缺依赖/环/重名 ⇒ 这里就报错，不必等运行期）。
 	//
 	// ★ 插件调度已**归位到内核模块**（`internal/kernelmod/pluginhost`，
@@ -303,10 +311,16 @@ func main() {
 	// ⇒ agent.Start()（agentloop）、心跳、定时器、事件投递全部从这里开始，
 	//   不再散落在装配点。
 	stopAgent := startAgentRuntime(cfgReg, pluginReg, agent, logDir, ctx)
+	// 装配期心跳已早在 RunKernelModules 之前启动；运行期循环一起就停掉它，
+	// 由事件循环的定时任务接管（避免双写）。
 	stopLoop, lerr := startRuntime(ks, logDir, ctx, heartbeatPath, agent.Start, periodicOf(agent),
 		kernelmod.MustValue[*agentIO.IOManager](ks, kernelapi.FacIO), memoryCandidate)
 	if lerr != nil {
 		log.Printf("[homed] runtime loop failed to start: %v", lerr)
+	}
+	// 运行期循环已接管心跳（定时任务）：停掉装配期心跳，避免双写。
+	if stopLoop != nil {
+		stopAssemblyHeartbeat()
 	}
 	stopAll := func() {
 		if stopLoop != nil {
