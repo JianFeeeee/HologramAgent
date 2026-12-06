@@ -27,17 +27,24 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/systemd"
 )
 
+// kernelDataDir 返回**内核数据目录**（<data> 根，记忆库/文本/知识/文档都在它下面）。
+//
+// 为何不能用 SettingsAPI.DataDir()：那是**插件专属**目录
+// <data>/plugin_data/<name>（见 internal/sdk/settings_impl.go），只放插件自己
+// 的可写数据；而图记忆在 <data>/memory/graph.db、文本/知识/文档也在根下。
+// 用错目录 ​⇒ 星图/记忆面板读不到库（生产实测：永远“暂无记忆数据”）。
+// webDataDir 由插件 Start 从 core.daemon.data_dir 注入，就是 <data> 根。
+func (h *Handler) kernelDataDir() string { return webDataDir }
+
 // dataDirs 取两个数据目录来源。
 //
-//	runtime ← SettingsAPI.DataDir()（= -data，systemd 单元给的那个）
+//	runtime ← 内核数据目录 <data> 根（webDataDir，来自 -data / core.daemon.data_dir）
 //	config  ← ConfigAPI.Get().Daemon.DataDir（= DB 里 core.daemon.data_dir）
 //
 // 任一不可用就返回空串 —— 调用方据此判断"无法判定"，而不是拿空串
 // 去比出"不一致"的假警报。
 func (h *Handler) dataDirs() (runtimeDir, configDir string) {
-	if h.settings != nil {
-		runtimeDir = h.settings.DataDir()
-	}
+	runtimeDir = h.kernelDataDir()
 	if h.config != nil {
 		if cfg := h.config.Get(); cfg != nil {
 			configDir = cfg.Daemon.DataDir
