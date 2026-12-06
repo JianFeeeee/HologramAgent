@@ -715,6 +715,11 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 		DeviceID    string `json:"device_id"`     // 消息来源设备（GUI/受控设备），可选
 		DeviceName  string `json:"device_name"`   // 设备显示名，可选
 		ClientMsgID string `json:"client_msg_id"` // 客户端唯一消息 ID（防断线重放/超时重试）
+		// Async 为 true 时「受理即返回」：只把输入投递给 agent 就回 202，
+		// 回复完全靠 SSE 流式渲染。WebUI 前端用这条路径——否则复杂任务的
+		// 同步等待会撞上反向代理的超时（实测 nginx 26s 切 504，而 agent 跑 102s）。
+		// 老客户端（GUI/clawhub 等）不传此字段，保持同步语义。
+		Async bool `json:"async"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
@@ -773,6 +778,21 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 	if body.ClientMsgID != "" {
 		payload["client_msg_id"] = body.ClientMsgID
 	}
+	// ★ 异步受理（WebUI 前端用）：投递即返回 202，不等 agent 完成。
+	//   回复经 SSE（content_delta / agent_output / stage）实时渲染。
+	//   这样 POST 不再受反代超时约束，长任务（多工具/102s）也不会 504。
+	if body.Async {
+		h.sdk.InjectInput(source, "webui", "text", payload)
+		if entry != nil {
+			// 去重登记：标记"已投递"，让重放请求拿到 202 而不是空等。
+			h.completeChatMsg(entry, &agentIO.OutputEvent{Payload: map[string]interface{}{}})
+		}
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{
+			"status": "accepted", "async": true,
+		})
+		return
+	}
+
 	// 带超时的上下文，防止 InjectInputSync 长时间阻塞 HTTP 请求。
 	// 注意：ctx 派生自 r.Context()，客户端提前断开（前端 15s ackTimer abort）时
 	// 立即取消，不会真等满 300s；300s 只约束"连接保持 + agent 排队/长生成"场景

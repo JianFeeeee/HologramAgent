@@ -3731,9 +3731,12 @@ async function sendChat() {
 		}, 600000);
 		var r = null;
 		try {
+			// ★ async:true —— 受理即返回（202），回复全靠下方 SSE 流式渲染。
+			//   此前同步等待：复杂任务要几十上百秒，会撞反代 26s 超时切 504，
+			//   用户以为"发了没反应"。异步化后 POST 立刻回来，长任务不再受影响。
 			r = await api("/chat", {
 				method: "POST",
-				body: JSON.stringify({ message: text }),
+				body: JSON.stringify({ message: text, async: true }),
 				signal: ctrl.signal,
 			});
 		} catch (ackErr) {
