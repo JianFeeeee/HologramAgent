@@ -296,7 +296,9 @@ func blocksChangedSince(dataDir string, since int, limit int) ([]map[string]inte
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT id, COALESCE(modality,''), COALESCE(text,''), COALESCE(mime,''), COALESCE(source,''), COALESCE(tool,''), COALESCE(scene,'')
+	// ★ 列名是 text_content（不是 text）—— 与 graphDataFromDB 一致。
+	//   旧代码写 COALESCE(text,'') ⇒ SQLite 直接 no such column: text ⇒ /pulse 500。
+	rows, err := db.Query(`SELECT id, COALESCE(modality,''), COALESCE(text_content,''), COALESCE(mime,''), COALESCE(source,''), COALESCE(tool,''), COALESCE(scene,'')
 	    FROM memory_blocks WHERE updated_at >= datetime('now', ?) ORDER BY updated_at DESC LIMIT ?`,
 		fmt.Sprintf("-%d seconds", since), limit)
 	if err != nil {

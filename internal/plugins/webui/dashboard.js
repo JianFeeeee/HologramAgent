@@ -3505,6 +3505,7 @@ function starmapGraphSeed() {
 function endChatTurn() {
 	if (!state.chatLoading) return;
 	state.chatLoading = false;
+	state._chatLoadingSince = 0;
 	state.chatStage = "";
 	if (state._turnWatchdog) {
 		clearTimeout(state._turnWatchdog);
@@ -3674,6 +3675,7 @@ async function sendChatFile(fileObj, extraText) {
 	});
 	rerenderChat(true);
 	state.chatLoading = true;
+	state._chatLoadingSince = Date.now();
 	state.chatStage = __("等待AI回复...", "Waiting for AI...");
 	rerenderChat(true);
 	try {
@@ -3694,6 +3696,12 @@ async function sendChat() {
 	var btn = document.getElementById("chat-send-btn");
 	var stopBtn = document.getElementById("chat-stop-btn");
 	var text = inp.value.trim();
+	// ★ chatLoading 硬看门狗：任何异常路径（POST 从未返回、SSE 断连、
+	//   armTurnWatchdog 没跑）导致 chatLoading 卡住时，超过 150s 强制复位。
+	//   否则用户永远发不出下一条消息（实测：一次 504 后所有后续发送被静默拦截）。
+	if (state.chatLoading && state._chatLoadingSince && Date.now() - state._chatLoadingSince > 150000) {
+		endChatTurn();
+	}
 	if (!text || state.chatLoading) return;
 	state.chatStick = true;
 	state.chatFinalIdx = -1;
