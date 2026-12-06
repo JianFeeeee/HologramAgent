@@ -11,8 +11,6 @@ package agent
 //   消费方按 key 取、自己解码（`ks.Sections["llm"]`）。
 
 import (
-	"time"
-
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
@@ -31,8 +29,11 @@ func (a *Agent) GetKernelStatus() *KernelStatus {
 		providerName = a.provider.Name()
 	}
 
+	// ★ 传实例真实的启动时刻（a.startedAt）。
+	//   此前传的是 time.Now() ⇒ time.Since(startTime) 恒约等于 0，
+	//   运维页「运行时长」永远显示接近 0。
 	ks := collectKernelStatus(
-		time.Now(), string(a.id), providerName, sourceCount,
+		a.startedAt, string(a.id), providerName, sourceCount,
 		ToolRegistryOf(), a.io, a.pluginRegForStatus(),
 	)
 	ks.Usage = a.usageStatusSnapshot()
