@@ -1668,9 +1668,9 @@ function buildChatLayout() {
 		'" style="padding:0 12px;display:flex;align-items:center">' +
 		'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>' +
 		"</button>" +
-		'<input id="chat-input" placeholder="' +
-		__("输入消息...", "Type a message...") +
-		'" onkeydown="if(event.key==\'Enter\')sendChat()">' +
+		'<textarea id="chat-input" rows="1" placeholder="' +
+		__("输入消息...（Enter 发送，Shift+Enter 换行）", "Type a message... (Enter to send, Shift+Enter for newline)") +
+		'" oninput="autoGrowChatInput(this)" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendChat();}"></textarea>' +
 		'<button class="btn" onclick="interruptChat()" id="chat-stop-btn" style="display:none;background:var(--danger, #d1383d);color:#fff">' +
 		__("停止", "Stop") +
 		"</button>" +
@@ -1776,7 +1776,10 @@ function buildChatLayout() {
 	// 回填草稿（若有）。
 	if (_draft) {
 		var _ni = document.getElementById("chat-input");
-		if (_ni) _ni.value = _draft;
+		if (_ni) {
+			_ni.value = _draft;
+			autoGrowChatInput(_ni);
+		}
 	}
 }
 
@@ -2104,7 +2107,7 @@ function renderChat() {
 				rc = renderReasoningCard(m.reasoning_content, isStreamingLast);
 			}
 			// 工具卡渲染抽成闭包（按时序渲染时按 call_id 复用）。
-			var _tcHtml = function (tc) {
+			var _tcHtml = (tc) => {
 				var argsStr =
 					typeof tc.args === "object"
 						? JSON.stringify(tc.args, null, 1)
@@ -3653,7 +3656,10 @@ async function sendChatFile(fileObj, extraText) {
 	if (!fileObj || state.chatLoading) return;
 	var inp = document.getElementById("chat-input");
 	var message = (extraText || inp.value || "").trim();
-	if (inp) inp.value = "";
+	if (inp) {
+		inp.value = "";
+		autoGrowChatInput(inp);
+	}
 	var fd = new FormData();
 	fd.append("file", fileObj);
 	if (message) fd.append("message", message);
@@ -3691,6 +3697,17 @@ async function sendChatFile(fileObj, extraText) {
 	}
 }
 
+// 输入框自适应高度：textarea 随内容长高（上限 40vh），超出则内部滚动。
+// 此前是 <input>：长内容被横向截断，写一段话要左右拖，极不方便。
+function autoGrowChatInput(el) {
+	if (!el) return;
+	el.style.height = "auto";
+	var max = Math.round(window.innerHeight * 0.4);
+	var next = Math.min(el.scrollHeight, max);
+	el.style.height = next + "px";
+	el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+}
+
 async function sendChat() {
 	var inp = document.getElementById("chat-input");
 	var btn = document.getElementById("chat-send-btn");
@@ -3707,6 +3724,7 @@ async function sendChat() {
 	state.chatFinalIdx = -1;
 	state.messages.push({ role: "user", content: text });
 	inp.value = "";
+	autoGrowChatInput(inp); // 发送后回到单行高度
 	rerenderChat(true);
 	state.chatLoading = true;
 	state.chatStage = __("等待AI回复...", "Waiting for AI...");
@@ -6169,7 +6187,7 @@ function renderKernel() {
 		__("知识库", "Knowledge") +
 		'</span><span class="val">' +
 		(k.knowledge?.available
-			? (function () {
+			? (() => {
 					// 知识库现在是**内置插件**，section 形状为
 					// {available, stats:{knowledge_count, vector_count, ...}}，
 					// 不再是内核组件那种顶层 item_count。两者都兼容。

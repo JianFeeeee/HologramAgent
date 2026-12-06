@@ -22,12 +22,29 @@ import (
 	"path/filepath"
 )
 
-// knowledgeIndexPath 返回知识库索引路径（<data>/knowledge/.index.json）。
+// knowledgeIndexPath 返回知识库索引路径。
+//
+// ★ 知识库已是**插件**（knowledgeplugin，非内核模块）：它的 root 默认落在
+//
+//	**插件自己的数据目录** `<data>/plugin_data/knowledge/knowledge`
+//	（sdk.Settings().DataDir() + "/knowledge"），除非配置了 root_dir。
+//	早期版本（内核模块时期）的数据在 `<data>/knowledge`。
+//
+//	两个位置都试：先插件目录（新架构），再回落到旧目录（未迁移的老部署）。
+//	第一个存在的胜出 —— 这样老实例不必为了显示计数而被迫迁移数据。
 func knowledgeIndexPath(dataDir string) string {
 	if dataDir == "" {
 		return ""
 	}
-	return filepath.Join(dataDir, "knowledge", ".index.json")
+	for _, p := range []string{
+		filepath.Join(dataDir, "plugin_data", "knowledge", "knowledge", ".index.json"),
+		filepath.Join(dataDir, "knowledge", ".index.json"),
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
 }
 
 // knowledgeNode 是索引树的一个节点（只解析统计需要的字段）。
