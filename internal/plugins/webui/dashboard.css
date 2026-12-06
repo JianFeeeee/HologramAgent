@@ -2880,6 +2880,44 @@
       text-transform: uppercase;
     }
 
+    /* ===== 按 agent 的阶段管道（虚拟化多 agent 现场）=====
+       每个 agent 一张小卡：头行 id + 类型徽标，下方是它自己那份 5 段管道。
+       agent 多个时自动换行铺开，每个都独立展示“它走到哪一步”。 */
+    .rt-agent-pipes {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .rt-agent-pipe {
+      padding: 10px 12px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      background: var(--bg-input);
+    }
+    .rt-agent-pipe-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .rt-agent-pipe-head > b {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .rt-agent-type {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      color: var(--text-secondary);
+      background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+    }
+    .rt-agent-type.rt-agent-root {
+      color: var(--accent);
+      background: rgba(var(--accent-rgb), 0.12);
+    }
+
     /* ===== 阶段管道：五个等大表框 =====
        与中断队列、KPI 同一套视觉语言（等大框 + 大号加粗标题）。
        此前是「小圆点 + 一条连接线 + 9px 小字」，在总览里几乎读不出
