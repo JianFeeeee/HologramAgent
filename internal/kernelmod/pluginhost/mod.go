@@ -52,6 +52,12 @@ func (Module) Requires() []string {
 	//   IOManager 归 device（第 5 层），本模块也不碰 kernel-io。
 	return []string{
 		kernelmod.FacConfig,
+		// ★ FacCfgReg / FacDataDir（本轮补）：本模块有 5 处裸读 ks.CfgReg /
+		//   ks.DataDir（SetKernelConfig 的 webui 覆盖、scanCatalog 的禁用判定、
+		//   SetConfigRegistry / SetDataDir 注入）。未声明则只靠"plugin-host 在
+		//   config 之后"的偶然层序才正确 —— 与 device 同形缺陷。
+		kernelmod.FacCfgReg,
+		kernelmod.FacDataDir,
 		kernelmod.FacLLM,
 		kernelmod.FacLua, kernelmod.FacSupervisor, kernelmod.FacTracker,
 	}
@@ -75,6 +81,10 @@ func (Module) Provides() []string {
 }
 
 func (Module) Init(ks *kstate.State) error {
+	// 从设施取 config 产物（Requires 已声明；不再裸读 ks.CfgReg/ks.DataDir）。
+	cfgReg := kernelmod.MustValueAny(ks, kernelmod.FacCfgReg).(*config.ConfigRegistry)
+	dataDir := kernelmod.MustValue[string](ks, kernelmod.FacDataDir)
+
 	// ── plghost 由**本模块创建**（用户裁定 2026-11-27）──
 	//
 	// 它此前被 `stagehost` 顺手创建（那个模块本该只做阶段管道），并为它注入
@@ -96,7 +106,7 @@ func (Module) Init(ks *kstate.State) error {
 	// 插件从自己的 factory cfg 读（见 plugin.Registry.readConfig 的合并）。
 	pluginReg.SetKernelConfig(map[string]string{
 		plugin.KernelCfgCLISocket: ks.CLISocket,
-		plugin.KernelCfgWebUIAddr: resolveWebUIOverride(ks.CfgReg, ks.HTTPAddr),
+		plugin.KernelCfgWebUIAddr: resolveWebUIOverride(cfgReg, ks.HTTPAddr),
 	})
 
 	if err := wirePluginRegistry(ks, pluginReg); err != nil {
@@ -117,8 +127,8 @@ func (Module) Init(ks *kstate.State) error {
 	if cfg == nil {
 		return fmt.Errorf("plugin-host：FacConfig 未提供 —— config 模块必须先完成")
 	}
-	if ks.CfgReg == nil || ks.DataDir == "" {
-		return fmt.Errorf("plugin-host：CfgReg/DataDir 为 nil/空 —— Group 0 必须先完成")
+	if cfgReg == nil || dataDir == "" {
+		return fmt.Errorf("plugin-host：FacCfgReg/FacDataDir 为 nil/空 —— config 模块必须先完成")
 	}
 
 	// ── ① 注入插件 SDK 的**底层依赖**（不含 agent 相关的两项）──
@@ -127,7 +137,7 @@ func (Module) Init(ks *kstate.State) error {
 	// ── ② 扫一次目录 → 元数据缓存 ──
 	dir := cfg.Plugin.Dir
 	os.MkdirAll(dir, 0o755)
-	catalog, noManifest := scanCatalog(dir, ks.CfgReg.IsPluginDisabled)
+	catalog, noManifest := scanCatalog(dir, cfgReg.IsPluginDisabled)
 	ks.Provide(kernelapi.FacPluginCatalog, catalog)
 	// ★ 措辞必须准确（我第一版写成"跳过 N 个非插件目录" ⇒ **误导**）：
 	// 那些目录大多是**内置插件**（编译期工厂，本就没有 plugin.json，
@@ -571,14 +581,18 @@ func wirePluginRegistry(ks *kstate.State, reg *plugin.Registry) error {
 			reg.SetMultimodal(mm)
 		}
 	}
-	reg.SetConfigRegistry(ks.CfgReg)
+	if c, ok := ks.Require(kernelmod.FacCfgReg); ok {
+		if cr, _ := c.(*config.ConfigRegistry); cr != nil {
+			reg.SetConfigRegistry(cr)
+		}
+	}
 	// 目录也走设施（同上：本函数只有 ks 一个参数）。
 	if c, ok := ks.Require(kernelmod.FacConfig); ok {
 		if tc, _ := c.(*types.Config); tc != nil {
 			reg.SetPluginDir(tc.Plugin.Dir)
 		}
 	}
-	reg.SetDataDir(ks.DataDir)
+	reg.SetDataDir(kernelmod.MustValue[string](ks, kernelmod.FacDataDir))
 	reg.SetAPIRegistrar(func(name string) error { return nil })
 	return nil
 }
