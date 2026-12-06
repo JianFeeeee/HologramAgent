@@ -243,3 +243,11 @@ type BootStatus struct {
 - **现象**：`ReloadFromConfig()` 内部 `mgr.Reset()` 清空全部 provider（含 `rescue`），只按 config 源重建；而循环外只 `Register("rescue")`+`SetDefault` 一次 ⇒ 第 2 轮起 `SetDefault("rescue")` 报 `provider rescue not found`，initial/post-network probe 退化为打真实配置源（deepseek），废掉 rescue 本意。
 - **修复**（`cmd/homed/failback.go`）：每轮开头 `providerMgr.Register("rescue", rescueProvider)` + `SetDefault("rescue")`。验证：第 2 轮 initial probe 改回走 rescue（`lua transform_request: adapter not loaded`），不再打 deepseek。
 - 门禁：`go build ./...`、`GOOS=linux go vet ./cmd/homed/ ./internal/plugins/webui/`、`node --check`、CSS 括号（516/516）全绿。
+
+## 12. 进度记录（第七轮：E6 独立「运维」操作页）
+
+- [x] 新增独立页签「运维」(ops)：更新 / 重启 / 关机 从内核页的「内核运维」卡拆出，成为独立操作页（`renderOps`）。
+- [x] `switchTab('ops')` + `<div id="tab-ops">` + 导航项（循环箭头图标）+ i18n `navOps`（运维/Ops）。
+- [x] TABS 注册 `ops: { fetch:["status"], render:["renderOps"] }`；更新进度仍经 SSE `update_*` 回填到 `#ko-update-status`（跨页保留）。
+- [x] 内核页 `renderKernel` 移除运维卡，止于「插件」卡；删除无用 CSS `.ko-row/.ko-item/.ko-lbl`，保留 `.ko-actions/.ko-status`。
+- [x] 真实渲染确认（浅色主题）：/tmp/e6_ops.png、/tmp/e6_kernel_bottom.png。门禁 build/vet/gofmt/node/CSS(513/513) 全绿。
