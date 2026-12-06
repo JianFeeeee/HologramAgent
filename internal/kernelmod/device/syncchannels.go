@@ -138,9 +138,32 @@ func (x *declDevice) Description() string                          { return x.de
 func (x *declDevice) Start() error                                 { return nil }
 func (x *declDevice) Stop() error                                  { return nil }
 func (x *declDevice) OutputCapabilities() agentIO.OutputCapability { return x.decl.Caps }
-func (x *declDevice) Tools() []agentIO.ToolDef                     { return nil }
-func (x *declDevice) ChannelDef() agentIO.ChannelDef               { return x.decl.Def }
-func (x *declDevice) Execute(_ string, args map[string]interface{}) (interface{}, error) {
+
+// Tools 报出**通道自身的工具投影** output_send__<ch> 与 _help。
+//
+// ★ 这是断链的根因修复：declDevice.Tools() 曾返回 nil ⇒ IOManager.ExecuteToolCtx
+//
+//	遍历 dev.Tools() 找 output_send__<ch> 永不命中 ⇒ 模型看得见（基座手写 schema）
+//	却调不到，只能拿到 "does not exist"。
+//	devicectl 系列一直正常，因为 devicectlDevice.Tools() 报出了自己 —— 差的就是
+//	"通道该不该报出自己的工具"这个设计决定。
+//	★ 工具 schema 也在这里定义：基座不再写 output_send 专属 schema，
+//	Channels().Tools 是唯一声明源。
+func (x *declDevice) Tools() []agentIO.ToolDef {
+	return outputSendTools(x.decl.Name, x.decl.Desc, x.decl.Caps)
+}
+func (x *declDevice) ChannelDef() agentIO.ChannelDef { return x.decl.Def }
+
+// Execute 按工具名分派：_help 返回用法正文，其余走 sendViaChannel。
+//
+// scope 由执行链经 args 私有键下传（bindExecScope）；取不到时退回直接调
+// 通道 handler —— 保证无内核的独立调用（SDK 侧）仍可用。
+func (x *declDevice) Execute(tool string, args map[string]interface{}) (interface{}, error) {
+	if scope, ok := execScopeFromArgs(args); ok {
+		result, _ := executeOutputSend(scope, tool, args)
+		return result, nil
+	}
+	// 无 scope：直接调声明时的 handler（与改造前一致）。
 	if x.decl.Handler == nil {
 		return nil, nil
 	}

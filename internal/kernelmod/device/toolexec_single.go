@@ -36,7 +36,7 @@ type toolOutcome struct {
 }
 
 // executeOne 执行单条工具调用。
-func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) toolOutcome {
+func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope, tc agentAPI.ToolCall) toolOutcome {
 	// ① 参数不可用（被 max_tokens 截断 / JSON 写坏）：不要拿残缺参数去调工具。
 	if msg, ok := tc.Arguments["__arg_error"].(string); ok && msg != "" {
 		logTool(h.AgentID(), "tool %s skipped: arguments unusable (truncated or malformed)", tc.Name)
@@ -59,11 +59,11 @@ func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentI
 	}
 
 	// ⑤⑥⑦ 执行 + 边界处理。
-	return executeWithBounds(ctx, deps, h, view, tc)
+	return executeWithBounds(ctx, deps, h, scope, tc)
 }
 
 // executeWithBounds 是"真正执行 + 全部边界处理"的那一层。
-func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) (out toolOutcome) {
+func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope, tc agentAPI.ToolCall) (out toolOutcome) {
 	// ⑦ 出向脱敏 / 入向审查：放在 defer 里覆盖全部正常出口。
 	//
 	// ★ 不 catch panic（用户裁定 2026-12-04）：
@@ -89,7 +89,7 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, view 
 
 	done := make(chan toolOutcome, 1)
 	go func() {
-		done <- dispatch(runCtx, deps, h, view, tc)
+		done <- dispatch(runCtx, deps, h, scope, tc)
 	}()
 
 	timeout := resolveToolTimeout(deps, tc.Name)
@@ -113,7 +113,7 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, view 
 //	③ io.ExecuteToolCtx        通道/设备工具
 //
 // ★ 未命中任何一处 ⇒ 响亮报错并给出可执行指引（不静默成功）。
-func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.IOView, tc agentAPI.ToolCall) toolOutcome {
+func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope, tc agentAPI.ToolCall) toolOutcome {
 	// ① 注册表（谁拥有能力谁登记）。
 	//
 	// ★ 走 `kit` 的注册表执行体，**不回调基座**：路由在 2026-11-27 之后是
@@ -170,9 +170,9 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.
 	//   `files_*` / `device_*`，模型**点名**调它照样在全局表里命中并执行。
 	//   视图的 `ExecuteToolCtx` 先过 `OutputAllowed` 再转给 real，
 	//   于是"看得见"与"调得到"是同一个判定的两次使用。
-	if view != nil {
+	if scope.IO != nil {
 		// 设备授权闸：指令类工具按 device/<id> 查同一道闸。
-		if _, isDeviceTool := view.DeviceOfTool(tc.Name); isDeviceTool {
+		if _, isDeviceTool := scope.IO.DeviceOfTool(tc.Name); isDeviceTool {
 			if id, _ := tc.Arguments["device_id"].(string); id != "" && !checkOutputGate(deps, h.AgentID(), h.IsChild(), "device/"+id) {
 				return toolOutcome{
 					Text: fmt.Sprintf("Device [%s] is not authorized for this agent "+
@@ -181,7 +181,13 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, view *agentIO.
 				}
 			}
 		}
-		result, err := view.ExecuteToolCtx(ctx, tc.Name, tc.Arguments)
+		// ★ scope 经 args 私有键下传（与 io.bindExecCtx 同款做法）。
+		//
+		//   output_send__<ch> 的执行体在 device（outchan.go），它需要 stages/gate，
+		//   而 IOManager → IOView → 设备 这条链上只有 args 能携带它。
+		//   这里**不做前缀判定**：是否 output_send 由 declDevice.Execute 一处决定，
+		//   避免"dispatch 与 exec 各写一份前缀"（本仓踩过的形态）。
+		result, err := scope.IO.ExecuteToolCtx(ctx, tc.Name, bindExecScope(tc.Arguments, scope))
 		if err == nil {
 			return toolOutcome{Text: kit.RenderToolResult(tc.Name, result), Raw: result}
 		}

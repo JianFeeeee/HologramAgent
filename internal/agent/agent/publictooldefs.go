@@ -53,23 +53,20 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	//   此前这里另有一份 `KernelToolDefs(a)` ⇒ 同一工具名出现两次 ⇒
 	//   上游 400（`Tool names must be unique`）。真内核实测 112 条里 7 个重复。
 
-	// ② IO 设备工具（通道 / 设备能力）。
+	// ② 设备/通道工具（**经虚拟设备面**，与执行面同一把尺）。
 	//
-	// ★ 走 **IO 视图**（`a.IOView()`），不走 `a.IO().ListChannels()` 或
-	//   `GetAllTools()`：
+	// ★ 这里曾经读 `a.IOView()` —— 那是基座自己去 kstate 取**全局 io** 再
+	//   `VirtualIO` 派生一份视图。它等于"基座持有通道表"，与
+	//   `output_send__<ch>` 的执行体在 device 这一事实**分成两份答案**。
 	//
-	//	GetAllTools     只遍历**自己的** devices，**无父回退** ⇒ 子恒为空
-	//	ListChannels    先取自己的，再并入 parent 的全部 ⇒ 子看见父的一切
+	//   现在只认 `DeviceFace.Channels()`：通道表（含每条通道自带的 Tools）
+	//   是 device 按 agentID 算定的，基座只渲染它、不自己裁。
 	//
-	// 两者都不对：一个漏全部，一个多全部。视图按**本实例的输出授权**裁 ——
-	// 设备来自父的真实 io（插件注册在那儿），但只有授权给我的才出现在清单里。
-	//
-	// 子"能执行"与"看得见"必须是同一件事：只给执行不给渲染 = 模型想不到调；
-	// 只给渲染不给执行 = 调一次拒一次。视图的 `Channels()` 与 `OutputAllowed()`
-	// 是同一个判定的两次使用。
-	if v := a.IOView(); v != nil {
+	// ★ `output_send__<ch>` 与 `_help` 就在 `ch.Tools` 里（declDevice.Tools 报出），
+	//   所以第⑤段的手写 schema 循环已删 —— 它是同一件事的第二个实现。
+	if df := a.DeviceFaceOf(); df != nil {
 		seen := map[string]bool{}
-		for _, ch := range v.ListChannels() {
+		for _, ch := range df.Channels() {
 			for _, td := range ch.Tools {
 				if seen[td.Name] {
 					continue // 同一工具可能被多个通道声明（去重按工具名）
@@ -92,53 +89,13 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	// ④ registry 表（按本 agent 的侧别渲染）。
 	tools = append(tools, a.RegistryToolDefs()...)
 
-	// ⑤ 主动输出通道工具（`output_send__<通道>`）。
+	// ⑤ `output_send__<通道>` 的工具声明**不在这里**（本轮删）。
 	//
-	// ★ 它们读的是**基座**字段（`a.IO()` 的通道表 + `a.IsOutputAllowed()` 的
-	//   授权事实），与"是哪个类型"无关 —— 所以声明归基座，类型不声明。
-	//
-	// `output_send__<通道>` 是按通道**动态生成**的（通道由插件登记，没有静态
-	// 名字），因此它是唯一必须按前缀判定的形态；`_help` 跟随同一条规则。
-	//
-	// 未授权（父收窄了子的输出能力）就不生成 —— 模型看不到它，自然不会调。
-	for _, ch := range a.outputSendChannels() {
-		capStr := a.channelCapabilitiesOf(ch.Name).String()
-		desc := ch.Description
-		if desc == "" {
-			desc = ch.Name + " 输出通道"
-		}
-		tools = append(tools, toolSchemaOf("output_send__"+ch.Name,
-			desc+"。能力: "+capStr+"。\n"+
-				"payload 是消息载荷，可以是**一条字符串**，也可以是**数组**（一次发多条）。\n"+
-				"type 是载荷类型，meta 是发送元数据 —— 两者的格式与取值由该通道定义，"+
-				"用 output_send__"+ch.Name+"_help 或对应 skill 查看。\n"+
-				"type/meta 只给一个值时，会应用到 payload 的每一条。",
-			map[string]interface{}{
-				"payload": map[string]interface{}{
-					"description": "消息载荷。字符串=发一条；数组=一次发多条（按数组顺序送达）",
-					"oneOf": []interface{}{
-						map[string]interface{}{"type": "string"},
-						map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
-					},
-				},
-				"type": map[string]interface{}{
-					"description": "载荷类型。字符串=全部同类型；数组=与 payload 一一对应（数量必须相等）。缺省按通道默认",
-					"oneOf": []interface{}{
-						map[string]interface{}{"type": "string"},
-						map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
-					},
-				},
-				"meta": map[string]interface{}{
-					"description": "发送元数据（JSON 字符串）。只给一个值时广播给所有条；数组则一一对应。格式见 _help 或对应 skill",
-					"oneOf": []interface{}{
-						map[string]interface{}{"type": "string"},
-						map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
-					},
-				},
-			}))
-		tools = append(tools, toolSchemaOf("output_send__"+ch.Name+"_help",
-			"查看 "+ch.Name+" 输出通道的 meta 格式说明和 type 枚举", map[string]interface{}{}))
-	}
+	// ★ 它们是通道的投影，由 `declDevice.Tools()` 报出，随 `ch.Tools`
+	//   在②段一起渲染。基座再手写一份 schema 就是同一件事的第二个实现 ——
+	//   而两份必然漂移（例如通道新增自定义 type 时只有一份会跟）。
+	//   断链（11-27 之后 output_send__* 一律 does not exist）的根因正是
+	//   "声明在基座、执行在 device"，两侧各自以为对方有。
 
 	// ★ 过滤在这里做**一次**：类型拿到的就是最终可见的公有面。
 	return a.FilterToolDefsForRender(tools)
