@@ -441,6 +441,20 @@ class H(BaseHTTPRequestHandler):
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "get_plugin_tools", {"plugin_name": pl})])
 
+        if "!outsendhelp" in text and not has_tool_msg:
+            # output_send__<ch>_help 必须返回用法正文（此前也断链）。
+            ch = text.split("!outsendhelp", 1)[1].strip().split()[0] or "cli"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "output_send__" + ch + "_help", {})])
+
+        if "!outmulti" in text and not has_tool_msg:
+            # 数组多发：payload/type 逐条对齐，逐条报结果。
+            ch = text.split("!outmulti", 1)[1].strip().split()[0] or "cli"
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "output_send__" + ch,
+                             {"payload": ["multi-a", "multi-b", "multi-c"],
+                              "type": ["text", "text", "text"]})])
+
         if "!outsend" in text and not has_tool_msg:
             # 走**出站设备**（device 从声明建出来的那个）：能发出 ⇒ 表建对了。
             ch = text.split("!outsend", 1)[1].strip().split()[0] or "cli"
