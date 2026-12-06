@@ -247,7 +247,20 @@ func (h *Handler) subscribeChatEvents() {
 			Plugin: tc0.Plugin,
 		}
 		h.chatMu.Lock()
+		// ★ 优先挂到该 agent 的"进行中"消息；若已无进行中消息（正文已落地、
+		//   或工具迟迟才来），则回溯**该 agent 最近一条 assistant 消息**追加，
+		//   而不是新建一条——否则每个 toolcall 都开一条新消息，卡片被撕成
+		//   一列孤立的「调用中」块（正是用户看到的现象）。
 		msg := h.pendingAssistantLockedFor(ctx.AgentID)
+		if msg == nil {
+			for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
+				m := &h.chatHistory[mi]
+				if m.Role == "assistant" && m.AgentID == ctx.AgentID {
+					msg = m
+					break
+				}
+			}
+		}
 		if msg == nil {
 			h.chatHistory = append(h.chatHistory, ChatMsg{Role: "assistant", Seq: h.bumpSeqLocked(), Time: time.Now().Format(time.RFC3339), AgentID: ctx.AgentID, AgentType: ctx.AgentType, IsChild: ctx.IsChild})
 			h.setPendingIdxAt(ctx.AgentID, len(h.chatHistory)-1)
@@ -279,33 +292,52 @@ func (h *Handler) subscribeChatEvents() {
 			status = "error"
 		}
 		h.chatMu.Lock()
-		if msg := h.pendingAssistantLockedFor(ctx.AgentID); msg != nil {
-			matched := false
-			for i := range msg.ToolCalls {
-				// 优先按 call_id 精确定位；无 id（旧路径）时按名字找最后一条仍 running 的。
-				if tc0.ID != "" {
-					if msg.ToolCalls[i].CallID == tc0.ID {
-						msg.ToolCalls[i].Result = tr0.Result
-						msg.ToolCalls[i].Status = status
-						matched = true
+		// ★ 按 call_id 在**最近的历史消息里全局查找**回填，不依赖"进行中的
+		//   assistant 消息"。
+		//
+		//   为何不能只用 pendingAssistantLockedFor：正文（output 阶段）一旦
+		//   回填 msg.Content，就 setPendingIdxAt("",-1) 把进行中槽清空；而
+		//   admin_child 这类工具**耗时长**（要创建子 agent），其 after_toolcall
+		//   往往在正文已流式落地之后才回来 ⇒ pending 为空 ⇒ 结果无处回填 ⇒
+		//   卡片永远停在「调用中」。多个同名 admin_child 并行时更糟。
+		//
+		//   在最近 30 条里按 call_id 反查（含已完成消息），命中即回填；无 call_id
+		//   的旧路径退化为"按名字找最后一条仍 running 的卡"。
+		var target *ChatToolCall
+		if tc0.ID != "" {
+			for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
+				m := &h.chatHistory[mi]
+				for ti := range m.ToolCalls {
+					if m.ToolCalls[ti].CallID == tc0.ID {
+						target = &m.ToolCalls[ti]
 						break
 					}
-				} else if (msg.ToolCalls[i].Tool == tc0.Name || msg.ToolCalls[i].Name == tc0.Name) && msg.ToolCalls[i].Status == "running" {
-					msg.ToolCalls[i].Result = tr0.Result
-					msg.ToolCalls[i].Status = status
-					matched = true
+				}
+				if target != nil {
 					break
 				}
 			}
-			// 找不到对应卡（漏了 on_toolcall / 子 agent 交错）：补一条已完成的卡，
-			// 不让结果凭空消失。
-			if !matched {
-				msg.ToolCalls = append(msg.ToolCalls, ChatToolCall{
-					CallID: tc0.ID, Tool: tc0.Name, Name: tc0.Name,
-					Args: interface{}(tc0.Arguments), Result: tr0.Result, Status: status, Plugin: tc0.Plugin,
-				})
-			}
+		}
+		if target != nil {
+			target.Result = tr0.Result
+			target.Status = status
 			h.persistChatLocked()
+		} else if tc0.ID == "" {
+			// 无 call_id：按名字找最近一条仍 running 的卡回填。
+			for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30 && target == nil; mi-- {
+				m := &h.chatHistory[mi]
+				for ti := len(m.ToolCalls) - 1; ti >= 0; ti-- {
+					if (m.ToolCalls[ti].Tool == tc0.Name || m.ToolCalls[ti].Name == tc0.Name) && m.ToolCalls[ti].Status == "running" {
+						target = &m.ToolCalls[ti]
+						break
+					}
+				}
+			}
+			if target != nil {
+				target.Result = tr0.Result
+				target.Status = status
+				h.persistChatLocked()
+			}
 		}
 		h.chatMu.Unlock()
 		return nil
