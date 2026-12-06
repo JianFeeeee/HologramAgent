@@ -344,7 +344,15 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 		return nil
 	})
 	s.RegisterStage(sdk.StageBeforeOutput, pushPhase("before_output", "output"))
-	s.RegisterStage(sdk.StageAfterOutput, pushPhase("after_output", "done"))
+	s.RegisterStage(sdk.StageAfterOutput, func(ctx *sdk.StageContext) error {
+		// ★ agent 的**普通文本回复**只经 LLM 流式增量出现在前端，后端此前
+		//   没有任何落库路径（RecordChannelOutput 只覆盖 output_send__webui
+		//   工具的输出）。于是刷新/重连后助手回复全丢，历史里只剩用户消息。
+		//   after_output 阶段带最终正文（ctx.FinalText）与 agent 身份，这里
+		//   把它落进聊天历史（若该 agent 最近一条 assistant 正文已非空则不重复写）。
+		p.handler.recordFinalReply(ctx)
+		return pushPhase("after_output", "done")(ctx)
+	})
 	// ★ 流式增量的**唯一载体**（用户裁定 2026-11-27）。
 	//
 	// 此前 webui 靠输出通道的 `delta:true` 拿逐 token 文本 —— 那是臆造：
