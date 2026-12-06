@@ -2100,81 +2100,109 @@ function renderChat() {
 			if (m.reasoning_content) {
 				rc = renderReasoningCard(m.reasoning_content, isStreamingLast);
 			}
-			var tcs = "";
-			if (m.tool_calls && m.tool_calls.length > 0) {
-				m.tool_calls.forEach((tc) => {
-					var argsStr =
-						typeof tc.args === "object"
-							? JSON.stringify(tc.args, null, 1)
-							: tc.args || "";
-					var resultStr = tc.result
-						? typeof tc.result === "object"
-							? JSON.stringify(tc.result, null, 1)
-							: String(tc.result)
+			// 工具卡渲染抽成闭包（按时序渲染时按 call_id 复用）。
+			var _tcHtml = function (tc) {
+				var argsStr =
+					typeof tc.args === "object"
+						? JSON.stringify(tc.args, null, 1)
+						: tc.args || "";
+				var resultStr = tc.result
+					? typeof tc.result === "object"
+						? JSON.stringify(tc.result, null, 1)
+						: String(tc.result)
+					: "";
+				var running = !resultStr && tc.status !== "denied";
+				var error =
+					tc.status === "error" || tc.status === "denied" || !!tc.error;
+				var drip =
+					newlyDone.indexOf(tc.tool || tc.name || "") !== -1
+						? " tool-drip-in"
 						: "";
-					var running = !resultStr && tc.status !== "denied";
-					var error =
-						tc.status === "error" || tc.status === "denied" || !!tc.error;
-					var drip =
-						newlyDone.indexOf(tc.tool || tc.name || "") !== -1
-							? " tool-drip-in"
-							: "";
-					var iconSvg = error
-						? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>'
+				var iconSvg = error
+					? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>'
+					: running
+						? '<span class="tc-spinner"></span>'
+						: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.9 2.9-2.5-.6-.6-2.5z"/></svg>';
+				var statusHtml =
+					tc.status === "denied"
+						? '<span class="tc-state tc-deny">' +
+							__("已拒绝", "Denied") +
+							"</span>"
 						: running
-							? '<span class="tc-spinner"></span>'
-							: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.9 2.9-2.5-.6-.6-2.5z"/></svg>';
-					var statusHtml =
-						tc.status === "denied"
-							? '<span class="tc-state tc-deny">' +
-								__("已拒绝", "Denied") +
+							? '<span class="tc-state tc-run">' +
+								__("调用中", "Running") +
 								"</span>"
-							: running
-								? '<span class="tc-state tc-run">' +
-									__("调用中", "Running") +
-									"</span>"
-								: '<span class="tc-state tc-done">' +
-									__("完成", "Done") +
-									"</span>";
-					var pluginHtml = tc.plugin
-						? '<span class="tc-plugin">' + escHtml(tc.plugin) + "</span>"
-						: "";
-					tcs +=
-						'<div class="tool-card' +
-						(error ? " tc-error" : running ? " tc-running" : " tc-done") +
-						drip +
-						'" data-tool="' +
-						escHtml(tc.tool || tc.name || "") +
-						'" onclick="toggleToolCall(this)">' +
-						'<div class="tc-line"><span class="tc-ico">' +
-						iconSvg +
-						'</span><span class="tc-name">' +
-						escHtml(tc.tool || tc.name || "") +
-						"</span>" +
-						pluginHtml +
-						statusHtml +
-						'<span class="tc-caret">' +
-						RT_ICO.caret +
-						"</span></div>" +
-						'<div class="tc-detail" style="display:none">' +
-						(argsStr && argsStr !== "{}"
-							? '<div class="tc-args"><div class="tc-detail-label">' +
-								__("参数", "Args") +
-								"</div>" +
-								escHtml(argsStr) +
-								"</div>"
-							: "") +
-						(resultStr
-							? '<div class="tc-result"><div class="tc-detail-label">' +
-								__("结果", "Result") +
-								"</div>" +
-								escHtml(resultStr) +
-								"</div>"
-							: "") +
-						"</div></div>";
+							: '<span class="tc-state tc-done">' +
+								__("完成", "Done") +
+								"</span>";
+				var pluginHtml = tc.plugin
+					? '<span class="tc-plugin">' + escHtml(tc.plugin) + "</span>"
+					: "";
+				return (
+					'<div class="tool-card' +
+					(error ? " tc-error" : running ? " tc-running" : " tc-done") +
+					drip +
+					'" data-tool="' +
+					escHtml(tc.tool || tc.name || "") +
+					'" onclick="toggleToolCall(this)">' +
+					'<div class="tc-line"><span class="tc-ico">' +
+					iconSvg +
+					'</span><span class="tc-name">' +
+					escHtml(tc.tool || tc.name || "") +
+					"</span>" +
+					pluginHtml +
+					statusHtml +
+					'<span class="tc-caret">' +
+					RT_ICO.caret +
+					"</span></div>" +
+					'<div class="tc-detail" style="display:none">' +
+					(argsStr && argsStr !== "{}"
+						? '<div class="tc-args"><div class="tc-detail-label">' +
+							__("参数", "Args") +
+							"</div>" +
+							escHtml(argsStr) +
+							"</div>"
+						: "") +
+					(resultStr
+						? '<div class="tc-result"><div class="tc-detail-label">' +
+							__("结果", "Result") +
+							"</div>" +
+							escHtml(resultStr) +
+							"</div>"
+						: "") +
+					"</div></div>"
+				);
+			};
+			var tcMap = {};
+			(m.tool_calls || []).forEach((tc) => {
+				if (tc.call_id) tcMap[tc.call_id] = tc;
+			});
+			var tcs = "";
+			// ★ 按时序渲染：有 blocks 就按 blocks 顺序交替输出 text/tool；
+			//   没有（旧记录/流式中的本地消息）则回退到「工具卡聚在一起」。
+			if (m.blocks && m.blocks.length) {
+				m.blocks.forEach((blk) => {
+					if (blk.kind === "tool") {
+						var tc = tcMap[blk.call_id];
+						if (tc) tcs += _tcHtml(tc);
+					} else if (blk.kind === "text" && blk.text) {
+						tcs +=
+							'<div class="msg-bubble blk-text"><div class="text">' +
+							renderMd(blk.text) +
+							"</div></div>";
+					}
+				});
+				// 流式/未落块的尾巴正文（content 比所有 text 块总和还长）：
+				// 由下面的正文分支补，这里不重复。
+			} else if (m.tool_calls && m.tool_calls.length > 0) {
+				m.tool_calls.forEach((tc) => {
+					tcs += _tcHtml(tc);
 				});
 			}
+			// 有时序块时，正文已作为 text 块渲染在 tcs 里；避免再重复渲染。
+			var _hasBlocks = !!(m.blocks && m.blocks.length);
 			var body = rc + tcs;
+			if (_hasBlocks) c = "";
 			var growCls = m._grow ? " grow-in" : "";
 			if (m._grow) m._grow = false;
 			var isStreamingLast = i === msgs.length - 1 && streamingLast;
@@ -4259,6 +4287,40 @@ function applyServerMessages(list, tailOnly) {
 			}
 		}
 		if (found >= 0) {
+			// ★ 本地正在流式的消息（_streaming）不能被服务端版本整体替换：
+			//   服务端只在 output 阶段才把正文落库，3s 轮询拿到的往往还是
+			//   空正文/旧正文，一替换就把流式效果抹掉（表现为"完成才显示"）。
+			//   流式中：只合并 tool_calls（结果回填）与最终正文，保留本地已
+			//   累积的正文与 _streaming 标记。
+			var localM = msgs[found];
+			if (localM && localM._streaming) {
+				var merged = false;
+				// 工具卡：以服务端为准（结果/终态由服务端权威回填）。
+				if (sm.tool_calls && sm.tool_calls.length) {
+					localM.tool_calls = sm.tool_calls;
+					merged = true;
+				}
+				// 时序块：服务端落了 blocks 就同步过来（正文与工具的先后）。
+				if (sm.blocks && sm.blocks.length) {
+					localM.blocks = sm.blocks;
+					merged = true;
+				}
+				// 服务端正文比本地长（说明最终内容已落库）才采用，且此时流式结束。
+				var lc = localM.content || "";
+				var sc = sm.content || "";
+				if (sc && sc.length > lc.length) {
+					localM.content = sc;
+					merged = true;
+				}
+				if (sm._final || (!localM._streamingDone && sc && sc.length >= lc.length && !sm.tool_calls)) {
+					// 服务端已定稿：解除流式标记，让后续渲染走正常分支。
+					localM._streaming = false;
+					localM._final = true;
+					merged = true;
+				}
+				if (merged) changed = true;
+				return;
+			}
 			if (JSON.stringify(msgs[found]) !== JSON.stringify(sm)) {
 				msgs[found] = carry(msgs[found], sm);
 				changed = true;

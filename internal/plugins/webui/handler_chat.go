@@ -48,6 +48,25 @@ type ChatMsg struct {
 	AgentID   string `json:"agent_id,omitempty"`
 	AgentType string `json:"agent_type,omitempty"`
 	IsChild   bool   `json:"is_child,omitempty"`
+
+	// Blocks 是**按时序**的内容块序列：正文段与工具调用交替出现。
+	//
+	// ★ 为何需要它（用户裁定 2026-12-06）：此前渲染固定为「推理卡 + 全部工具卡
+	//   + 正文」，于是工具调用全堆在正文之上、彼此聚成一坨，看不出真实执行顺序
+	//   （agent 实际是 思考→调工具→看结果→再思考→…）。Blocks 记录每段内容
+	//   出现的先后，前端按序渲染即可还原时序。
+	//
+	// 兼容：旧记录没有 Blocks（空），前端回退到 rc+tcs+content 的老渲染。
+	Blocks []ChatBlock `json:"blocks,omitempty"`
+}
+
+// ChatBlock 是一条消息内**按时序**的一段内容。
+//   - kind="text"：一段正文（Text）
+//   - kind="tool"：一次工具调用（CallID 指向 ToolCalls 里的同 id 项）
+type ChatBlock struct {
+	Kind   string `json:"kind"` // "text" | "tool"
+	Text   string `json:"text,omitempty"`
+	CallID string `json:"call_id,omitempty"`
 }
 
 // Attachment 描述一条附件消息（与 SSE agent_output 事件的 output_type/url/size 对应）。
@@ -267,6 +286,8 @@ func (h *Handler) subscribeChatEvents() {
 			msg = &h.chatHistory[len(h.chatHistory)-1]
 		}
 		msg.ToolCalls = append(msg.ToolCalls, tc)
+		// 时序块：追加一个 tool 块（CallID 指向上面这条工具卡）。
+		msg.Blocks = append(msg.Blocks, ChatBlock{Kind: "tool", CallID: tc.CallID})
 		h.persistChatLocked()
 		h.chatMu.Unlock()
 		return nil
@@ -1048,6 +1069,8 @@ func (h *Handler) RecordChannelOutput(payload map[string]interface{}) {
 	}
 	if msg := h.pendingAssistantLocked(); msg != nil && content != "" {
 		msg.Content = content
+		// 时序块：正文作为 text 块追加（在它之前发生的工具块已按序在前）。
+		msg.Blocks = append(msg.Blocks, ChatBlock{Kind: "text", Text: content})
 		if channel != "" {
 			msg.Source = channel
 		}
