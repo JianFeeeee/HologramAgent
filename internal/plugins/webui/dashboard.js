@@ -2024,15 +2024,13 @@ function renderChat() {
 					: __("小宅发送的", "Sent by agent");
 				var attHtml = "";
 				if (att.type === "image") {
+					// 尺寸/圆角/自适应全交给 .chat-attachment-img（CSS），
+					// 不再内联硬编码；点击开内置放大层（见 openImgViewer）。
 					attHtml =
-						'<a href="' +
-						escHtml(att.url) +
-						'" target="_blank" rel="noopener">' +
 						'<img class="chat-attachment-img" src="' +
 						escHtml(att.url) +
-						'" ' +
-						'alt="image" loading="lazy" style="max-width:320px;max-height:240px;border-radius:10px;display:block;cursor:zoom-in" ' +
-						"/></a>";
+						'" alt="image" loading="lazy" ' +
+						'onclick="openImgViewer(this.src)"/>';
 				} else if (att.type === "audio") {
 					// 音频用原生播放器：与图片同理，附件能在聊天里直接消费才算可见。
 					// preload="metadata" 只拉时长不拉全部字节，避免历史消息满屏时并发下载。
@@ -2063,13 +2061,26 @@ function renderChat() {
 						(sizeStr ? " <small>(" + sizeStr + ")</small>" : "") +
 						"</span></a>";
 				}
+				// ★ 与普通消息同一套结构（头像 + msg-content + 气泡），
+				//   否则气泡无头像、贴边、铺满——图片卡在满宽气泡里只剩一小块，
+				//   右侧一大片空白，非常突兀。这里：
+				//   · 走 msg-user/msg-assistant 布局（头像、对齐、间距一致）；
+				//   · 附件气泡加 .att-bubble：宽度贴合内容（图片多大就多大，
+				//     有上限），不再强铺满整行。
+				var _uAv =
+					'<svg viewBox="0 0 24 24" style="width:16px;height:16px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>';
+				var _aAv = '<img src="/mascot.webp" alt="小宅">';
 				html +=
-					'<div class="msg ' +
+					'<div class="msg msg-' +
 					(isUserAtt ? "user" : "assistant") +
 					'" data-key="' +
 					_k +
-					'"><div class="msg-bubble"><div class="att-wrap">' +
-					'<div style="font-size:11px;opacity:0.65;margin-bottom:4px">' +
+					'">' +
+					'<div class="msg-avatar">' +
+					(isUserAtt ? _uAv : _aAv) +
+					"</div>" +
+					'<div class="msg-content"><div class="msg-bubble att-bubble">' +
+					'<div class="att-src">' +
 					srcLabel +
 					"</div>" +
 					attHtml +
@@ -2380,6 +2391,37 @@ function toggleToolCall(el) {
 	} else {
 		el.classList.add("open");
 	}
+}
+
+// openImgViewer：在聊天里点图片时开一个全屏放大层（避免直接跳新页）。
+// 点背景或再次点击图片关闭；ESC 关闭。
+function openImgViewer(src) {
+	if (!src) return;
+	var old = document.getElementById("img-viewer");
+	if (old) old.remove();
+	var ov = document.createElement("div");
+	ov.id = "img-viewer";
+	ov.style.cssText =
+		"position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.82);" +
+		"display:flex;align-items:center;justify-content:center;cursor:zoom-out";
+	var im = document.createElement("img");
+	im.src = src;
+	im.style.cssText =
+		"max-width:94vw;max-height:92vh;border-radius:8px;box-shadow:0 8px 40px rgba(0,0,0,0.5)";
+	ov.appendChild(im);
+	ov.addEventListener("click", () => {
+		ov.remove();
+	});
+	document.addEventListener(
+		"keydown",
+		function esc(e) {
+			if (e.key === "Escape") {
+				ov.remove();
+				document.removeEventListener("keydown", esc);
+			}
+		},
+	);
+	document.body.appendChild(ov);
 }
 
 function renderReasoningCard(text, isStreaming) {

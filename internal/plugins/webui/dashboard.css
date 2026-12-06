@@ -1388,14 +1388,15 @@
         gap: 10px;
         margin-bottom: 0;
         align-items: flex-start;
+        /* ★ 气泡无论如何横向撑满：每条消息占满整行宽度。 */
+        width: 100%;
         max-width: 100%;
       }
       .msg-user {
         flex-direction: row-reverse;
-        align-self: flex-end;
       }
       .msg-assistant {
-        align-self: flex-start;
+        flex-direction: row;
       }
       .msg-system {
         align-self: center;
@@ -1444,10 +1445,9 @@
       }
       .msg-content {
         min-width: 0;
+        /* 占满头像之外的剩余宽度（气泡因此横向撑满）。 */
         flex: 1 1 auto;
-        /* 行长上限：整屏宽的一行文字没人读得下去（~78ch 是舒适区），
-           也让「同一侧连续多条」自然堆成一列而不是横铺开。 */
-        max-width: min(78ch, 86%);
+        max-width: 100%;
       }
       .msg-content .msg-bubble + .msg-bubble {
         margin-top: 6px;
@@ -1485,6 +1485,10 @@
         position: relative;
         border: 1px solid transparent;
         transition: box-shadow var(--dur-normal) var(--ease-out);
+        /* 气泡横向撑满 msg-content。 */
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
       }
       .msg-user .msg-bubble {
         /* 用户与助手必须**看得出不一样**：原来两侧同底色、只差一个圆角，
@@ -1510,6 +1514,15 @@
       }
       .msg-bubble .text {
         white-space: pre-wrap;
+        text-align: center;
+      }
+      /* 正文居中，但结构化内容保持左对齐（居中代码/表格会难读）。 */
+      .msg-bubble .text pre,
+      .msg-bubble .text ul,
+      .msg-bubble .text ol,
+      .msg-bubble .text table,
+      .msg-bubble .text blockquote {
+        text-align: left;
       }
       .msg-bubble .text p {
         margin: 4px 0;
@@ -1575,12 +1588,32 @@
          这两个类此前**只有类名没有样式**：JS 里写着 class="chat-attachment-img"
          和 class="att-err"，CSS 里一条都没有。图片靠内联 style 撑着还能看，
          而失败占位 .att-err 完全没有样式 —— 即使事件接上了也只是一行裸文字。 */
+      /* 附件气泡：宽度贴合内容（图片多大就多大，有上限），不强铺满整行，
+         这样图片不会被拉进一个宽气泡里、右侧留一大片空白。 */
+      .msg-bubble.att-bubble {
+        padding: 8px;
+      }
+      .msg-bubble.att-bubble .att-src {
+        font-size: 11px;
+        opacity: 0.6;
+        margin: 2px 4px 6px;
+        text-align: center;
+      }
       .chat-attachment-img {
-        max-width: 320px;
-        max-height: 240px;
-        border-radius: 10px;
+        /* 按原始比例显示，且在满宽气泡里居中（左右对称留白），
+           不贴左留一大片空白，也不强行拉伸变形。 */
+        max-width: 100%;
+        height: auto;
+        max-height: 70vh;
+        object-fit: contain;
+        border-radius: 8px;
         display: block;
+        margin: 0 auto;
         cursor: zoom-in;
+        transition: box-shadow 0.18s var(--ease-out);
+      }
+      .chat-attachment-img:hover {
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18);
       }
       .att-err {
         display: inline-block;
@@ -1786,9 +1819,8 @@
         padding: 5px 7px;
       }
       .tool-card .tc-result {
-        opacity: 0.72;
-        max-height: 80px;
-        overflow-y: auto;
+        /* 完整显示工具结果：不再限制高度截断。 */
+        opacity: 0.9;
       }
       [data-theme="light"] .tool-card .tc-run {
         color: #3f6ef5;
