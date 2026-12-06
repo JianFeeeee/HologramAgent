@@ -75,9 +75,9 @@
         --msg-assistant-color: #a9d6e3;
         --msg-system-bg: rgba(63, 110, 245, 0.16);
         --msg-system-color: #a3b8ff;
-        --msg-bubble-bg: #161b2e;
+        --msg-bubble-bg: rgba(22, 27, 46, 0.58);
         --msg-bubble-color: #e9edf6;
-        --msg-bubble-border: rgba(255, 255, 255, 0.1);
+        --msg-bubble-border: rgba(255, 255, 255, 0.07);
         --kv-border: rgba(255, 255, 255, 0.07);
         --btn-ghost-border: rgba(255, 255, 255, 0.14);
         --btn-ghost-hover-bg: rgba(255, 255, 255, 0.07);
@@ -130,9 +130,9 @@
         --msg-assistant-color: #2f7188;
         --msg-system-bg: #e6ecfe;
         --msg-system-color: #3f6ef5;
-        --msg-bubble-bg: #ffffff;
+        --msg-bubble-bg: rgba(255, 255, 255, 0.66);
         --msg-bubble-color: #262a33;
-        --msg-bubble-border: rgba(201, 36, 98, 0.14);
+        --msg-bubble-border: rgba(255, 255, 255, 0.6);
         --kv-border: rgba(201, 36, 98, 0.1);
         --btn-ghost-border: rgba(201, 36, 98, 0.22);
         --btn-ghost-hover-bg: #ffe4e9;
@@ -500,8 +500,9 @@
         opacity: 1;
       }
       .nav-footer {
-        border-top: 1px solid var(--glass-border);
-        padding: 12px 4px 4px;
+        /* 去硬分割线：底部按钮组直接悬浮在侧栏玻璃上，靠留白分隔 */
+        padding: 10px 4px 4px;
+        margin-top: 8px;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -604,25 +605,28 @@
         font-weight: 500;
       }
       .theme-btn {
+        /* 去硬边框：玻璃胶囊（通透底 + 内高光），hover 只浮起发光 */
         background: var(--glass-bg-strong);
-        border: 1px solid var(--glass-border);
-        backdrop-filter: blur(8px);
+        border: 0;
+        backdrop-filter: blur(10px) saturate(1.4);
+        -webkit-backdrop-filter: blur(10px) saturate(1.4);
         color: var(--text-secondary);
         cursor: pointer;
-        padding: 4px 10px;
+        padding: 6px 12px;
         border-radius: var(--radius-pill);
         font-size: 14px;
         line-height: 1;
-        margin-right: 8px;
         transition:
-          all var(--dur-micro) var(--ease-out),
-          transform var(--dur-micro) var(--ease-out);
+          color var(--dur-micro) var(--ease-out),
+          background var(--dur-micro) var(--ease-out),
+          box-shadow var(--dur-micro) var(--ease-out),
+          transform var(--dur-micro) var(--ease-spring);
       }
       .theme-btn:hover {
         color: var(--accent);
-        border-color: rgba(var(--accent-rgb), 0.5);
+        background: var(--glass-bg);
         box-shadow: var(--shadow-glow);
-        transform: scale(1.06);
+        transform: translateY(-1px) scale(1.04);
       }
       #bg-layer {
         position: fixed;
@@ -806,15 +810,13 @@
         letter-spacing: -0.012em;
       }
       .card h2::before {
+        /* 去硬阶段竖线：改柔和玻璃圆点，配 title 一起悬浮 */
         content: "";
-        width: 3px;
-        height: 14px;
-        border-radius: 2px;
-        background: linear-gradient(
-          180deg,
-          var(--sakura-300),
-          var(--frost-300)
-        );
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, var(--sakura-300), var(--frost-300));
+        box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.35);
         flex-shrink: 0;
       }
       .card h3 {
@@ -1521,33 +1523,42 @@
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
       }
       .msg-bubble {
-        padding: 10px 14px;
-        border-radius: 12px;
+        padding: 12px 16px;
+        border-radius: var(--radius-lg);
         font-size: 14.5px;
         line-height: 1.65;
         word-break: break-word;
         position: relative;
-        border: 1px solid transparent;
-        transition: box-shadow var(--dur-normal) var(--ease-out);
+        /* 悬浮玻璃气泡：通透底 + 双层内高光 + 柔光阴影，无硬边框 */
+        border: 1px solid var(--msg-bubble-border);
+        background: var(--msg-bubble-bg);
+        backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+        -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+        box-shadow: var(--glass-sheen), var(--glass-sheen-lt), 0 6px 20px rgba(0, 0, 0, 0.06);
+        transition:
+          transform var(--dur-normal) var(--ease-spring),
+          box-shadow var(--dur-normal) var(--ease-out);
         /* 气泡横向撑满 msg-content。 */
         display: block;
         width: 100%;
         box-sizing: border-box;
       }
+      .msg-bubble:hover {
+        transform: translateY(-1px);
+        box-shadow: var(--glass-sheen), var(--glass-sheen-lt), 0 10px 26px rgba(0, 0, 0, 0.09);
+      }
       .msg-user .msg-bubble {
-        /* 用户与助手必须**看得出不一样**：原来两侧同底色、只差一个圆角，
-           整段对话读下来分不清谁说的。用户侧用 accent 渲染，助手侧保持中性面。 */
+        /* 用户与助手必须看得出不一样：用户侧用 accent 玻璃，助手侧中性玻璃。 */
         background: var(--msg-user-bg);
         color: var(--text-primary);
-        border-bottom-right-radius: 5px;
-        border-color: rgba(var(--accent-rgb), 0.26);
+        border-bottom-right-radius: 6px;
+        border-color: rgba(var(--accent-rgb), 0.2);
       }
       .msg-assistant .msg-bubble {
         background: var(--msg-bubble-bg);
         color: var(--msg-bubble-color);
-        border-bottom-left-radius: 5px;
-        border-color: var(--msg-bubble-border);
-        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+        border-bottom-left-radius: 6px;
+        box-shadow: var(--glass-sheen), var(--glass-sheen-lt), 0 6px 20px rgba(0, 0, 0, 0.06);
       }
       .msg-system .msg-bubble {
         background: var(--msg-system-bg);
