@@ -609,7 +609,10 @@ async function starmapFetchBlock(name) {
 				var rt = await api("/runtime");
 				state.runtime = rt;
 			} catch (e) {
-				state.runtime = null;
+				// 瞬时失败（网络抖动/重启中）**不清空**已有快照：清空会把整个
+				// 运行态面板（阶段管道/拓扑）抹成"不可用"，一次抖动就闪没。
+				// 只有从未加载过才置 null 以显示"不可用"。
+				if (!state.runtime) state.runtime = null;
 			}
 			// 运行态变了就顺手让星图重算一次（读同一个快照，不额外发请求）。
 			if (typeof starmapApplyActivity === "function") starmapApplyActivity();
@@ -2174,16 +2177,23 @@ function renderChat() {
 				);
 			};
 			var tcMap = {};
+			var tcOrder = [];
 			(m.tool_calls || []).forEach((tc) => {
 				if (tc.call_id) tcMap[tc.call_id] = tc;
+				tcOrder.push(tc);
 			});
+			// 老数据容错：tool_calls 可能没有 call_id（早期记录），此时按出现
+			// 顺序把第 N 个 tool 块对到第 N 条工具卡。
+			var _toolSeq = 0;
 			var tcs = "";
 			// ★ 按时序渲染：有 blocks 就按 blocks 顺序交替输出 text/tool；
 			//   没有（旧记录/流式中的本地消息）则回退到「工具卡聚在一起」。
 			if (m.blocks && m.blocks.length) {
 				m.blocks.forEach((blk) => {
 					if (blk.kind === "tool") {
-						var tc = tcMap[blk.call_id];
+						var tc = blk.call_id ? tcMap[blk.call_id] : null;
+						if (!tc) tc = tcOrder[_toolSeq] || null;
+						_toolSeq++;
 						if (tc) tcs += _tcHtml(tc);
 					} else if (blk.kind === "text" && blk.text) {
 						tcs +=
@@ -6133,7 +6143,21 @@ function renderKernel() {
 		__("知识库", "Knowledge") +
 		'</span><span class="val">' +
 		(k.knowledge?.available
-			? k.knowledge.item_count + __(" 项", " items")
+			? (function () {
+					// 知识库现在是**内置插件**，section 形状为
+					// {available, stats:{knowledge_count, vector_count, ...}}，
+					// 不再是内核组件那种顶层 item_count。两者都兼容。
+					var kn = k.knowledge;
+					var n =
+						kn.item_count != null
+							? kn.item_count
+							: kn.stats && kn.stats.knowledge_count != null
+								? kn.stats.knowledge_count
+								: kn.stats && kn.stats.vector_count;
+					return n != null
+						? n + __(" 项", " items")
+						: __("0 项", "0 items");
+				})()
 			: __("未初始化", "Uninitialized")) +
 		"</span></div></div>";
 	html +=

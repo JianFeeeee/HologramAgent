@@ -1067,14 +1067,48 @@ func (h *Handler) RecordChannelOutput(payload map[string]interface{}) {
 		h.chatMu.Unlock()
 		return
 	}
-	if msg := h.pendingAssistantLocked(); msg != nil && content != "" {
-		msg.Content = content
-		// 时序块：正文作为 text 块追加（在它之前发生的工具块已按序在前）。
-		msg.Blocks = append(msg.Blocks, ChatBlock{Kind: "text", Text: content})
+	// ★ 回填正文：不能只用主槽 pendingAssistantLocked()。
+	//   工具调用阶段把消息索引写进 pendingIdxByAgent[agentID]（如 "main"），
+	//   而主槽 pendingIdx 仍是 -1；只查主槽会返回 nil ⇒ 正文既回填不到
+	//   已存在的助手消息、又因 content 为空被直接丢弃（助手回复"没保存"的
+	//   真实原因）。这里：
+	//   1) 先查主槽；
+	//   2) 再查各 per-agent 槽；
+	//   3) 都没有就回溯最近一条 assistant 消息追加 text 块。
+	var target *ChatMsg
+	if m := h.pendingAssistantLocked(); m != nil {
+		target = m
+	} else if h.pendingIdxByAgent != nil {
+		for _, idx := range h.pendingIdxByAgent {
+			if idx >= 0 && idx < len(h.chatHistory) {
+				m := &h.chatHistory[idx]
+				if m.Role == "assistant" {
+					target = m
+					break
+				}
+			}
+		}
+	}
+	if target == nil {
+		for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
+			if h.chatHistory[mi].Role == "assistant" {
+				target = &h.chatHistory[mi]
+				break
+			}
+		}
+	}
+	if target != nil && content != "" {
+		target.Content = content
+		target.Blocks = append(target.Blocks, ChatBlock{Kind: "text", Text: content})
 		if channel != "" {
-			msg.Source = channel
+			target.Source = channel
 		}
 		h.setPendingIdxAt("", -1)
+		if h.pendingIdxByAgent != nil {
+			for k := range h.pendingIdxByAgent {
+				h.pendingIdxByAgent[k] = -1
+			}
+		}
 		h.persistChatLocked()
 		h.chatMu.Unlock()
 		return
