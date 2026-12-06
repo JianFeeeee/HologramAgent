@@ -1004,6 +1004,50 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// recordFinalReply 把 agent 的**最终文本回复**写进聊天历史（after_output 阶段）。
+//
+// 背景：agent 普通回复只经 LLM 流式增量到前端，后端没有落库路径 ——
+// 刷新/重连后回复全丢。本函数在 after_output 落库 ctx.FinalText。
+//
+// 去重：若该 agent 最近一条 assistant 消息已有非空 Content（说明已由
+// output_send__webui / 其他路径写过），则不重复写；否则写入（含 text 块）。
+func (h *Handler) recordFinalReply(ctx *sdk.StageContext) {
+	if h == nil || ctx == nil {
+		return
+	}
+	text := strings.TrimSpace(ctx.FinalText)
+	if text == "" {
+		return
+	}
+	agentID := ctx.AgentID
+	h.chatMu.Lock()
+	defer h.chatMu.Unlock()
+	// 找该 agent 最近一条 assistant 消息。
+	var target *ChatMsg
+	for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
+		m := &h.chatHistory[mi]
+		if m.Role == "assistant" && m.AgentID == agentID {
+			target = m
+			break
+		}
+	}
+	if target != nil && strings.TrimSpace(target.Content) != "" {
+		// 已有正文（channel_output 等已写）——不重复。
+		return
+	}
+	if target == nil {
+		h.chatHistory = append(h.chatHistory, ChatMsg{
+			Role: "assistant", Seq: h.bumpSeqLocked(),
+			Time:    time.Now().Format(time.RFC3339),
+			AgentID: agentID, AgentType: ctx.AgentType, IsChild: ctx.IsChild,
+		})
+		target = &h.chatHistory[len(h.chatHistory)-1]
+	}
+	target.Content = text
+	target.Blocks = append(target.Blocks, ChatBlock{Kind: "text", Text: text})
+	h.persistChatLocked()
+}
+
 // recordChannelOutput 把**输出通道的一次完整输出**写进聊天历史。
 //
 // ★ 由输出通道 handler 直接调用（docs §9.2）：通道调用本身就是载体，
