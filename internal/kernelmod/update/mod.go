@@ -9,12 +9,19 @@
 // 分开的理由：internal/update 要被 CLI / WebAPI / agent 工具三端调用，
 // 它们都没有 KernelState；而模块体系只有内核启动一条路径。
 //
-// ## 它为什么必须在第 0 层
+// ## 它为什么必须尽早（第 1 层，紧跟 config）
 //
 // 肩负「启动失败回滚上一次升级」的职责（详见 internal/update/rollback.go）。
-// 该职责必须早于所有其他模块：若排在后面，升级后新内核在 memory/llm 阶段
-// 崩了，而回滚还没跑 ⇒ 机器进崩溃循环，只能靠 guard 的 failback 兜底。
-// failback 是最后手段，不该承担"换错二进制"这种已知可回滚的故障。
+// 该职责必须早于 memory/llm/agent 等重模块：若排在后面，升级后新内核在
+// memory/llm 阶段崩了，而回滚还没跑 ⇒ 机器进崩溃循环，只能靠 guard 的
+// failback 兜底。failback 是最后手段，不该承担"换错二进制"这种已知可回滚的故障。
+//
+// ★ 但它**不能在真正的第 0 层**：回滚/pending 标记都在 `--data` 目录下，
+//
+//	而 dataDir 由 config 模块在第 1 层写入 FacDataDir。旧版 Requires=nil
+//	时读 ks.DataDir 裸字段恒为空 ⇒ upd.KernelDataDir() 被设成空串且无人重设
+//	⇒ 插件侧（pluginmgr / webui）的内核升级一律拿空路径。现改为显式
+//	Require(FacDataDir)，由依赖图保证它在 config 之后、其余重模块之前。
 package update
 
 import (
@@ -31,8 +38,13 @@ import (
 // Module 实现 kernelboot.Module。
 type Module struct{}
 
-func (Module) Name() string       { return "update" }
-func (Module) Requires() []string { return nil } // 第 0 层：不依赖任何人
+func (Module) Name() string { return "update" }
+func (Module) Requires() []string {
+	// dataDir 是回滚/pending 标记的根，由 config 在上一层 Provide。
+	// 这里必须显式声明：裸读 ks.DataDir 在第 0 层恒为空（见文件头）。
+	return []string{kernelmod.FacDataDir}
+}
+
 // ★ 过去这里还声明提供 `FacilityVersion`（"kernel.version"），但 Init 里
 //
 //	从未 ks.Provide 过它、也零消费方 —— 是个假声明。2026-12-04 的
@@ -44,19 +56,10 @@ func (Module) Provides() []string {
 
 // Init 执行版本自检，必要时回滚上一次升级。
 func (Module) Init(ks *kstate.State) error {
-	// ⓪ 把内核**真实**的 dataDir 注入 update 包。
-	//
-	// 必须最先做：pending 标记/备份/回滚验全都靠它。进程内调用方
-	// （pluginmgr / webui）用 upd.KernelDataDir() 取值，而不是自己推导。
-	//
-	// 推导必错（实测三类）：从 exe 推 → /usr/bin/data（只读，备份必挂）；
-	// 硬编码 → 迁移后指向不存在的目录；读 env → 未必与 -data 一致。
-	upd.SetKernelDataDir(ks.DataDir)
-
-	st := &upd.State{}
-	ks.Provide(kernelapi.FacUpdate, st)
-
 	// ⓪ 把内核**真实**的 --data 注入 update 包。
+	//
+	// 从 FacDataDir 取（Requires 已声明，依赖图保证 config 先跑），不再裸读
+	// ks.DataDir —— 后者在本模块旧的第 0 层恒为空，实测导致插件侧升级拿空路径。
 	//
 	// 进程内调用方（pluginmgr / webui）用 upd.KernelDataDir() 取值，
 	// 而不是自己推导路径。推导必错：生产是
@@ -65,12 +68,16 @@ func (Module) Init(ks *kstate.State) error {
 	//
 	// 而“exe 同级 data”这种推导会得出 /usr/bin/data（只读目录，建备份必 EROFS；
 	// 且 pending 标记落到内核读不到的地方 ⇒ 静默不回滚）。
-	upd.SetKernelDataDir(ks.DataDir)
-	if ks.DataDir == "" {
-		// 不阻断启动（第 0 层职责是回滚判定，不是参数校验），
-		// 但必须响亮：此时任何升级都会被 Apply 的守卫拒绝。
-		log.Printf("[update] ks.DataDir 为空：内核升级将一律被拒绝（无回滚能力）")
+	dataDir := kernelmod.MustValue[string](ks, kernelmod.FacDataDir)
+	if dataDir == "" {
+		// 不阻断启动（职责是回滚判定，不是参数校验），但必须响亮：
+		// 此时任何升级都会被 Apply 的守卫拒绝。
+		log.Printf("[update] FacDataDir 为空：内核升级将一律被拒绝（无回滚能力）")
 	}
+	upd.SetKernelDataDir(dataDir)
+
+	st := &upd.State{}
+	ks.Provide(kernelapi.FacUpdate, st)
 
 	bin := upd.KernelBinaryPath()
 	st.BinaryPath = bin
@@ -97,7 +104,7 @@ func (Module) Init(ks *kstate.State) error {
 	// 已经把坏 marker 改名留存并返回 (false,nil)，它自己就吞掉了那种情形。
 	// 早前版本在这里 `if rerr != nil { return rerr }` 之前把解析错误原样
 	// 上抛 ⇒ 内核拒启动、且走不到回滚分支 ⇒ 既起不来也回滚不了。
-	rolled, from, to, rerr := upd.RollbackIfUnconfirmed(ks.DataDir, bin)
+	rolled, from, to, rerr := upd.RollbackIfUnconfirmed(dataDir, bin)
 	if rerr != nil {
 		// 回滚失败必须响亮：继续装配等于用一个已知起不来的版本
 		return rerr
@@ -114,7 +121,7 @@ func (Module) Init(ks *kstate.State) error {
 		// ③ 版本已确认能启动 ⇒ 清除待确认标记
 		//
 		// 只依赖"进程活着且执行到第 0 层"，不依赖其他模块 ⇒ 不会误判。
-		if err := upd.ClearPendingUpgrade(ks.DataDir); err != nil {
+		if err := upd.ClearPendingUpgrade(dataDir); err != nil {
 			// 清不掉不阻断启动：后果只是下次启动再判一次（幂等）
 			log.Printf("[update] clear pending marker: %v", err)
 		}
@@ -132,7 +139,7 @@ func (Module) Init(ks *kstate.State) error {
 	//
 	// ★ 探测失败不能阻断启动：它只是诊断信息。拿不到就报 Unknown，
 	//   Apply 会因 Unknown 拒绝自替换（失败方向是收紧）。
-	capab := upd.Detect(bin, ks.DataDir)
+	capab := upd.Detect(bin, dataDir)
 	ks.Provide(kernelapi.FacUpdateCapabilities, &capab)
 	log.Printf("[update] install kind=%s variant=%s channel=%s can_replace=%v",
 		capab.Kind, capab.Variant, capab.Channel(), capab.CanWriteBin)
