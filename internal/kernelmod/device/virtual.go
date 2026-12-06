@@ -180,7 +180,25 @@ func (v *DeviceView) Execute(ctx context.Context, h agentAPI.AgentHandle, calls 
 	if v == nil || v.exe == nil {
 		return nil
 	}
-	return v.exe.Execute(ctx, h, v.io, calls)
+	return v.exe.Execute(ctx, h, v.execScope(), calls)
+}
+
+// execScope 派生本实例的执行作用域（io + stages + gate + 身份）。
+//
+// ★ 这是"执行面与渲染面同一把尺"的落点：三样都是本视图自己的字段
+//
+//	（io 已注闸门闭包、stages 已按实例插件表过滤、gate 是同一道闸）。
+func (v *DeviceView) execScope() ExecScope {
+	if v == nil {
+		return ExecScope{}
+	}
+	return ExecScope{
+		IO:      v.io,
+		Stages:  v.stages,
+		Gate:    v.gate,
+		AgentID: v.agentID,
+		IsChild: v.isChild,
+	}
 }
 
 // ───────────────────────── ch 面 ─────────────────────────

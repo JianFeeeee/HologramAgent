@@ -53,11 +53,43 @@ type ExecDeps struct {
 //	由 `architecture/test/（无自动守护，靠 review）` 钉住。
 type AgentHandle = agentAPI.AgentHandle
 
+// ExecScope 是**实例作用域**：执行一条工具时需要的实例事实。
+//
+// ★ 为什么不塞进 ExecDeps：ExecDeps 是进程级设施（装配期注入一次），
+//
+//	Stages 却是**每实例一份**的过滤视图（按 agentID 裁插件表），Gate 也按
+//	agentID 判输出授权。混进 ExecDeps 就是"执行面裁了、渲染面没裁"那类形态。
+//
+// ★ IO 用 *IOView 而不是全局表：视图已注 OutputAllowed 闸门闭包，
+//
+//	"看得见"与"调得到"是同一判定的两次使用。
+//
+// ★ agentID / isChild 为什么也在这里：device 跑 before/after_output 阶段时
+//
+//	要往 StageContext 填身份（插件据此分辨"这一步是谁执行的"）。
+//	基座的 RunStage 会 stamp，但 device 不能回调基座（那是倒挂）⇒ 身份由
+//	VirtualDevice(agentID, isChild, …) 派生时一并带下来。
+type ExecScope struct {
+	IO      *agentIO.IOView        // 已注闸门闭包的实例视图
+	Stages  *VirtualStageHost      // 已按实例插件表过滤
+	Gate    kernelapi.SecurityGate // 输出授权 + Store().Fill 密钥回填
+	AgentID string
+	IsChild bool
+}
+
+// gateStore 取密钥库（未装配闸门 ⇒ nil，与"安全未启用 ⇒ 恒放行"同口径）。
+func (s ExecScope) gateStore() kernelapi.SecretStore {
+	if s.Gate == nil {
+		return nil
+	}
+	return s.Gate.Store()
+}
+
 // Execute 执行一批工具调用，返回与入参**同序**的结果。
 //
-// view 是**调用方实例的 IO 视图**（由 `DeviceView.Execute` 传自己的 v.io）。
+// scope 是**调用方实例的作用域**（由 `DeviceView.Execute` 传自己的 v.io/v.stages/v.gate）。
 //
-// ★ 为什么视图由调用方给、而不是执行链自己派生：
+// ★ 为什么 scope 由调用方给、而不是执行链自己派生：
 //
 //	面即边界。执行链是**进程级**设施，它不知道该实例的授权事实该怎么裁；
 //	自派生一份视图的后果实测过 —— `VirtualIO(agentID, !isChild, nil)` 少了
@@ -65,16 +97,16 @@ type AgentHandle = agentAPI.AgentHandle
 //	同形，门禁静默失效（子实例点名调 devicedetect 照样执行成功）。
 //	传进来的视图已经过 device 的闸门接线，能执行什么与看得见什么是同一件事。
 //
-// view 为 nil（无内核的判定标准/独立工具）⇒ 不做设备工具裁剪，与改造前一致。
+// scope 为 nil（无内核的判定标准/独立工具）⇒ 不做设备工具裁剪，与改造前一致。
 func (x *Executor) Execute(ctx context.Context, h AgentHandle,
-	view *agentIO.IOView, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
+	scope ExecScope, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if x == nil || x.deps == nil {
 		return failAll(calls, "工具执行设施未注入依赖（装配错误）：本次调用未执行")
 	}
 	if h == nil {
 		return failAll(calls, "工具执行缺少实例句柄（装配错误）：本次调用未执行")
 	}
-	return runBatch(ctx, x.deps, h, view, calls)
+	return runBatch(ctx, x.deps, h, scope, calls)
 }
 
 // failAll 给每条调用一个**响亮**的失败结果（不静默返回空）。
