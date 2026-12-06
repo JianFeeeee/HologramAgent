@@ -6368,6 +6368,9 @@ function renderOps() {
 	var k = state.kernel || {};
 	var b = k.build || {};
 	var rt = k.runtime || {};
+	// ★ 运行时长在 /kernel **顶层**（sdk.KernelStatus.Uptime），不在 sections 的
+	//   runtime 段里 —— 此前读 rt.uptime 拿不到，运维页显示 "-"。
+	var uptime = k.uptime || rt.uptime || "-";
 	var html =
 		// ── 顶栏：版本 + 运行时数字 + 内核动作（横向排布，不再三个孤零零的竖排卡片）──
 		'<div class="ops-top">' +
@@ -6376,7 +6379,7 @@ function renderOps() {
 		'<div class="ops-stat"><span class="ops-stat-k">Goroutines</span>' +
 		'<span class="ops-stat-v" id="ops-goroutines">-</span></div>' +
 		'<div class="ops-stat"><span class="ops-stat-k">' + __("运行时长", "Uptime") + '</span>' +
-		'<span class="ops-stat-v">' + escHtml(rt.uptime || "-") + "</span></div>" +
+		'<span class="ops-stat-v">' + escHtml(uptime) + "</span></div>" +
 		'<div class="ops-actions">' +
 		'<button class="btn btn-sm" onclick="kernelUpdateCheck()" id="ko-update-check">' + __("检查更新", "Check") + "</button>" +
 		'<button class="btn btn-sm btn-primary" onclick="kernelUpdateApply()" id="ko-update-apply">' + __("立即更新", "Update now") + "</button>" +

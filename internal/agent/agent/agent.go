@@ -36,7 +36,12 @@ type Agent struct {
 	// child.LogIdentity 里，这里嵌入一份，让主 agent 与子 agent 用同一个入口。
 	logIdentity child.LogIdentity
 
-	id              types.AgentID
+	id types.AgentID
+	// startedAt 是本实例的构造时刻 —— 内核状态里的 Uptime/StartTime 由它算。
+	//
+	// ★ 此前 GetKernelStatus 传的是 time.Now()，于是 time.Since(startTime) 恒约等于 0，
+	//   「运行时长」永远显示接近 0（运维页实测）。启动时刻必须在构造时记一次。
+	startedAt       time.Time
 	provider        agentAPI.Provider
 	providerManager *agentProvider.ProviderManager
 	io              *agentIO.IOManager
@@ -546,7 +551,8 @@ func New(cfg AgentConfig) *Agent {
 	// 等现读方法里 —— 那里是唯一的"默认值推导"落点。
 
 	a := &Agent{
-		id: cfg.ID,
+		id:        cfg.ID,
+		startedAt: time.Now(),
 
 		// extractor / norm 是**语义计算能力**（docs §2 结论 4：
 		// AgentConfig 不许放设施句柄）⇒ 由装配点在 New 之后 MountSemantic 挂载。
