@@ -51,7 +51,9 @@ var (
 	// 1.3.0：内核实现了 SDK 1.3.0 的全部新增面 —— InjectOptions.Priority 的
 	//        分级中断调度、PriorityL1-L4 常量的语义，以及 UnregisterOutputChannel
 	//        在通道登记表 + io 设备表上的注销。同样：不调新面就不受影响。
-	SDKCompatibleVersion = "1.3.0"
+	// 1.4.0：内核内核已升级到 1.4.0 线（agent 类型正规化 / safemode / 状态段
+	//        重构等），SDK 仓 meta.Version 亦为 1.4.0；声明兼容到 1.4.0。
+	SDKCompatibleVersion = "1.4.0"
 
 	// SourceURL 是本内核构建所对应的源码地址。
 	//
