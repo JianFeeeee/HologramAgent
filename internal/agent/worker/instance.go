@@ -62,6 +62,14 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int) (*workerEn
 	a.SetPreferredProvider(parent.PreferredProvider())
 
 	ent := newWorkerEntry(id, a, m, string(parent.ID()), childIO, ctx, cancel)
+	// ★ 交出刚造的实例（两阶段装配）：registry.Instantiate 在 construct 之后
+	//   经 NewlyCreated 取它来**用实例的真 id 转交授权**。
+	//   ★ 漏这一步的后果（实测）：NewlyCreated 返回的是**上一个**实例，
+	//     授权就写到别的 agent 名下，worker 自己查不到 → fail-open 全量。
+	//   resident / rtchild / 插件类型都调了，worker 此前漏了。
+	if im := m.A.EnsureInstanceManager(); im != nil {
+		im.MarkCreated(a)
+	}
 	// ★ 载体回指：父侧任务表用它读产出。
 	_ = parentChannel
 	return ent, nil
