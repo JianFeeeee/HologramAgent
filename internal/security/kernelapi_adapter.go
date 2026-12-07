@@ -77,19 +77,9 @@ func (g gateAdapter) ScanContentForAgent(agentID string, isChild bool, ins model
 	return g.rt.ScanContentForAgent(agentID, isChild, ins, text)
 }
 
-func (g gateAdapter) DeclareOutputs(agentID string, outputs []string) {
-	g.rt.DeclareOutputs(agentID, outputs)
-}
-
-func (g gateAdapter) ReleaseOutputs(agentID string) { g.rt.ReleaseOutputs(agentID) }
-
 // ScrubLog 转发到 Runtime（日志脱敏的唯一入口，见 logscrub.go）。
 func (g gateAdapter) ScrubLog(text, where string) string {
 	return g.rt.ScrubLog(text, where)
-}
-
-func (g gateAdapter) CheckOutput(agentID string, channel string) model.Decision {
-	return g.rt.CheckOutput(agentID, channel)
 }
 
 // Registry 暴露记录表的写面（agent 登记/删除用；未注入 ⇒ nil）。

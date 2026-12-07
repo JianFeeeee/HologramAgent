@@ -69,7 +69,7 @@ func (a *Agent) MountDeviceFace(deriver any) error {
 	}
 	// 「根实例看得见全部通道」由 device 侧按 isChild 推导；
 	// 出站授权是本实例的父声明事实。
-	a.deviceFace = der.VirtualDevice(string(a.id), a.IsChildAgent(), a.allowedOutputs)
+	a.deviceFace = der.VirtualDevice(string(a.id), a.IsChildAgent())
 	return nil
 }
 
@@ -189,7 +189,7 @@ func (a *Agent) deriveDeviceFaceFromKernel() kernelapi.DeviceFace {
 	if !ok {
 		return nil
 	}
-	return der.VirtualDevice(string(a.id), a.IsChildAgent(), a.allowedOutputs)
+	return der.VirtualDevice(string(a.id), a.IsChildAgent())
 }
 
 // pluginVisibleVia 在某个插件面上问"这个插件可见吗"。

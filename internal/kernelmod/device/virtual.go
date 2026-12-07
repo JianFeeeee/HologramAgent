@@ -82,6 +82,9 @@ type DeviceView struct {
 	sourceTools *kit.ToolRegistry
 	// gate 是安全闸门（输出授权判定点，见 Device.gate 的注释）。
 	gate kernelapi.SecurityGate
+
+	// outputs 是输出授权表（真实指针，不复制 —— 与 io/plugins 同纪律）。
+	outputs *outputGrantTable
 }
 
 // VirtualDevice 返回某实例视角的虚拟设备管理器。
@@ -97,7 +100,7 @@ type DeviceView struct {
 //
 //	  ⇒ 每个实例的设备面恒 nil ⇒ 渲染退回全局表、插件门禁恒放行。
 //	  判定标准发现不了它（判定标准自己直接用 `*device.Device`，不经接口断言）。
-func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []string) kernelapi.DeviceFace {
+func (d *Device) VirtualDevice(agentID string, isChild bool) kernelapi.DeviceFace {
 	if d == nil {
 		return nil
 	}
@@ -105,18 +108,20 @@ func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []st
 	// 插件视图的写权限只给主 agent（它是唯一调 admin_child 的实例）。
 	var iov *agentIO.IOView
 	if d.io != nil {
-		// ★ 不把授权副本传给视图（device_facts，用户裁定 2026-12-03）：
-		//   授权**事实**只有一份（`AgentFacts.AllowedOutputs`，由 security 持有），
-		//   **判定**只有一处（`security.CheckOutput`，由本视图的 gate 调用）。
-		//   再传一份 `allowed` 副本就是第二个答案 —— 改一处另一处不跟。
-		iov = d.io.VirtualIO(agentID, !isChild, nil)
-		// ★ 判定委托给闸门（唯一实现）：视图不再持有授权副本。
-		if d.gate != nil && agentID != "" {
-			g, aid := d.gate, agentID
-			iov.SetAllowedFunc(func(ch string) bool { return g.CheckOutput(aid, ch).Allowed })
+		// ★ 授权表是 device 自己的（outputGrantTable）。视图的 allowedFn
+		//   直接查它 —— 不再回调 security（那会让 security 反过来持有
+		//   device，形成双向耦合）。根实例未声明=完整授权、子实例未声明=无。
+		iov = d.io.VirtualIO(agentID, !isChild)
+		if agentID != "" {
+			dd := d
+			iov.SetAllowedFunc(func(ch string) bool {
+				if allowed, known := dd.outputs.allowed(agentID, ch); known {
+					return allowed
+				}
+				return true // 未声明 ⇒ fail-open
+			})
 		}
 	}
-	_ = allowedOutputs
 	v := &DeviceView{
 		io:          iov,
 		plugins:     d.virtualPlugins(agentID),
@@ -125,6 +130,7 @@ func (d *Device) VirtualDevice(agentID string, isChild bool, allowedOutputs []st
 		isChild:     isChild,
 		sourceTools: d.tools,
 		gate:        d.gate,
+		outputs:     d.outputs,
 	}
 	// 阶段管道视图：按本实例的插件表过滤条目（与工具/通道同一把尺）。
 	if pv := v.plugins; pv != nil {
@@ -193,11 +199,12 @@ func (v *DeviceView) execScope() ExecScope {
 		return ExecScope{}
 	}
 	return ExecScope{
-		IO:      v.io,
-		Stages:  v.stages,
-		Gate:    v.gate,
-		AgentID: v.agentID,
-		IsChild: v.isChild,
+		IO:              v.io,
+		Stages:          v.stages,
+		Gate:            v.gate,
+		AgentID:         v.agentID,
+		IsChild:         v.isChild,
+		OutputAllowedFn: v.OutputAllowed,
 	}
 }
 
@@ -209,15 +216,14 @@ func (v *DeviceView) Channels() []agentIO.ChannelInfo {
 		return nil
 	}
 	all := v.io.ListChannels()
-	if v.gate == nil || v.agentID == "" {
+	if v.agentID == "" || v.outputs == nil {
 		return all
 	}
-	// ★ 按**闸门**过滤（唯一判定点，见 OutputAllowed 的注释）。
-	//   `IOView.ListChannels` 会按它自己那份 `allowed` 副本再筛一次 ——
-	//   那份是同一事实的第二个答案，这里以闸门为准重筛。
+	// ★ 按 device 自己的授权表过滤（唯一判定点）。
+	//   `IOView.ListChannels` 也会按 allowedFn 筛一次（同一个判定）。
 	out := make([]agentIO.ChannelInfo, 0, len(all))
 	for _, ch := range all {
-		if v.gate.CheckOutput(v.agentID, ch.Name).Allowed {
+		if v.outputGrant(ch.Name) {
 			out = append(out, ch)
 		}
 	}
@@ -247,30 +253,40 @@ func (v *DeviceView) GetDevice(name string) agentIO.Device {
 	if v == nil || v.io == nil || name == "" {
 		return nil
 	}
-	// ★ 过闸门（唯一判定点）：视图不再持有授权副本，所以这里显式判。
-	if v.gate != nil && v.agentID != "" && !v.gate.CheckOutput(v.agentID, name).Allowed {
+	// ★ 过授权表（唯一判定点）。
+	if v.agentID != "" && !v.outputGrant(name) {
 		return nil
 	}
 	return v.io.GetDevice(name)
 }
 
-// OutputAllowed 报告本实例能否向该通道输出。
+// OutputAllowed 报告本实例能否向该通道输出（查 device 的授权表）。
 func (v *DeviceView) OutputAllowed(channel string) bool {
 	if v == nil {
 		return false
 	}
-	// ★ 唯一判定点：安全闸门（它读 `AgentFacts.AllowedOutputs`）。
-	//
-	//   此前这里比 `IOView.allowed`（device 自己存的一份副本）——
-	//   于是"授权"有两个答案，改一处另一处不跟。搬进 device 的含义就是
-	//   把这个判定收成一处：device 问闸门，别处不再自己比。
-	if v.gate != nil && v.agentID != "" {
-		return v.gate.CheckOutput(v.agentID, channel).Allowed
-	}
-	if v.io == nil {
+	return v.outputGrant(channel)
+}
+
+// outputGrant 是授权判定的**唯一实现**（视图侧）。
+//
+// 语义（见 outputGrantTable.allowed）：
+//
+//	已声明+命中      ⇒ true
+//	已声明+空集合+根 ⇒ true（兜底持有者）
+//	已声明+空集合+子 ⇒ false（没划就是没有）
+//	从未声明        ⇒ 退回"完整授权"（fail-open，兼容裸实例/单测）
+func (v *DeviceView) outputGrant(channel string) bool {
+	if v == nil {
 		return false
 	}
-	return v.io.OutputAllowed(channel)
+	if v.outputs != nil {
+		if allowed, known := v.outputs.allowed(v.agentID, channel); known {
+			return allowed
+		}
+	}
+	// 从未声明（无表 / 该 agent 没登记）⇒ fail-open（存量契约）。
+	return true
 }
 
 // ───────────────────────── 插件面 ─────────────────────────
@@ -332,6 +348,14 @@ type Device struct {
 	// nil = 未装配（单测/裁剪版）⇒ 退化为"完整授权"（与 fail-open 契约一致）。
 	gate kernelapi.SecurityGate
 
+	// outputs 是**输出通道授权表**（归 device，2026-12-07 从 agent 记录表搬来）。
+	//
+	// ★ 为什么在 device：授权回答"这个 agentID 能向哪些通道发"，而"有哪些
+	//   通道"本来就是 device 的事实（设备表 + 通道登记表都由它持有）。
+	//   放在别处会让判定每次跨模块取两份数据再对齐。
+	//   与 inputch 归属表（ChannelRegistry）**同构**。
+	outputs *outputGrantTable
+
 	// restoreDone 标记"落盘归属已恢复完毕"。
 	//
 	// ★ 在它变 true 之前，`SetOnChange` 钩子**拒绝落盘**（见 mod.go 的注释）：
@@ -354,7 +378,10 @@ type Device struct {
 func NewDevice(io *agentIO.IOManager, plugins kernelapi.PluginHost,
 	tools *kit.ToolRegistry, stages *kit.StageHostType, exe *Executor,
 	gate kernelapi.SecurityGate) *Device {
-	return &Device{io: io, plugins: plugins, tools: tools, stages: stages, exe: exe, gate: gate}
+	return &Device{
+		io: io, plugins: plugins, tools: tools, stages: stages, exe: exe, gate: gate,
+		outputs: newOutputGrantTable(),
+	}
 }
 
 // Tools 返回**全量**设备工具（管理面/状态用；实例视角请走 VirtualDevice）。
@@ -841,6 +868,38 @@ func (v *DeviceView) RestoreChannelsOnReady() (int, int) {
 		return 0, 0
 	}
 	return v.owner.RestoreChannelsOnReady()
+}
+
+// ───────────────────────── 输出授权表（写面）─────────────────────────
+
+// DeclareOutputs 登记某 agent 被授权的输出通道（**基座/registry 收口处调用**）。
+//
+// ★ 这是"授权转交"的唯一落点：`registry.Instantiate` 在 construct 之前
+//
+//	把 admin_child 的 `allowed_outputs` 直接交给这里 —— 五个 agent 类型
+//	**一个都不参与**。此前每个类型各自把它抄进 AgentConfig.AllowedOutputs，
+//	worker 漏抄 ⇒ 静默拿到全部通道（真实事故）。
+func (d *Device) DeclareOutputs(agentID string, channels []string, isChild bool) {
+	if d == nil || d.outputs == nil || agentID == "" {
+		return
+	}
+	d.outputs.declare(agentID, channels, isChild)
+}
+
+// ReleaseOutputs 撤销某 agent 的授权（实例销毁时调）。
+func (d *Device) ReleaseOutputs(agentID string) {
+	if d == nil || d.outputs == nil {
+		return
+	}
+	d.outputs.release(agentID)
+}
+
+// OutputGrants 返回全表副本（审计/诊断用）。
+func (d *Device) OutputGrants() map[string][]string {
+	if d == nil || d.outputs == nil {
+		return nil
+	}
+	return d.outputs.snapshot()
 }
 
 // 编译期钉住派生口（改签名即红）。

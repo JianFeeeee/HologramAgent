@@ -419,12 +419,11 @@ func (a *Agent) CheckOutputGate(channel string) bool {
 	if a == nil {
 		return false
 	}
-	g := a.Gate()
-	if g == nil || a.id == "" {
-		// 未装配闸门 / 无身份（判定标准里的匿名构造）：恒放行。
-		return true
+	// ★ 输出通道授权归 device 的虚拟面（2026-12-07）；无面 ⇒ fail-open。
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.OutputAllowed(channel)
 	}
-	return g.CheckOutput(string(a.id), channel).Allowed
+	return true
 }
 
 // IsKernelLevelSource 报告来源是否内核级（决定能不能声明 L4）。

@@ -49,7 +49,7 @@ func (a *Agent) IOView() *agentIO.IOView {
 	}
 	// 根实例看得见全部通道：它是"未分配通道"的兜底持有者（见 InputChannel
 	// 的 Owner 语义），也需要全局视野做诊断。
-	return real.VirtualIO(string(a.id), !a.IsChildAgent(), a.allowedOutputs)
+	return real.VirtualIO(string(a.id), !a.IsChildAgent())
 }
 
 // kernelIO 取内核唯一的 IOManager（未装配 ⇒ nil）。

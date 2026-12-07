@@ -118,7 +118,6 @@ func (s *Store) Facts(id string) (model.AgentFacts, bool) {
 	}
 	// 拷贝切片：调用方可能长期持有，而登记表是可变的。
 	f := rec.Facts
-	f.AllowedOutputs = clone(f.AllowedOutputs)
 	f.AllowedTools = clone(f.AllowedTools)
 	f.DenyTools = clone(f.DenyTools)
 	return f, true
@@ -184,7 +183,6 @@ func (s *Store) snapshotLocked() []model.AgentRecord {
 	for _, r := range s.recs {
 		cp := *r
 		cp.Arg = cloneArg(r.Arg)
-		cp.Facts.AllowedOutputs = clone(r.Facts.AllowedOutputs)
 		cp.Facts.AllowedTools = clone(r.Facts.AllowedTools)
 		cp.Facts.DenyTools = clone(r.Facts.DenyTools)
 		out = append(out, cp)

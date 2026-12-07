@@ -231,7 +231,6 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		WorkDir: opts.WorkDir,
 		// ★ **不给 LightMemory**：驻留子的图记忆经由主 agent 的 `graph_*`
 		//   槽内工具（handle + map），它不认识 GraphDB / LightMemory。
-		AllowedOutputs: opts.AllowedOutputs,
 		// ★ 白/黑名单进 AgentConfig（基座渲染侧要读；原先只存在子载体上，
 		//   于是模型看得见父禁用的工具，执行时才被拒）。
 		// ★ 七档全部落到 AgentConfig（不是只挑两档）。

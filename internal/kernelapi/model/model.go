@@ -852,8 +852,9 @@ type SecretPattern struct {
 // 现在：一张记录表，事实只有一份。判定标准是「删掉任何一处清理点，同名重建
 // 必须立刻红」。
 type AgentFacts struct {
-	// AllowedOutputs 是输出通道白名单（空 = 完整授权，存量 fail-open 契约）。
-	AllowedOutputs []string
+	// ★ AllowedOutputs 已删（2026-12-07 用户裁定）：输出授权表归 **device**，
+	//   与"有哪些通道"同层；判定归 security 但读 device 的表。
+	//   记录表不再承载输出授权 —— 少一份事实就少一处漂移。
 	// AllowedTools / AddTools / DenyTools 是父为子声明的**工具**授权三档。
 	//
 	// 语义是**表运算**（不是判定链）：

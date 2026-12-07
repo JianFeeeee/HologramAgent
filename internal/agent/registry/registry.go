@@ -170,6 +170,22 @@ type Host interface {
 	WorkDirOf(typeName, id string) string
 }
 
+// OutputGrantHost 是"把授权事实交给 device"的窄接口（由宿主实现）。
+//
+// ★ 为什么在 registry 收口：五个 agent 类型（main/resident/rtchild/
+//
+//	safemode/worker）全经 Instantiate 创建，arg 里都带 `allowed_outputs`。
+//	让每个类型自己抄进 AgentConfig 是**事故源** —— worker 漏抄就静默全开。
+//	在这里一处转交，类型完全不参与授权搬运。
+//
+// registry 不 import device（会倒挂）⇒ 只认这个窄接口；宿主（InstanceManager）
+// 实现它并转给 device。
+type OutputGrantHost interface {
+	// DeclareOutputs 把某实例的授权通道交给 device。
+	// 宿主自己判断该 id 是不是子实例（决定"未声明=无授权"的语义）。
+	DeclareOutputs(agentID string, channels []string, isChild bool)
+}
+
 // ───────────────────────── 类型注册表 ─────────────────────────
 
 var (
@@ -243,6 +259,17 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 	if d.Construct == nil {
 		return "", nil, fmt.Errorf("registry: 类型 %q 没有装配能力", d.Type)
 	}
+
+	// ★ 授权转交**一处收口**（用户裁定 2026-12-07）：五个类型都不再自己抄
+	//   arg 里的授权字段。这里统一解析并交给 device，类型完全不参与。
+	//   `id` 缺失时跳过（construct 失败路径由调用方处理）。
+	if id := strOf(arg, "id"); id != "" {
+		if gh, ok := host.(OutputGrantHost); ok {
+			grant := ParseGrantArg(arg)
+			gh.DeclareOutputs(id, grant.AllowedOutputs, id != "main")
+		}
+	}
+
 	out, err := d.Construct(host, arg)
 	if err != nil {
 		return "", nil, err
