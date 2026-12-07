@@ -25,44 +25,19 @@ package security
 
 import (
 	"strings"
-
-	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
 )
 
-// factsPolicy 把一条 agent 记录的工具事实转成主体策略（零值 = 未声明）。
-func factsPolicy(f model.AgentFacts) PrincipalPolicy {
-	// ★ AddTools 必须一并带上：不带 ⇒ 父给子 declare `add_tools:["cmd_*"]`
-	//   在 security 侧完全无效（"add" 档的作用正是"跳出 allow 的收窄"）。
-	return PrincipalPolicy{
-		AllowTools: f.AllowedTools,
-		AddTools:   f.AddTools,
-		DenyTools:  f.DenyTools,
-	}
-}
-
-// declareChildFacts 由父为子声明工具白/黑名单（写记录表）。
+// declareChildFacts 是**兼容入口**（已无实际写入）。
 //
-// 语义约束（security 保证）：声明只能**收窄** —— 全局 deny 在
-// `checkToolForWithProfile` 的第 ① 步先判，所以父的黑名单对子依然有效。
+// ★ 2026-12-07 用户裁定：工具/插件六档授权表与判定都归 device 的虚拟面
+//
+//	（渲染与执行同一把尺）。security 不再持有任何授权事实 —— 它只管本职：
+//	全局策略 + 档位 + 部署级标签策略。
+//	保留方法只为不破坏 kernelapi.SecurityGate 接口。
 func (r *Runtime) declareChildFacts(childID string, allow, deny []string) error {
-	childID = strings.TrimSpace(childID)
-	if childID == "" {
-		return &policyErr{"security: declare child policy requires a non-empty child id"}
-	}
-	if len(allow) == 0 && len(deny) == 0 {
-		return nil // 父选择不给额外限制
-	}
-	reg, ok := r.writableRegistry()
-	if !ok {
-		// 无记录表（裸 Runtime / 单测）：不给子声明 ⇒ 保持无限制，
-		// 与改造前 `r == nil` 分支的行为逐字一致。
-		return nil
-	}
-	cpAllow, cpDeny := clones(allow), clones(deny)
-	reg.Update(childID, func(rec *model.AgentRecord) {
-		rec.Facts.AllowedTools = cpAllow
-		rec.Facts.DenyTools = cpDeny
-	})
+	_ = childID
+	_ = allow
+	_ = deny
 	return nil
 }
 
@@ -94,12 +69,9 @@ func (r *Runtime) lookup(p Principal) []PrincipalPolicy {
 		return nil
 	}
 	var out []PrincipalPolicy
-	// ① 记录表里的父声明事实（§3.2.2：byID 表已删）。
-	if f, ok := r.agentFacts(p.ID); ok {
-		if pol := factsPolicy(f); len(pol.AllowTools) > 0 || len(pol.AddTools) > 0 || len(pol.DenyTools) > 0 {
-			out = append(out, pol)
-		}
-	}
+	// ★ 父为子声明的六档工具授权**不在这里判**（2026-12-07 用户裁定）：
+	//   授权表归 device，判定也在 device 的虚拟面（渲染与执行同一把尺）。
+	//   security 只管它的本职：全局策略 + 档位 + 部署级标签策略。
 	// ② 部署级标签策略（生命周期不跟随执行体）。
 	if r.principals == nil {
 		return out

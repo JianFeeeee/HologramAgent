@@ -85,6 +85,9 @@ type DeviceView struct {
 
 	// outputs 是输出授权表（真实指针，不复制 —— 与 io/plugins 同纪律）。
 	outputs *outputGrantTable
+
+	// toolGrants 是**工具/插件六档授权表**（与 outputs 并列，2026-12-07）。
+	toolGrants *toolGrantTable
 }
 
 // VirtualDevice 返回某实例视角的虚拟设备管理器。
@@ -131,6 +134,7 @@ func (d *Device) VirtualDevice(agentID string, isChild bool) kernelapi.DeviceFac
 		sourceTools: d.tools,
 		gate:        d.gate,
 		outputs:     d.outputs,
+		toolGrants:  d.toolGrants,
 	}
 	// 阶段管道视图：按本实例的插件表过滤条目（与工具/通道同一把尺）。
 	if pv := v.plugins; pv != nil {
@@ -205,6 +209,7 @@ func (v *DeviceView) execScope() ExecScope {
 		AgentID:         v.agentID,
 		IsChild:         v.isChild,
 		OutputAllowedFn: v.OutputAllowed,
+		ToolVisibleFn:   v.ToolVisible,
 	}
 }
 
@@ -356,6 +361,9 @@ type Device struct {
 	//   与 inputch 归属表（ChannelRegistry）**同构**。
 	outputs *outputGrantTable
 
+	// toolGrants 是**工具/插件六档授权表**（与 outputs 并列，2026-12-07）。
+	toolGrants *toolGrantTable
+
 	// restoreDone 标记"落盘归属已恢复完毕"。
 	//
 	// ★ 在它变 true 之前，`SetOnChange` 钩子**拒绝落盘**（见 mod.go 的注释）：
@@ -380,7 +388,8 @@ func NewDevice(io *agentIO.IOManager, plugins kernelapi.PluginHost,
 	gate kernelapi.SecurityGate) *Device {
 	return &Device{
 		io: io, plugins: plugins, tools: tools, stages: stages, exe: exe, gate: gate,
-		outputs: newOutputGrantTable(),
+		outputs:    newOutputGrantTable(),
+		toolGrants: newToolGrantTable(),
 	}
 }
 
@@ -425,6 +434,10 @@ func (v *DeviceView) computePluginTools() {
 	idx := make(map[string]int, len(all))
 	for _, td := range all {
 		if !v.pluginAllowed(v.sourceTools.ToolPlugin(td.Name)) {
+			continue
+		}
+		// 工具级授权：问虚拟 plghost（它按 Grant.ToolVisible 裁）。
+		if !v.toolVisible(td.Name) {
 			continue
 		}
 		idx[td.Name] = len(out)
@@ -537,6 +550,9 @@ func (v *DeviceView) pluginAllowed(owner string) bool {
 	if owner == "" {
 		return true
 	}
+	if v.toolGrants != nil {
+		return v.toolGrants.pluginVisible(v.agentID, owner)
+	}
 	if v.plugins == nil {
 		return true
 	}
@@ -545,6 +561,32 @@ func (v *DeviceView) pluginAllowed(owner string) bool {
 		return false
 	}
 	return gate.Visible(owner)
+}
+
+// toolVisible 问**虚拟 plghost** 某工具在本实例的工具级授权表里可见吗。
+//
+// ★ device 不自己持有工具授权表 —— 它是虚拟 plghost 的下游消费者，
+//
+//	授权事实唯一在 plghost 的 Grant。无虚拟 plghost / 未实现 ⇒ 不裁（fail-open）。
+func (v *DeviceView) toolVisible(name string) bool {
+	if v == nil || name == "" || v.toolGrants == nil {
+		return true
+	}
+	return v.toolGrants.toolVisible(v.agentID, name)
+}
+
+// ToolVisible 实现 kernelapi.ToolVisibleGate：供基座渲染时问**虚拟 device**
+// 某工具在本实例工具级授权范围内吗。
+//
+// ★ 直接问虚拟 plghost 的 Grant.ToolVisible —— 白/黑名单按**工具名**裁，
+//
+//	与工具来源（插件/内核族/设备/类型私有）无关，与 security 判定同一套
+//	`Grant` 表运算。基座渲染只问本方法，不自持副本。
+func (v *DeviceView) ToolVisible(name string) bool {
+	if v == nil || name == "" {
+		return false
+	}
+	return v.toolVisible(name)
 }
 
 // ───────────────────────── 内核族工具面（算定） ─────────────────────────
@@ -892,6 +934,56 @@ func (d *Device) ReleaseOutputs(agentID string) {
 		return
 	}
 	d.outputs.release(agentID)
+}
+
+// DeclareToolGrant 登记某 agent 的工具/插件六档授权（**registry.Instantiate 收口处调用**）。
+//
+// ★ 与 DeclareOutputs 同一收口点：五个 agent 类型都不参与授权搬运。
+func (d *Device) DeclareToolGrant(agentID, typeName string,
+	allowPlugins, addPlugins, denyPlugins, allowTools, addTools, denyTools []string,
+	typeDeny []string) {
+	if d == nil || d.toolGrants == nil || agentID == "" {
+		return
+	}
+	// 类型固有禁用并入 denyTools（**两者都是"这个实例不许用"**，合并后
+	// 表运算一次完成；不需要两张表分别判）。
+	merged := make([]string, 0, len(denyTools)+len(typeDeny))
+	merged = append(merged, denyTools...)
+	merged = append(merged, typeDeny...)
+	d.toolGrants.declare(agentID, toolGrant{
+		typeName:     typeName,
+		allowPlugins: allowPlugins, addPlugins: addPlugins, denyPlugins: denyPlugins,
+		allowTools: allowTools, addTools: addTools, denyTools: merged,
+	})
+}
+
+// DeclareTypeDeny 登记某类型的**固有禁用**工具（类型注册时声明一次）。
+//
+// ★ 与父的六档授权是两个来源：这是"这个类型天生不许用什么"（如 worker
+//
+//	禁 output_send__），父的授权是"这个实例被授予什么"。device 创建实例时
+//	两者合并（类型固有禁用优先）。
+func (d *Device) DeclareTypeDeny(typeName string, deny []string) {
+	if d == nil || d.toolGrants == nil {
+		return
+	}
+	d.toolGrants.declareTypeDeny(typeName, deny)
+}
+
+// ReleaseToolGrant 撤销某 agent 的工具授权（实例销毁时调）。
+func (d *Device) ReleaseToolGrant(agentID string) {
+	if d == nil || d.toolGrants == nil {
+		return
+	}
+	d.toolGrants.release(agentID)
+}
+
+// ToolGrants 返回六档全表副本（审计/诊断用）。
+func (d *Device) ToolGrants() map[string]toolGrant {
+	if d == nil || d.toolGrants == nil {
+		return nil
+	}
+	return d.toolGrants.snapshot()
 }
 
 // OutputGrants 返回全表副本（审计/诊断用）。

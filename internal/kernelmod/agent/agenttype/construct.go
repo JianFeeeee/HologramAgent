@@ -61,7 +61,6 @@ func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]i
 	// ★ 工作目录由内核分配（用户裁定 2026-11-19）。
 	workDir := strings.TrimSpace(strOf(arg, registry.ArgWorkDir))
 
-	grant := registry.ParseGrantArg(arg)
 	cfg := agent.AgentConfig{
 		ID:      types.AgentID(id),
 		WorkDir: workDir,
@@ -71,14 +70,9 @@ func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]i
 		//   与内置驻留子/rt 同一做法，否则 output_send__* 与设备工具全不可见。
 		KernelSource: string(root.ID()),
 		ParentID:     string(root.ID()),
-		// ★ 七档一个解析点（`registry.ParseGrantArg`）。
-		//   插件类型同样能用 create 参数收窄授权，不能只支持内置那两种。
-		AllowedTools:   grant.AllowedTools,
-		AddTools:       grant.AddTools,
-		DenyTools:      append(append([]string{}, grant.DenyTools...), def.Spec.DenyTools...),
-		AllowedPlugins: grant.AllowedPlugins,
-		AddPlugins:     grant.AddPlugins,
-		DenyPlugins:    grant.DenyPlugins,
+		// ★ 六档授权不在 AgentConfig（2026-12-07）：registry.Instantiate
+		//   已从 arg 收口写进 device 的授权表；类型固有的 Spec.DenyTools
+		//   在类型注册时声明给 device（见 entry.go），创建时自动合并。
 	}
 	// 记忆形态（三档）。
 	applyMemory(&cfg, string(def.Spec.Memory), root, workDir)

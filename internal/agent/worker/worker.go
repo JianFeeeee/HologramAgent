@@ -23,84 +23,6 @@ import (
 // 执行侧走 workerToolReject，两者都从同一份 runnerForbidden 派生。
 // 实测确认"不许再长出第二份"。
 
-// workerDenyRule 是一条工具禁令：匹配方式 + 给模型看的解释。
-//
-// ★ 用结构体把"匹配"和"解释"绑在一起，避免上一版那种三处间接
-// （先查 reason 字符串、再按下标猜分类、再查 hint）。读代码时
-// 一条禁令的全部信息在一行里可见。
-type workerDenyRule struct {
-	class  string // 给模型看的类别（"输出工具" / "系统工具"）
-	tool   string // 精确匹配（prefix=false 时）
-	prefix string // 前缀匹配（prefix=true 时）
-	isPref bool
-	hint   string // 为什么不行、该怎么做
-}
-
-// workerForbidden 是工作式子**唯一**的工具禁令表。
-//
-// 为什么禁这些：
-//
-//	输出工具    结果回父（child_result），子直接对用户说话会与父的回复串台
-//	spawn_child 子不能再 spawn 子（无限递归）
-//	plgreload   插件重载是内核级动作，子无权触发
-var workerForbidden = []workerDenyRule{
-	{
-		// ★ 旧 `spawn_child` 已删（P-4 批：父子只剩 admin_child 族 +
-		//   CallParent 两条协议）。那条禁令原先指向一个**不存在的工具**
-		//   —— 永远不命中，等于这条防线是空的。子确实不能再起子：
-		//   现在它想超轮回，只能走 admin_child，而 admin_child 归
-		//   SideParent（子侧取不到这张表），结构上就做不到。
-		class: "系统工具", tool: "admin_child",
-		hint: "子不能再起子（会无限递归）；需要多步请在本次任务内完成",
-	},
-	{
-		class: "系统工具", tool: "plgreload",
-		hint: "插件重载是内核级动作，只有父能触发",
-	},
-}
-
-// workerOutputDenyHint 是"输出门工具不给工作式子"的理由。
-const workerOutputDenyHint = "结果请直接作为最终答复返回，父会转达用户"
-
-// workerDenyRuleFor 返回命中的禁令（nil = 允许）。
-//
-// ★ 输出门的判定走 `agent.IsOutputGateTool`（**唯一判定标准**，读注册表标记
-//   - 动态生成族），不在本表里写第二份前缀规则 —— 两个类型两份前缀判定
-//     是本仓反复踩的形态。
-func workerDenyRuleFor(name string) *workerDenyRule {
-	if agent.IsOutputGateTool(name) {
-		return &workerDenyRule{class: "输出工具", tool: name, hint: workerOutputDenyHint}
-	}
-	for i := range workerForbidden {
-		r := &workerForbidden[i]
-		if r.isPref {
-			if strings.HasPrefix(name, r.prefix) {
-				return r
-			}
-			continue
-		}
-		if name == r.tool {
-			return r
-		}
-	}
-	return nil
-}
-
-// workerToolAllowed 报告某个工具是否**允许**给工作式子用（定义侧过滤）。
-func workerToolAllowed(name string) bool { return workerDenyRuleFor(name) == nil }
-
-// workerToolReject 在执行侧拒绝被禁工具，返回给模型的**可执行**说明。
-//
-// 返回空串表示放行。文案必须说明"为什么不行、该怎么做"，否则模型会原样
-// 重试同一条被拒的调用（本仓有过"4 次 files_write 失败"的先例）。
-func workerToolReject(ct agentAPI.ToolCall) string {
-	r := workerDenyRuleFor(ct.Name)
-	if r == nil {
-		return ""
-	}
-	return fmt.Sprintf("子 Agent 不允许调用 %s: %s（%s）", r.class, ct.Name, r.hint)
-}
-
 // spawnFromAdmin 落地 `admin_child(type="worker", action="create")`。
 //
 // ★ 旧 `spawn_child` 的替代品。差别不是改名：旧的那条**绕开内核骨架**
@@ -248,7 +170,9 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 			continue
 		}
 		name, _ := fn["name"].(string)
-		if !workerToolAllowed(name) {
+		// ★ 类型固有禁用已声明给 device（Meta.DenyTools），渲染过滤问基座
+		//   ——它问 DeviceFace.ToolVisible（定义侧与执行侧同一把尺）。
+		if !ca.ToolAllowedForRender(name) {
 			continue
 		}
 		childTools = append(childTools, t)

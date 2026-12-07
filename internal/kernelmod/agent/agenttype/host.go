@@ -43,6 +43,8 @@ func (h *Host) Assemble(plugin string, raw any) error {
 	if err != nil {
 		return err
 	}
+	// ★ 类型固有的禁用工具（Spec.DenyTools）进 `Meta.DenyTools`：
+	//   registry.Instantiate 收口时与六档一起交给 device 合并。
 	return registry.Register(toDescriptor(def, capBits))
 }
 
@@ -104,6 +106,9 @@ func toDescriptor(def pubsdk.AgentTypeDef, cap agentIO.OutputCapability) registr
 			NeedsInputCh:  def.NeedsInputCh,
 			NeedsOutputCh: def.NeedsOutputCh,
 			AgentCap:      cap,
+			// ★ 类型固有的禁用工具：registry.Instantiate 收口时与六档一起
+			//   交给 device 合并（类型不在 construct 时抄、不自己判）。
+			DenyTools: def.Spec.DenyTools,
 		},
 		Actions: actions,
 		Construct: func(host registry.Host, arg map[string]interface{}) (string, error) {

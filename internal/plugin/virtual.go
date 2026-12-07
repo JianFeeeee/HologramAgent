@@ -40,6 +40,17 @@ type virtualHost struct {
 	real    *Registry
 	agentID string
 
+	// grant 是本实例的授权**快照**（实例化时取一次，之后纯表运算）。
+	//
+	// ★ 为什么快照 grant 而不是插件全量表：授权是**创建时的事实**
+	//   （admin_child 声明 / SetGrant），变更走 SetGrant + EventPluginsChanged
+	//   通知 → 调用方重拉新的 virtualHost。插件全量表则仍现查 real
+	//   （插件会加载/卸载，不能快照）。
+	//
+	// ★ 快照的收益：`visible`/`List`/`ToolVisible` 都是对这张 grant 做
+	//   表运算，不再每次持锁现查 real —— 渲染与执行读到的是同一份授权。
+	grant Grant
+
 	// writable 表示本虚拟管理器是否允许**写操作**（Reload / Load 等）。
 	//
 	// 只有主 agent 的虚拟管理器可写：它是唯一调 admin_child 的实例
@@ -62,16 +73,19 @@ func (r *Registry) VirtualPlugins(agentID string, writable bool) kernelapi.Plugi
 	if r == nil {
 		return nil
 	}
-	return &virtualHost{real: r, agentID: agentID, writable: writable}
+	v := &virtualHost{real: r, agentID: agentID, writable: writable}
+	if agentID != "" {
+		v.grant, _ = r.GrantOf(agentID)
+	}
+	return v
 }
 
-// grantOf 取本实例的授权（每次现查，不缓存）。
+// grantOf 取本实例的授权（**实例化时已快照**，这里只读字段）。
 func (v *virtualHost) grantOf() Grant {
-	if v == nil || v.real == nil {
+	if v == nil {
 		return Grant{}
 	}
-	g, _ := v.real.GrantOf(v.agentID)
-	return g
+	return v.grant
 }
 
 // visible 报告某插件是否在本实例的可见表里。
@@ -234,6 +248,19 @@ func (v *virtualHost) PluginOfChannel(channel string) string {
 }
 
 func (v *virtualHost) Visible(name string) bool { return v.visible(name) }
+
+// ToolVisible 实现 kernelapi.ToolVisibleGate：某工具在本实例的工具级授权表里。
+//
+// ★ 空 agentID（未声明授权的裸实例）= 不裁剪（存量 fail-open 契约）。
+func (v *virtualHost) ToolVisible(name string) bool {
+	if v == nil || v.real == nil {
+		return false
+	}
+	if v.agentID == "" {
+		return true
+	}
+	return v.grantOf().ToolVisible(name)
+}
 
 // ChannelDecls 转发到真实 Registry（声明是插件注册的全局事实，不按实例裁）。
 //

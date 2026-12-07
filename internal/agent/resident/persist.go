@@ -201,13 +201,9 @@ func (rc *residentChild) toAdminArg() map[string]interface{} {
 	if rc.preferredProvider != "" {
 		arg["preferred_provider"] = rc.preferredProvider
 	}
-	// ★ 白/黑名单的事实源在**基座**（渲染侧要读），子不再各存一份副本。
-	if cfg := rc.agent.Config(); len(cfg.AllowedTools) > 0 {
-		arg["allowed_tools"] = strings.Join(cfg.AllowedTools, ",")
-	}
-	if cfg := rc.agent.Config(); len(cfg.DenyTools) > 0 {
-		arg["deny_tools"] = strings.Join(cfg.DenyTools, ",")
-	}
+	// ★ 白/黑名单的事实源在 device 的授权表（2026-12-07），不在 AgentConfig。
+	//   重建时 registry.Instantiate 会从本 arg 快照里的 allowed_tools/deny_tools
+	//   重新声明，所以这里无需回写。
 	return arg
 }
 

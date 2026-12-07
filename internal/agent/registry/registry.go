@@ -61,6 +61,13 @@ type Meta struct {
 	//   不认识任何一个具体能力名（`rt` 只是 io 包里的一个位）。
 	//   加第三种能力（音频 / 图像 / 结构化）时，本字段与基座代码都不用改。
 	AgentCap io.OutputCapability
+	// DenyTools 是本类型**固有的禁用**工具（支持尾部 `*` 前缀通配）。
+	//
+	// ★ 与父的六档授权是两个来源：这是"这个类型天生不许用什么"
+	//   （如 worker 禁 output_send__* / admin_child / plgreload），
+	//   父的授权是"这个实例被授予什么"。device 创建实例时合并，类型
+	//   不在每次 construct 时抄、也不自己判（2026-12-07 用户裁定）。
+	DenyTools []string
 }
 
 // Action 是**类型独有**的管理动作声明（生成工具 schema 与 _help 用）。
@@ -186,6 +193,16 @@ type OutputGrantHost interface {
 	DeclareOutputs(agentID string, channels []string, isChild bool)
 }
 
+// ToolGrantHost 是"把工具/插件六档授权交给内核"的窄接口（由宿主实现）。
+//
+// ★ 与 OutputGrantHost 同一收口点：六档也不再由类型抄 AgentConfig，
+//
+//	而是 registry.Instantiate 一处解析后交给宿主 → plghost.SetGrant（唯一事实源）
+//	+ security 判定面。worker 漏抄导致"无约束"的事故由此从根上消除。
+type ToolGrantHost interface {
+	DeclareToolGrant(agentID, typeName string, g GrantArg, typeDeny []string)
+}
+
 // ───────────────────────── 类型注册表 ─────────────────────────
 
 var (
@@ -264,9 +281,12 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 	//   arg 里的授权字段。这里统一解析并交给 device，类型完全不参与。
 	//   `id` 缺失时跳过（construct 失败路径由调用方处理）。
 	if id := strOf(arg, "id"); id != "" {
+		grant := ParseGrantArg(arg)
 		if gh, ok := host.(OutputGrantHost); ok {
-			grant := ParseGrantArg(arg)
 			gh.DeclareOutputs(id, grant.AllowedOutputs, id != "main")
+		}
+		if gh, ok := host.(ToolGrantHost); ok {
+			gh.DeclareToolGrant(id, d.Type, grant, d.DenyTools)
 		}
 	}
 

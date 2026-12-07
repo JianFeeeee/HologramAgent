@@ -54,7 +54,6 @@ import (
 	"time"
 
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
-	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
 )
 
 // AgentScope 是**一个 agent 的策略执行视图**。
@@ -73,17 +72,15 @@ type AgentScope struct {
 	isChild bool
 
 	mu sync.RWMutex
+	// longtimeProfile 是父为这个 agent 声明的**跨轮**安全档位。
+	//
+	// ★ 2026-12-07 恢复原设计：它本就该住在 per-agent 视图（AgentScope）里，
+	//   2026-11-18 "五表合一"时误搬进 AgentRecord.Facts（agent 模块）——
+	//   档位是 security 的运行态，不是实例管理事实。AgentFacts 删除后归位。
+	//
+	//   残留防护：`ReleaseAgent` 删视图时档位随之消失（同名重建不继承）。
+	longtimeProfile string
 	// sessionProfile 是本轮输入声明的档位（End 清空）。
-	//
-	// ★ 2026-11-18（§3.2.2）：`longtimeProfile` **字段已删** —— 它现在住在
-	//   `AgentRecord.Facts.LongtimeProfile`（agent 记录表）。
-	//
-	//   删它的收益不是"少一个字段"，而是**消灭一类残留**：原先 agent 回收后
-	//   同名重建会继承上一代的常年档（**提权**），因为档位以"调用方给的名字"
-	//   为键存在这里。现在档位随记录走，`Remove(id)` 一次清干净。
-	//
-	//   session 档位则**刻意留下**：它是"这一轮的事实"（输入载荷携带），
-	//   没有别的落点，且 End 必须清它。
 	sessionProfile string
 	// sessionExpires 是 session 档位的 TTL 到期时刻（0 = 不过期）。
 	//
@@ -111,6 +108,18 @@ func (r *Runtime) ForAgent(agentID string, isChild bool) *AgentScope {
 	sc := &AgentScope{rt: r, agentID: agentID, isChild: isChild}
 	r.scopesByAgent[agentID] = sc
 	return sc
+}
+
+// scopeFor 返回**已存在**的视图（不存在 ⇒ nil，不创建）。
+//
+// ★ 判定路径用它：判定不该顺手创建视图（否则"没声明的 agent"也被建一份）。
+func (r *Runtime) scopeFor(agentID string) *AgentScope {
+	if r == nil || agentID == "" {
+		return nil
+	}
+	r.scopeMu.Lock()
+	defer r.scopeMu.Unlock()
+	return r.scopesByAgent[agentID]
 }
 
 // ReleaseAgent 销毁一个 agent 的视图（含它的 longtime 档位）。
@@ -211,24 +220,20 @@ func (sc *AgentScope) SetLongtimeProfile(name string) error {
 				"security: 未声明的安全档位 %q（已声明: %v）", name, sc.rt.profiles.Names())}
 		}
 	}
-	reg, ok := sc.rt.writableRegistry()
-	if !ok {
-		// 无记录表（裸 Runtime / 单测）：不存 —— 判定侧同样读不到（fail-open），
-		// 行为与"未设置常年档"逐字一致。
-		return nil
-	}
-	reg.Update(sc.agentID, func(rec *model.AgentRecord) {
-		rec.Facts.LongtimeProfile = name
-	})
+	sc.mu.Lock()
+	sc.longtimeProfile = name
+	sc.mu.Unlock()
 	return nil
 }
 
 // LongtimeProfile 返回跨轮档位名（空 = 未设置）。
 func (sc *AgentScope) LongtimeProfile() string {
-	if sc == nil || sc.rt == nil {
+	if sc == nil {
 		return ""
 	}
-	return sc.rt.factsFor(sc.agentID).LongtimeProfile
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	return sc.longtimeProfile
 }
 
 // SessionProfile 返回本轮档位名（空 = 本轮未声明；已过期视为空）。
@@ -292,20 +297,6 @@ func (r *Runtime) SetAgentIndex(idx kernelapi.AgentIndex) {
 		return
 	}
 	r.agentIndex = idx
-}
-
-// agentFacts 取某 agent 的事实（无记录表 ⇒ 零值 + false）。
-func (r *Runtime) agentFacts(agentID string) (model.AgentFacts, bool) {
-	if r == nil || r.agentIndex == nil {
-		return model.AgentFacts{}, false
-	}
-	return r.agentIndex.Facts(agentID)
-}
-
-// factsFor 取事实；nil Runtime 时返回零值（fail-open 的入口）。
-func (r *Runtime) factsFor(agentID string) model.AgentFacts {
-	f, _ := r.agentFacts(agentID)
-	return f
 }
 
 // writableRegistry 取记录表的**写面**（同一次 Provide 挂的两个名字之一）。

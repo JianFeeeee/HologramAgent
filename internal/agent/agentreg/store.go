@@ -105,24 +105,6 @@ func (s *Store) Remove(id string) {
 	}
 }
 
-// Facts 返回某 agent 的父声明事实（不存在 ⇒ ok=false，调用方按 fail-open 处理）。
-func (s *Store) Facts(id string) (model.AgentFacts, bool) {
-	if s == nil || id == "" {
-		return model.AgentFacts{}, false
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	rec, ok := s.recs[id]
-	if !ok {
-		return model.AgentFacts{}, false
-	}
-	// 拷贝切片：调用方可能长期持有，而登记表是可变的。
-	f := rec.Facts
-	f.AllowedTools = clone(f.AllowedTools)
-	f.DenyTools = clone(f.DenyTools)
-	return f, true
-}
-
 // Present 报告某 agent 是否有记录。
 // ParentOf 返回某 agent 的父（`AgentRecord.ParentID`；根实例 ⇒ ok=false）。
 //
@@ -183,8 +165,6 @@ func (s *Store) snapshotLocked() []model.AgentRecord {
 	for _, r := range s.recs {
 		cp := *r
 		cp.Arg = cloneArg(r.Arg)
-		cp.Facts.AllowedTools = clone(r.Facts.AllowedTools)
-		cp.Facts.DenyTools = clone(r.Facts.DenyTools)
 		out = append(out, cp)
 	}
 	return out

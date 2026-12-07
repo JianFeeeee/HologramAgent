@@ -132,6 +132,17 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScop
 	//
 	//   放这里等于给一条到不了的路径加判定，看着有闸、实际不生效。
 
+	// ①' 工具授权闸（device 的六档 + 类型固有禁用）：
+	//   模型可以**点名**调一个渲染面看不到的工具 —— 没有这道闸，
+	//   `deny_tools`/`allowed_tools` 与类型固有禁用就只在渲染面生效。
+	if scope.ToolVisibleFn != nil && !scope.ToolVisibleFn(tc.Name) {
+		return toolOutcome{
+			Text: fmt.Sprintf("工具 %s 不在本实例的授权范围内（父的授权或类型固有禁用）。"+
+				"请改用其他工具，或让父放宽授权。", tc.Name),
+			Denied: true,
+		}
+	}
+
 	// ② 插件工具。
 	if deps.Tools != nil {
 		if tr := deps.Tools.ToolRegistry(); tr != nil {

@@ -833,57 +833,12 @@ type SecretPattern struct {
 
 // ───────────────────────── agent 登记（C+D，§3.2.2） ─────────────────────────
 
-// AgentFacts 是**父为子声明的全部事实**（纯数据，与 Decision/RoundInput 同层）。
-//
-// ## 为什么集中成一个值（用户裁定：五表合一）
-//
-// 改造前这些事实散在四张表里，各有各的清理点：
-//
-//	outputsByAgent[agentID]   security/outputs.go     输出通道白名单
-//	scopesByAgent[agentID]    security/agentscope.go  档位（session/longtime）
-//	principals.byID[agentID]  security/principal.go   工具 allow/deny
-//	InstanceManager.recs[id]  agent/instances.go      创建参数
-//	child.Registry            agent/child/           存活实例
-//
-// 同一个事件（"某个 agent 实例不在了"）要触发四处清理，散在三个包、三条
-// 路径。漏一处就是残留：同名重建继承上一代的 longtime 档（**提权**）、
-// 继承上一代的输出授权、表单调增长。今天的正确性**靠人记得**。
-//
-// 现在：一张记录表，事实只有一份。判定标准是「删掉任何一处清理点，同名重建
-// 必须立刻红」。
-type AgentFacts struct {
-	// ★ AllowedOutputs 已删（2026-12-07 用户裁定）：输出授权表归 **device**，
-	//   与"有哪些通道"同层；判定归 security 但读 device 的表。
-	//   记录表不再承载输出授权 —— 少一份事实就少一处漂移。
-	// AllowedTools / AddTools / DenyTools 是父为子声明的**工具**授权三档。
-	//
-	// 语义是**表运算**（不是判定链）：
-	//
-	//	表 = (全量 ∩ Allowed) ∪ Add − Deny
-	//
-	// 三档全空 ⇒ 不裁剪（全量）。Deny 作用于当前结果 ⇒ 它既能撤销 Allowed 里的，
-	// 也能撤销 Add 里的，不区分来源。
-	AllowedTools []string
-	AddTools     []string
-	DenyTools    []string
-	// AllowedPlugins / AddPlugins / DenyPlugins 是**插件**授权三档，语义同上。
-	//
-	// ★ 插件维度**优先于**工具维度：插件不被允许时，它注册的一切内容
-	//   （工具 / stage / 通道 / 提示词段 / skill）在该实例都不生效。
-	AllowedPlugins []string
-	AddPlugins     []string
-	DenyPlugins    []string
-	// LongtimeProfile 是本 agent 的跨轮安全档位（空 = 未设置）。
-	LongtimeProfile string
-}
-
 // AgentRecord 是**一条** agent 记录（身份 + 创建参数 + 事实 + 生命周期）。
 type AgentRecord struct {
 	ID       string                 `json:"id"`
 	Type     string                 `json:"type"`
 	ParentID string                 `json:"parent_id,omitempty"`
 	Arg      map[string]interface{} `json:"arg,omitempty"`
-	Facts    AgentFacts             `json:"facts"`
 	// WorkDir 是本 agent 的**工作数据目录**（内核派生并管理，类型只消费）。
 	//
 	// ## 为什么它是记录的一部分，而不是类型自己拼

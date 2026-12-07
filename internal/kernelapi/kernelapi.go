@@ -498,6 +498,17 @@ type SecurityRound interface {
 	CheckContent(ins model.Inspection, text string) ([]model.Finding, bool)
 }
 
+// ToolGrantWriter 是**工具/插件六档授权**的写面（由 device 实现）。
+//
+// ★ registry.Instantiate 一处收口：解析 GrantArg 后写 device（唯一事实源）。
+//
+//	device 的虚拟面用它裁工具/插件可见性；判定端不再各持副本。
+type ToolGrantWriter interface {
+	DeclareToolGrant(agentID, typeName string,
+		allowPlugins, addPlugins, denyPlugins, allowTools, addTools, denyTools []string,
+		typeDeny []string)
+}
+
 // SecretStore 是变量库（明文的唯一落盘处）。
 // OutputGrantWriter 是**输出授权表的写面**（由 device 实现）。
 //
@@ -754,13 +765,10 @@ type PromptSections interface {
 //
 // ## 契约（改语义就是改安全行为）
 //
-//   - **fail-open**：记录缺失（裸 agent / 单测）或 AllowedOutputs 为空 ⇒ 放行。
-//     fail-open 是存量契约：`device_id` 缺失、agent 未声明授权，改造前都是放行。
+//   - **fail-open**：记录缺失（裸 agent / 单测）⇒ 放行。
 //   - **deny 优先**：全局 policy deny 先判，再判父声明的 allow，顺序不变。
 //   - **profiles 校验不变**：未声明的档位名照样**响亮报错**。
 type AgentIndex interface {
-	// Facts 返回某 agent 的父声明事实（不存在 ⇒ ok=false）。
-	Facts(agentID string) (model.AgentFacts, bool)
 	// Present 报告某 agent 是否有记录（存活或已知）。
 	Present(agentID string) bool
 	// ParentOf 返回某 agent 的父（用户裁定 A：**"谁是子"这个事实留在内核
@@ -906,6 +914,11 @@ type DeviceFace interface {
 	//   后者是全量表，于是 `deny_plugins:["cli"]` 的实例渲染出来的清单里
 	//   照样有 cli 的工具 —— 模型看得见、调一次被拒一次。
 	PluginTools() []agentIO.ToolDef
+	// ToolVisible 报告某工具是否在本实例**工具级授权**范围内（渲染过滤用）。
+	//
+	// ★ 基座渲染只问本方法（虚拟 device），device 内部再问虚拟 plghost 的
+	//   Grant.ToolVisible —— 基座不再自持白/黑名单副本。
+	ToolVisible(name string) bool
 	// ToolDefOf 取某个**本实例可见**的插件工具声明（不可见 / 不存在 ⇒ nil）。
 	ToolDefOf(name string) *agentIO.ToolDef
 	// ToolOwnerOf 取某个**本实例可见**工具的归属插件名（不可见 / 无归属 ⇒ 空）。
@@ -980,4 +993,14 @@ type VirtualPluginDeriver interface {
 // PluginVisibleGate 回答"某插件对该实例可见吗"（单一方法，便于断言）。
 type PluginVisibleGate interface {
 	Visible(name string) bool
+}
+
+// ToolVisibleGate 回答"某工具对该实例可见吗"（工具级授权，按 Grant.ToolVisible）。
+//
+// ★ 虚拟 plghost 实现它；device 的 DeviceView 用它把插件工具表裁到工具级，
+//
+//	再由 DeviceVisible 面直接回答基座 —— 基座渲染只问虚拟 device，不再自持
+//	白/黑名单副本。
+type ToolVisibleGate interface {
+	ToolVisible(name string) bool
 }
