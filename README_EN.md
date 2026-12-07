@@ -42,7 +42,7 @@ crash within 5 minutes stops automatic restarting pending human intervention
 
 ### Context window
 
-`internal/agent/core/context.go`
+`internal/agent/mainagent/ctx/context.go` (main agent) · `internal/agent/resident/ctx/context.go` (resident)
 
 Each event gets two vectors on entry: a dense vector sharing one space with media and cold
 context, and a TF-IDF word vector as fallback. Pruning scores history against the current input
@@ -63,7 +63,7 @@ confirmation.
 
 ### Three layers
 
-`internal/agent/core/context.go` · `internal/memory/coldcontext/` · `internal/memory/graph.go`
+`internal/agent/mainagent/ctx/context.go` · `internal/agent/mainagent/coldcontext/` · `internal/agent/mainagent/memory/graph.go`
 
 | Layer | Holds | Reaches the model | Cooling |
 |---|---|---|---|
@@ -76,7 +76,7 @@ blocks in L2/L3 with their own vectors, searched in the same space as text.
 
 ### Scenes
 
-`internal/memory/scene_emerge.go`
+`internal/agent/mainagent/memory/scene_emerge.go`
 
 A scene is built from five weighted features: channel 1.0, conversation partner 1.0, tools 0.8,
 topic 0.4, time of day 0.2. A scene is created on the second occurrence of the same fingerprint
@@ -89,22 +89,63 @@ only from its own key and does not absorb the full fingerprint. Absorbing it wou
 declared scene match nearly every later turn of that kind at close to 1.0 similarity, and the
 clustering path could never grow narrower scenes.
 
-### Seven stages
+### Nine stages
 
-`internal/agent/core/stages.go`
+Constants live in the SDK (`third_party/hologramagentsdk/sdk/plugin.go`); layered dispatch in `internal/agent/agent/stagekernel.go`
 
-| Stage | When | Plugins can |
-|---|---|---|
-| `on_input` | message arrives | blocklist, rate limit, short-circuit reply |
-| `pre_action` | context ready, before LLM | inject external data |
-| `post_action` | LLM returns text and tool calls | filter, force redirect |
-| `before_toolcall` | before one tool runs | audit, deny, rewrite args |
-| `after_toolcall` | after one tool runs | redact, sort results |
-| `before_output` | final text ready | format adaptation |
-| `after_output` | after sending | statistics |
+| Layer | Stage | When | Plugins can |
+|---|---|---|---|
+| Input | `on_input` | message arrives | blocklist, rate limit, short-circuit reply |
+| LLM | `pre_action` | context ready, before LLM | inject external data |
+| LLM | `post_action` | LLM returns text and tool calls | filter, force redirect |
+| LLM | `on_llm_call` | before the LLM request | rewrite request, audit |
+| Tool | `on_toolcall` | tool call accepted | intercept, rewrite args |
+| Tool | `before_toolcall` | before one tool runs | audit, deny, rewrite args |
+| Tool | `after_toolcall` | after one tool runs | redact, sort results |
+| Output | `before_output` | final text ready | format adaptation |
+| Output | `after_output` | after sending | statistics |
 
 The inner loop is `post_action → [before_toolcall → run → after_toolcall] → post_action`. It exits
 when the model stops calling tools, all calls are denied, or the limit is reached.
+
+## Virtualization layers
+
+The kernel holds each fact exactly once. Every agent instance sees **virtual objects computed
+for its own agentID** — authorization, visibility and trimming live there. The base
+(`internal/agent/agent`) holds no authorization tables of its own.
+
+```text
+Real facts (each owns its own tables)
+  plghost (internal/plugin)              plugins / plugin tools / plugin grants
+  device (internal/kernelmod/device)     devices / channels / inputch ownership /
+                                         output grants / tool grants
+  registry (internal/agent/registry)     kernel-family tools (Handle points at base methods)
+         │
+         │  VirtualDevice(agentID) · VirtualPlugins(agentID)
+         ▼
+Virtual objects (one per instance; table computed at construction, then lookups)
+  DeviceView     → channels / devices / tools / grant visibility
+  virtualHost    → plugin visibility
+         │
+         ▼
+Base (internal/agent/agent): assembles the prompt, drives the LLM, renders the tables the
+                             virtual objects hand it, and passes calls back to DeviceFace.Execute
+```
+
+Hard rules, each one written down after being burned in practice:
+
+- **The grant table belongs to the layer being trimmed**, never to the base. Output-channel
+  grants and the six tool/plugin grant fields live in device; plugin visibility lives in plghost.
+- **Types do not carry authorization.** The five agent types (main / resident / rtchild / worker /
+  safemode) only build their own business; `registry.Instantiate` hands the grant over in one
+  place, registering it under the **instance's real id** (not `arg["id"]` — for a worker that is
+  the task id).
+- **A child instance with no declared output grant has none**; a root with none has full grant.
+- **Orphaned / unassigned channels belong to agent0** (an internal virtual agent whose agentID is
+  all zeros, `type=kernel`). The `unassigned` view of `input_channels` reads its table; the root
+  no longer holds a fallback.
+- **Plugin trimming of prompt sections happens in the base** (`Agent.PromptSections()`), one entry
+  every type shares — not one copy per type.
 
 ## Everything else
 
@@ -112,7 +153,7 @@ when the model stops calling tools, all calls are denied, or the limit is reache
 - **Tools**: files, shell, code, browser (real Chrome), calendar, notes, RSS, music
 - **Modalities**: images, video, voice, screenshots, web pages
 
-28 built-in plugins, 89 model-callable tools. External plugins live one per repo under [github.com/HologramAgent](https://github.com/HologramAgent).
+12 built-in plugins (compiled into `homed`); everything else is an external plugin, one per repo, installed on demand — more plugins means more tools, so the tool count is not pinned here (production: 26 plugins). See [github.com/HologramAgent](https://github.com/HologramAgent).
 
 ## Downloads
 
@@ -159,7 +200,7 @@ Bundled third-party components keep their own licenses; full texts ship in
 | --- | --- | --- |
 | Chinese-CLIP ViT-B/16 (ONNX artifacts) | Apache-2.0 | `/usr/lib/hologram/models/chinese-clip-vit-b16-onnx/` |
 | ONNX Runtime (`libonnxruntime.so`) | MIT | `/usr/lib/hologram/onnxruntime/` |
-| jieba dictionary (embedded in the binary) | MIT | `internal/memory/jiebadict/` |
+| jieba dictionary (embedded in the binary) | MIT | `internal/jiebalib/jiebadict/` |
 | Go dependencies (go-sqlite3, gojieba, bubbletea, …) | MIT / BSD-3 / Apache-2.0 | permissive, AGPL-3.0-compatible |
 
 The package metadata declares this package as `AGPL-3.0-only`.

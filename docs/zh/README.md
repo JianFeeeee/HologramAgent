@@ -4,8 +4,8 @@
 > 本目录是**中文原文，也是唯一权威**；英文侧只做摘要，与本文冲突时以本文为准。
 
 > ⚠️ **代码位置引用普遍已腐烂，不要当现状用。** 本目录记录的是**设计意图与历史**；
-> 实测（2026-12-04）：`internal/agent/core` 已不存在，但 docs 里仍有 58 处引用它；
-> `kernelmod/stagehost|tool-reg|iobus|kernelio` 四个模块名已删，仍有 6 处。
+> 实测（2026-12-07）：`internal/agent/core` 已不存在，但本目录仍有 44 处引用它；
+> `kernelmod/stagehost|tool-reg|iobus|kernelio` 四个模块名已删，仍有 1 处。
 > **判定现状只看 `ARCHITECTURE.md`（且其 §八 是历史快照）+ `go build` + 真内核 e2e。**
 > 引用代码位置时请当"当时的样子"读，不要照着去找文件。
 

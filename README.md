@@ -40,7 +40,7 @@ API 密钥在 WebUI（`http://localhost:8080`）里填。需要 Linux。
 
 ### 上下文窗口
 
-`internal/agent/core/context.go`
+`internal/agent/mainagent/ctx/context.go`（主 agent）· `internal/agent/resident/ctx/context.go`（驻留子）
 
 事件进窗口时算两套向量：稠密向量与媒体、冷上下文共用同一空间；词向量用 TF-IDF
 作退路。裁剪时用当前输入给每条历史事件打分，保留 topK，最近 N 条不参与打分直接保留。
@@ -57,7 +57,7 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 
 ### 三层记忆
 
-`internal/agent/core/context.go` · `internal/memory/coldcontext/` · `internal/memory/graph.go`
+`internal/agent/mainagent/ctx/context.go` · `internal/agent/mainagent/coldcontext/` · `internal/agent/mainagent/memory/graph.go`
 
 | 层 | 持有物 | 进模型的方式 | 冷化 |
 |---|---|---|---|
@@ -70,7 +70,7 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 
 ### 场面
 
-`internal/memory/scene_emerge.go`
+`internal/agent/mainagent/memory/scene_emerge.go`
 
 场面由五个特征构成，权重各不相同：通道 1.0、对话对象 1.0、工具 0.8、话题 0.4、时段 0.2。
 同一指纹出现两次才建场面（`minSceneEvidence = 2`），一次性的交互不建。
@@ -80,22 +80,59 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 声明场景只从键本身解析特征，不吸收整轮指纹。吸收之后它会以接近 1.0 的相似度
 匹配后续所有同类轮次，自行聚类那条路就长不出更细的场面。
 
-### 七个阶段
+### 九个阶段
 
-`internal/agent/core/stages.go`
+常量定义在 SDK：`third_party/hologramagentsdk/sdk/plugin.go`；分层调度在 `internal/agent/agent/stagekernel.go`
 
-| 阶段 | 时机 | 插件可做 |
-|---|---|---|
-| `on_input` | 消息到达 | 黑名单、限流、短路回复 |
-| `pre_action` | 上下文就绪，调 LLM 前 | 注入外部数据 |
-| `post_action` | LLM 返回文本与工具调用 | 敏感词过滤、强制改向 |
-| `before_toolcall` | 单个工具执行前 | 审计、拒绝、改参 |
-| `after_toolcall` | 单个工具执行完 | 脱敏、排序 |
-| `before_output` | 最终文本就绪 | 格式适配 |
-| `after_output` | 已发送 | 统计 |
+| 层 | 阶段 | 时机 | 插件可做 |
+|---|---|---|---|
+| Input | `on_input` | 消息到达 | 黑名单、限流、短路回复 |
+| LLM | `pre_action` | 上下文就绪，调 LLM 前 | 注入外部数据 |
+| LLM | `post_action` | LLM 返回文本与工具调用 | 敏感词过滤、强制改向 |
+| LLM | `on_llm_call` | LLM 请求发出前 | 改请求、审计 |
+| Tool | `on_toolcall` | 工具调用受理 | 拦断、改参 |
+| Tool | `before_toolcall` | 单个工具执行前 | 审计、拒绝、改参 |
+| Tool | `after_toolcall` | 单个工具执行完 | 脱敏、排序 |
+| Output | `before_output` | 最终文本就绪 | 格式适配 |
+| Output | `after_output` | 已发送 | 统计 |
 
 内循环是 `post_action → [before_toolcall → 执行 → after_toolcall] → post_action`，
 模型不再调工具、全部被拒、或达到上限时退出。
+
+## 虚拟化分层
+
+内核里真实事实只有一份，每个 agent 实例看到的是**按它的 agentID 算定的虚拟对象**。
+授权、可见性、裁剪都在虚拟对象里，基座（`internal/agent/agent`）不持有任何授权表。
+
+```text
+真实事实（各自持有自己的表）
+  plghost（internal/plugin）      插件 / 插件工具 / 插件授权
+  device（internal/kernelmod/device）  设备 / 通道 / inputch 归属 / 输出授权 / 工具授权
+  registry（internal/agent/registry） 内核族工具（Handle 指向基座方法）
+         │
+         │  VirtualDevice(agentID) · VirtualPlugins(agentID)
+         ▼
+虚拟对象（每实例一份，实例化时算定表，之后查表）
+  DeviceView     → 通道 / 设备 / 工具 / 授权可见性
+  virtualHost    → 插件可见性
+         │
+         ▼
+基座（internal/agent/agent）：拼提示词、调度 LLM、渲染虚拟对象给的表、
+                               把调用交回 DeviceFace.Execute
+```
+
+几条硬约束（都是实测踩过之后立的）：
+
+- **授权表归被裁剪的那一层**，不归基座。输出通道授权与工具/插件六档授权都在
+  device；插件可见性在 plghost。
+- **类型不搬运授权**。五个 agent 类型（main / resident / rtchild / worker /
+  safemode）只构造自己的业务；授权由 `registry.Instantiate` 一处收口从创建参数
+  转交，用**实例真 id**登记（不是 `arg["id"]` —— 对 worker 那是任务 id）。
+- **子实例未声明输出授权 = 无授权**；根实例未声明 = 完整授权。
+- **悬空/未分配通道挂在 agent0**（`agentID` 全 0，`type=kernel` 的内部虚拟 agent）。
+  `input_channels` 的 `unassigned` 视图读它的表；根 agent 不再兜底持有。
+- **提示词段的插件裁剪在基座**（`Agent.PromptSections()`），所有类型共用同一入口，
+  不在各类型里各写一份。
 
 ## 其余
 
@@ -151,7 +188,7 @@ macOS 要原生构建 `homed`（CGO + sqlite3）。Windows 走 WSL2。
 | --- | --- | --- |
 | Chinese-CLIP ViT-B/16（ONNX 产物） | Apache-2.0 | `/usr/lib/hologram/models/chinese-clip-vit-b16-onnx/` |
 | ONNX Runtime（`libonnxruntime.so`） | MIT | `/usr/lib/hologram/onnxruntime/` |
-| jieba 词库（内嵌进二进制） | MIT | 源码 `internal/memory/jiebadict/` |
+| jieba 词库（内嵌进二进制） | MIT | 源码 `internal/jiebalib/jiebadict/` |
 | Go 依赖（go-sqlite3、gojieba、bubbletea 等） | MIT / BSD-3 / Apache-2.0 | 均为宽松许可，与 AGPL-3.0 兼容 |
 
 发行包在 dep/rpm 元数据里声明本包许可为 `AGPL-3.0-only`。
