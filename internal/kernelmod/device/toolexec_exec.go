@@ -79,6 +79,10 @@ type ExecScope struct {
 	// OutputAllowedFn 是**输出授权判定的唯一入口**（由 DeviceView 注入，
 	// 查 device 自己的授权表）。device/<id> 形态也走它。
 	OutputAllowedFn func(channel string) bool
+
+	// ToolVisibleFn 是**工具授权判定的唯一入口**（查 device 的六档 + 类型固有禁用）。
+	// 执行链在路由前判它 —— 模型点名调一个渲染面看不到的工具必须被拒。
+	ToolVisibleFn func(name string) bool
 }
 
 // gateStore 取密钥库（未装配闸门 ⇒ nil，与"安全未启用 ⇒ 恒放行"同口径）。

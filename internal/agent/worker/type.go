@@ -50,6 +50,14 @@ func workerDescriptor() registry.Descriptor {
 			Type:        TypeName,
 			Description: "一次性局部子 agent：在独立上下文里完成一件具体任务后退役（不常驻、不接通道）",
 			AgentCap:    agentIO.CapText,
+			// ★ 类型固有禁用（2026-12-07 从 workerForbidden 表搬来）：
+			//   registry.Instantiate 收口时与父的六档一起交给 device 合并，
+			//   定义侧渲染与执行侧拦截都问 device —— 类型不再自己判。
+			//
+			//   admin_child  子不能再起子（会无限递归）
+			//   plgreload    插件重载是内核级动作，只有父能触发
+			//   output_send__* 结果回父（child_result），子直接对用户说话会与父串台
+			DenyTools: []string{"admin_child", "plgreload", "output_send__*"},
 		},
 		Actions: []registry.Action{
 			{

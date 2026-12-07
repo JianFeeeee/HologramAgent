@@ -478,6 +478,24 @@ func (m *InstanceManager) DeclareOutputs(agentID string, channels []string, isCh
 	}
 }
 
+// DeclareToolGrant 实现 registry.ToolGrantHost：把六档授权一处转交给 device
+// （唯一事实源；它的虚拟面按此裁工具/插件可见性，渲染与执行同一把尺）。
+//
+// ★ 经 kernelapi 窄接口取设施，agent 包不 import device 具体实现。
+func (m *InstanceManager) DeclareToolGrant(agentID, typeName string, g registry.GrantArg, typeDeny []string) {
+	ks := kstate.Get()
+	if ks == nil {
+		return
+	}
+	if impl, ok := ks.Require(kernelapi.FacDevice); ok && impl != nil {
+		if w, ok := impl.(kernelapi.ToolGrantWriter); ok {
+			w.DeclareToolGrant(agentID, typeName,
+				g.AllowedPlugins, g.AddPlugins, g.DenyPlugins,
+				g.AllowedTools, g.AddTools, g.DenyTools, typeDeny)
+		}
+	}
+}
+
 // snapshotOf 取出一个实例的创建参数副本（不存在 ⇒ nil）。
 func (m *InstanceManager) snapshotOf(id string) map[string]interface{} {
 	reg := m.registry()
@@ -571,6 +589,9 @@ func (m *InstanceManager) releaseOutputGrant(agentID string) {
 	if impl, ok := ks.Require(kernelapi.FacDevice); ok && impl != nil {
 		if w, ok := impl.(kernelapi.OutputGrantWriter); ok {
 			w.ReleaseOutputs(agentID)
+		}
+		if w, ok := impl.(interface{ ReleaseToolGrant(string) }); ok {
+			w.ReleaseToolGrant(agentID)
 		}
 	}
 }

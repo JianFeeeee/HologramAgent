@@ -23,19 +23,6 @@ package agent
 //
 // 支持 `cmd_*` 形式的前缀通配（与 security 的 matchTool 同一约定）。
 
-import "strings"
-
-// splitToolPatterns 把白/黑名单规整成匹配用的形式（去空白、丢空串）。
-func splitToolPatterns(in []string) []string {
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s = strings.TrimSpace(s); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // toolAllowedForRender 报告某个工具名要不要**渲染进工具表**。
 //
 // ★ 它只回答"看不看得见"，不回答"能不能调"（后者是安全模块的闸门）。
@@ -43,34 +30,13 @@ func (a *Agent) toolAllowedForRender(name string) bool {
 	if a == nil || name == "" {
 		return true
 	}
-	for _, pat := range a.toolDenySet {
-		if matchToolPattern(pat, name) {
-			return false
-		}
+	// ★ 直接问**虚拟 device**：它内部问虚拟 plghost 的 Grant.ToolVisible
+	//   （白/黑名单表运算的唯一实现）。基座不再自持 toolAllowSet/toolDenySet 副本。
+	//   无面（独立/单测）⇒ fail-open（不裁）。
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.ToolVisible(name)
 	}
-	if len(a.toolAllowSet) == 0 {
-		return true
-	}
-	for _, pat := range a.toolAllowSet {
-		if matchToolPattern(pat, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// matchToolPattern 匹配一个工具名模式（`*` 只在结尾作为前缀通配）。
-//
-// 与 `security.matchTool` 同一约定：只支持尾部 `*`，不做正则 ——
-// 工具名是标识符，正则在这里只会带来误配与注入面。
-func matchToolPattern(pattern, name string) bool {
-	if pattern == name {
-		return true
-	}
-	if strings.HasSuffix(pattern, "*") {
-		return strings.HasPrefix(name, strings.TrimSuffix(pattern, "*"))
-	}
-	return false
+	return true
 }
 
 // filterToolDefsForRender 按 `toolAllowedForRender` 过滤工具表。
@@ -82,8 +48,8 @@ func matchToolPattern(pattern, name string) bool {
 // 白/黑名单都为空时**原样返回**（零成本，绝大多数 agent 是这种）。
 // FilterToolDefsForRender 按白/黑名单过滤工具表（渲染侧，类型调用）。
 func (a *Agent) FilterToolDefsForRender(tools []interface{}) []interface{} {
-	if a == nil || (len(a.toolAllowSet) == 0 && len(a.toolDenySet) == 0) {
-		return tools
+	if a == nil || a.DeviceFaceOf() == nil {
+		return tools // 无面（独立/单测）⇒ 不裁，与存量一致
 	}
 	out := make([]interface{}, 0, len(tools))
 	for _, raw := range tools {

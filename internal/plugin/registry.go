@@ -767,25 +767,11 @@ func (r *Registry) GrantOf(agentID string) (Grant, bool) {
 	if ok && g != nil {
 		rt = *g
 	}
-	idx := r.agentIndex
 	r.mu.RUnlock()
 
-	// Facts 侧（可能没有：裸实例 / 未推注记录表）。
-	var f model.AgentFacts
-	if idx != nil {
-		if f2, has := idx.Facts(agentID); has {
-			f = f2
-		}
-	}
-	hasFacts := idx != nil
-
-	if !ok && !hasFacts {
-		return Grant{}, false
-	}
-	if !hasFacts {
-		return rt, true
-	}
-	return mergeGrants(grantFromFacts(f), rt), true
+	// ★ 2026-12-07：授权表唯一事实源就是 plghost 的 grants（SetGrant 写入），
+	//   不再 merge 记录表 AgentFacts（已删除）。
+	return rt, ok
 }
 
 func (r *Registry) RegisterNative(name string, factory NativeFactory) {
@@ -2741,34 +2727,7 @@ func (r *Registry) kernelCfgLocked(key string) string {
 //
 //	而 plghost 的 grants map 只由运行期 SetGrant 写。不合成的话
 //	"给子 declare add_tools" 在 plghost 侧完全无效（表里没有）。
-func grantFromFacts(f model.AgentFacts) Grant {
-	return Grant{
-		AllowPlugins: f.AllowedPlugins,
-		AddPlugins:   f.AddPlugins,
-		DenyPlugins:  f.DenyPlugins,
-		AllowTools:   f.AllowedTools,
-		AddTools:     f.AddTools,
-		DenyTools:    f.DenyTools,
-	}
-}
-
-// mergeGrants 合并两份声明（**并集**语义：任一处允许即允许）。
 //
-// ★ 为什么不是"后者覆盖前者"：记录表是**创建时**的静态事实，运行期
-//
-//	SetGrant 是**后来**的放宽/收紧。覆盖会让先声明后收紧的情况丢掉收紧，
-//	反过来会让先收紧后放宽的情况丢掉放宽。逐档取并集是唯一不丢信息的选择。
-func mergeGrants(a, b Grant) Grant {
-	return Grant{
-		AllowPlugins: append(append([]string{}, a.AllowPlugins...), b.AllowPlugins...),
-		AddPlugins:   append(append([]string{}, a.AddPlugins...), b.AddPlugins...),
-		DenyPlugins:  append(append([]string{}, a.DenyPlugins...), b.DenyPlugins...),
-		AllowTools:   append(append([]string{}, a.AllowTools...), b.AllowTools...),
-		AddTools:     append(append([]string{}, a.AddTools...), b.AddTools...),
-		DenyTools:    append(append([]string{}, a.DenyTools...), b.DenyTools...),
-	}
-}
-
 // SetAgentIndex 由 agent 模块**推注**记录表只读面（第 6 层 → 第 4 层）。
 func (r *Registry) SetAgentIndex(idx kernelapi.AgentIndex) {
 	if r == nil {

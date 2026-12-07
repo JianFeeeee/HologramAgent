@@ -442,29 +442,10 @@ type AgentConfig struct {
 	WorkDir string
 	// TaskPrompt 是在固定提示词之上注入的**任务提示词**（驻留子创建时给定）。
 	TaskPrompt string
-	// AllowedTools / AddTools / DenyTools 是**父为本 agent 声明的工具三档**。
-	//
-	// ★ 渲染要读 ⇒ 数据必须在基座（原先是 `residentChild` 的字段，渲染侧拿不到）。
-	// 语义 `(all ∩ allow) ∪ add − deny`，由 `internal/authz` 统一实现
-	// （plghost 的表运算、security 的判定、基座渲染过滤三方共用同一份）。
-	AllowedTools []string
-	// AddTools 是**跳出 AllowTools 收窄**的追加档。
-	//
-	// ★ 缺它的后果（改造前实测）：父给子 declare `add_tools:["cmd_*"]`
-	//   完全无效 —— 记录表里没有、判定里没有、表运算里也没有。
-	AddTools  []string
-	DenyTools []string
 
-	// AllowedPlugins / AddPlugins / DenyPlugins 是**父为本 agent 声明的插件三档**。
-	//
-	// 语义与工具三档同构（同一个 `authz.Table`）。插件档的作用面比工具档大：
-	// 插件不许 ⇒ 它注册的工具 / stage / 通道 / 提示词段 / skill 全都不生效。
-	AllowedPlugins []string
-	AddPlugins     []string
-	DenyPlugins    []string
-
-	// ★ AllowedOutputs 已删（2026-12-07）：输出授权归 device，
-	//   由 registry.Instantiate 从 arg 直接转交，不经 AgentConfig。
+	// ★ 六档授权（AllowedTools/AddTools/DenyTools/AllowedPlugins/AddPlugins/
+	//   DenyPlugins）已删（2026-12-07 用户裁定）：授权表归 device，
+	//   由 registry.Instantiate 从 arg 直接转交，不经 AgentConfig、不经类型。
 	// Agents 是 **agent 记录表**的写面（§3.2.2 唯一事实来源）。
 	//
 	// ## 为什么它必须进 AgentConfig
@@ -569,16 +550,12 @@ func New(cfg AgentConfig) *Agent {
 		cancel:       cancel,
 		// mediaStore 已随 CAS 淘汰：块自带负载。知识层的媒体也已自带字节
 		// （见 knowledge 的媒体侧车），不再需要外部 getter/putter 接线。
-		agentCap:     cfg.AgentCap,
-		toolAllow:    cfg.AllowedTools,
-		toolDeny:     cfg.DenyTools,
-		toolAllowSet: splitToolPatterns(cfg.AllowedTools),
-		toolDenySet:  splitToolPatterns(cfg.DenyTools),
-		selfInputCh:  make(chan SelfInputMsg, 64),
-		cfg:          cfg,
-		cfgStore:     cfg.Cfg,
-		hooks:        Hooks{},
-		lastInput:    make(map[string]time.Time),
+		agentCap:    cfg.AgentCap,
+		selfInputCh: make(chan SelfInputMsg, 64),
+		cfg:         cfg,
+		cfgStore:    cfg.Cfg,
+		hooks:       Hooks{},
+		lastInput:   make(map[string]time.Time),
 	}
 
 	// ★ 阶段管道与插件工具表：装配期注入（内核的 FacStageHost）。
@@ -1018,15 +995,7 @@ func (a *Agent) recordFacts() {
 		ParentID:  a.cfg.ParentID,
 		Lifecycle: "running",
 		Arg:       map[string]interface{}{},
-		Facts: model.AgentFacts{
-			// 七档全写：少写一档的后果是"父声明了、判定看不见"。
-			AllowedTools:   a.cfg.AllowedTools,
-			AddTools:       a.cfg.AddTools,
-			DenyTools:      a.cfg.DenyTools,
-			AllowedPlugins: a.cfg.AllowedPlugins,
-			AddPlugins:     a.cfg.AddPlugins,
-			DenyPlugins:    a.cfg.DenyPlugins,
-		},
+		// ★ 六档授权不在这里（2026-12-07）：归 plghost 的 Grant 表（唯一事实源）。
 	}
 	if err := reg.Register(rec); err != nil {
 		log.Printf("[agent] register agent record %q failed: %v", a.id, err)

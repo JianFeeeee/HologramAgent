@@ -183,10 +183,7 @@ func (r *Runtime) RevokePrincipalPolicy(scope, key string) error {
 
 // HasPrincipalPolicy 报告某 ID 是否有**记录表**声明（诊断/状态面用）。
 func (r *Runtime) HasPrincipalPolicy(id string) bool {
-	if _, ok := r.agentFacts(id); ok {
-		return true
-	}
-	return false
+	return r.scopeFor(id) != nil
 }
 
 // CheckToolFor 按**主体**判定工具是否可用。

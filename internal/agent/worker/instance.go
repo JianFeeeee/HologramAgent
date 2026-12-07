@@ -52,8 +52,6 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int) (*workerEn
 		KernelSource: string(parent.ID()),
 		ParentID:     string(parent.ID()),
 		TaskPrompt:   taskMaxTurnsHint(maxTurns),
-		AllowedTools: nil,
-		DenyTools:    nil,
 	})
 
 	a.MountSurface(childIO, parent.Gate(), parent.AgentsRegistry(), "", parent.LLM())

@@ -633,12 +633,6 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		// ⚠️ 注意 rt 仍走 resolveProviders 的回退链（只是把优先源提前）：
 		// 硬锁定会让"首选源抖动"直接变成"通话中断"。
 		// ★ 同一个注册表指针（不是拷贝）：插件运行时更新的段立刻对子 agent 生效。
-		AllowedTools:   opts.AllowedTools,
-		AddTools:       opts.AddTools,
-		DenyTools:      opts.DenyTools,
-		AllowedPlugins: opts.AllowedPlugins,
-		AddPlugins:     opts.AddPlugins,
-		DenyPlugins:    opts.DenyPlugins,
 		// ★ 工作目录由内核分配（用户裁定 2026-11-19）。
 		WorkDir:      opts.WorkDir,
 		KernelSource: string(m.A.ID()),
