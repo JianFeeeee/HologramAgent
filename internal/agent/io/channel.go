@@ -1031,6 +1031,15 @@ func bindExecCtx(ctx context.Context, args map[string]interface{}) map[string]in
 	return out
 }
 
+// KernelAgentID 是内核内部虚拟 agent（agent0）的 id —— 编号全 0。
+//
+// ★ 它的职责（2026-12-07 用户裁定）：持有**全部未分配/悬空通道**。
+//
+//	彻底虚拟化后，根 agent 只看得到挂给它的通道；而"有哪些通道还没分配"
+//	需要一个持有者 —— 就是 agent0。`input_channels view=all` 与
+//	`admin_child` 的"未分配通道"读的就是它的通道表。
+const KernelAgentID = "00000000"
+
 // ChannelConsolidation 是「记忆整理」这类**自输入**的通道名。
 //
 // ★ 为什么归 io：它是**通道名**（IO 契约的一部分），不是某个类型的私有值。

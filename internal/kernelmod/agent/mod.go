@@ -17,6 +17,7 @@ import (
 	agentProvider "github.com/JianFeeeee/HologramAgent/internal/agent/provider"
 	"github.com/JianFeeeee/HologramAgent/internal/events"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
 	"github.com/JianFeeeee/HologramAgent/internal/security"
@@ -137,6 +138,15 @@ func (Module) Init(k *kstate.State) error {
 	store := agentreg.New()
 	k.Provide(kernelapi.FacAgentRegistry, store)
 	k.Provide(kernelapi.FacAgentIndex, kernelapi.AgentIndex(store))
+
+	// ★ 注册 agent0（内核内部虚拟 agent，type=kernel）：它持有全部未分配
+	//   通道。`input_channels view=all` 与 admin_child 的未分配视图读它的表。
+	//   装配期注册（此时通道还没被插件注册，通道是之后挂到它名下的）。
+	_ = store.Register(model.AgentRecord{
+		ID:        agentIO.KernelAgentID,
+		Type:      "kernel",
+		Lifecycle: "running",
+	})
 
 	mainAgent, err := buildAgent(k, store)
 	if err != nil {

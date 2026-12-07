@@ -160,6 +160,12 @@ func (r *ChannelRegistry) Register(ch InputChannel) error {
 	if ch.Def.Realtime {
 		ch.Capabilities |= CapRT
 	}
+	// ★ 未分配通道挂在 **agent0**（内核内部虚拟 agent）名下（2026-12-07）：
+	//   彻底虚拟化后根 agent 看不到没挂给它的通道，"还没分配"由 agent0 持有，
+	//   `input_channels view=all` 与 admin_child 的未分配视图读它的表。
+	if ch.Owner == "" {
+		ch.Owner = KernelAgentID
+	}
 
 	if old, ok := r.channels[ch.Name]; ok {
 		if ch.Owner == "" {
@@ -297,7 +303,8 @@ func (r *ChannelRegistry) Orphan(name string) error {
 	if !ok {
 		return ErrInputChannelUnknown
 	}
-	ch.Owner = ""
+	// 释放 ⇒ 挂回 agent0（未分配持有者）+ 标记悬空（输入进 stash）。
+	ch.Owner = KernelAgentID
 	ch.Orphaned = true
 	r.channels[name] = ch
 	return nil
@@ -364,6 +371,9 @@ func (r *ChannelRegistry) List() []InputChannel {
 }
 
 // ListByOwner 返回划给某个 agent 的 inputch（owner == "" 时返回**未分配**的）。
+// ListByOwner 列出某 agent 持有的通道。
+//
+// ★ 未分配通道的 Owner 是 `KernelAgentID`（agent0），不是空串。
 func (r *ChannelRegistry) ListByOwner(agentID string) []InputChannel {
 	var out []InputChannel
 	for _, ch := range r.List() {

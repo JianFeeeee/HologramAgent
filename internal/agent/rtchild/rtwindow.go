@@ -69,7 +69,7 @@ func (m *M) evaluateWindow(a *agent.Agent, f *rtFrame) (bool, int) {
 		return false, 0
 	}
 	msgs := make([]agentAPI.Message, 0, len(f.history)+2)
-	msgs = append(msgs, agentAPI.Message{Role: "system", Content: a.SystemPrompt()})
+	msgs = append(msgs, agentAPI.Message{Role: "system", Content: a.SystemPromptWithSections()})
 	msgs = append(msgs, f.history...)
 	msgs = append(msgs, agentAPI.Message{Role: "user", Content: f.input})
 

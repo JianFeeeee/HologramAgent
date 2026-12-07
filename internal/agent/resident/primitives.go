@@ -52,7 +52,8 @@ func (m *M) BuildTaskMemoryContext(f *ResidentFrame, query string, budget int) s
 
 // BuildSystemPrompt 拼本类型的系统提示词（素材继承父，渲染归本类型）。
 func (m *M) BuildSystemPrompt(memContext, input string) string {
-	base := strings.TrimSpace(m.A.SystemPrompt())
+	// ★ 含本实例可见的插件段（skill 索引等）——基座已按插件可见性裁好。
+	base := strings.TrimSpace(m.A.SystemPromptWithSections())
 	if base == "" {
 		base = "You are a resident sub-agent. Answer only from what the tools return."
 	}
