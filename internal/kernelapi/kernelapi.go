@@ -934,6 +934,10 @@ type DeviceFace interface {
 	// ★ 由面按 side 算定：基座不再直连全局 `registry.ToolsFor(side)`，
 	//   否则"本实例该不该看到 secret_* / llm_*"会退化成基座渲染时的临时判断。
 	KernelToolDefs() []KernelToolDef
+	// IsOutputGateTool 报告某工具是不是**主动输出门**（output_send__* 或内核
+	// 标记 OutputGate 的工具）。device 持有工具表（含 OutputGate 标记），
+	// 基座不再自己按前缀 + registry 查表判 —— 那是第二份判定。
+	IsOutputGateTool(name string) bool
 
 	// RegisterExtSlot 把一个**槽内工具**交给内核（由被选中为主 agent 的实例调用）。
 	//

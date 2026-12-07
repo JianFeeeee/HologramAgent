@@ -6,8 +6,6 @@ package agent
 //   类型只调用它，不重复实现 —— 否则"模型看得到什么"会有第二份事实来源。
 
 import (
-	"strings"
-
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 )
 
@@ -120,45 +118,4 @@ func (a *Agent) toolGateAllows(name string) bool {
 		return a.SecretStore() != nil
 	}
 	return true
-}
-
-// outputSendPrefix 是动态生成的输出门工具名前缀。
-//
-// ★ 它**只在一处**（本函数下方）：`output_send__<通道>` 是按通道动态生成的，
-//
-//	没有登记点可以打标记，所以这是唯一必须靠前缀判定的地方 —— 也是唯一允许有的。
-const outputSendPrefix = "output_send__"
-
-// IsOutputGateTool 是「这个工具属于主动输出门吗」的**唯一判定标准**。
-//
-// rtchild / worker 需要剥掉它们（输出走别的管线），主 agent 需要保留它们。
-// 判定标准 = 注册表标记（`registry.Tool.OutputGate`）+ 动态生成的那一族。
-//
-// ★ 为什么集中在这里：原先 rtchild 自己写 `strings.HasPrefix(name, "output_send__")
-//
-//	|| name == "output_list_channels"`，worker 写另一份禁令表 —— 两个类型
-//	两份前缀判定，改名时各漏各的。
-func IsOutputGateTool(name string) bool {
-	if name == "" {
-		return false
-	}
-	if strings.HasPrefix(name, outputSendPrefix) {
-		return true
-	}
-	for _, t := range registry.ToolsFor(registry.SideAny) {
-		if t.Name == name && t.OutputGate {
-			return true
-		}
-	}
-	for _, t := range registry.ToolsFor(registry.SideParent) {
-		if t.Name == name && t.OutputGate {
-			return true
-		}
-	}
-	for _, t := range registry.ToolsFor(registry.SideChild) {
-		if t.Name == name && t.OutputGate {
-			return true
-		}
-	}
-	return false
 }

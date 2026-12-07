@@ -108,6 +108,25 @@ agent 类型层（main/resident/rtchild/worker/safemode）：
 - [ ] 真内核 e2e（mockllm）：output_send ①~⑧、worker 未授权、skill 裁剪、通道归属
 - [ ] 带 onnx 构建 + 部署 + 生产验证
 
+## 四之二、本轮已识别但未做的同形缺陷（下一轮）
+
+### LLM provider 源未虚拟化
+
+`kernelapi.LLMClient` 是内核 llms 模块的设施，接口里 `ActiveSource(agentID)`
+已按 ID 索引，但**基座直接持有全局 client** 并靠 `req.AgentID` 参数区分实例
+（`MountSurface(..., llmClientOf(k))`）。
+
+按虚拟化原则应为：基座从内核拿 `VirtualLLM(agentID)` 派生对象（算定该实例的
+源/model/窗口），只对虚拟对象调 `Complete`/`Stream`，像 device/plghost 一样。
+改动面：llm 模块 + 基座 complete.go，本轮不做。
+
+### SecretStore 归属
+
+`a.SecretStore()`（= `gate.Store()`）是安全模块的凭据库。基座用它做
+`secret_*` 内核族工具（执行体在基座，合理）与记忆清洗。输出 payload 的
+回填已在 device（`outchan.go` 用 `scope.gate.Store().Fill`）。
+是否进一步把基座的 `secret_*` 工具迁进 device，需独立裁定 —— 本轮不动。
+
 ## 五、不做的事
 
 - 不改 security 的工具策略三层机制（profile/principal/policy）——只换它的六档事实来源
