@@ -33,6 +33,7 @@ import (
 	"fmt"
 
 	"github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/pkg/types"
 	"sort"
 	"strings"
 	"sync"
@@ -277,19 +278,6 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 		return "", nil, fmt.Errorf("registry: 类型 %q 没有装配能力", d.Type)
 	}
 
-	// ★ 授权转交**一处收口**（用户裁定 2026-12-07）：五个类型都不再自己抄
-	//   arg 里的授权字段。这里统一解析并交给 device，类型完全不参与。
-	//   `id` 缺失时跳过（construct 失败路径由调用方处理）。
-	if id := strOf(arg, "id"); id != "" {
-		grant := ParseGrantArg(arg)
-		if gh, ok := host.(OutputGrantHost); ok {
-			gh.DeclareOutputs(id, grant.AllowedOutputs, id != "main")
-		}
-		if gh, ok := host.(ToolGrantHost); ok {
-			gh.DeclareToolGrant(id, d.Type, grant, d.DenyTools)
-		}
-	}
-
 	out, err := d.Construct(host, arg)
 	if err != nil {
 		return "", nil, err
@@ -301,6 +289,22 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 		// 没有"刚造的实例"可取 ⇒ 本宿主不支持两阶段（裁剪版内核 / 判定标准）。
 		// 明确跳过，不猜。
 		return out, nil, nil
+	}
+
+	// ★ 授权转交（用户裁定 2026-12-07）：五个类型都不参与搬运。
+	//
+	// ★★ 必须在 **construct 之后**、用**实例的真 id**：
+	//   `arg["id"]` 对某些类型是**任务 id** 而不是实例 id —— worker 的实例
+	//   id 由它自己分配（`child_N`），与 arg 里的任务 id 不同。用 arg["id"]
+	//   写授权表会让该实例查不到自己的授权（fail-open 全量）—— 实测踩到。
+	if id := instanceAgentID(instance); id != "" {
+		grant := ParseGrantArg(arg)
+		if gh, ok := host.(OutputGrantHost); ok {
+			gh.DeclareOutputs(id, grant.AllowedOutputs, id != "main")
+		}
+		if gh, ok := host.(ToolGrantHost); ok {
+			gh.DeclareToolGrant(id, d.Type, grant, d.DenyTools)
+		}
 	}
 	if d.Initialize == nil {
 		return out, nil, nil
@@ -321,6 +325,17 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 	// 启动由内核在**面挂完之后**调（`StartInstance`）；本函数返回的实例
 	// 由调用方决定何时起（装配点/实例管理器各在自己的时机调）。
 	return out, func() { /* 已成功，无回滚动作 */ }, nil
+}
+
+// Identified 是"能报自己 id"的实例（窄接口，避免注册表 import agent 包）。
+type Identified interface{ ID() types.AgentID }
+
+// instanceAgentID 取实例的真 id（不满足 ⇒ 空）。
+func instanceAgentID(instance any) string {
+	if it, ok := instance.(Identified); ok {
+		return string(it.ID())
+	}
+	return ""
 }
 
 // StartInstance 由**内核**在"面已挂好"之后调用（docs §10）。

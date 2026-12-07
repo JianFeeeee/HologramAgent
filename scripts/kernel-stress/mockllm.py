@@ -423,6 +423,16 @@ class H(BaseHTTPRequestHandler):
         #
         # 这组指令验的是：plghost 只记**声明**，device 经虚拟插件管理器建表。
         # 表建对了 ⇒ 通道能被列举、能被划给子、能被发出去。
+        if "!wkdeny" in text and not has_tool_msg:
+            # 建一个 worker（channel=cli，不给 allowed_outputs / allowed_tools），
+            # task 让它点名调 output_send__cli —— 验"类型固有禁用 + 未声明授权"。
+            cid = "wkq-%d" % (int(time.time()) % 1000000)
+            return self._respond(body, content=None, tool_calls=[
+                mk_tool_call(1, "admin_child", {
+                    "type": "worker", "action": "create",
+                    "arg": {"id": cid, "channel": "cli",
+                            "task": "点名调 output_send__cli"}})])
+
         if "!outch" in text and not has_tool_msg:
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "output_list_channels", {})])
