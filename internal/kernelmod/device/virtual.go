@@ -617,6 +617,29 @@ func (v *DeviceView) KernelToolDefs() []kernelapi.KernelToolDef {
 //	device 不持有 agent 层级的设施事实（没有 llm 句柄、没有变量库）。
 //
 //	分工：device 按 side 算"有哪些"，基座按设施算"这一条能不能用"。
+//
+// IsOutputGateTool 实现 kernelapi.DeviceFace：查 device 的算定工具表判输出门。
+//
+// ★ 输出门有两类：① 动态合成的 output_send__<ch>（通道投影，前缀即判据，
+//
+//	这是全仓唯一允许的前缀判定，见 registrytooldefs.go 的说明）；② 内核族
+//	静态登记的 OutputGate 工具（如 output_list_channels）。两者都由 device
+//	一处回答，不再让基座查 registry 表。
+func (v *DeviceView) IsOutputGateTool(name string) bool {
+	if v == nil || name == "" {
+		return false
+	}
+	if strings.HasPrefix(name, "output_send__") {
+		return true
+	}
+	for _, t := range v.kernelTools {
+		if t.Name == name {
+			return t.OutputGate
+		}
+	}
+	return false
+}
+
 func (v *DeviceView) computeKernelTools() {
 	side := registry.SideParent
 	if v.isChild {
