@@ -108,24 +108,30 @@ agent 类型层（main/resident/rtchild/worker/safemode）：
 - [ ] 真内核 e2e（mockllm）：output_send ①~⑧、worker 未授权、skill 裁剪、通道归属
 - [ ] 带 onnx 构建 + 部署 + 生产验证
 
-## 四之二、本轮已识别但未做的同形缺陷（下一轮）
+## 四之二、已澄清：两项**不是**同形缺陷（复核后撤销）
 
-### LLM provider 源未虚拟化
+### LLM provider 源 —— 已是按 agentID 索引的虚拟源
 
-`kernelapi.LLMClient` 是内核 llms 模块的设施，接口里 `ActiveSource(agentID)`
-已按 ID 索引，但**基座直接持有全局 client** 并靠 `req.AgentID` 参数区分实例
-（`MountSurface(..., llmClientOf(k))`）。
+复核 `kernelmod/llm/client.go`：`LLMClient` 是**按值查询的设施**，不是全局表：
+- `ActiveSource(agentID)` 按 ID 查活动源（`activeByAgent` map，client.go:46,58）
+- `Complete/Stream(req)` 的 `req.AgentID` + `req.Preferred` 每次现算候选链
+  （`resolve(req)`，`client.go:127`）—— 没有"每实例可见的源表"需要算定
 
-按虚拟化原则应为：基座从内核拿 `VirtualLLM(agentID)` 派生对象（算定该实例的
-源/model/窗口），只对虚拟对象调 `Complete`/`Stream`，像 device/plghost 一样。
-改动面：llm 模块 + 基座 complete.go，本轮不做。
+基座持 `LLMClient` 相当于持"虚拟源入口"，与 device/plghost 不同（它们有
+需要算定的授权表，不虚拟化会导致渲染/执行分叉）。再造 `VirtualLLM(agentID)`
+只是把 `req.AgentID` 固化进对象，对多轮切源反而不对。**结论：不改。**
 
-### SecretStore 归属
+### SecretStore —— 基座持有是本职，不是越权
 
-`a.SecretStore()`（= `gate.Store()`）是安全模块的凭据库。基座用它做
-`secret_*` 内核族工具（执行体在基座，合理）与记忆清洗。输出 payload 的
-回填已在 device（`outchan.go` 用 `scope.gate.Store().Fill`）。
-是否进一步把基座的 `secret_*` 工具迁进 device，需独立裁定 —— 本轮不动。
+`a.SecretStore()` 的三个消费者都在基座职责内：
+- `mainagent/toolcall.go:193`：工具结果出向脱敏（明文→别名）
+- `agent/kernel_tools.go:90`：`secret_submit/list/forget` 内核族工具（Handle 在基座）
+- `mainagent/distill.go:717`：记忆候选清洗（防明文进长期记忆）
+
+device 侧 `outchan.go` 用的是 `scope.gate.Store().Fill`（执行前回填别名→明文），
+与基座这三个是**不同阶段**（出向 vs 执行前），不是两份事实。**结论：不改。**
+
+> 这两条曾在初稿里误记为"同形缺陷"，复核后撤销 —— 记为去伪存真的结论。
 
 ## 五、不做的事
 
