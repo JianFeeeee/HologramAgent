@@ -439,20 +439,10 @@ type SecurityGate interface {
 	// ScanContentForAgent 做内容审查，返回命中、是否阻断、替换文本。
 	ScanContentForAgent(agentID string, isChild bool, ins model.Inspection, text string) ([]model.Finding, bool, string)
 	// ReleaseOutputs 撤销授权声明（销毁时调，防同名重建继承旧授权）。
-	ReleaseOutputs(agentID string)
-	// DeclareOutputs 登记"这个 agent 被授权了哪些输出通道"（授权事实由父声明）。
-	//
-	// ★ 为什么它属于安全模块（用户裁定 2026-11-17：「设备是否授权不应该
-	//   安全模块负责吗？」）：设备/通道授权是**横在 core 与外部之间**的
-	//   边界判定，与工具策略、路径策略、内容审查同一类。授权事实由 agent
-	//   提供（谁被委派了什么），**判定**由安全模块做。
-	//
-	// 空/nil = 完整授权（默认）。重复声明覆盖（子被缩小授权后重建是常规操作）。
-	DeclareOutputs(agentID string, outputs []string)
-	// CheckOutput 判定某 agent 能否使用某个输出通道（含 `device/<id>` 形态）。
-	//
-	// 未装配安全模块时调用方应视为放行 —— 但那是"未装配"，不是"授权通过"。
-	CheckOutput(agentID string, channel string) model.Decision
+	// ★ 输出/设备通道授权已**整体搬出安全模块**（2026-12-07 用户裁定）：
+	//   表与判定都归 device（与"有哪些通道"同层）。SecurityGate 不再有
+	//   DeclareOutputs / ReleaseOutputs / CheckOutput —— 那会让 security
+	//   反过来持有 device，形成双向耦合。
 	// Archive 是**写前留档**：受保护路径被写之前先备份一份（供 L1 还原）。
 	//
 	// ★ 为什么它属于闸门而不是"另一个设施"：它是**写路径上的数据面动作**，
@@ -509,6 +499,16 @@ type SecurityRound interface {
 }
 
 // SecretStore 是变量库（明文的唯一落盘处）。
+// OutputGrantWriter 是**输出授权表的写面**（由 device 实现）。
+//
+// ★ registry.Instantiate 把 arg 里的授权直接交给它 —— 一处收口，
+//
+//	五个 agent 类型都不参与授权搬运（AgentConfig.AllowedOutputs 已删）。
+type OutputGrantWriter interface {
+	DeclareOutputs(agentID string, channels []string, isChild bool)
+	ReleaseOutputs(agentID string)
+}
+
 type SecretStore interface {
 	// Replace 把明文换成别名，返回替换后的文本与逐条记录。
 	//
@@ -969,7 +969,7 @@ type KernelToolDef struct {
 //
 //	就要求基座 import device 包 —— 那正是要消灭的依赖方向。
 type VirtualDeviceDeriver interface {
-	VirtualDevice(agentID string, isChild bool, allowedOutputs []string) DeviceFace
+	VirtualDevice(agentID string, isChild bool) DeviceFace
 }
 
 // VirtualPluginDeriver 是"按 agentID 派生虚拟插件管理器"的窄契约。

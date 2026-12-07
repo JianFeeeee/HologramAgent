@@ -44,6 +44,7 @@ import (
 
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
+	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 
 	childpkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent/child"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
@@ -455,6 +456,28 @@ func (m *InstanceManager) RecreateChild(typeName, id string) (string, error) {
 	return out, nil
 }
 
+// DeclareOutputs 实现 registry.OutputGrantHost：把实例授权转交 device。
+//
+// ★ 这是"授权转交一处收口"的落点（用户裁定 2026-12-07）：registry.Instantiate
+//
+//	解析 arg 里的 allowed_outputs 后调这里，五个 agent 类型**一个都不参与**。
+//	此前每个类型各自抄进 AgentConfig.AllowedOutputs，worker 漏抄 ⇒ 静默全开。
+//
+// device 经 kstate 设施取（agent 包不 import device 具体类型，只认窄接口）。
+func (m *InstanceManager) DeclareOutputs(agentID string, channels []string, isChild bool) {
+	ks := kstate.Get()
+	if ks == nil {
+		return
+	}
+	impl, ok := ks.Require(kernelapi.FacDevice)
+	if !ok || impl == nil {
+		return
+	}
+	if w, ok := impl.(kernelapi.OutputGrantWriter); ok {
+		w.DeclareOutputs(agentID, channels, isChild)
+	}
+}
+
 // snapshotOf 取出一个实例的创建参数副本（不存在 ⇒ nil）。
 func (m *InstanceManager) snapshotOf(id string) map[string]interface{} {
 	reg := m.registry()
@@ -533,7 +556,23 @@ func (m *InstanceManager) Forget(id string) {
 	if reg := m.registry(); reg != nil {
 		reg.Remove(id)
 	}
+	// 输出授权随实例记录一起消失（唯一清理点）—— device 的授权表也是表，
+	// 不在这里撤就会留下幽灵记录（同名重建虽被 declare 覆盖，但审计会看到）。
+	m.releaseOutputGrant(id)
 	m.persist()
+}
+
+// releaseOutputGrant 撤销某实例在 device 授权表里的登记。
+func (m *InstanceManager) releaseOutputGrant(agentID string) {
+	ks := kstate.Get()
+	if ks == nil {
+		return
+	}
+	if impl, ok := ks.Require(kernelapi.FacDevice); ok && impl != nil {
+		if w, ok := impl.(kernelapi.OutputGrantWriter); ok {
+			w.ReleaseOutputs(agentID)
+		}
+	}
 }
 
 func (m *InstanceManager) Records() []registry.Record {

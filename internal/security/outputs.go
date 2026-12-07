@@ -1,95 +1,19 @@
 package security
 
-// outputs.go —— **输出/设备授权**归安全模块（用户裁定 2026-11-17）。
+// outputs.go —— **中断级别**的授权夹取（归安全模块）。
 //
-// ## 用户原话
+// ## 输出/设备通道授权已搬走（2026-12-07 用户裁定）
 //
-// > 「设备是否授权不应该安全模块负责吗？」
+// 输出通道的授权**表与判定**都归 device（它与"有哪些通道"同层，表与
+// inputch 归属表同构）。此前它在 security + agent 记录表之间来回搬，
+// 造成"worker 未声明 ⇒ 静默全开"的事故。
 //
-// 对。在此之前授权判定是 **agent 自己的**一个字段比较（`IsOutputAllowed`
-// 遍历 `a.allowedOutputs`），于是：
-//
-//	· 授权判定分散在两处（agent 的工具闸 + SDK 的 ToolAPI.CanUse），
-//	  它们靠"晚绑定闭包注入"维持一致（`SetDeviceAuthQuery`）
-//	· 插件侧那条路径要绕一大圈（SDK 不能依赖 agent，只能注入查询函数）
-//	· 审计面上看不到"某 agent 被授权了什么"（那是 agent 的私有字段）
-//
-// 现在：授权**事实**由 agent/父声明（`DeclareOutputs`），**判定**在安全模块
-// （`CheckOutput`），与工具策略 / 路径策略 / 内容审查同一层。
-//
-// ## 语义（与改造前逐字一致，不改变任何行为）
-//
-//	空/nil 授权集合  ⇒ 完整授权（放行）
-//	非空             ⇒ 白名单（只放行列出的通道）
-//	未声明           ⇒ 放行（该 agent 没被声明过，与"空集合"同义）
-//
-// ★ fail-open 是存量契约的一部分：`device_id` 缺失、agent 未声明授权，
-//   改造前都是放行。改语义会让现网插件集体失效，因此这里**只搬位置不改语义**。
+// 本文件现在只剩 `ClampPriority` —— 它是**注入侧**的授权判定
+//（L4 只能内置插件/父声明），与工具/通道无关，属于安全模块的本职。
 
 import (
 	"strings"
-
-	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
 )
-
-// DeclareOutputs 登记某 agent 被授权使用的输出通道（父在创建子时声明）。
-//
-// ★ 2026-11-18（§3.2.2 五表合一）：**不再有 outputsByAgent 表**。
-//
-//	授权是 `AgentRecord.Facts.AllowedOutputs` 的一个字段，清理点只有
-//	"记录消失"一处。本方法保留同名入口（调用方表达的是"声明这件事"），
-//	落点改到记录表。
-//
-// 无记录表（裸 Runtime / 单测）⇒ 静默不做：判定侧同样 fail-open，
-// 行为与改造前"未声明 = 完整授权"逐字一致。
-func (r *Runtime) DeclareOutputs(agentID string, outputs []string) {
-	if r == nil || agentID == "" {
-		return
-	}
-	if reg, ok := r.writableRegistry(); ok {
-		cp := make([]string, len(outputs))
-		copy(cp, outputs)
-		reg.Update(agentID, func(rec *model.AgentRecord) {
-			rec.Facts.AllowedOutputs = cp
-		})
-	}
-}
-
-// ReleaseOutputs 撤销某 agent 的授权声明。
-//
-// ★ 现在它**什么都不用做**：记录被删除时授权随之消失（单一事实来源）。
-//
-//	保留入口是为了不动调用点语义（一处 Remove 覆盖全部事实）。
-func (r *Runtime) ReleaseOutputs(agentID string) {
-	// 授权随记录走：见 AgentRegistry.Remove（唯一清理点）。
-	_ = agentID
-}
-
-// CheckOutput 判定某 agent 能否使用某个输出通道。
-//
-// `channel` 可以是普通通道名（`qq` / `webui`），也可以是设备形态
-// （`device/<id>`）—— 两者是同一道闸的不同取值（改造前就是如此）。
-func (r *Runtime) CheckOutput(agentID string, channel string) model.Decision {
-	if r == nil {
-		return model.Decision{Allowed: true}
-	}
-	allowed := r.factsFor(agentID).AllowedOutputs
-
-	// 空集合 = 完整授权（存量契约：默认完整授权、父可收窄）。
-	if len(allowed) == 0 {
-		return model.Decision{Allowed: true}
-	}
-	for _, c := range allowed {
-		if c == channel {
-			return model.Decision{Allowed: true}
-		}
-	}
-	return model.Decision{
-		Allowed: false,
-		Reason: "agent " + agentID + " is not authorized for output channel " + channel +
-			" (see output_list_channels for the channels this agent may use)",
-	}
-}
 
 // ───────────────────── 中断级别的授权夹取 ─────────────────────
 

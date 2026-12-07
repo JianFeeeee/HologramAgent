@@ -72,9 +72,13 @@ type AgentHandle = agentAPI.AgentHandle
 type ExecScope struct {
 	IO      *agentIO.IOView        // 已注闸门闭包的实例视图
 	Stages  *VirtualStageHost      // 已按实例插件表过滤
-	Gate    kernelapi.SecurityGate // 输出授权 + Store().Fill 密钥回填
+	Gate    kernelapi.SecurityGate // 仅用于 Store() 密钥回填（授权判定不靠它）
 	AgentID string
 	IsChild bool
+
+	// OutputAllowedFn 是**输出授权判定的唯一入口**（由 DeviceView 注入，
+	// 查 device 自己的授权表）。device/<id> 形态也走它。
+	OutputAllowedFn func(channel string) bool
 }
 
 // gateStore 取密钥库（未装配闸门 ⇒ nil，与"安全未启用 ⇒ 恒放行"同口径）。

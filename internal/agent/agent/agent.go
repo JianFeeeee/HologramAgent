@@ -155,10 +155,9 @@ type Agent struct {
 	// 人格落库面：首启门禁与 persona_set 工具使用（见 persona.go）。
 	// 为 nil 时门禁与工具都静默关闭（例如单测里不接配置的场景）。
 
-	// 被授权的输出通道集合（空 = 完整授权，见 AgentConfig.AllowedOutputs）。
 	// agentCap 是本实例的能力面（装配期一次，读面只读它）。
-	agentCap       agentIO.OutputCapability
-	allowedOutputs []string
+	// ★ 输出授权不在这里：表与判定都归 device（2026-12-07 用户裁定）。
+	agentCap agentIO.OutputCapability
 
 	// toolAllow / toolDeny 是**父为本 agent 声明的工具白/黑名单**。
 	//
@@ -464,11 +463,8 @@ type AgentConfig struct {
 	AddPlugins     []string
 	DenyPlugins    []string
 
-	// AllowedOutputs 是本 agent **被授权的输出通道集合**（设计 §4.4 / R2）。
-	//
-	// nil 或空 = **完整授权**（默认）；非空 = 白名单，只允许列出的输出通道。
-	// 父 agent 创建驻留子时用它收窄子的输出能力。
-	AllowedOutputs []string
+	// ★ AllowedOutputs 已删（2026-12-07）：输出授权归 device，
+	//   由 registry.Instantiate 从 arg 直接转交，不经 AgentConfig。
 	// Agents 是 **agent 记录表**的写面（§3.2.2 唯一事实来源）。
 	//
 	// ## 为什么它必须进 AgentConfig
@@ -573,17 +569,16 @@ func New(cfg AgentConfig) *Agent {
 		cancel:       cancel,
 		// mediaStore 已随 CAS 淘汰：块自带负载。知识层的媒体也已自带字节
 		// （见 knowledge 的媒体侧车），不再需要外部 getter/putter 接线。
-		agentCap:       cfg.AgentCap,
-		allowedOutputs: cfg.AllowedOutputs,
-		toolAllow:      cfg.AllowedTools,
-		toolDeny:       cfg.DenyTools,
-		toolAllowSet:   splitToolPatterns(cfg.AllowedTools),
-		toolDenySet:    splitToolPatterns(cfg.DenyTools),
-		selfInputCh:    make(chan SelfInputMsg, 64),
-		cfg:            cfg,
-		cfgStore:       cfg.Cfg,
-		hooks:          Hooks{},
-		lastInput:      make(map[string]time.Time),
+		agentCap:     cfg.AgentCap,
+		toolAllow:    cfg.AllowedTools,
+		toolDeny:     cfg.DenyTools,
+		toolAllowSet: splitToolPatterns(cfg.AllowedTools),
+		toolDenySet:  splitToolPatterns(cfg.DenyTools),
+		selfInputCh:  make(chan SelfInputMsg, 64),
+		cfg:          cfg,
+		cfgStore:     cfg.Cfg,
+		hooks:        Hooks{},
+		lastInput:    make(map[string]time.Time),
 	}
 
 	// ★ 阶段管道与插件工具表：装配期注入（内核的 FacStageHost）。
@@ -596,11 +591,11 @@ func New(cfg AgentConfig) *Agent {
 	//   一条记录同时承载输出授权、工具策略、长期档位 —— 清理点只剩 Remove。
 	//
 	// 无记录表（裸 agent 单测）⇒ 跳过：判定侧 fail-open，行为与改造前一致。
-	// ★ 登记授权事实（幂等：New 时若有表立即写，没有则等 MountSurface）。
+	// ★ 登记实例记录（七档事实，供审计/重建；幂等：New 时若有表立即写）。
+	//   输出授权的**判定源已搬进 device 的授权表**（2026-12-07 用户裁定），
+	//   由 registry.Instantiate 在 construct 前统一转交 —— 这里不再写
+	//   `g.DeclareOutputs`：那会留下"记录表一份、device 一份"的两份事实。
 	a.recordFacts()
-	if g := a.Gate(); g != nil {
-		g.DeclareOutputs(string(a.id), a.allowedOutputs)
-	}
 
 	// 变量库注入 ProviderManager（**全进程共享**的一份：主/子/驻留子同源）。
 	//
@@ -843,26 +838,13 @@ func (a *Agent) IsChildAgent() bool {
 //
 //	改走 `a.Gate().CheckOutput(...)`），只剩 `tooldefs.go` 的渲染过滤。
 func (a *Agent) IsOutputAllowed(channel string) bool {
-	// ★ 判定在**安全模块**（用户裁定 2026-11-17：「设备是否授权不应该安全
-	//   模块负责吗？」）。agent 只提供事实（`allowedOutputs` 在构造期由父
-	//   声明给安全模块），不再自己比较字段 —— 否则同一个判定有两份实现。
-	//
-	// ★ 无 ID 的 agent（判定标准里的匿名构造）无法在安全模块的按-agentID 表里
-	//   定位，因此退回本地事实比较 —— 否则会落到"未声明 ⇒ 放行"，把
-	//   白名单判定标准变成假绿（实测发现）。
-	if g := a.Gate(); g != nil && a.id != "" {
-		return g.CheckOutput(string(a.id), channel).Allowed
+	// ★ 判定归 device 的授权表（2026-12-07 用户裁定）：agent 只经虚拟设备面
+	//   问"这条通道能不能发"，不自己比较字段、也不回调 security。
+	//   无面（独立/单测）⇒ 无授权事实，按 fail-open 放行（存量契约）。
+	if df := a.DeviceFaceOf(); df != nil {
+		return df.OutputAllowed(channel)
 	}
-	// 未装配闸门 / 无身份：退回本地事实，与改造前行为一致。
-	if len(a.allowedOutputs) == 0 {
-		return true
-	}
-	for _, c := range a.allowedOutputs {
-		if c == channel {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
 // ResolveOutputTarget 解析输出通道的投递目标（agent + inputch）。
@@ -1038,7 +1020,6 @@ func (a *Agent) recordFacts() {
 		Arg:       map[string]interface{}{},
 		Facts: model.AgentFacts{
 			// 七档全写：少写一档的后果是"父声明了、判定看不见"。
-			AllowedOutputs: a.allowedOutputs,
 			AllowedTools:   a.cfg.AllowedTools,
 			AddTools:       a.cfg.AddTools,
 			DenyTools:      a.cfg.DenyTools,

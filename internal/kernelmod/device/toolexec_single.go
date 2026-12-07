@@ -173,7 +173,7 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScop
 	if scope.IO != nil {
 		// 设备授权闸：指令类工具按 device/<id> 查同一道闸。
 		if _, isDeviceTool := scope.IO.DeviceOfTool(tc.Name); isDeviceTool {
-			if id, _ := tc.Arguments["device_id"].(string); id != "" && !checkOutputGate(deps, h.AgentID(), h.IsChild(), "device/"+id) {
+			if id, _ := tc.Arguments["device_id"].(string); id != "" && scope.OutputAllowedFn != nil && !scope.OutputAllowedFn("device/"+id) {
 				return toolOutcome{
 					Text: fmt.Sprintf("Device [%s] is not authorized for this agent "+
 						"(see output_list_channels for available device/<id> channels, or use devicedetect)", id),
@@ -221,18 +221,6 @@ func securityCheckTool(deps *ExecDeps, agentID string, isChild bool, tool string
 		return model.Decision{Allowed: true}
 	}
 	return g.ForAgent(agentID, isChild).CheckTool(tool)
-}
-
-// checkOutputGate 判产出物/设备授权。
-func checkOutputGate(deps *ExecDeps, agentID string, isChild bool, channel string) bool {
-	if deps == nil || deps.Security == nil {
-		return true
-	}
-	g := deps.Security.SecurityGate()
-	if g == nil {
-		return true
-	}
-	return g.CheckOutput(agentID, channel).Allowed
 }
 
 // scrubToolOutput 做出向脱敏（明文 → 别名）。

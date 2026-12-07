@@ -32,7 +32,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 )
 
 // IOView 是一个实例视角的 IO 读面。
@@ -41,17 +40,10 @@ type IOView struct {
 	agentID string
 	// seeAll 表示可见全部通道（根实例 / 诊断面）。
 	seeAll bool
-	// allowed 是输出授权的**静态副本**（独立使用/单测用；空 = 完整授权）。
+	// allowedFn 是**授权判定委托**（由 device 注入、查 device 自己的授权表）。
 	//
-	// ★ 生产路径**不用它**（2026-12-03，用户裁定 device_facts）：
-	//   授权事实只有一份（`AgentFacts.AllowedOutputs`，security 持有），
-	//   判定只有一处（`security.CheckOutput`）。device 用 `allowedFn` 把
-	//   闸门注进来，视图不再自己比字段 —— 两份副本必然漂移。
-	allowed []string
-
-	// allowedFn 是**授权判定委托**（生产由 device 注入 security 闸门的闭包）。
-	//
-	// nil ⇒ 退回 `allowed` 字段比较（单测/独立工具，行为与改造前一致）。
+	// ★ 不再有静态 `allowed` 副本（2026-12-07）：授权表只有一份，在 device。
+	//   nil ⇒ fail-open（单测/独立工具，行为与改造前一致）。
 	allowedFn func(channel string) bool
 }
 
@@ -71,7 +63,7 @@ func (v *IOView) SetAllowedFunc(fn func(channel string) bool) {
 	v.allowedFn = fn
 }
 
-func (m *IOManager) VirtualIO(agentID string, seeAll bool, allowedOutputs []string) *IOView {
+func (m *IOManager) VirtualIO(agentID string, seeAll bool) *IOView {
 	if m == nil {
 		return nil
 	}
@@ -79,7 +71,6 @@ func (m *IOManager) VirtualIO(agentID string, seeAll bool, allowedOutputs []stri
 		real:    m,
 		agentID: agentID,
 		seeAll:  seeAll,
-		allowed: append([]string(nil), allowedOutputs...),
 	}
 }
 
@@ -98,20 +89,12 @@ func (v *IOView) OutputAllowed(channel string) bool {
 	if v == nil {
 		return false
 	}
-	// ★ 生产路径：判定委托给注入的闸门闭包（唯一实现）。
+	// ★ 判定委托给注入的授权闭包（device 的表，唯一实现）。
+	//   没有闭包（独立/单测）⇒ fail-open（存量契约）。
 	if v.allowedFn != nil {
 		return v.allowedFn(channel)
 	}
-	// 独立使用：静态副本比较（空 = 完整授权）。
-	if len(v.allowed) == 0 {
-		return true
-	}
-	for _, p := range v.allowed {
-		if channelPatternHit(p, channel) {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
 // GetDevice 取本实例可见的设备（未授权 ⇒ nil）。
@@ -131,10 +114,6 @@ func (v *IOView) ListChannels() []ChannelInfo {
 		return nil
 	}
 	all := v.real.ListChannels()
-	if len(v.allowed) == 0 {
-		sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
-		return all
-	}
 	out := make([]ChannelInfo, 0, len(all))
 	for _, ch := range all {
 		if v.OutputAllowed(ch.Name) {
@@ -274,15 +253,4 @@ func (v *IOView) GetInputChannelDef(name string) (ChannelDef, bool) {
 		return ChannelDef{}, false
 	}
 	return ch.Def, true
-}
-
-// channelPatternHit 匹配通道名模式（精确 或 尾部 `*`），与授权面同一约定。
-func channelPatternHit(pattern, name string) bool {
-	if pattern == "" {
-		return false
-	}
-	if strings.HasSuffix(pattern, "*") {
-		return strings.HasPrefix(name, strings.TrimSuffix(pattern, "*"))
-	}
-	return pattern == name
 }

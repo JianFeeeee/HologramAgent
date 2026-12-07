@@ -45,11 +45,6 @@ type Runtime struct {
 	policy Policy
 	// content 是内容审查策略（敏感词 + 注入检测）。
 	content ContentPolicy
-	// 输出授权（2026-11-17 从 agent 字段搬到本模块）现在住在**agent 记录**上：
-	// `AgentRecord.Facts.AllowedOutputs`（§3.2.2 五表合一）。
-	// 判定仍是本模块（CheckOutput），但**不再自己维护一张表** ——
-	// 清理点只剩"记录消失"一处。
-
 	// scopes 是插件可声明的轮次作用域（内核持有，deny 优先）。
 	scopes *ScopeRegistry
 	// profiles 是**插件声明的命名限式**（`qq.owner` / `qq.guest` …）。
