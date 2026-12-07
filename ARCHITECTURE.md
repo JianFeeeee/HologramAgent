@@ -102,7 +102,7 @@ go run ./cmd/homed-depgraph -print
 **为什么记录表能搬进第 6 层**（这是唯一的硬障碍）：
 
 ```text
-security（第 1 层）读 AgentFacts 判工具/输出档位
+security（第 1 层）判工具策略；输出/工具授权已归 device（2026-12-07）
 ```
 
 若记录表随模块搬到第 6 层，security 装配时它还不在 ⇒ 全部 fail-open（比改前更差）。
@@ -258,9 +258,12 @@ Execute(ctx, agentAPI.AgentHandle, view *agentIO.IOView, []agentAPI.ToolCall) []
 **派生口**（窄契约，实现方无需显式声明）：
 
 ```go
-type VirtualDeviceDeriver interface { VirtualDevice(agentID string, isChild bool, allowedOutputs []string) DeviceFace }
+type VirtualDeviceDeriver interface { VirtualDevice(agentID string, isChild bool) DeviceFace }
 type VirtualPluginDeriver interface { VirtualPlugins(agentID string, writable bool) PluginHost }
 type PluginVisibleGate    interface { Visible(name string) bool }
+type ToolVisibleGate      interface { ToolVisible(name string) bool }
+type OutputGrantWriter    interface { DeclareOutputs(agentID string, channels []string, isChild bool); ReleaseOutputs(agentID string) }
+type ToolGrantWriter      interface { DeclareToolGrant(agentID, typeName string, ...六档 []string, typeDeny []string) }
 ```
 
 编译期钉住（改接口即红）：
@@ -274,8 +277,8 @@ var _ kernelapi.VirtualDeviceDeriver  = (*Device)(nil)       // device/virtual.g
 
 ```text
 DeviceView{
-    pluginTools / pluginToolIndex   ← 按 ToolPlugin 归属 ∩ 实例插件表，算一次
-    channels    / channelIndex      ← 按 allowedOutputs，算一次
+    pluginTools / pluginToolIndex   ← 按 ToolPlugin 归属 ∩ 实例插件表 ∩ 工具授权表，算一次
+    channels    / channelIndex      ← 按 device 的输出授权表（outputGrantTable），算一次
     inputs                          ← 按 Owner，算一次
 }
 ```
@@ -306,7 +309,7 @@ DeviceView{
 | `rtchild/rtchild.go` | rt 子 |
 | `worker/instance.go` | 工作式子 |
 
-★ 五个点各自派生**自己那份**面（`VirtualDevice(childID, isChild, allowedOutputs)`），
+★ 五个点各自派生**自己那份**面（`VirtualDevice(childID, isChild)`；授权由 device 自己的表回答），
 父子之间**不传**任何面/句柄（§3.1.1）。
 
 两条路径：
@@ -535,7 +538,8 @@ security 的 per-agent 判定读 AllowedTools/DenyTools（无 Add）
 ① arg 七键 → registry.ParseGrantArg     internal/agent/registry/grantarg.go（唯一解析点）
 ② AgentConfig.Allowed/Add/DenyTools
    + Allowed/Add/DenyPlugins             基座构造时传入
-③ AgentRecord.Facts                     agent.New 登记（七档全写，含插件三档）
+③ AgentRecord（ID/Type/ParentID/Arg/WorkDir/Lifecycle/Created）  agent.New 登记实例身份
+   ★ AgentFacts 已删（2026-12-07）：六档授权表归 device，LongtimeProfile 归 AgentScope
 ④ 两个消费方读同一份：
      plghost  GrantOf = Facts ∪ 运行期叠加层   → PluginTable / ToolTable
      security factsPolicy 带 AddTools          → authz.Visible 判定
@@ -1229,7 +1233,8 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 
 1. ~~**`allowed_outputs` 是否搬进 device**~~ —— **已裁定（用户 2026-12-03）：
    事实搬进 device，判定留 security 一处**（commit `29a32bf4`）。
-   `AgentFacts.AllowedOutputs` 是唯一事实；`security.CheckOutput` 是唯一判定。
+   输出授权表（device 的 `outputGrantTable`）是唯一事实；判定也在 device 的虚拟面。
+   ★ 2026-12-07 起 AgentFacts / security.CheckOutput 均已删除。
    `DeviceView.OutputAllowed` / `Channels` / `GetDevice` 全部问闸门；
    `IOView` 用 `SetAllowedFunc` 注入闸门闭包，不再持有授权副本。
 2. ~~**`FacToolExec` 与 `FacDevice` 是否合并去名**~~ —— **已裁定（用户）：删 `FacToolExec`**
@@ -1432,7 +1437,7 @@ internal/sdk/caller.go                               插件侧读"本次调用�
 
 ```text
 internal/plugin/grant.go            tableOf/visibleIn 改为调 authz（删掉第二份实现）
-internal/plugin/registry.go         GrantOf = AgentFacts ∪ 运行期叠加层；+
+internal/plugin/registry.go         GrantOf = 本实例 grant 快照（virtualHost 实例化时取一次）；+
                                    PluginVisibleAt / SetAgentIndex
 internal/security/principal.go      PrincipalPolicy 加 AddTools（+IsZero）；
                                    per-agent 判定改读 authz.Visible
@@ -1440,7 +1445,7 @@ internal/security/principals_facts.go factsPolicy 带上 AddTools
 internal/agent/agent/agent.go       AgentConfig 加 Add/插件三档；Facts 七档全写
 internal/agent/agent/toolfilter.go  渲染过滤改读 authz.Visible（含 add）
 internal/agent/kit/toolreg.go       ExecuteToolCtx 增 callerAgent 参数（旁路下传）
-internal/agent/mainagent/promptsections.go mergePluginSections 按实例裁段
+internal/agent/agent/promptsec_surface.go  Agent.PromptSections() 按实例裁段（所有类型共用）
 internal/kernelmod/device/toolexec_single.go dispatch 把 h.AgentID() 传给插件工具
 internal/plugins/skillmgr/plugin.go  SkillEntry.plugin；按来源分段；询问内核
 ```
