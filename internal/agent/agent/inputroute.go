@@ -49,21 +49,20 @@ func (a *Agent) RouteInputByOwner(evt *agentIO.InputEvent) bool {
 	// 一并交出。悬空期间**既不丢输入，也不让别人偷偷处理**。
 	//
 	// （无自动守护，靠 review）。
-	if entry.Orphaned && entry.Owner == "" {
-		{
-			if err := reg.Stash(evt.OutputChannel, []*agentIO.InputEvent{evt}); err != nil {
-				log.Printf("[route] orphaned inputch %s: stash failed (%v) — input handled by fallback %s",
-					evt.OutputChannel, err, a.id)
-				return false
-			}
-			log.Printf("[route] orphaned inputch %s: input stashed (source=%s request=%s), "+
-				"waiting for explicit assign/handover", evt.OutputChannel, evt.Source, evt.RequestID)
-			return true // 已被"通道暂存"接管，本内核不处理
+	// ★ 悬空通道（agent0 持有 + Orphaned）⇒ 输入写 stash（2026-11-17 契约）。
+	//   "未分配"（agent0 持有但 !Orphaned）⇒ 仍由根兜底处理 —— 这是输入
+	//   路由契约，与"通道列表的可见性归 agent0"是两件事（2026-12-07 澄清）。
+	if entry.Orphaned {
+		if err := reg.Stash(evt.OutputChannel, []*agentIO.InputEvent{evt}); err != nil {
+			log.Printf("[route] orphaned inputch %s: stash failed (%v)", evt.OutputChannel, err)
+			return false
 		}
+		return true // 已被"通道暂存"接管
 	}
 
-	if entry.Owner == "" || entry.Owner == string(a.id) {
-		return false // 未分配 / 归自己 ⇒ 本内核处理
+	// agent0（未分配）或自己 ⇒ 根兜底处理。
+	if entry.Owner == "" || entry.Owner == agentIO.KernelAgentID || entry.Owner == string(a.id) {
+		return false
 	}
 
 	// ★ 纯**查表转发**：本函数只判定归属，然后交给 owner 自己登记的投递口。

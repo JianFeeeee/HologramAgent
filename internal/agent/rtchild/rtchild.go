@@ -1402,7 +1402,7 @@ func (m *M) rtSuperseded(rc *rtChild, seq uint64) bool {
 // 改法都会让回收时的上下文残缺 —— （无自动守护，靠 review）。
 func (m *M) buildRTContext(rc *rtChild, history []agentAPI.Message, input string) ([]agentAPI.Message, bool) {
 	msgs := make([]agentAPI.Message, 0, len(history)+2)
-	msgs = append(msgs, agentAPI.Message{Role: "system", Content: rc.agent.SystemPrompt()})
+	msgs = append(msgs, agentAPI.Message{Role: "system", Content: rc.agent.SystemPromptWithSections()})
 	msgs = append(msgs, history...)
 	msgs = append(msgs, agentAPI.Message{Role: "user", Content: input})
 	// 只裁这份临时视图；history 本身保持完整。

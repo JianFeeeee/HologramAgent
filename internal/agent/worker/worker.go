@@ -150,7 +150,7 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 	log.Printf("[child] %s started: %s", taskID, truncateStr(task, 80))
 
 	msgs := []agentAPI.Message{
-		{Role: "system", Content: ca.SystemPrompt()},
+		{Role: "system", Content: ca.SystemPromptWithSections()},
 		{Role: "user", Content: task},
 	}
 

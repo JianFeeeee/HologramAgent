@@ -47,8 +47,11 @@ func (a *Agent) ExecuteInputChannels(tc agentAPI.ToolCall) string {
 		return a.renderInputChannels(a.channelRegistry().ListByOwner(string(a.id)),
 			"划给本 agent（"+string(a.id)+"）的 inputch")
 	case "unassigned":
-		return a.renderInputChannels(a.channelRegistry().ListByOwner(""),
-			"尚未划出的 inputch（可按需分配）")
+		// ★ 未分配通道挂在 **agent0**（内核内部虚拟 agent）名下
+		//   （2026-12-07 用户裁定）：彻底虚拟化后根 agent 看不到没挂给它的
+		//   通道，"还没分配"由 agent0 持有并回答。
+		return a.renderInputChannels(a.channelRegistry().ListByOwner(agentIO.KernelAgentID),
+			"尚未划出的 inputch（挂在 agent0，可按需分配）")
 	case "by_agent":
 		return a.renderInputChannelsByAgent(all)
 	case "detail":
