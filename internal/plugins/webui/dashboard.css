@@ -3654,9 +3654,12 @@
     .tp-treemap {
       position: relative;
       width: 100%;
-      max-width: 560px;
+      /* ★ 原 max-width:560px + aspect-ratio 1/1 把 7 个块压进 560×560 正方形，
+         每个格子只剩几十像素，通道名溢出灰块、卡片被挤成细条（不可读）。
+         改为铺满可用宽度、正方形由 JS 按实际宽度算。 */
+      max-width: 100%;
       aspect-ratio: 1 / 1;
-      margin: 8px auto 12px;
+      margin: 10px 0 16px;
     }
     .tp-tile {
       position: absolute;
@@ -3676,6 +3679,14 @@
                   width .45s cubic-bezier(.22,.61,.36,1), height .45s cubic-bezier(.22,.61,.36,1),
                   opacity .3s ease, transform .3s ease, border-color .2s ease;
       will-change: left, top, width, height;
+    }
+    /* 空白填充块：参与满铺（整体保持正方形），但不可点、无内容 */
+    .tp-fill {
+      /* 填充块只负责「满铺」的视觉完整性：极淡、无阴影、不可交互。 */
+      background: var(--glass-hover);
+      box-shadow: none;
+      opacity: 0.18;
+      pointer-events: none;
     }
     .tp-tile.tp-enter { animation: tpTileEnter .42s cubic-bezier(.22,.61,.36,1) both; }
     .tp-tile.tp-leave { opacity: 0; transform: scale(.86); pointer-events: none; }
@@ -3697,7 +3708,21 @@
       font-size: 13px; font-weight: 600; color: var(--text-primary);
       transition: box-shadow .15s ease, border-color .15s ease, background .15s ease;
     }
-    .tp-sq-lb { padding: 0 3px; line-height: 1.1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    /* 格内标签：必须被格子裁剪住。原来只写 nowrap+overflow:hidden，
+       但父级 .tp-sq 没 min-width:0 ⇒ flex/grid 子项按内容撑开，
+       文字溢出到格子外（截图里 qq_get_message 撑破灰块）。 */
+    .tp-sq { min-width: 0; min-height: 0; }
+    .tp-sq-lb {
+      display: block;
+      max-width: 100%;
+      padding: 0 3px;
+      line-height: 1.15;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      /* 格内标签也随块放大（上限 1.8 倍，否则狭窄格子会溢出） */
+      font-size: calc(13px * var(--tp-sq, 1));
+    }
     .tp-mid { display: flex; align-items: stretch; justify-content: center; min-width: 0; height: 100%; }
     .tp-card {
       display: flex; flex-direction: column; gap: 3px; align-items: center; justify-content: center;
@@ -3706,13 +3731,14 @@
       border: 1.5px solid color-mix(in srgb, var(--card-accent) 60%, var(--border-color));
       transition: box-shadow .15s ease, border-color .15s ease;
     }
-    .tp-card-id { display:flex; align-items:center; gap:6px; font-size: 15px; font-weight: 800; color: var(--text-primary); max-width: 100%; overflow: hidden; white-space: nowrap; }
-    .tp-card-id .tp-dot { flex:0 0 auto; width:8px; height:8px; border-radius:50%; background: var(--card-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--card-accent) 22%, transparent); }
+    /* 字号随块尺寸乘 --tp-scale（由 JS 按块短边算，1.0~2.6） */
+    .tp-card-id { display:flex; align-items:center; gap:6px; font-size: calc(15px * var(--tp-scale, 1)); font-weight: 800; color: var(--text-primary); max-width: 100%; overflow: hidden; white-space: nowrap; }
+    .tp-card-id .tp-dot { flex:0 0 auto; width:calc(8px * var(--tp-scale, 1)); height:calc(8px * var(--tp-scale, 1)); border-radius:50%; background: var(--card-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--card-accent) 22%, transparent); }
     .tp-card-id { text-overflow: ellipsis; }
-    .tp-card-type { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
-    .tp-card-bar { width: 100%; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text-muted) 22%, transparent); overflow: hidden; }
+    .tp-card-type { font-size: calc(12.5px * var(--tp-scale, 1)); font-weight: 600; color: var(--text-secondary); }
+    .tp-card-bar { width: 100%; height: calc(5px * var(--tp-scale, 1)); border-radius: 3px; background: color-mix(in srgb, var(--text-muted) 22%, transparent); overflow: hidden; }
     .tp-card-bar > i { display: block; height: 100%; border-radius: 3px; transition: width .4s ease; }
-    .tp-card-load { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+    .tp-card-load { font-size: calc(11.5px * var(--tp-scale, 1)); font-weight: 600; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
     .tp-card-orphan { color: var(--text-muted); font-size: 16px; font-weight: 700; border-style: dashed; }
     .tp-box-orphan { border-style: dashed; }
     @keyframes tpFlashIn { 0% { box-shadow: 0 0 0 2px rgba(var(--accent-rgb),0.9), 0 0 10px rgba(var(--accent-rgb),0.5); } 100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb),0); } }

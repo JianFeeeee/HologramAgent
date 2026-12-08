@@ -4044,7 +4044,7 @@ async function openKnowledgeContent(name) {
 		'<div class="loading-spinner"></div>' +
 		"</div></div>";
 	document.body.appendChild(ov);
-	ov.addEventListener("click", function (e) {
+	ov.addEventListener("click", (e) => {
 		if (e.target === ov) closeKnowledgeContent();
 	});
 	var body = document.getElementById("know-content-body");
@@ -4186,7 +4186,7 @@ function openKnowledgeAdd() {
 		"</div></div>";
 	document.body.appendChild(ov);
 	// 点遮罩空白处关闭
-	ov.addEventListener("click", function (e) {
+	ov.addEventListener("click", (e) => {
 		if (e.target === ov) closeKnowledgeAdd();
 	});
 	var ni = document.getElementById("know-name");
@@ -5518,7 +5518,7 @@ async function openPluginConfig(name) {
 		"</button>" +
 		"</div></div>";
 	document.body.appendChild(ov);
-	ov.addEventListener("click", function (e) {
+	ov.addEventListener("click", (e) => {
 		if (e.target === ov) closePluginConfig();
 	});
 	var body = ov.querySelector(".plugin-cfg-body");
@@ -5536,7 +5536,7 @@ async function openPluginConfig(name) {
 			return;
 		}
 		var html = "";
-		keys.forEach(function (k) {
+		keys.forEach((k) => {
 			var v = vals[k];
 			var sv = typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
 			var m = meta[k] || {};
@@ -5561,8 +5561,7 @@ async function openPluginConfig(name) {
 					inpId +
 					'">' +
 					m.options
-						.map(function (o) {
-							return (
+						.map((o) => (
 								'<option value="' +
 								escHtml(String(o)) +
 								'"' +
@@ -5570,8 +5569,7 @@ async function openPluginConfig(name) {
 								">" +
 								escHtml(String(o)) +
 								"</option>"
-							);
-						})
+							))
 						.join("") +
 					"</select>";
 			} else {
@@ -6434,7 +6432,7 @@ function opsStartPolling() {
 	_opsLogFile = "";
 	opsLoadLogs();
 	opsLoadStacks();
-	_opsTimer = setInterval(function () {
+	_opsTimer = setInterval(() => {
 		var host = document.getElementById("tab-ops");
 		if (!host || !host.classList.contains("active")) {
 			opsStopPolling(); // 离开运维页就停，别在后台空转
@@ -6520,7 +6518,7 @@ async function opsLoadStacks() {
 
 		// 状态聚合条：一眼看出「多少个在等 IO / 等通道」
 		var html = '<div class="ops-sum">';
-		(d.summary || []).forEach(function (s) {
+		(d.summary || []).forEach((s) => {
 			html +=
 				'<span class="ops-sum-chip"><b>' +
 				s.count +
@@ -6531,7 +6529,7 @@ async function opsLoadStacks() {
 		html += "</div>";
 
 		// goroutine 卡片：栈顶函数 + 位置 + 等待时长；点开看完整栈
-		list.forEach(function (g) {
+		list.forEach((g) => {
 			var wait = g.wait
 				? '<span class="ops-g-wait">' + escHtml(g.wait) + "</span>"
 				: "";
@@ -6553,7 +6551,7 @@ async function opsLoadStacks() {
 				wait +
 				"</summary>" +
 				'<div class="ops-g-frames">';
-			(g.frames || []).forEach(function (f) {
+			(g.frames || []).forEach((f) => {
 				html +=
 					'<div class="ops-g-frame"><span class="ops-g-fn">' +
 					escHtml(f.func) +
@@ -9250,16 +9248,32 @@ function _rtAgentIndex(runtimeSnapshot) {
 	if (rootID && !byId[rootID]) ensure(rootID, "", "running", false, null);
 
 	// 输入归属：先按 owner（权威），再按各实例 channels 兜底，剩余进悬空。
+	// 输入归属，**按优先级**（2026-12-06 修「qq 显示在 resident 而非 main」）：
+	//
+	//   ① owner 明确指向某个 id        → 归它（内核权威判定）
+	//   ② owner 为空/指向 root         → 归 root
+	//   ③ 都没有：**只有唯一声明者**时才归它
+	//
+	// ★ 旧实现 ③ 用 result.filter(...)[0] —— 多个 agent 都声明同一通道时
+	//   按 result 顺序随便给第一个（resident 排在 main 前就抢走），
+	//   于是 qq 显示在 resident 上。现在多声明者一律不认，避免误导。
 	var claimed = {};
+	function claim(a, c) {
+		if (!a) return false;
+		a.inputs.push(c);
+		claimed[c.name] = true;
+		return true;
+	}
 	inputs.forEach((c) => {
-		var o = c.owner || ""; if (o === rootID) o = "";
-		if (o && byId[o]) { byId[o].inputs.push(c); claimed[c.name] = true; }
-		else if (!o && byId[rootID]) { byId[rootID].inputs.push(c); claimed[c.name] = true; }
+		var o = c.owner || "";
+		if (o === rootID) o = ""; // owner 指向 root 等同于「根持有」
+		if (o && byId[o]) { claim(byId[o], c); return; }
+		if (!o && byId[rootID]) { claim(byId[rootID], c); return; }
 	});
 	inputs.forEach((c) => {
 		if (claimed[c.name]) return;
-		var hit = result.filter((a) => a.ownCh.indexOf(c.name) !== -1)[0];
-		if (hit) { hit.inputs.push(c); claimed[c.name] = true; }
+		var hits = result.filter((a) => a.ownCh.indexOf(c.name) !== -1);
+		if (hits.length === 1) claim(hits[0], c);
 	});
 	var orphans = inputs.filter((c) => !claimed[c.name]);
 
@@ -9280,6 +9294,117 @@ function _rtAgentIndex(runtimeSnapshot) {
 		}, a.res.context_full);
 	});
 	return { agents: result, orphans: orphans, rootID: rootID };
+}
+
+// ---- 正方形网格布局（squarified treemap 的正方形变体）----
+//
+// 设计要求（用户原话）：**每个 agent 块是正方形**，全部块（含悬空/填充）
+// 共同拼成一个更大的正方形且满铺无空洞。
+//
+// 纯 squarified treemap 只保证「面积与权重成正比」，不保证每块接近正方形 ——
+// 实测 19 通道的 main 与 2 通道的 resident 混排时会得到细长条。
+//
+// 这里改用**网格分配**：
+//
+//	1. 选网格阶 n（每边 n 格），使总格数 n² 刚好容纳 Σ 每块所需格数；
+//	2. 每块按 sqrt(权重) 定边长 d（占 d×d 格）—— d×d 天然是正方形；
+//	3. 用**贪心装箱**把正方形块塞进 n×n 网格（从左上到右下，找第一个放得下的位置）；
+//	4. 剩余空格填「空白填充块」并打破 → 整体仍是满铺的正方形。
+//
+// 结果：每块严格是正方形（边长 = d×cell），整图严格是正方形（n×cell）。
+function _rtSquareGrid(items, W) {
+	// ── 边长 = k · ln(通道数 + b) ──
+	//
+	// 用户给定公式：每块的**边长**是通道数的对数函数（b 是偏移，避免 ln(1)=0）。
+	// 面积 ∝ 边长²，所以面积自然按 ln² 增长 —— 通道多的块更大，但差距远小于
+	// 线性（19 通道 vs 2 通道：边长比 ln(21)/ln(4) = 3.04/1.39 ≈ 2.2 倍）。
+	//
+	// 归一化方式：设 d_i = ln(n_i + b)，则各块边长占比 = d_i / sqrt(Σd_j²)。
+	// 因为 Σ(占比²) = 1 ⇒ 面积总和正好铺满整图（正方形满铺的前提）。
+	//
+	// 整图尺寸 S 不是容器宽，而是**按最小块可读反推**：
+	//   minBlockPx = min(d_i)/sqrt(Σd²) · S ≥ MIN_BLOCK_PX ⇒ 解出 S。
+	// 总大小没有上限（用户原话），所以放大整图而不是压缩大块。
+	var B = 2;               // 公式里的偏移 b
+	var MIN_BLOCK_PX = 190;  // 最小块边长下限（三栏 + 通道名放得下）
+
+	var L = items.map((it) => Math.log((it.w > 0 ? it.w : 1) + B));
+	var sumL2 = L.reduce((a, v) => a + v * v, 0) || 1;
+	var root = Math.sqrt(sumL2);
+	var ratios = L.map((v) => v / root);           // 边长占整图比例
+	var minRatio = Math.min.apply(null, ratios);
+
+	// 整图边长 S：保证最小块 ≥ MIN_BLOCK_PX；至少铺满容器宽。
+	var S = Math.max(W, MIN_BLOCK_PX / Math.max(minRatio, 0.0001));
+	if (S > W * 1.35) S = W * 1.35; // 略超容器宽即可（横向可滚），再大就读不过来
+
+	// 对齐到整数格：cell 固定 ~150px，各块边长 = 整数格 × cell ⇒ 严格正方形。
+	var cell = Math.max(56, Math.round(S / Math.max(2, Math.round(S / 150))));
+	var gridN = Math.max(1, Math.round(S / cell));
+
+	var sides = ratios.map((r) => Math.max(1, Math.round(r * gridN)));
+	var guard = 0;
+	while (sides.reduce((a, d) => a + d * d, 0) > gridN * gridN && guard++ < 200) {
+		var mi = 0;
+		for (var i = 1; i < sides.length; i++) if (sides[i] > sides[mi]) mi = i;
+		if (sides[mi] <= 1) break;
+		sides[mi]--;
+	}
+
+	var occ = []; // occ[y][x] = true 占用
+	for (var y = 0; y < gridN; y++) { occ.push(new Array(gridN).fill(false)); }
+
+	function fits(x, y, d) {
+		if (x + d > gridN || y + d > gridN) return false;
+		for (var yy = y; yy < y + d; yy++) for (var xx = x; xx < x + d; xx++) if (occ[yy][xx]) return false;
+		return true;
+	}
+	function mark(x, y, d) {
+		for (var yy = y; yy < y + d; yy++) for (var xx = x; xx < x + d; xx++) occ[yy][xx] = true;
+	}
+
+	var out = [];
+	// 大块先放（更容易装满）
+	var order = items.map((it, i) => ({ i: i, d: sides[i] })).sort((a, b) => b.d - a.d);
+	var placed = {};
+	order.forEach((o) => {
+		var d = o.d, pos = null;
+		for (var y = 0; y < gridN && !pos; y++) {
+			for (var x = 0; x < gridN; x++) {
+				if (fits(x, y, d)) { pos = { x: x, y: y }; break; }
+			}
+		}
+		if (!pos) {
+			d = 1;
+			for (var y2 = 0; y2 < gridN && !pos; y2++) {
+				for (var x2 = 0; x2 < gridN; x2++) {
+					if (fits(x2, y2, 1)) { pos = { x: x2, y: y2 }; break; }
+				}
+			}
+			if (!pos) return;
+		}
+		mark(pos.x, pos.y, d);
+		placed[o.i] = { x: pos.x * cell, y: pos.y * cell, w: d * cell, h: d * cell };
+	});
+	items.forEach((it, i) => {
+		if (placed[i]) out.push({ i: i, x: placed[i].x, y: placed[i].y, w: placed[i].w, h: placed[i].h });
+	});
+	// 空格 → 填充块
+	for (var y = 0; y < gridN; y++) {
+		for (var x = 0; x < gridN; x++) {
+			if (occ[y][x]) continue;
+			var maxd = 1;
+			while (x + maxd <= gridN && y + maxd <= gridN && fits(x, y, maxd)) maxd++;
+			maxd--;
+			if (maxd < 1) maxd = 1;
+			mark(x, y, maxd);
+			out.push({ fill: true, x: x * cell, y: y * cell, w: maxd * cell, h: maxd * cell });
+		}
+	}
+	out.gridN = gridN;
+	out.cell = cell;
+	out.size = gridN * cell;
+	return out;
 }
 
 // ---- squarified treemap：把重量列表铺满 0..W,0..H（正方形）----
@@ -9348,8 +9473,48 @@ function _rtTileInner(b, w, h) {
 	var hasIn = nin > 0, hasOut = nout > 0;
 	var sidesN = (hasIn ? 1 : 0) + (hasOut ? 1 : 0);
 
-	// 侧宽：两侧都有各占 34%，仅一侧占 42%，无则 0；剩余给中间块。
-	var sideW = sidesN === 2 ? Math.round(w * 0.34) : (sidesN === 1 ? Math.round(w * 0.42) : 0);
+	// 侧宽：按**标签实际需要的像素宽**算，而不是写死 34%/42%。
+	//
+	// ★ 旧公式（两侧 34% / 单侧 42%）与块宽无关，块一窄格子就只剩十几像素，
+	//   通道名被截成 "devic…" / "calen…"。
+	//   现在：先估最长通道名与该列格子数需要的宽度，再夹在
+	//   [minSide, 上限] 之间；中间块始终至少留 60px。
+	//   这只是**边长计算**，三栏结构不变。
+	var fontPx = 13; // 与 .tp-sq 的 font-size 一致
+	function needPx(list, isIn) {
+		var mx = 0;
+		(list || []).forEach((ch) => {
+			var nm = isIn ? (ch && ch.name != null ? ch.name : ch) : (ch != null ? ch : "");
+			var txt = String(nm == null ? "" : nm), wpx = 0;
+			for (var i = 0; i < txt.length; i++) {
+				wpx += txt.charCodeAt(i) > 0x2e80 ? fontPx : fontPx * 0.56;
+			}
+			if (wpx > mx) mx = wpx;
+		});
+		return mx;
+	}
+	var sideW;
+	if (sidesN > 0) {
+		var needIn = hasIn ? needPx(b.inputs, true) + 10 : 0;
+		var needOut = hasOut ? needPx(b.outputs, false) + 10 : 0;
+		var need = Math.max(needIn, needOut);
+		var maxSide = Math.round(w * 0.5); // 单侧最多占一半，中间块不能被挤没
+		var minSide = 48;
+		sideW = Math.max(minSide, Math.min(maxSide, need));
+		// 两侧都在时，各自按自己的需要，但总和不超过 w-60
+		if (sidesN === 2) {
+			var s1 = Math.max(minSide, Math.min(maxSide, needIn));
+			var s2 = Math.max(minSide, Math.min(maxSide, needOut));
+			if (s1 + s2 > w - 60) {
+				var scale = (w - 60) / (s1 + s2);
+				s1 = Math.round(s1 * scale);
+				s2 = Math.round(s2 * scale);
+			}
+			sideW = Math.max(s1, s2); // grid() 两侧用同一 sideW（保持列对齐）
+		}
+	} else {
+		sideW = 0;
+	}
 	if (sideW < 0) sideW = 0;
 	var midW = w - sideW * sidesN;
 	if (midW < 60 && sidesN > 0) { // 中间块至少留一点，否则全是格子
@@ -9459,17 +9624,68 @@ function _rtRenderTiles(runtimeSnapshot) {
 	}
 
 	// 重量：通道数量（+1 保底，让没通道的 agent 也有可点面积）。
-	var items = boxes.map((b) => ({ b: b, w: Math.max(1, (b.inputs ? b.inputs.length : 0) + (b.outputs ? b.outputs.length : 0)) }));
-	var rects = _rtSquarify(items, W, H);
+	// ★ 权重**开方压缩**（2026-12-06）：
+	//
+	// 设计要求「块大小按通道数量定」——线性权重会让 main（19 通道）吃掉大半
+	// 面积，6 个 resident 挤成细条，格子窄到通道名溢出。总量没有限制（容器的
+	// 大小只取决于页面），所以正确做法是**压小大块、放大块**：
+	//
+	//   w = sqrt(通道数) —— 19 通道 vs 2 通道 从 9.5 倍差压到 3.1 倍，
+	//   排序与相对大小仍可辨，但每块都留得住标签。
+	//
+	// 悬空不是真 agent，给固定低权重（可点可读，不抢版面）。
+	var items = boxes.map((b) => {
+		var w;
+		if (b.orphan) {
+			w = 1.2;
+		} else {
+			// 传**通道数**本身；边长公式（k·ln(n+b)）在 _rtSquareGrid 里算。
+			var n = (b.inputs ? b.inputs.length : 0) + (b.outputs ? b.outputs.length : 0);
+			w = n > 0 ? n : 1;
+		}
+		return { b: b, w: w };
+	});
+	// ★ 正方形网格布局：每块严格正方形，整图严格正方形（设计原始要求）。
+	var rects = _rtSquareGrid(items, W);
+	var gridSize = rects.size || W;
+	cont.style.height = gridSize + "px";
 
 	var seen = {};
+	// 填充块（不是 agent）：直接画一块空白玻璃，参与满铺但不进 _rtTiles。
+	var fillSeen = 0;
 	rects.forEach((rc) => {
+		if (rc.fill) {
+			var fid = "__fill__" + (fillSeen++);
+			var fel = _rtTiles[fid];
+			var fstyle = {
+				left: (rc.x + GAP / 2) + "px", top: (rc.y + GAP / 2) + "px",
+				width: Math.max(0, rc.w - GAP) + "px", height: Math.max(0, rc.h - GAP) + "px",
+			};
+			seen[fid] = true;
+			if (!fel) {
+				fel = document.createElement("div");
+				fel.className = "tp-tile tp-fill";
+				cont.appendChild(fel);
+				_rtTiles[fid] = fel;
+			}
+			Object.keys(fstyle).forEach((k) => { fel.style[k] = fstyle[k]; });
+			return;
+		}
 		var b = items[rc.i].b;
 		var id = b.id;
 		seen[id] = true;
 		var el = _rtTiles[id];
 		var pw = Math.max(0, rc.w - GAP - 18), ph = Math.max(0, rc.h - GAP - 18);
 		var inner = _rtTileInner(b, pw, ph);
+		// ★ 字号随块尺寸放大（2026-12-06）：大块里的 id/类型/繁忙文字
+		//   若仍是固定 15px，视觉上就是「大方框里一行小字」，重心全空。
+		//   这里按块的短边算字号倍率，写进 --tp-scale 由 CSS 乘上去。
+		var shortSide = Math.min(rc.w, rc.h);
+		var tpScale = Math.max(1, Math.min(2.6, shortSide / 190));
+		// 格内标签倍率单独限顶 1.8：格子窄时字太大就溢出
+		// 格内标签（通道名）倍率收紧：格子多、列窄，字放大极易溢出。
+		// 只有块明显大时才放大，且上限 1.35。
+		var tpSq = Math.max(1, Math.min(1.35, shortSide / 260));
 		var styleObj = {
 			left: (rc.x + GAP / 2) + "px", top: (rc.y + GAP / 2) + "px",
 			width: Math.max(0, rc.w - GAP) + "px", height: Math.max(0, rc.h - GAP) + "px",
@@ -9479,6 +9695,8 @@ function _rtRenderTiles(runtimeSnapshot) {
 			el = document.createElement("div");
 			el.className = "tp-tile" + (b.orphan ? " tp-box-orphan" : "");
 			el.style.setProperty("--box-accent", b.orphan ? "#6b7280" : b.color);
+			el.style.setProperty("--tp-scale", tpScale.toFixed(2));
+			el.style.setProperty("--tp-sq", tpSq.toFixed(2));
 			el.innerHTML = inner;
 			Object.keys(styleObj).forEach((k) => { el.style[k] = styleObj[k]; });
 			el.classList.add("tp-enter");
@@ -9488,6 +9706,8 @@ function _rtRenderTiles(runtimeSnapshot) {
 			// 复用：内容变了就整体替换（保持外层节点 → 几何过渡生效），否则只切样式。
 			if (el.__inner !== inner) { el.innerHTML = inner; el.__inner = inner; }
 			el.classList.remove("tp-leave");
+			el.style.setProperty("--tp-scale", tpScale.toFixed(2));
+			el.style.setProperty("--tp-sq", tpSq.toFixed(2));
 			Object.keys(styleObj).forEach((k) => { el.style[k] = styleObj[k]; });
 		}
 		el.__inner = inner;
