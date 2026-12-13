@@ -1091,6 +1091,16 @@ code {
 .msg-content .msg-bubble + .msg-bubble {
   margin-top: 6px;
 }
+/* 时序块（对齐 WebUI ada07f05）：正文块与工具卡交替排列，彼此留间距。
+   服务端在 ChatMsg.Blocks 里记录每段内容出现的先后，前端按序输出；
+   没有这层样式时，相邻的两个气泡会因 border-radius 视觉上粘成一块。 */
+.msg-content .msg-bubble.blk-text {
+  margin: 6px 0;
+}
+.msg-content .tool-card + .msg-bubble.blk-text,
+.msg-content .msg-bubble.blk-text + .tool-card {
+  margin-top: 8px;
+}
 .msg-channel {
   align-self: flex-start;
 }
@@ -1779,6 +1789,21 @@ code {
 .chat-input-row input {
   flex: 1;
   margin-bottom: 0;
+}
+/* 输入框改成 textarea（对齐 WebUI 566492c1）：高度由 JS 按内容算（autoGrowChatInput），
+   这里只定下限/上限与形态。resize:none 必须显式关掉 —— 浏览器默认给 textarea
+   一个右下角拖拽柄，而高度已经跟着内容走了，手改只会与自动行为打架。 */
+.chat-input-row textarea {
+  flex: 1;
+  margin-bottom: 0;
+  resize: none;
+  overflow-y: hidden;
+  min-height: 38px;
+  max-height: 40vh;
+  line-height: 1.55;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 14px;
 }
 .chat-input-row button {
   flex-shrink: 0;
@@ -2651,106 +2676,177 @@ td .switch {
   opacity: 0.75;
   font-variant-numeric: tabular-nums;
 }
-/* 队列：5 个等大框（L4/L3/L2/L1 + 排队），一行排开 */
-.rt-queues {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: 10px;
-  margin-bottom: 4px;
-}
-.rt-qcell {
+/* ===== 运行态：按 agent 分组的阶段管道 =====
+ *
+ * 这些规则替代了原「排队 / 中断 / 栈 / L1–L4 队列」那一套（已删）。
+ * 为什么删见 renderer/app.js 的 renderRuntimePanel 注释：那套部件假设了一种
+ * 具体的调度模型（四级中断 + 可抢占栈），而重构后的内核是按 agentID 虚拟化的，
+ * 不存在全局栈顶或四级队列 —— 强行画会把多 agent 并发现场抹成单线程。
+ */
+.rt-agent-pipes {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 11px 12px 10px;
+  gap: 10px;
+}
+/* 每个 agent 一张卡：卡头是身份（id + 类型/根徽标），卡内是它自己那条管道。 */
+.rt-agent-pipe {
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
-  background: var(--bg-input);
-  border: 1px solid var(--border-color);
-  min-width: 0;
-  transition:
-    border-color 0.25s var(--ease-out),
-    box-shadow 0.25s var(--ease-out);
+  padding: 10px 12px 12px;
+  background: rgba(255, 255, 255, 0.02);
 }
-.rt-qhead {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-}
-.rt-qhead > b {
-  font-size: 16px;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.02em;
-}
-.rt-qhead > span {
-  font-size: 10.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rt-qnum {
-  font-size: 26px;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-}
-.rt-qmeta {
+.rt-agent-pipe-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 10.5px;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.rt-agent-pipe-head > b {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+/* 类型徽标 / 根徽标：pill 形态，不用彩色大字（避免与管道内的 chip 抢视线）。 */
+.rt-agent-type {
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: var(--radius-pill);
   color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
+  background: var(--glass-hover);
+  border: 1px solid var(--glass-border);
 }
-.rt-qcell.rt-lv-4 .rt-qhead > b { color: #ff5c7a; }
-.rt-qcell.rt-lv-3 .rt-qhead > b { color: #ffa657; }
-.rt-qcell.rt-lv-2 .rt-qhead > b { color: var(--sakura-400); }
-.rt-qcell.rt-lv-1 .rt-qhead > b { color: var(--frost-300); }
-.rt-qcell.rt-lv-q .rt-qhead > b { color: #a3be8c; }
-/* 有积压时整个框描边点亮：一眼看出哪条队列在堵 */
-.rt-qcell.rt-lv-4.rt-active { border-color: rgba(255, 92, 122, 0.55); }
-.rt-qcell.rt-lv-3.rt-active { border-color: rgba(255, 166, 87, 0.55); }
-.rt-qcell.rt-lv-2.rt-active { border-color: var(--sakura-400); }
-.rt-qcell.rt-lv-1.rt-active { border-color: var(--frost-300); }
-.rt-qcell.rt-lv-q.rt-active { border-color: #a3be8c; }
-/* 排队队列无级别：虚线框与四级中断区分（另一**类别**，不是另一优先级） */
-.rt-qcell.rt-qcell-queued {
-  border-style: dashed;
+.rt-agent-type.rt-agent-root {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-bg);
 }
-/* 队列格槽：固定可见的「车位」，占用多少一眼可数。
-   用进度条时队列为 0 宽度就是 0，整行只剩文字，看上去就是「这块空着」。 */
-.rt-slots {
+/* ===== 运维页（对齐 WebUI 0c77f0fb / d66d32eb）=====
+ *
+ * 布局要求：顶栏是「运行时数字 + 四个不可逆动作」横向排布，主体是两栏
+ * 铺满（左实时日志、右 goroutine 栈）。
+ *
+ * 为什么强调"铺满"：这个页面的用途是**事后诊断**，日志与栈都要能一次看到
+ * 尽量多的行。做成两个小小的卡片只会逼用户反复滚动。
+ */
+.ops {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+.ops-top {
   display: flex;
   align-items: stretch;
-  gap: 3px;
-  height: 16px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ops-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-hover);
+  min-width: 84px;
+}
+.ops-stat-k {
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.ops-stat-v {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ops-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.ops-status {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-muted);
+  min-height: 16px;
+}
+.ops-main {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+@media (max-width: 1100px) {
+  .ops-main {
+    grid-template-columns: 1fr;
+  }
+}
+.ops-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+}
+.ops-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--glass-border);
+  flex-shrink: 0;
+}
+.ops-pane-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+.ops-pane-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
   min-width: 0;
 }
-.rt-slots > i {
-  flex: 1 1 0;
-  min-width: 3px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  transition:
-    background 0.25s var(--ease-out),
-    box-shadow 0.25s var(--ease-out);
-}
-.rt-slots.rt-lv-4 > i.on { background: #ff5c7a; box-shadow: 0 0 6px rgba(255, 92, 122, 0.45); }
-.rt-slots.rt-lv-3 > i.on { background: #ffa657; box-shadow: 0 0 6px rgba(255, 166, 87, 0.4); }
-.rt-slots.rt-lv-2 > i.on { background: var(--sakura-400); box-shadow: 0 0 6px rgba(255, 127, 172, 0.4); }
-.rt-slots.rt-lv-1 > i.on { background: var(--frost-300); box-shadow: 0 0 6px rgba(136, 192, 208, 0.4); }
-.rt-slots.rt-lv-q > i.on { background: #a3be8c; box-shadow: 0 0 6px rgba(163, 190, 140, 0.4); }
-.rt-slots-more {
-  flex: 0 0 auto;
-  align-self: center;
-  margin-left: 4px;
-  font-size: 10px;
-  font-weight: 600;
+.ops-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
   color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ops-toggle input {
+  width: auto;
+  margin: 0;
+}
+/* 日志与栈都是等宽预格式文本：不能用默认字体（列会错位）。 */
+.ops-log {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+  min-height: 0;
+}
+.ops-stack {
+  color: var(--text-muted);
 }

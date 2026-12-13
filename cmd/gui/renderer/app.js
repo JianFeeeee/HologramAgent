@@ -33,6 +33,11 @@ const state = {
   chatStage: "",
   _turnWatchdog: null,
   healthResult: null,
+  // agentStages：按 agentID 分桶的阶段进度（虚拟化的多 agent 现场）。
+  //   buckets[id] = { phase: "...", trail: [...], timer: null }
+  //   SSE stage 帧带 agent_id 时进对应桶；无 agent_id 时落根/默认桶。
+  //   见 rtAgentBucket / rtAgentPipelinesHtml。
+  agentStages: {},
   starmapInit: false,
   starmapLoading: false,
   starmapData: null,
@@ -47,6 +52,10 @@ const state = {
   chatOffset: 0, // 分段历史：当前已加载消息在服务端全量中的起始下标
   chatTotal: 0, // 服务端历史总条数
   chatHasMore: false, // 是否还有更早历史可向上加载
+  // chatLastSeq 是增量轮询游标（服务端消息的单调 seq）。
+  // 用 seq 而不是下标：chatHistory 有上限（200），超了从头丢，下标会整体
+  // 前移；seq 只增不减且随记录落盘，重启后编号不重置。
+  chatLastSeq: 0,
   sseLastEventID: "", // 最近一次 SSE 事件 id，断线重连时随 Last-Event-ID 头回传
   lang: localStorage.getItem("ha-lang") || "zh",
   connections: [],
@@ -76,6 +85,7 @@ window._i18n = {
   navSettings: ["设置", "Settings"],
   navAdapters: ["适配器", "Adapters"],
   navKernel: ["内核", "Kernel"],
+  navOps: ["运维", "Ops"],
   navLogout: ["退出登录", "Logout"],
   themeToggle: ["切换亮色/暗色模式", "Toggle theme"],
   clickManage: ["点击管理连接", "Click to manage connections"],
@@ -375,14 +385,6 @@ function escHtml(s) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-}
-
-function timeAgo(t) {
-  var s = Math.floor((Date.now() - new Date(t).getTime()) / 1000);
-  if (s < 60) return s + __("秒前", "s ago");
-  var m = Math.floor(s / 60);
-  if (m < 60) return m + __("分钟前", "min ago");
-  return Math.floor(m / 60) + __("小时前", "h ago");
 }
 
 // 生成客户端唯一消息 ID（服务端据此去重，避免断线/重试重放）
@@ -865,6 +867,11 @@ function renderAll() {
     console.error("renderKernel", e);
   }
   try {
+    renderOps();
+  } catch (e) {
+    console.error("renderOps", e);
+  }
+  try {
     renderOneSettings();
   } catch (e) {
     console.error("renderOneSettings", e);
@@ -1136,6 +1143,11 @@ async function refreshAll() {
     console.error("renderKernel", e);
   }
   try {
+    renderOps();
+  } catch (e) {
+    console.error("renderOps", e);
+  }
+  try {
     renderOneSettings();
   } catch (e) {
     console.error("renderOneSettings", e);
@@ -1267,15 +1279,25 @@ function startUptimeTicker() {
       if (el2) el2.textContent = "-";
     }
   }, 1000);
-  // 消息同步轮询兜底：每30秒增量同步 chatHistory，补偿 SSE 断连窗口期
-  // 丢失的事件（尤其是非 GUI 触发的跨渠道消息，如 CLI/QQ/设备桥输出）。
-  // syncChatFromHistory 增量同步，不重建已有消息 DOM，无闪烁。
+  // 消息同步轮询兜底：每 3s 增量同步 chatHistory。
+  //
+  // ★ 为何从 30s 降到 3s（对齐 WebUI startChatTicker）：
+  //   服务端才是工具卡事实的权威持有者（on_toolcall 建卡 / after_toolcall
+  //   按 call_id 回填 result 与终态，并维护 blocks 时序块），而 SSE 的 stage
+  //   帧只带 {phase, tool}，不带 call_id/args/result。
+  //   30s 一次的代价是：工具卡要卡「调用中」最长 30 秒、正文要等 30 秒
+  //   才能从服务端对齐 —— 用户看到的就是「跑完不动」。
+  //   3s 与 WebUI 同节奏，且后端支持 after 游标增量（几十字节），开销可忽。
   if (_chatSyncTick) clearInterval(_chatSyncTick);
   _chatSyncTick = setInterval(() => {
-    if (state.currentConn && state.currentConn.type !== "cli") {
-      syncChatFromHistory().catch(() => {});
+    if (
+      state.currentConn &&
+      state.currentConn.type !== "cli" &&
+      state.currentView === "chat"
+    ) {
+      syncChatFromHistory();
     }
-  }, 30000);
+  }, 3000);
 }
 
 // ===== Overview =====
@@ -1294,12 +1316,6 @@ function statCard(l, v) {
 // 与 WebUI 总览**同一套设计语言：等大表框**。此前桌面版总览只有四个数字卡，
 // 既看不到「这一轮走到哪一步」，也看不到四级中断队列的积压。
 // 数据来自 /api/v1/runtime（KernelStatus 的运行态子集）。
-var RT_LEVELS = [
-  { lv: 4, name: "L4", zh: "内核独占", en: "kernel only", cls: "rt-lv-4" },
-  { lv: 3, name: "L3", zh: "交互", en: "interactive", cls: "rt-lv-3" },
-  { lv: 2, name: "L2", zh: "消息", en: "message", cls: "rt-lv-2" },
-  { lv: 1, name: "L1", zh: "后台", en: "background", cls: "rt-lv-1" },
-];
 // 七阶段归并成五格（与内核 sdk.Stage 的顺序一致）：
 // 一轮里工具调用会反复回到「行动后」，线性滑块本身就是错的表述，
 // 所以画成 输入 → 行动 ⇄(工具) → 输出 → 结束，工具那格带循环标记。
@@ -1343,22 +1359,41 @@ function rtShortTool(name) {
   if (i >= 0) n = n.slice(i + 2);
   return n.length > 14 ? n.slice(0, 13) + "…" : n;
 }
-// rtSlots 画一组「车位」式格槽：槽位数量固定可见，被占用的点亮。
-// 为什么不用进度条：队列为 0 时进度条宽度就是 0，整行只剩文字，看上去就是「这块空着」。
-function rtSlots(depth, slots, cls) {
-  var n = Math.max(5, Math.min(16, slots || 5));
-  var d = depth || 0;
-  var out = '<span class="rt-slots ' + (cls || "") + '">';
-  for (var i = 0; i < n; i++) out += '<i class="' + (i < d ? "on" : "") + '"></i>';
-  // 溢出计数必须留在 .rt-slots 内：格槽是 flex 行，多一个兄弟节点会被挤出去
-  if (d > n) out += '<b class="rt-slots-more">+' + (d - n) + "</b>";
-  return out + "</span>";
+// ===== 运行态面板：按 agent 分组的阶段管道 =====
+//
+// ## 为什么删掉「排队 / 中断 / 栈 / L1–L4 队列」
+//
+// 那四个数字块与五条队列**假设了一种具体的调度模型**（四级中断 + 可抢占栈，
+// 有全局栈顶、有全局就绪队列）。重构后的内核是**虚拟化、按 agentID 划分**的：
+// 每个 agent 各有自己的现场与进度，不存在一个全局的「栈顶」或「四级队列」。
+//
+// 强行画全局调度图会把多 agent 的并发现场抹成一个不存在的单线程 —— 用户看到的
+// 「6 个子 agent 在并行」会被画成「一个 agent 在排队」。所以运行态只回答一件事：
+// **每个 agent 走到哪一步**。
+//
+// （对齐 WebUI 09123e3b，那是同一裁定在服务端前端的落地。）
+//
+// ## 数据从哪来
+//
+// SSE stage 帧按 payload.agent_id 分桶到 state.agentStages：
+//     buckets[agentID] = { phase: "...", trail: [...] }
+// 没有 agent_id 的帧落空 key 桶，展示时归到根 agent 名下（与 WebUI 同口径）。
+
+// rtAgentBucket 取/建某个 agent 的阶段桶。空 key = 根/默认桶。
+function rtAgentBucket(agentID) {
+  if (!state.agentStages) state.agentStages = {};
+  var k = agentID || "";
+  var b = state.agentStages[k];
+  if (!b) b = state.agentStages[k] = { phase: "", trail: [], timer: null };
+  if (!b.trail) b.trail = [];
+  return b;
 }
-// rtTrailPush 把一条「本轮发生过的事」落到它实际发生的阶段列里；
-// 同一阶段重复的同一条（如同一工具连调 3 次）只累加计数，不刷屏。
-function rtTrailPush(g, kind, label, short) {
-  if (!state.stageTrail) state.stageTrail = [];
-  var arr = state.stageTrail;
+
+// rtTrailPushTo 往指定桶的阶段轨迹里落一条；同阶段同项只累加计数，不刷屏。
+function rtTrailPushTo(bucket, g, kind, label, short) {
+  if (!bucket) return;
+  if (!bucket.trail) bucket.trail = [];
+  var arr = bucket.trail;
   var last = arr.length ? arr[arr.length - 1] : null;
   if (last && last.g === g && last.kind === kind && last.short === short) {
     last.n = (last.n || 1) + 1;
@@ -1368,53 +1403,24 @@ function rtTrailPush(g, kind, label, short) {
   if (arr.length > 24) arr.shift();
 }
 
-function renderRuntimePanel() {
-  var title = __("运行态", "Runtime");
-  var rt = state.runtime;
-  // 工具格的滑入动画只在「新到一条工具调用」那一次播放：overview 是整块
-  // innerHTML 重建，节点每次都是新的；若无条件带动画类，任何重渲染都会闪一下。
+// rtPipelineHtml 渲染一条 5 段管道（输入 → 行动 ⇄工具 → 输出 → 结束）。
+//
+// hideTitle：卡内渲染时不要在每条管道上方重复「阶段管道」标题。
+function rtPipelineHtml(phase, trail, hideTitle) {
+  var g = rtPhaseGroup(phase || "");
   var toolFlash = !!state.toolFlash;
-  state.toolFlash = false;
-  if (!rt) {
-    return (
-      '<div class="card"><h2>' + title + '</h2><p class="rt-empty">' +
-      __("运行态数据不可用", "runtime unavailable") + "</p></div>"
-    );
+  var html = "";
+  if (!hideTitle) {
+    html +=
+      '<div class="rt-section-title">' + __("阶段管道", "Stage pipeline") +
+      (g < 0 ? "　" + __("（空闲）", "(idle)") : "") + "</div>";
   }
-  var sc = rt.scheduler || {};
-  var q = sc.interrupt_queues || [0, 0, 0, 0, 0];
-  var pending = sc.pending_interrupts || 0;
-  var ready = sc.ready_queue_depth || 0;
-  var stack = sc.suspend_stack || 0;
-  var maxStack = sc.max_suspend_depth || 4;
-  var residents = rt.residents || [];
-  var byLv = sc.interrupts_by_level || [];
-  var preLv = sc.preempts_by_level || [];
-  var maxQ = Math.max(1, ready, q[1] || 0, q[2] || 0, q[3] || 0, q[4] || 0);
-  // 至少 5 格：0 时也有可见形状
-  var qSlots = Math.max(5, Math.min(16, maxQ));
-
-  var html = '<div class="card"><h2>' + title + "</h2>";
-  // 四个数字块（沿用本 app 的 statCard 风格）
-  html +=
-    '<div class="grid-4">' +
-    statCard(__("排队", "Ready"), ready, "") +
-    statCard(__("中断", "Pending"), pending, "") +
-    statCard(__("栈", "Stack"), stack + "/" + maxStack, "") +
-    statCard(__("子代理", "Subagents"), residents.length, "") +
-    "</div>";
-
-  // ---- 阶段管道：五个等大表框 ----
-  var g = rtPhaseGroup(state.pipelinePhase || "");
-  html +=
-    '<div class="rt-section-title">' + __("阶段管道", "Stage pipeline") +
-    (g < 0 ? "　" + __("（空闲）", "(idle)") : "") + "</div>";
   html += '<div class="rt-pipe-row' + (g < 0 ? " rt-pipe-idle" : "") + '">';
   html += RT_PIPE_GROUPS.map((s, i) => {
-    var items = (state.stageTrail || []).filter((t) => (t.g | 0) === i);
+    var items = (trail || []).filter((t) => (t.g | 0) === i);
     // 「工具」是循环格：一轮里可能调几十次工具/输出通道，全部追加会把这一格
     // 撑成长条，反而看不出「现在在调什么」。只留**最新一条**，右侧给本轮累计
-    // 次数（与 WebUI 同一口径，见 internal/plugins/webui/dashboard.js）。
+    // 次数（与 WebUI 同一口径）。
     var cls = "rt-pipe-events";
     var body;
     if (!items.length) {
@@ -1463,33 +1469,88 @@ function renderRuntimePanel() {
     );
   }).join("");
   html += "</div>";
+  return html;
+}
 
-  // ---- 中断队列：五个等大表框（L4/L3/L2/L1 + 排队）----
-  html += '<div class="rt-section-title">' + __("队列", "Queues") + "</div>";
-  html += '<div class="rt-queues">';
-  RT_LEVELS.forEach((L) => {
-    var depth = q[L.lv] || 0;
-    var reg = byLv[L.lv] || 0;
-    var pre = preLv[L.lv] || 0;
-    var desc = __(L.zh, L.en);
-    html +=
-      '<div class="rt-qcell ' + L.cls + (depth ? " rt-active" : "") +
-      '" title="' + escHtml(desc) + '">' +
-      '<div class="rt-qhead"><b>' + L.name + "</b><span>" + escHtml(desc) + "</span></div>" +
-      '<div class="rt-qnum">' + depth + "</div>" +
-      rtSlots(depth, qSlots, L.cls) +
-      '<div class="rt-qmeta">' + reg + " " + __("登记", "reg") + " · " +
-      pre + " " + __("抢占", "pre") + "</div></div>";
+// rtAgentPipelinesHtml 按 agentID 分组渲染阶段管道。
+//
+// 每个 agent 一张卡（id + 类型/根徽标），里面是它自己那份 5 段管道与轨迹。
+// 没有阶段数据的 agent 也显示空管道 —— 读者能看到「它还没动」而不是「它不存在」。
+function rtAgentPipelinesHtml(rt) {
+  var agents = (rt && rt.agents && rt.agents.agents) || [];
+  var rootID = (rt && rt.agent_id) || "";
+  var buckets = state.agentStages || {};
+  // 无 agent_id 的 stage 帧落空 key 桶；展示时归到根 agent 名下。
+  var rootBucket = buckets[rootID] || buckets[""] || null;
+
+  var order = [];
+  var seen = {};
+  function push(id) {
+    if (!id || seen[id]) return;
+    seen[id] = true;
+    order.push(id);
+  }
+  if (rootID) push(rootID);
+  agents.forEach((a) => push(a.id));
+  Object.keys(buckets).forEach((id) => {
+    if (id === "") return; // 空 key 桶归根，不单列
+    push(id);
   });
-  // 排队队列无级别：用虚线框与四级中断区分（另一**类别**，不是另一优先级）
-  html +=
-    '<div class="rt-qcell rt-qcell-queued rt-lv-q' + (ready ? " rt-active" : "") +
-    '" title="' + __("排队（无级别，纯 FIFO）", "queued (no priority, FIFO)") + '">' +
-    '<div class="rt-qhead"><b>' + __("排队", "queued") + "</b><span>FIFO</span></div>" +
-    '<div class="rt-qnum">' + ready + "</div>" +
-    rtSlots(ready, qSlots, "rt-lv-q") +
-    '<div class="rt-qmeta">' + __("无级别", "no priority") + "</div></div>";
-  html += "</div></div>";
+
+  if (!order.length) {
+    return (
+      '<div class="rt-section-title">' + __("阶段管道", "Stage pipeline") + "</div>" +
+      '<div class="rt-empty">' + __("暂无 agent", "no agents") + "</div>"
+    );
+  }
+
+  var meta = {};
+  agents.forEach((a) => (meta[a.id] = a));
+
+  var cards = order
+    .map((id) => {
+      var b = id === rootID && rootBucket ? rootBucket : buckets[id] || {};
+      var a = meta[id] || {};
+      var type = a.type || "";
+      var isRoot = id === rootID || a.child === false;
+      var badges =
+        (type && type !== id
+          ? '<span class="rt-agent-type">' + escHtml(type) + "</span>"
+          : "") +
+        (isRoot
+          ? '<span class="rt-agent-type rt-agent-root">' + __("根", "root") + "</span>"
+          : "");
+      return (
+        '<div class="rt-agent-pipe">' +
+        '<div class="rt-agent-pipe-head"><b>' + escHtml(id) + "</b>" + badges + "</div>" +
+        rtPipelineHtml(b.phase || "", b.trail || [], true) +
+        "</div>"
+      );
+    })
+    .join("");
+
+  return (
+    '<div class="rt-section-title">' + __("阶段管道", "Stage pipeline") + "</div>" +
+    '<div class="rt-agent-pipes">' + cards + "</div>"
+  );
+}
+
+function renderRuntimePanel() {
+  var title = __("运行态", "Runtime");
+  var rt = state.runtime;
+  // 工具格的滑入动画只在「新到一条工具调用」那一次播放：overview 是整块
+  // innerHTML 重建，节点每次都是新的；若无条件带动画类，任何重渲染都会闪一下。
+  if (!rt) {
+    state.toolFlash = false;
+    return (
+      '<div class="card"><h2>' + title + '</h2><p class="rt-empty">' +
+      __("运行态数据不可用", "runtime unavailable") + "</p></div>"
+    );
+  }
+  var html = '<div class="card"><h2>' + title + "</h2>";
+  html += rtAgentPipelinesHtml(rt);
+  html += "</div>";
+  state.toolFlash = false;
   return html;
 }
 
@@ -1800,6 +1861,25 @@ function buildChatLayout() {
   _chatLayoutBuilt = true;
 }
 
+// autoGrowChatInput 让输入框跟着内容长高（上限 40vh，超过则内部滚动）。
+//
+// 为何需要：<textarea rows=1> 默认高度固定，多行内容只能靠内部滚动条看 ——
+// 用户无法一眼看到自己写了多少，粘贴长文本时尤其难受。
+//
+// 做法：先置 height=auto 让浏览器按内容算出 scrollHeight，再夹到上限。
+// 必须先置 auto：否则 height 已定死，scrollHeight 恒等于当前高度，
+// 永远长不大（这是这类写法最常见的 bug）。
+//
+// 对齐 WebUI 的 autoGrowChatInput。
+function autoGrowChatInput(el) {
+  if (!el) return;
+  el.style.height = "auto";
+  var max = Math.round(window.innerHeight * 0.4);
+  var next = Math.min(el.scrollHeight, max);
+  el.style.height = next + "px";
+  el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+}
+
 var CHAN_COLORS = [
   "#e08a5f",
   "#5f9fe0",
@@ -2105,82 +2185,51 @@ function renderChat() {
       if (m.reasoning_content) {
         rc = renderReasoningCard(m.reasoning_content, isStreamingLast, i);
       }
+      // ===== 工具卡与时序块 =====
+      //
+      // ★ 为何要按时序（对齐 WebUI ada07f05）：
+      //   旧渲染是固定顺序「推理卡 → 全部工具卡 → 正文」，于是工具调用
+      //   永远堆在正文之上、彼此聚成一坨。而 agent 的真实执行顺序是
+      //   思考 → 调工具 → 看结果 → 再思考 → … → 生成回复。
+      //   服务端为此维护了 ChatMsg.Blocks（kind=text/tool 的有序块序列），
+      //   有了它就能还原先后。
+      //
+      // ★ 为什么 TSX 不能靠本地积累：blocks 由服务端在 on_toolcall 与
+      //   output 阶段追加并随消息落盘，客户端只负责按序渲染。没有 blocks
+      //   （旧记录 / 流式中的本地消息）时回退到「工具卡聚在一起」。
+      var tcMap = {};
+      (m.tool_calls || []).forEach((tc) => {
+        if (tc.call_id) tcMap[tc.call_id] = tc;
+        else if (tc.callID) tcMap[tc.callID] = tc;
+      });
       var tcs = "";
-      if (m.tool_calls && m.tool_calls.length > 0) {
+      var hasBlocks = !!(m.blocks && m.blocks.length);
+      if (hasBlocks) {
+        m.blocks.forEach((blk) => {
+          if (!blk) return;
+          if (blk.kind === "tool") {
+            // 单卡渲染：时序块里每个工具是独立的一段，不再折成组卡
+            // （折成组就丢失了它与正文之间的先后关系）。
+            var tc = tcMap[blk.call_id];
+            if (tc) {
+              tcs += renderToolCard(
+                tc,
+                newlyDone.indexOf(tc.tool || tc.name || "") !== -1,
+              );
+            }
+          } else if (blk.kind === "text" && blk.text) {
+            tcs +=
+              '<div class="msg-bubble blk-text"><div class="text">' +
+              renderMd(blk.text) +
+              "</div></div>";
+          }
+        });
+      } else if (m.tool_calls && m.tool_calls.length > 0) {
         tcs = renderToolGroupOrSingle(m.tool_calls, newlyDone);
       }
-      if (false) {
-        m.tool_calls.forEach((tc) => {
-          var argsStr =
-            typeof tc.args === "object"
-              ? JSON.stringify(tc.args, null, 1)
-              : tc.args || "";
-          var resultStr = tc.result
-            ? typeof tc.result === "object"
-              ? JSON.stringify(tc.result, null, 1)
-              : String(tc.result)
-            : "";
-          var running = !resultStr && tc.status !== "denied";
-          var error =
-            tc.status === "error" || tc.status === "denied" || !!tc.error;
-          var drip =
-            newlyDone.indexOf(tc.tool || tc.name || "") === -1
-              ? ""
-              : " tool-drip-in";
-          var iconSvg = error
-            ? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>'
-            : running
-              ? '<span class="tc-spinner"></span>'
-              : '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.9 2.9-2.5-.6-.6-2.5z"/></svg>';
-          var statusHtml =
-            tc.status === "denied"
-              ? '<span class="tc-state tc-deny">' +
-                __("已拒绝", "Denied") +
-                "</span>"
-              : running
-                ? '<span class="tc-state tc-run">' +
-                  __("调用中", "Running") +
-                  "</span>"
-                : '<span class="tc-state tc-done">' +
-                  __("完成", "Done") +
-                  "</span>";
-          var pluginHtml = tc.plugin
-            ? '<span class="tc-plugin">' + escHtml(tc.plugin) + "</span>"
-            : "";
-          tcs +=
-            '<div class="tool-card' +
-            (error ? " tc-error" : running ? " tc-running" : " tc-done") +
-            drip +
-            '" data-tool="' +
-            escHtml(tc.tool || tc.name || "") +
-            '" onclick="toggleToolCall(this)">' +
-            '<div class="tc-line"><span class="tc-ico">' +
-            iconSvg +
-            '</span><span class="tc-name">' +
-            escHtml(tc.tool || tc.name || "") +
-            "</span>" +
-            pluginHtml +
-            statusHtml +
-            '<span class="tc-caret">▾</span></div>' +
-            '<div class="tc-detail" style="display:none">' +
-            (argsStr && argsStr !== "{}"
-              ? '<div class="tc-args"><div class="tc-detail-label">' +
-                __("参数", "Args") +
-                "</div>" +
-                escHtml(argsStr) +
-                "</div>"
-              : "") +
-            (resultStr
-              ? '<div class="tc-result"><div class="tc-detail-label">' +
-                __("结果", "Result") +
-                "</div>" +
-                escHtml(resultStr) +
-                "</div>"
-              : "") +
-            "</div></div>";
-        });
-      }
+      // 有时序块时，正文已经作为 text 块渲染在 tcs 里了 —— 清空 c 避免重复。
       var body = rc + tcs;
+      if (hasBlocks) c = "";
       var growCls = m._grow ? " grow-in" : "";
       if (m._grow) m._grow = false;
       var isStreamingLast = i === msgs.length - 1 && streamingLast;
@@ -2861,10 +2910,6 @@ function starmapTickActivity() {
         m2.userData.baseEmissive + breathe * 0.25;
     }
   }
-}
-
-function getStarmapBg() {
-  return 0x0a0a1a;
 }
 
 function initChatStarmap() {
@@ -3744,7 +3789,7 @@ function switchChatPanel(tab, el) {
 // 首屏分段加载条数：只拉最新 N 条，向上滚动触顶时再拉更早的。
 var CHAT_PAGE_SIZE = 40;
 
-async function loadChatHistory() {
+async function loadChatHistory(after) {
   try {
     var data = await api("/chat/history?limit=" + CHAT_PAGE_SIZE);
     if (data && data.messages) {
@@ -3753,13 +3798,19 @@ async function loadChatHistory() {
       state.chatTotal =
         typeof data.total === "number" ? data.total : data.messages.length;
       state.chatHasMore = !!data.has_more;
+      // ★ 建立增量游标：后续轮询只拉 seq > chatLastSeq 的增量，
+      //   不再每 3s 整页重拉（整页重拉会白白重建 DOM，也是旧实现
+      //   「一闪一闪」的来源）。
+      state.chatLastSeq = historyLastSeq(data);
       if (window.homeagent && window.homeagent.log)
         window.homeagent.log(
           "history: loaded " +
             data.messages.length +
             "/" +
             state.chatTotal +
-            (state.chatHasMore ? " (has more)" : ""),
+            (state.chatHasMore ? " (has more)" : "") +
+            " lastSeq=" +
+            state.chatLastSeq,
         );
     } else if (window.homeagent && window.homeagent.log) {
       window.homeagent.log("history: no messages field");
@@ -3768,6 +3819,7 @@ async function loadChatHistory() {
     if (window.homeagent && window.homeagent.log)
       window.homeagent.log("history: error " + e.message);
   }
+  if (typeof after === "function") after();
 }
 
 // loadOlderChat 向上翻页：拉 offset 之前的一页，前置到 messages 头部。
@@ -3811,60 +3863,80 @@ async function loadOlderChat() {
   }
 }
 
-// syncChatFromHistory 增量同步：对比服务端历史，仅追加新消息 DOM 节点，
-// 不重建已有消息 → 无闪烁。用于 SSE 断连恢复期间的轮询兜底（跨渠道消息补偿）。
-function syncChatFromHistory() {
-  return api("/chat/history?limit=" + CHAT_PAGE_SIZE)
+// ===== 历史增量对账（对齐 WebUI：applyServerMessages / pollChatIncremental）=====
+//
+// ## 为什么必须走这条路（而不是只靠 SSE 拼）
+//
+// 服务端才是**工具卡事实的权威持有者**：webui 插件在 on_toolcall 阶段建卡
+// （status="running"，带 call_id），在 after_toolcall 阶段按 call_id 回填
+// result 与终态，并维护 ChatMsg.Blocks（正文段与工具调用**按时序**交替）。
+//
+// 而 SSE 的 stage 帧只带 {phase, tool}，**不带** call_id / args / result。
+// 所以客户端不可能靠自己把工具卡「收尾」—— 它必须从 /chat/history 取服务端
+// 已回填的那份。这正是 WebUI 的做法（见 internal/plugins/webui/handler_chat.go
+// 的 on_toolcall / after_toolcall 两个 RegisterStage）。
+//
+// 历史包袱：GUI 的 SSE 分发里还留着 `tool_call` 分支，但那个事件在 5f74271c
+// 重构后**全仓已无发布者**（webui 的 subTypes 里也删了），所以它永远不触发；
+// 工具卡要么永远停在「调用中」，要么根本不出。这是「工具卡不收尾」的真因。
+//
+// ## 做法
+//
+//   GET /chat/history?after=<last_seq>   只拿新增（不漏、不重复）
+//   GET /chat/history?limit=1            探一次尾部（结果回填是**原地修改**，
+//                                        不产生新 seq，只靠 after 拿不到）
+//   按 seq 对账合并进 state.messages，视图走 applyIncrementalChatRender
+//
+// 合并规则里最关键的一条：**本地正在流式的消息（_streaming）不能被服务端版本
+// 整体替换**。服务端只在 output 阶段才把正文落库，轮询拿到的往往还是空正文/
+// 旧正文，一替换就把 SSE 已累积的流式正文抹掉 —— 表现就是「跑完才一次性显示」。
+// （对齐 WebUI ada07f05）
+
+// historyLastSeq / applyServerMessages 是对账模块的薄包装。
+//
+// ★ 真正的合并语义在 renderer/chat-reconcile.js（UMD 模块）—— 那里能
+//   被 node 判据直接 require 并按输入/输出断言，而内联在 app.js 时判据
+//   只能读源码文本。这里只负责：换掉 state.messages 的引用、触发重渲。
+function historyLastSeq(data) {
+  return ChatReconcile.nextCursor(data);
+}
+
+function applyServerMessages(list, tailOnly) {
+  var r = ChatReconcile.reconcile(state.messages, list, { tailOnly: !!tailOnly });
+  if (r.lastSeq > (state.chatLastSeq || 0)) state.chatLastSeq = r.lastSeq;
+  if (r.changed) rerenderChatIfActive();
+  return r.changed;
+}
+
+// pollChatIncremental 轮询「自上次以来新增了什么」+ 探一次尾部。
+//
+// 尾部探测不可省：工具结果回填与正文落库都是**原地改**同一条 seq 的消息，
+// 只靠 after 游标拿不到这些变化 —— 而那正是「工具卡收尾」的唯一来源。
+function pollChatIncremental() {
+  var after = state.chatLastSeq || 0;
+  if (!after) {
+    // 还没建立游标（首次 / 本地为空）：退回一次性全量加载。
+    return loadChatHistory(function () {
+      rerenderChatIfActive();
+    });
+  }
+  return api("/chat/history?after=" + after)
     .then((data) => {
-      if (!data || !data.messages || data.messages.length === 0) return;
-      var serverMsgs = data.messages;
-      var localMsgs = state.messages;
-      // 首次加载（空列表）→ 全量赋值
-      if (localMsgs.length === 0) {
-        state.messages = serverMsgs;
-        state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
-        state.chatHasMore = !!data.has_more;
-        rerenderChatIfActive();
-        return;
-      }
-      // 分段拉取只回传最新页，本地可能已向上翻页加载更多，
-      // 因此不能用长度比较，改用末尾内容比对 + 重叠区对齐。
-      var lastLocal = localMsgs[localMsgs.length - 1];
-      var lastServer = serverMsgs[serverMsgs.length - 1];
-      var localContent = lastLocal.content || lastLocal.Content || "";
-      var serverContent = lastServer.content || lastServer.Content || "";
-      // 末尾一致 → 无新增
-      if (localContent === serverContent) return;
-      // 寻找重叠点（本地末尾 k 条在服务端页中的位置）
-      var overlap = -1;
-      var maxK = Math.min(3, serverMsgs.length - 1, localMsgs.length - 1);
-      for (var k = maxK; k >= 1; k--) {
-        var sMsg = serverMsgs[serverMsgs.length - 1 - k];
-        var lMsg = localMsgs[localMsgs.length - 1 - k];
-        if (
-          lMsg &&
-          sMsg &&
-          (lMsg.content || "") === (sMsg.content || "") &&
-          lMsg.role === sMsg.role
-        ) {
-          overlap = k;
-          break;
-        }
-      }
-      if (overlap >= 0) {
-        var newMsgs = serverMsgs.slice(serverMsgs.length - overlap);
-        if (newMsgs.length === 0) return;
-        Array.prototype.push.apply(state.messages, newMsgs);
-        rerenderChatIfActive();
-      } else {
-        // 无重叠点（本地领先过多/已失同步）→ 安全退化为全量刷新最新页
-        state.messages = serverMsgs;
-        state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
-        state.chatHasMore = !!data.has_more;
-        rerenderChatIfActive();
-      }
+      if (!data) return;
+      state.chatLastSeq = historyLastSeq(data) || after;
+      applyServerMessages(data.messages || [], false);
+      return api("/chat/history?limit=1");
     })
-    .catch(() => {});
+    .then((tail) => {
+      if (tail && tail.messages && tail.messages.length) {
+        applyServerMessages(tail.messages.slice(-1), true);
+      }
+    });
+}
+
+// syncChatFromHistory 是轮询入口（定时器与若干调用点都用这个名字）。
+function syncChatFromHistory() {
+  return pollChatIncremental().catch(() => {});
 }
 
 async function loadTerminals() {
@@ -4581,6 +4653,307 @@ function renderKernel() {
   document.getElementById("view-kernel").innerHTML = html;
 }
 
+// ===== 运维页（对齐 WebUI 0c77f0fb / d66d32eb）=====
+//
+// 为什么单独一页而不是塞进「内核」页：更新 / 重启 / 关机是三个**不可逆操作**，
+// 与一堆只读指标混排时一个误点就会中断正在跑的对话。集中到独立一页、并给出
+// 运行时数字 + 实时日志 + goroutine 栈的现场，是让操作者在**看到现场**的前提下动手。
+//
+// 布局模板在 renderer/ops-layout.js（纯函数，判据可直接断言）。
+
+// 日志轮询状态：offset = 已显示行数（服务端按行增量返回）。
+var _opsTimer = null;
+var _opsLogLines = [];
+var _opsLogFile = "";
+// _opsBuilt 钉住「骨架只建一次」：每 2s 重建 innerHTML 会把用户的
+// 「跟随」勾选态、日志滚动位置、栈展开态全部重置 —— 那是典型的周期性闪。
+var _opsBuilt = false;
+
+function renderOps() {
+  var host = document.getElementById("view-ops");
+  if (!host) return;
+  if (!_opsBuilt) {
+    host.innerHTML = OpsLayout.buildOpsLayout({
+      kernel: state.kernel || {},
+      uptime: uptimeText(),
+      t: __,
+      esc: escHtml,
+    });
+    _opsBuilt = true;
+  }
+  // 已建骨架 ⇒ 只更新数字与状态，不碰结构。
+  var k = state.kernel || {};
+  var b = k.build || {};
+  var rt = k.runtime || {};
+  var vals = [
+    b.version ? "v" + b.version : "-",
+    uptimeText(),
+    rt.goroutines ? String(rt.goroutines) : "-",
+    rt.memory_mb ? rt.memory_mb + " MB" : "-",
+  ];
+  var stats = host.querySelectorAll(".ops-stat-v");
+  for (var i = 0; i < stats.length && i < vals.length; i++) {
+    if (stats[i].textContent !== String(vals[i])) {
+      stats[i].textContent = String(vals[i]);
+    }
+  }
+  // 只有这一页可见时才轮询：否则后台空转（每 2s 一次 /ops/logs）。
+  if (state.currentView === "ops") opsStartPolling();
+  else opsStopPolling();
+}
+
+function opsStopPolling() {
+  if (_opsTimer) {
+    clearInterval(_opsTimer);
+    _opsTimer = null;
+  }
+}
+
+function opsStartPolling() {
+  if (_opsTimer) return; // 已在轮询
+  opsLoadLogs();
+  opsLoadStacks();
+  _opsTimer = setInterval(() => {
+    if (state.currentView !== "ops") {
+      opsStopPolling();
+      return;
+    }
+    opsLoadLogs();
+  }, 2000);
+}
+
+// opsLoadLogs 拉日志尾部增量。
+//
+// offset 语义是「已显示多少行」：服务端多读 offset 行再丢掉最老的，
+// 于是前端拿到的是「比上次多的那部分」。日志文件换掉（内核重启）时
+// 必须整体重置，否则新旧两段会拼成一段读不懂的东西。
+async function opsLoadLogs() {
+  var pre = document.getElementById("ops-log");
+  if (!pre) return;
+  var meta = document.getElementById("ops-log-meta");
+  try {
+    var data = await api("/ops/logs?lines=400&offset=" + _opsLogLines.length);
+    if (!data) return;
+    if (meta) {
+      meta.textContent =
+        (data.file || "-") +
+        (data.fileCount ? " · " + data.fileCount + __(" 个文件", " files") : "") +
+        (data.modified ? " · " + data.modified : "");
+    }
+    if (_opsLogFile && data.file && data.file !== _opsLogFile) {
+      _opsLogLines = [];
+    }
+    if (data.file) _opsLogFile = data.file;
+    var lines = data.lines || [];
+    if (!lines.length) return;
+    _opsLogLines = _opsLogLines.concat(lines);
+    if (_opsLogLines.length > 4000) _opsLogLines = _opsLogLines.slice(-4000);
+    pre.textContent = _opsLogLines.join("\n");
+    var follow = document.getElementById("ops-log-follow");
+    if (!follow || follow.checked) pre.scrollTop = pre.scrollHeight;
+  } catch (e) {
+    if (meta) meta.textContent = __("读取失败: ", "read failed: ") + e.message;
+  }
+}
+
+function opsLogsClear() {
+  _opsLogLines = [];
+  var pre = document.getElementById("ops-log");
+  if (pre) pre.textContent = "";
+}
+
+// opsLoadStacks 拉 goroutine 栈。
+//
+// ★ 这里不做 2s 轮询（只随「刷新」按钮与进入页面各拉一次）：
+//   goroutine dump 在节点多时是几百 KB，每 2s 拉一次会自己把内核拖慢 ——
+//   一个用来诊断卡顿的页面不该成为卡顿的来源。日志是增量小包，才适合高频。
+async function opsLoadStacks() {
+  var pre = document.getElementById("ops-stack");
+  var meta = document.getElementById("ops-stack-meta");
+  if (!pre) return;
+  try {
+    var d = await api("/ops/goroutines");
+    if (!d) return;
+    var list = d.list || [];
+    if (meta) {
+      meta.textContent =
+        (d.goroutines || 0) + " goroutines" + (d.at ? " · " + d.at : "");
+    }
+    var lines = [];
+    (d.summary || []).forEach((s) => {
+      lines.push(s.state + " × " + s.count);
+    });
+    if (lines.length) lines.push("");
+    list.forEach((g) => {
+      var top = (g.frames && g.frames[0]) || {};
+      lines.push(
+        "[" + (g.id || "?") + "] " + (g.state || "") +
+          (g.wait ? " " + g.wait : "") +
+          "  " + (top.func || ""),
+      );
+      (g.frames || []).slice(1, 4).forEach((f) => {
+        lines.push("      " + (f.func || "") + "  " + (f.file || ""));
+      });
+    });
+    pre.textContent = lines.join("\n") || __("（无数据）", "(no data)");
+  } catch (e) {
+    if (meta) meta.textContent = __("读取失败: ", "read failed: ") + e.message;
+  }
+}
+
+function opsSetStatus(msg) {
+  var el = document.getElementById("ops-status");
+  if (el) el.textContent = msg || "";
+}
+
+// opsUpdateCheck 只检查、不改动（GET）。
+async function opsUpdateCheck() {
+  var btn = document.getElementById("ops-update-check");
+  opsSetStatus(__("检查中…", "Checking…"));
+  if (btn) btn.disabled = true;
+  try {
+    var r = await api("/kernel/update", { method: "GET" });
+    if (r && r.reason) {
+      opsSetStatus(__("检查结果: ", "Result: ") + r.reason);
+      return;
+    }
+    var cur = (r && r.current) || "";
+    var latest = (r && r.latest) || "";
+    if (r && r.has_update) {
+      opsSetStatus(
+        __("发现新版本 ", "New version ") + (latest || "?") +
+          __("（当前 ", " (current ") + (cur || "?") + "）",
+      );
+    } else {
+      opsSetStatus(
+        __("已是最新", "Up to date") +
+          (cur ? "（" + cur + "）" : "") +
+          (latest ? __(" · 远端 ", " · remote ") + latest : ""),
+      );
+    }
+  } catch (e) {
+    opsSetStatus(__("检查失败: ", "Check failed: ") + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// opsUpdateApply 执行升级（POST）。
+//
+// 安装形态不支持自升级时服务端返回 409 并带可执行指引（deb/rpm 归包管理器所有、
+// 容器文件系统会还原）—— 那种情况下**不能**显示「失败」，要原样把指引告诉用户。
+async function opsUpdateApply() {
+  if (
+    !(await confirmDialog(
+      __(
+        "立即更新内核？更新会下载并替换内核二进制，随后重启；期间的对话会中断。",
+        "Update the kernel now? It downloads and replaces the binary, then restarts; in-flight chats are interrupted.",
+      ),
+      true,
+    ))
+  ) {
+    return;
+  }
+  var btn = document.getElementById("ops-update-apply");
+  opsSetStatus(__("已提交更新，正在下载/安装…", "Submitted, downloading…"));
+  if (btn) btn.disabled = true;
+  try {
+    var r = await api("/kernel/update", {
+      method: "POST",
+      body: JSON.stringify({ reason: "gui ops page" }),
+      timeout: 120000,
+    });
+    if (r && r.error) {
+      opsSetStatus(__("更新失败: ", "Update failed: ") + r.error);
+      if (btn) btn.disabled = false;
+      return;
+    }
+    opsSetStatus(__("更新已应用，内核正在重启", "Applied; kernel restarting"));
+  } catch (e) {
+    // 409 = 安装形态不支持自升级，不是故障：把服务端给的操作指引读出来。
+    if (e && e.status === 409) {
+      opsSetStatus(__("此安装形态需走包管理器: ", "Use the package manager: ") + e.message);
+    } else {
+      // 重启期间连接中断属正常：不要报成失败。
+      opsSetStatus(
+        __("已发起更新（连接中断可能属正常，正在替换/重启）", "Update initiated (connection loss may be normal)"),
+      );
+    }
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function opsKernelRestart() {
+  if (
+    !(await confirmDialog(
+      __("重启内核？正在进行的对话会被中断。", "Restart the kernel? In-flight chats will be interrupted."),
+      true,
+    ))
+  ) {
+    return;
+  }
+  await opsKernelControl(
+    "/kernel/restart",
+    __("内核重启中…", "Restarting…"),
+  );
+}
+
+async function opsKernelShutdown() {
+  if (
+    !(await confirmDialog(
+      __("关机？内核进程会退出，需要手动或由服务托管重新拉起。", "Shut down? The kernel exits and must be restarted manually or by its supervisor."),
+      true,
+    ))
+  ) {
+    return;
+  }
+  await opsKernelControl(
+    "/kernel/shutdown",
+    __("内核停机中…", "Shutting down…"),
+  );
+}
+
+// opsKernelControl 两个动作共用一条路径：POST → 显示状态 → 等内核回来。
+//
+// ★ 「等内核回来」不能省：重启/关机后连接必然断，若只显示「已发送」，
+//   用户无法区分「正在重启」和「挂了起不来」。
+// path 是**完整路径**（如 "/kernel/restart"），而不是拼出来的动作名。
+//
+// 为什么不拼：若写成动作名拼接，源码里只能抽到一个前缀字符串
+// 这个前缀，而 endpoint-align 判据要比对的是**实际下发的路径**。
+// 拼字符串会让判据失效（只能看到前缀）—— 那等于把一个硬门禁
+// 换成了软弱提示。显式写两个路径也更容易读。
+async function opsKernelControl(path, busyMsg) {
+  opsSetStatus(busyMsg);
+  try {
+    await api(path, {
+      method: "POST",
+      body: JSON.stringify({ reason: "gui ops page" }),
+      timeout: 15000,
+    });
+  } catch (e) {
+    // 连接在动作生效瞬间断掉是预期行为，继续往下等。
+  }
+  // 轮询 /status 直到恢复（最多约 60s）。
+  for (var i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      var s = await api("/status", { timeout: 3000 });
+      if (s && s.status === "running") {
+        opsSetStatus(__("内核已恢复运行", "Kernel is back up"));
+        await refreshDataOnly();
+        renderAll();
+        return;
+      }
+    } catch (e2) {
+      // 还没起来，继续等
+    }
+  }
+  opsSetStatus(
+    __("等待超时：内核可能未启动，请查看日志", "Timed out: kernel may be down — check the logs"),
+  );
+}
+
 // ===== Star Map =====
 var starmapScene = null,
   starmapCam = null,
@@ -4748,34 +5121,6 @@ function onStarmapResize() {
     starmapCam.updateProjectionMatrix();
     starmapRen.setSize(w, h);
   }
-}
-
-function toggleStarmapAuto() {
-  starmapAutoView = !starmapAutoView;
-  var b = document.getElementById("sm-auto-btn");
-  if (b) b.className = starmapAutoView ? "on" : "";
-}
-
-function resetStarmapCamera() {
-  if (!starmapCam || !starmapCtrl || !starmapNodeMeshes) return;
-  var maxD = 0;
-  starmapNodeMeshes.forEach((m) => {
-    var d = m.position.length();
-    if (d > maxD) maxD = d;
-  });
-  if (maxD < 1) maxD = 30;
-  var td = Math.min(Math.max(maxD + 20, 30), 150);
-  var sp = starmapCam.position.clone(),
-    ep = new THREE.Vector3(td * 0.9, td * 0.6, td * 0.9);
-  var st = starmapCtrl.target.clone(),
-    t0 = Date.now();
-  (function lerp() {
-    var t = Math.min((Date.now() - t0) / 400, 1),
-      e = 1 - (1 - t) ** 3;
-    starmapCam.position.lerpVectors(sp, ep, e);
-    starmapCtrl.target.lerpVectors(st, new THREE.Vector3(0, 0, 0), e);
-    if (t < 1) requestAnimationFrame(lerp);
-  })();
 }
 
 var starmapLastFrame = 0;
@@ -5366,16 +5711,6 @@ async function saveSetting(k) {
   }
 }
 
-function renderConfigDisabled() {
-  document.getElementById("view-settings").innerHTML =
-    '<div class="card"><h2>' +
-    __("设置", "Settings") +
-    '</h2><p style="color:var(--text-muted)">' +
-    __("设置面板已加载", "Settings panel loaded") +
-    "</p></div>";
-  renderOneSettings();
-}
-
 function mL10n(key, fallback) {
   var meta = state.meta?.[key];
   if (meta?.display_name) return meta.display_name;
@@ -5725,11 +6060,6 @@ function updateConnIndicator() {
 function goSettingsConn() {
   switchView("settings");
   renderConnSection();
-}
-
-function openConnManager() {
-  renderConnSection();
-  switchView("settings");
 }
 
 // ===== 客户端偏好（开机自启/静默启动/退出进托盘） =====
@@ -6668,36 +6998,22 @@ async function connectFetchSSE(url) {
           last.content += p.content;
           rerenderChatIfActive();
         } else if (type === "tool_call") {
-          if (!p.tool) return;
-          var last =
-            state.messages.length > 0
-              ? state.messages[state.messages.length - 1]
-              : null;
-          if (!last || last.role !== "assistant" || last._final) {
-            state.messages.push({
-              role: "assistant",
-              content: "",
-              tool_calls: [],
-              _streaming: true,
-            });
-            last = state.messages[state.messages.length - 1];
-          }
-          if (!last.tool_calls) last.tool_calls = [];
-          last.tool_calls.push({
-            tool: p.tool,
-            name: p.tool,
-            args: p.args || {},
-            result: p.result || "",
-            status: p.status || "ok",
-            plugin: p.plugin || "",
-          });
-          // 星图：工具名就是最好的 hint（调 knowledge_* 就亮知识节点），
-          // 这是「图在跟 agent 动」最直接的体现。
-          starmapPulse("tool", p.tool || "");
-          var pidx = (state.pendingTools || []).indexOf(p.tool);
-          if (pidx !== -1) state.pendingTools.splice(pidx, 1);
-          state.chatStage = __("工具调用: ", "Tool: ") + (p.tool || "");
-          rerenderChatIfActive();
+          // ⚠️ 死分支，保留只为可读性说明（不要往里加逻辑）。
+          //
+          // `tool_call` 这个 SSE 事件在 5f74271c（内核解耦 + agent 模块化）
+          // 之后**全仓已无发布者**：webui 的 subTypes 里已经把它删掉，内核
+          // 总线上也没有 EventToolCall 的 Publisher。原来的实现还从这条
+          // 事件里 push 工具卡 —— 它永远不会触发。
+          //
+          // 工具卡的**唯一**权威来源是 /chat/history（服务端在 on_toolcall
+          // 阶段建卡、after_toolcall 阶段按 call_id 回填 result/终态，
+          // 见 internal/plugins/webui/handler_chat.go）。客户端经
+          // pollChatIncremental 的 after 游标 + 尾部探测拿到它，见
+          // applyServerMessages。
+          //
+          // 阶段管道（"正在调什么"）走 stage 的 before_toolcall 分支，
+          // 与工具卡是两件事：前者是瞬时进度，后者是落库事实。
+          return;
         } else if (type === "terminal_output") {
           if (!p.terminal_id) return;
           var tid = p.terminal_id;
@@ -6718,13 +7034,27 @@ async function connectFetchSSE(url) {
           var phase = p.phase || "";
           var tool = p.tool || "";
           if (p.channel !== "_consolidation_") {
+            // ★ 按 agentID 分桶（对齐 WebUI 09123e3b）。
+            //
+            // 重构后的内核是**虚拟化、按 agentID 划分**的：主 agent 与
+            // 驻留子 / rt 子并发跑，各自有自己的现场与进度。
+            // 把它们合成一条流，界面上就是「一个 agent 在同时干两件事」。
+            // 无 agent_id 的帧落空 key 桶，展示时归到根 agent 名下。
+            var bucket = rtAgentBucket(p.agent_id || "");
             // 阶段轨迹：本轮真实发生过什么，按阶段落到运行态面板的对应框里。
             // 与 WebUI 同一套 g（阶段组）编号，见 rtPhaseGroup。
             if (phase === "on_input") {
-              state.stageTrail = [];
-              rtTrailPush(0, "stage", __("输入", "input"), __("输入", "input"));
+              bucket.trail = [];
+              rtTrailPushTo(
+                bucket,
+                0,
+                "stage",
+                __("输入", "input"),
+                __("输入", "input"),
+              );
             } else if (phase === "pre_action") {
-              rtTrailPush(
+              rtTrailPushTo(
+                bucket,
                 1,
                 "stage",
                 __("组装上下文并思考", "assemble context and think"),
@@ -6733,7 +7063,8 @@ async function connectFetchSSE(url) {
               state.chatStage = __("AI 思考中...", "AI thinking...");
             } else if (phase === "before_toolcall") {
               if (tool)
-                rtTrailPush(
+                rtTrailPushTo(
+                  bucket,
                   2,
                   tool.indexOf("output_") === 0 ? "output" : "tool",
                   tool,
@@ -6741,26 +7072,66 @@ async function connectFetchSSE(url) {
                 );
               if (tool) state.toolFlash = true;
               state.chatStage = __("工具调用: ", "Tool: ") + (tool || "");
-              // 星图：阶段事件与 tool_call 事件可能都到（两者由不同路径发布），
-              // 所以 starmapPulse 自身按 (mesh,until) 粗粒度去重：同节点
-              // 刷新到期时间而非叠加队列项。
+              // 星图：工具名就是最好的 hint（调 knowledge_* 就亮知识节点）。
               if (tool) starmapPulse("tool", tool);
               if (tool && (state.pendingTools || []).indexOf(tool) === -1) {
                 if (!state.pendingTools) state.pendingTools = [];
                 state.pendingTools.push(tool);
                 rerenderChatIfActive();
               }
+            } else if (phase === "after_toolcall") {
+              // ★ 工具跑完了（对齐 WebUI「补齐全部 8 个阶段」那次修）。
+              //
+              // 此前 GUI 只处理 5 个阶段，**缺 after_toolcall / post_action**
+              // —— 于是「running 小药丸」（pendingTools）永远不会被收掉，
+              // 界面上一轮工具调完仍挂着「调用中」。
+              //
+              // 注意：这里只负责**进度收尾**，不负责填工具卡的结果。
+              // 结果与终态由服务端 after_toolcall 里按 call_id 回填，
+              // 客户端经 /chat/history 拿（见 pollChatIncremental）。
+              // 这一区分很重要：stage 帧里根本没有 call_id/result。
+              if (tool) {
+                var pidx2 = (state.pendingTools || []).indexOf(tool);
+                if (pidx2 !== -1) state.pendingTools.splice(pidx2, 1);
+                // 立即拉一次历史：这是工具卡能最快收到 result 的时机
+                // （否则要等下一次 3s 轮询）。
+                syncChatFromHistory();
+                rerenderChatIfActive();
+              }
             } else if (phase === "before_output") {
-              rtTrailPush(3, "stage", __("生成回复", "generate reply"), __("生成", "gen"));
+              rtTrailPushTo(
+                bucket,
+                3,
+                "stage",
+                __("生成回复", "generate reply"),
+                __("生成", "gen"),
+              );
               state.chatStage = __("生成回复中...", "Generating response...");
+            } else if (phase === "post_action") {
+              // 思考轮收尾（此前未接）。它不改变管道归属（同属第 1 组），
+              // 但让「思考中」的停留状态有个明确的结束点。
+              if (String(state.chatStage || "").indexOf(__("AI 思考中", "AI thinking")) === 0) {
+                state.chatStage = __("继续处理...", "Working...");
+              }
             } else if (phase === "after_output") {
-              rtTrailPush(4, "stage", __("本轮完成", "turn complete"), __("完成", "done"));
+              rtTrailPushTo(
+                bucket,
+                4,
+                "stage",
+                __("本轮完成", "turn complete"),
+                __("完成", "done"),
+              );
+              // 本轮结束：工具卡/正文都已落库，立即对齐一次。
+              if (state.currentConn && state.currentConn.type !== "cli") {
+                syncChatFromHistory();
+              }
             }
-            state.pipelinePhase = phase;
+            bucket.phase = phase;
             // 阶段停留一会儿就回空闲，避免留下一个永远停在 after_output 的假状态。
-            if (state.pipelineTimer) clearTimeout(state.pipelineTimer);
-            state.pipelineTimer = setTimeout(() => {
-              state.pipelinePhase = "";
+            // 计时器也归桶：多 agent 并发时各自独立回空闲。
+            if (bucket.timer) clearTimeout(bucket.timer);
+            bucket.timer = setTimeout(() => {
+              bucket.phase = "";
               if (state.currentView === "overview") renderOverview();
             }, 2500);
             if (state.currentView === "overview") renderOverview();
@@ -7203,6 +7574,20 @@ function renderDevices() {
       } else {
         html += '<span style="color:var(--text-muted);font-size:12px">' +
           __("由该设备自行控制", "Controlled by device itself") + "</span>";
+      }
+      // 远程命令：向受控设备下发一条 shell 命令（/device/push）。
+      //
+      // ★ 这个按钮补的是一个**早就有后端、却从未接线**的能力：
+      //   deviceSendCmd() 从 c36ac7e3（设备网关首次落地）起就存在，
+      //   但一直没有任何按钮/菜单调用它 —— 功能写了、没人能用。
+      //   离线设备不给按钮（发了也不会有回执，只会让人以为下发了）。
+      if (d.online) {
+        html +=
+          ' <button class="btn btn-sm" onclick="deviceSendCmd(\'' +
+          escHtml(d.device_id) +
+          "')\">" +
+          __("下发命令", "Send command") +
+          "</button>";
       }
       html += "</td></tr>";
     });

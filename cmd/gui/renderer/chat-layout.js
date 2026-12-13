@@ -114,9 +114,20 @@ function buildChatLayout(p) {
   html +=
     "</div>" +
     '<div class="chat-input-row">' +
-    '<input id="chat-input" placeholder="' +
-    p.t("输入消息...", "Type a message...") +
-    '" onkeydown="if(event.key==\'Enter\')sendChat()">' +
+    // ★ <input> → <textarea rows=1> + 自增高（对齐 WebUI 566492c1）。
+    //
+    // 单行 input 的问题不是「丑」，而是**多行消息根本写不了**：粘进来的多行
+    // 文本会被抹成一行，而 agent 场景里粘代码、列清单是常态。
+    //
+    // Enter 发送 / Shift+Enter 换行 是两端统一的约定；shiftKey 与 isComposing
+    // 两个判断都不能少（后者是中文输入法选字状态，此时回车是「确认候选词」，
+    // 不能被当成发送）。
+    '<textarea id="chat-input" rows="1" placeholder="' +
+    p.t(
+      "输入消息...（Enter 发送，Shift+Enter 换行）",
+      "Type a message... (Enter to send, Shift+Enter for newline)",
+    ) +
+    '" oninput="autoGrowChatInput(this)" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendChat();}"></textarea>' +
     '<button class="btn" onclick="interruptChat()" id="chat-stop-btn" style="display:none;background:#d1383d;color:#fff">' +
     p.t("停止", "Stop") +
     "</button>" +

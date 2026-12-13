@@ -12,17 +12,19 @@
 
 ## 一、当前状态
 
-分支：`feature/gui-starmap-pulse-vendor-align`（不合入 main）
+分支：`feature/gui-align-webui-glass`（从 main 开出，对齐 WebUI 的 12 月更新）
 
 最近提交：
 
-| commit | 内容 |
-|---|---|
-| `02566f3` | 修启动期误判服务端未启动；keybd_event 类型名致组合键全废 |
-| `0d8b129` | computeruse 补高级操作（两端 9→18）；修 HiDPI 坐标；记录 PiDeck 借鉴 |
-| `3059c99` | 加载动画改三点式 + 新增系统通知 |
+| 内容 |
+|---|
+| **对齐 WebUI 12 月更新**（A–H 八项，见 2.6） |
+| 修启动期误判服务端未启动；keybd_event 类型名致组合键全废 |
+| computeruse 补高级操作（两端 9→18）；修 HiDPI 坐标；记录 PiDeck 借鉴 |
+| 加载动画改三点式 + 新增系统通知 |
 
-判据：`cd cmd/gui && npm test` —— **127 条全绿**（其中 `computeruse.test.mjs` 43 条）。
+判据：`cd cmd/gui && npm test` —— **17 组全绿**（新增 `chat-reconcile.test.mjs` 20 条、
+`ops-layout.test.mjs` 23 条）。
 
 ---
 
@@ -100,6 +102,102 @@ koffi 不认 Win32 头文件里的 `byte`：
 ### 2.5 模式 A：agent 独立光标 + 后台注入（**代码已通，效果待验证**）
 
 见第三节。
+
+### 2.6 对齐 WebUI 2026-12 的八项（A–H）
+
+WebUI 在 2026-11-16 之后有一批提交，GUI 此前**全部落后**。逐条对到 GUI 后分三类：
+
+**类别一：聊天链路的真实缺陷**（症状肉眼可见）
+
+| # | 症状 | GUI 根因 | 对齐来源 |
+|---|---|---|---|
+| A | 工具卡**永远停在「调用中」**，无参数无结果 | 只监听 `tool_call` SSE，而该事件在 `5f74271c` 之后**全仓已无发布者**；真正的事实走 stage `before/after_toolcall`，GUI 没接 | `09123e3b` |
+| B | 工具卡全堆在正文之上，看不出「思考→调工具→看结果→再思考」 | 渲染固定 `推理 + 全部工具卡 + 正文` | `ada07f05` |
+| C | 复杂任务（多工具、100s+）POST 超时/504 | 走同步 `/chat`，超时 120s；反代约 26s 就切 504 | `f1cb4cb8` |
+| D | 刷新/重连后助手回复丢失；流式「跑完才一次性显示」 | 30s 整页重拉 + 按 seq 命中就**整体替换**本地流式消息 | `9f87e69d` / `ada07f05` |
+
+**类别二：与内核现状不符的界面**
+
+| # | 症状 | 根因 | 对齐来源 |
+|---|---|---|---|
+| E | 运行态画「排队/中断/栈/L1–L4 四级队列」—— 这套调度模型**重构后已不存在** | 仍是老模型；重构后的内核按 `agentID` 虚拟化，没有全局栈顶/四级队列 | `09123e3b` |
+| F | 「运行时长」恒为 0 / 显示 `-` | 读 `/status.startedAt`——那是 **webui 插件进程**的存活时间，不是内核的 | `a287b274` |
+
+**类别三：可用性打磨**
+
+| # | 内容 | 对齐来源 |
+|---|---|---|
+| G | 聊天输入框 `<input>` → `<textarea rows=1>` + 自增高（多行消息原本根本写不了） | `566492c1` |
+| H | 独立「运维」页：更新/重启/关机 + 实时日志 + goroutine 栈 | `0c77f0fb` / `d66d32eb` |
+
+#### A/B/D 的关键判断：工具卡的权威来源是历史，不是 SSE
+
+这是本轮最重要的一条结论，写下来免得后人重走弯路。
+
+服务端才是工具卡事实的持有者（`internal/plugins/webui/handler_chat.go`）：
+
+```
+on_toolcall   阶段 → 建卡（status="running"，带 call_id）
+after_toolcall 阶段 → 按 call_id 回填 result 与终态（ok/error）
+output 阶段        → 追加 text 块，正文落库
+```
+
+而 SSE 的 stage 帧只带 `{phase, tool}`，**没有** call_id / args / result。
+所以客户端**不可能**靠自己把工具卡收尾。
+
+WebUI 的做法是轮询 `/chat/history`（`after=` 游标 + `limit=1` 探尾部），把服务端
+已回填的那份合并进本地流式消息。GUI 原先 30s 整页重拉、且命中即整体替换 ——
+这正是 D 的根因（30s 一次，且替换会抹掉已累积的正文）。
+
+现在 GUI 的路径：
+
+```
+pollChatIncremental()
+  ├─ GET /chat/history?after=<seq>   只拿新增
+  ├─ GET /chat/history?limit=1       探尾部（回填是原地修改，不产生新 seq）
+  └─ ChatReconcile.reconcile()       按 seq 对账合并
+```
+
+三条必须守住的合并语义（判据见 `chat-reconcile.test.mjs`）：
+
+1. 服务端的工具结果必须覆盖本地「调用中」；
+2. 本地正在流式的正文**不能**被服务端旧正文抹掉；
+3. `blocks` 从服务端同步（时序块的唯一来源）。
+
+`tool_call` 那条 SSE 分支保留但已标为死分支 —— 留着是为了让后来人看到
+「为什么这里不能加逻辑」，而不是删掉后重新踩一遍。
+
+#### E 的关键判断：不画不存在的调度模型
+
+原运行态面板画「排队 / 中断 / 两级抢占 / 四级中断队列 / 中断栈」—— 那是
+**旧内核的调度模型**。重构后内核按 `agentID` 虚拟化：主 agent、驻留子、rt 子
+并发跑，各有自己的现场，不存在全局栈顶或四级队列。
+
+继续画等于**把多 agent 并发现场抹成一个不存在的单线程**。所以改成
+「每个 agent 一条阶段管道」，stage 帧按 `payload.agent_id` 分桶。
+
+#### F 的关键判断：uptime 的口径
+
+`/status.startedAt` 来自 `webui.Handler.startTime`，是**插件进程**的启动时刻。
+插件被重启过、或连的是别人的内核时，它与内核真实运行时长分叉。
+
+权威源是 `/kernel.start_time`（内核实例 `a.startedAt`）。`/kernel.uptime`
+（Go duration 字符串）作为兜底，前端解析成毫秒后可自走 ticker。
+
+---
+
+### 2.7 新增的两个纯函数模块（判据要求）
+
+| 文件 | 职责 | 判据 |
+|---|---|---|
+| `renderer/chat-reconcile.js` | 服务端消息 → 本地列表的增量对账（UMD，零全局依赖） | `chat-reconcile.test.mjs`（20 条） |
+| `renderer/ops-layout.js` | 运维页布局模板（输入状态 → HTML） | `ops-layout.test.mjs`（23 条） |
+
+为什么必须抽出来：仓库纪律禁止「读源码文本做断言」。这两段原先内联在
+`app.js` 里，判据只能切字符串数 `<div>` —— 而它们真正要钉住的是**合并语义**
+与**危险操作的可达性**，那是行为契约，不是文本形状。
+
+（`chat-layout.js` 当初抽出来的理由完全一样，见该文件头部注释。）
 
 ---
 
