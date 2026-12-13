@@ -1948,7 +1948,7 @@ function renderProxy() {
   if (!list) {
     el.innerHTML =
       head +
-      '<p style="color:var(--text-muted);font-size:13px">' +
+      '<p class="muted";font-size:13px">' +
       __("反代服务不可用", "Proxy services unavailable") +
       "</p></div>";
     return;
@@ -1957,7 +1957,7 @@ function renderProxy() {
   if (!list.length) {
     el.innerHTML =
       head +
-      '<p style="color:var(--text-muted);font-size:13px">' +
+      '<p class="muted";font-size:13px">' +
       __(
         "暂无被反代的插件服务。插件在 plugin.json 的 proxies 字段里声明后会自动出现在这里。",
         "No proxied plugin services yet. Declare them in plugin.json's proxies field.",
@@ -2756,7 +2756,7 @@ function renderChatStarmap() {
     (!window.THREE && window._THREE_FAILED !== undefined)
   ) {
     cont.innerHTML =
-      '<p style="color:var(--text-muted);padding:20px;text-align:center;font-size:13px">' +
+      '<p class="muted";padding:20px;text-align:center;font-size:13px">' +
       __(
         "3D 星图不可用（本地 three.js 缺失）",
         "Star map unavailable (local three.js missing)",
@@ -2847,7 +2847,7 @@ async function loadChatStarmapData() {
       resp.data.nodes.length === 0
     ) {
       document.getElementById("sm-container-chat").innerHTML =
-        '<p style="color:var(--text-muted);padding:20px;text-align:center">' +
+        '<p class="muted";padding:20px;text-align:center">' +
         __("暂无记忆数据", "No memory data") +
         "</p>";
       state.starmapInit = true;
@@ -2862,7 +2862,7 @@ async function loadChatStarmapData() {
     initChatStarmap();
   } catch (e) {
     document.getElementById("sm-container-chat").innerHTML =
-      '<p style="color:var(--text-muted);padding:20px;text-align:center">' +
+      '<p class="muted";padding:20px;text-align:center">' +
       __("加载失败", "Load failed") +
       "</p>";
     state.starmapInit = true;
@@ -4122,7 +4122,7 @@ function renderTerminals() {
     //   两者旧实现都直接写“暂无终端会话”，于是首屏那几百毫秒里
     //   用户看到的是“你没有终端”，而不是“正在读”。
     r.innerHTML = state.terminalsLoaded
-      ? '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
+      ? '<p class="muted";padding:8px;text-align:center;font-size:13px">' +
         __("暂无终端会话", "No terminal sessions") +
         "</p>"
       : '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
@@ -4163,7 +4163,7 @@ function renderTerminals() {
       (running ? __("运行中", "Running") : __("已关闭", "Closed")) +
       "</span>";
     html +=
-      '<span style="color:var(--text-muted);font-size:12px">' +
+      '<span class="muted small">' +
       escHtml(t.created_at || "") +
       "</span>";
     html += "</div>";
@@ -4181,7 +4181,7 @@ function renderTerminals() {
       escHtml(t.id) +
       "</span><span>" +
       escHtml(t.command || "") +
-      '</span><span style="flex:1"></span><span>' +
+      '</span><span class="grow"></span><span>' +
       escHtml(t.uptime || "") +
       "</span></div>";
     html +=
@@ -4204,7 +4204,7 @@ function renderCmdHistory() {
   if (running.length === 0) {
     // 同 renderTerminals：首次还在拉时给三点，别直接说“没有”。
     r.innerHTML = state.terminalsLoaded
-      ? '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
+      ? '<p class="muted";padding:8px;text-align:center;font-size:13px">' +
         __("暂无运行中的命令", "No running commands") +
         "</p>"
       : '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
@@ -4254,10 +4254,10 @@ function renderPlugins() {
     '<div class="card"><h2>' +
     __("安装插件", "Install Plugin") +
     "</h2>" +
-    '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+    '<div class="row-gap8-mb8">' +
     '<input id="plugin-url" placeholder=".hmap ' +
     __("包下载 URL", "Package URL") +
-    '" style="flex:1" onkeydown="if(event.key==\'Enter\')installPlugin()">' +
+    '" class="grow" onkeydown="if(event.key==\'Enter\')installPlugin()">' +
     '<button class="btn btn-primary" onclick="installPlugin()">' +
     __("安装", "Install") +
     "</button></div>" +
@@ -4320,11 +4320,26 @@ function renderPlugins() {
                   __("未加载", "Not Loaded") +
                   "</span>";
         var actionsHtml = "";
+        // ★ 「配置」入口（对齐 WebUI）。
+        //
+        //   为何必须在这里：设置页侧栏已收窄为「外观 + 内核」，
+        //   插件配置改由这里弹框编辑。没这个按钮，
+        //   插件配置在界面上就彻底无法编辑了。
+        //
+        //   不限已加载/未加载：未加载插件也常需先配好参数再启用。
+        if (!isDisabled || loaded) {
+          actionsHtml +=
+            '<button class="btn btn-sm" onclick="openPluginConfig(' +
+            JSON.stringify(name).replace(/"/g, "&quot;") +
+            ')" class="mr-4">' +
+            __("配置", "Configure") +
+            "</button>";
+        }
         if (loaded && !isDisabled) {
           actionsHtml +=
             '<button class="btn btn-sm btn-warning" onclick="disablePlugin(\'' +
             escHtml(name) +
-            '\')" style="margin-right:4px">' +
+            '\')" class="mr-4">' +
             __("禁用", "Disable") +
             "</button>";
         }
@@ -4332,7 +4347,7 @@ function renderPlugins() {
           actionsHtml +=
             '<button class="btn btn-sm btn-primary" onclick="enablePlugin(\'' +
             escHtml(name) +
-            '\')" style="margin-right:4px">' +
+            '\')" class="mr-4">' +
             __("启用", "Enable") +
             "</button>";
         }
@@ -4424,7 +4439,7 @@ function renderPlugins() {
       " (" +
       tools.length +
       ")</h2>" +
-      '<div style="display:flex;flex-wrap:wrap;gap:4px">';
+      '<div class="row-tags">';
     tools.forEach((t) => {
       html +=
         '<span class="tool-badge" title="' +
@@ -4439,10 +4454,10 @@ function renderPlugins() {
     '<div class="card"><h2>' +
     __("系统操作", "System Operations") +
     "</h2>" +
-    '<button class="btn btn-primary" onclick="reloadPlugins()" style="margin-right:8px">' +
+    '<button class="btn btn-primary" onclick="reloadPlugins()" class="mr-8">' +
     __("重载插件", "Reload Plugins") +
     "</button>" +
-    '<button class="btn btn-ghost" onclick="runHealthcheck()" style="margin-right:8px">' +
+    '<button class="btn btn-ghost" onclick="runHealthcheck()" class="mr-8">' +
     __("健康检查", "Health Check") +
     "</button></div>";
   html +=
@@ -4453,7 +4468,7 @@ function renderPlugins() {
     html += renderHealthResult(state.healthResult);
   } else {
     html +=
-      '<p style="color:var(--text-muted);font-size:13px">' +
+      '<p class="muted";font-size:13px">' +
       __("点击上方按钮运行", "Click the button above to run") +
       "</p>";
   }
@@ -4524,6 +4539,106 @@ async function installPluginFile(file) {
     renderPlugins();
   } catch (e) {
     toast(__("上传失败: ", "Upload failed: ") + e.message, true);
+  }
+}
+
+// ===== 插件配置弹框（对齐 WebUI 2026-12-06 的 openPluginConfig）=====
+//
+// 为什么要弹框而不是塞进设置页：
+//   设置页侧栏原先每个插件一个页签，装十几个插件后就是一串插件名，
+//   改内核超时得先在一堆插件名里找 core。插件的配置本来就该跟插件在一起。
+//
+// 渲染逻辑在 renderer/plugin-config.js（纯函数，判据可直接断言每种字段
+// 类型渲染成什么控件）。这里只负责取数据、开弹框、保存。
+var _pluginCfgMeta = {};
+
+async function openPluginConfig(name) {
+  var ov = document.createElement("div");
+  ov.className = "confirm-overlay";
+  ov.id = "plugin-cfg-overlay";
+  ov.style.display = "flex";
+  ov.innerHTML =
+    '<div class="confirm-box plugin-cfg-box">' +
+    '<div class="pcfg-head"><h3>' +
+    escHtml(name) +
+    '</h3><span class="pcfg-hint">' +
+    __("插件配置", "Plugin settings") +
+    "</span></div>" +
+    '<div class="plugin-cfg-body"><div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div></div>' +
+    '<div class="confirm-actions">' +
+    '<button class="btn btn-ghost btn-sm" onclick="closePluginConfig()">' +
+    __("关闭", "Close") +
+    "</button></div></div>";
+  document.body.appendChild(ov);
+  // 点遮罩空白处关闭（与其它弹框一致）
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) closePluginConfig();
+  });
+
+  var body = ov.querySelector(".plugin-cfg-body");
+  try {
+    // 按插件前缀拉：键形如 plugin.<name>.<key>
+    var data = await api(
+      "/settings?prefix=plugin." + encodeURIComponent(name),
+    );
+    var settings = (data && data.settings) || {};
+    var meta = (data && data.meta) || {};
+    _pluginCfgMeta = meta;
+    body.innerHTML = PluginConfigForm.buildBody({
+      settings: settings,
+      meta: meta,
+      t: __,
+      esc: escHtml,
+    });
+  } catch (e) {
+    body.innerHTML =
+      '<p class="pcfg-empty" style="color:var(--danger,#d1383d)">' +
+      __("加载失败: ", "Load failed: ") +
+      escHtml(e.message) +
+      "</p>";
+  }
+}
+
+function closePluginConfig() {
+  var ov = document.getElementById("plugin-cfg-overlay");
+  if (ov) ov.remove();
+}
+
+// savePluginConfig 保存弹框里的**单个**配置项。
+//
+// 为什么逐项保存而不是整表提交：插件配置项之间可能相互独立（qq 的 token
+// 与 calendar 的路径毫无关系），整表提交会让一次校验失败阻塞全部修改。
+// WebUI 也是逐项保存按钮。
+async function savePluginConfig(key) {
+  var el = document.getElementById(PluginConfigForm.fieldId(key));
+  if (!el) return;
+  var m = _pluginCfgMeta[key] || {};
+  var val;
+  try {
+    val = PluginConfigForm.readValue(el, m);
+  } catch (e) {
+    toast(__("取值失败: ", "Read failed: ") + e.message, true);
+    return;
+  }
+  try {
+    var r = await api("/settings", {
+      method: "PUT",
+      body: JSON.stringify({ key: key, value: val }),
+    });
+    if (r && r.status === "ok") {
+      // 侧栏收窄后不再有插件配置段，但 state.settings 仍被别处读取，
+      // 保持同步避免两处显示不一致。
+      if (!state.settings) state.settings = {};
+      state.settings[key] = val;
+      toast(__("已保存: ", "Saved: ") + key);
+    } else {
+      toast(
+        __("保存失败: ", "Save failed: ") + ((r && r.error) || "unknown"),
+        true,
+      );
+    }
+  } catch (e) {
+    toast(__("保存失败: ", "Save failed: ") + e.message, true);
   }
 }
 
@@ -4720,7 +4835,7 @@ function renderKernel() {
   var k = state.kernel;
   if (!k) {
     document.getElementById("view-kernel").innerHTML =
-      '<div class="card"><p style="color:var(--text-muted)">' +
+      '<div class="card"><p class="muted"">' +
       __("内核未响应", "Kernel not responding") +
       "</p></div>";
     return;
@@ -4796,13 +4911,13 @@ function renderKernel() {
     (k.plugins?.length || 0) +
     ")</h2>";
   if (k.plugins?.length) {
-    html += '<div style="display:flex;flex-wrap:wrap;gap:4px">';
+    html += '<div class="row-tags">';
     k.plugins.forEach((p) => {
       html += '<span class="badge badge-blue">' + escHtml(p.name) + "</span>";
     });
     html += "</div>";
   } else {
-    html += '<p style="color:var(--text-muted)">' + __("无", "None") + "</p>";
+    html += '<p class="muted"">' + __("无", "None") + "</p>";
   }
   html += "</div>";
   document.getElementById("view-kernel").innerHTML = html;
@@ -5531,7 +5646,7 @@ function appearanceHtml() {
     '<input type="range" id="ap-blur-range" min="0" max="30" value="' +
     blur +
     '" oninput="applyBgBlur(this.value);var v=document.getElementById(\'ap-blur-val\');if(v)v.textContent=this.value+\'px\'">' +
-    '<p style="color:var(--text-muted);font-size:12px;margin-top:10px">' +
+    '<p class="muted";font-size:12px;margin-top:10px">' +
     __(
       "配色只影响本客户端界面的强调色，不改动 Agent 的人格或数据。",
       "Colors only affect this client's accent; agent behavior and data are unchanged.",
@@ -5619,7 +5734,7 @@ function renderOneSettings() {
     html +=
       '<div class="card"><h2>' +
       escHtml(state.selectedSection) +
-      '</h2><p style="color:var(--text-muted)">' +
+      '</h2><p class="muted"">' +
       __("暂无设置项", "No settings") +
       "</p></div>";
   } else {
@@ -6177,7 +6292,7 @@ async function renderAdapters() {
       ")</h2>";
     if (adapters.length === 0) {
       html +=
-        '<p style="color:var(--text-muted)">' +
+        '<p class="muted"">' +
         __("暂无适配器", "No adapters") +
         "</p>";
     } else {
@@ -6226,7 +6341,7 @@ async function renderAdapters() {
       "</button></div>";
   } catch (e) {
     html +=
-      '<div class="card"><p style="color:var(--text-muted)">' +
+      '<div class="card"><p class="muted"">' +
       __("加载适配器失败: ", "Failed to load adapters: ") +
       escHtml(e.message) +
       "</p></div>";
@@ -6417,7 +6532,7 @@ function renderConnSection() {
   cont.innerHTML = "";
   if (state.connections.length === 0) {
     cont.innerHTML +=
-      '<div class="card"><p style="color:var(--text-muted)">' +
+      '<div class="card"><p class="muted"">' +
       __(
         "暂无后端连接，添加一个以开始使用",
         "No backend connections yet. Add one to get started.",
@@ -7576,10 +7691,10 @@ function renderDevices() {
   // 旧实现把它 catch 掉置空数组 ⇒ 界面与「确实没有设备」完全一样，
   // 用户只能看到空列表，无法判断是配置问题还是真没设备。
   var authErrHtml = state.deviceAuthError
-    ? '<div class="card" style="border-left:3px solid #d1383d">' +
-      '<h2>' +
+    ? '<div class="card card-danger">' +
+      "<h2>" +
       __("设备列表不可用", "Device list unavailable") +
-      "</h2><p style=\"color:var(--text-muted)\">" +
+      '</h2><p class="muted">' +
       escHtml(state.deviceAuthError) +
       "</p></div>"
     : "";
@@ -7595,7 +7710,7 @@ function renderDevices() {
   // 本机 GUI 设备卡片：始终显示（不依赖当前连接类型），
   // 设备桥由 gui-prefs 的 deviceBridge 驱动，独立于连接。
   var selfHtml =
-    '<div class="card" style="border-left:3px solid #4f8cff"><h2>' +
+    '<div class="card card-accent"><h2>' +
     __("本机 GUI 设备", "Local GUI Device") +
     "</h2>";
   if (state.selfDeviceId) {
@@ -7621,7 +7736,7 @@ function renderDevices() {
       "</span></div>" +
       '<div class="kv-row"><span class="key">' +
       __("授权", "Authorized") +
-      '</span><span class="val" style="display:flex;align-items:center;gap:8px">' +
+      '</span><span class="val" class="row-center">' +
       '<label class="switch"><input type="checkbox" ' +
       (sAuth ? "checked" : "") +
       " onchange=\"deviceToggleAuth('" +
@@ -7633,7 +7748,7 @@ function renderDevices() {
       "</span></div>";
   } else {
     selfHtml +=
-      '<p style="color:var(--text-muted)">' +
+      '<p class="muted"">' +
       __(
         "未接入设备网关。请在设置中配置「设备网关 (remotedevice)」连接后重启。",
         "Not connected. Configure a Remote Device Gateway connection in Settings then restart.",
@@ -7694,9 +7809,9 @@ function renderDevices() {
   selfHtml +=
     '<div class="kv-row"><span class="key">' +
     __("设备通道", "Device Channel") +
-    '</span><span class="val" style="flex-direction:column;align-items:stretch;gap:4px">' +
-    '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-    '<span style="font-size:13px;color:var(--text-muted)">' +
+    '</span><span class="val" class="col-stretch">' +
+    '<div class="row-wrap">' +
+    '<span class="muted sub">' +
     (dbc.connected
       ? __("设备桥已连接", "Bridge connected")
       : __("设备桥未连接", "Bridge not connected")) +
@@ -7710,10 +7825,10 @@ function renderDevices() {
     '" placeholder="' +
     __("ws_token（留空保留已存）", "ws_token (empty keeps stored)") +
     '" type="password" style="width:100%;font-size:13px;padding:4px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("screensue 屏幕", "screensue display") +
-    '</label><select id="dev-bridge-display" style="font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '</label><select id="dev-bridge-display" class="input-sm">' +
     (dispOpts || '<option value="0">默认</option>') +
     "</select>" +
     "<label style='font-size:13px;margin-left:8px'>" +
@@ -7722,28 +7837,28 @@ function renderDevices() {
     escHtml(dbc.screensueDuration === undefined || dbc.screensueDuration === null ? "5" : String(dbc.screensueDuration)) +
     '" placeholder="5，0=常驻" title="' +
     __("screensue 默认显示秒数；0=永不超时常驻。命令带数字可临时覆盖", "screensue default seconds; 0=persistent. Command number overrides") +
-    '" style="width:70px;font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '" class="input-sm w-70">' +
     "</div>" +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("speakeruse 声卡", "speakeruse audio out") +
-    '</label><select id="dev-bridge-audio" style="font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary);min-width:160px">' +
+    '</label><select id="dev-bridge-audio" class="input-sm min-w-160">' +
     (audioOpts || '<option value="default">default</option>') +
     "</select>" +
     "</div>" +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("cmdrun 目录", "cmdrun cwd") +
     '</label><input id="dev-bridge-cwd" value="' +
     escHtml(dbExec.cwd || "") +
     '" placeholder="' +
     __("留空=用户主目录", "empty=home dir") +
-    '" style="flex:1;min-width:120px;font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '" class="input-sm grow">' +
     "</div>" +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("沙箱", "Sandbox") +
-    '</label><select id="dev-bridge-sandbox" style="font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '</label><select id="dev-bridge-sandbox" class="input-sm">' +
     '<option value="off"' +
     ((dbExec.sandbox || "off") === "off" ? " selected" : "") +
     ">" +
@@ -7762,24 +7877,24 @@ function renderDevices() {
     (dbExec.sandbox === "box"
       ? '<input id="dev-bridge-boxdir" value="' +
         escHtml(dbExec.boxDir || "") +
-        '" placeholder="沙箱目录" style="flex:1;min-width:120px;font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">'
+        '" placeholder="沙箱目录" class="input-sm grow">'
       : '<input id="dev-bridge-boxdir" style="display:none">') +
     "</div>" +
     // 定时撤销/恢复授权（睡眠期间自动撤销，醒来自动恢复）
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("定时撤销授权", "Scheduled revoke") +
-    '</label><label class="switch" style="margin-right:4px"><input type="checkbox" id="dev-auth-sched-enabled" ' +
+    '</label><label class="switch" class="mr-4"><input type="checkbox" id="dev-auth-sched-enabled" ' +
     (dbAuthSchedule && dbAuthSchedule.enabled ? "checked" : "") +
     "><span></span></label>" +
     __("撤销", "Revoke") +
     ' <input type="time" id="dev-auth-revoke" value="' +
     escHtml((dbAuthSchedule && dbAuthSchedule.revokeTime) || "") +
-    '" style="font-size:13px;padding:2px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '" class="input-sm">' +
     __("恢复", "Restore") +
     ' <input type="time" id="dev-auth-restore" value="' +
     escHtml((dbAuthSchedule && dbAuthSchedule.restoreTime) || "") +
-    '" style="font-size:13px;padding:2px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '" class="input-sm">' +
     "</div>" +
     '<button class="btn btn-ghost btn-sm" onclick="saveBridgeChannel()">' +
     __("保存并应用", "Save & Apply") +
@@ -7794,12 +7909,12 @@ function renderDevices() {
     devs.length +
     ")" +
     "</h2>" +
-    '<div style="margin-bottom:8px"><button class="btn btn-ghost btn-sm" onclick="deviceRefresh()">' +
+    '<div class="mb-8"><button class="btn btn-ghost btn-sm" onclick="deviceRefresh()">' +
     __("刷新", "Refresh") +
     "</button></div>";
   if (devs.length === 0) {
     html +=
-      '<p style="color:var(--text-muted)">' +
+      '<p class="muted"">' +
       __(
         "暂无设备接入。设备通过 WebSocket 连接到设备网关（默认经 HologramAgent 反代到 devices.<基域名>，或直连 127.0.0.1:9890/api/v1/device/ws），携带 token 后 hello 登记、bind 授权。",
         "No devices yet. Devices connect via WebSocket (proxied by HologramAgent at devices.<base-domain>, or directly 127.0.0.1:9890/api/v1/device/ws), hello to register, bind to authorize.",
@@ -7831,7 +7946,7 @@ function renderDevices() {
       html +=
         "<tr><td><b>" +
         escHtml(d.name || d.device_id) +
-        '</b><br><span style="font-size:13px;color:var(--text-muted)">' +
+        '</b><br><span class="muted sub">' +
         escHtml(d.device_id) +
         "</span></td><td>" +
         escHtml(d.kind || "-") +
@@ -7851,7 +7966,7 @@ function renderDevices() {
           d.device_id +
           "',this.checked)\"><span></span></label>";
       } else {
-        html += '<span style="color:var(--text-muted);font-size:12px">' +
+        html += '<span class="muted small">' +
           __("由该设备自行控制", "Controlled by device itself") + "</span>";
       }
       // 远程命令：向受控设备下发一条 shell 命令（/device/push）。

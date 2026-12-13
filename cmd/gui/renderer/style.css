@@ -3113,3 +3113,202 @@ body:not(:focus-within) .rail .rail-btn::after {
   line-height: 1.35;
   word-break: break-all;
 }
+
+/* ===== 插件配置弹框（对齐 WebUI 的 plugin-cfg-box）=====
+ *
+ * 弹框里是一列"配置项 + 输入控件 + 单项保存按钮"。
+ * 为什么每项自带保存：配置项相互独立，整表提交会让一处校验失败阻塞全部修改。
+ */
+.plugin-cfg-box {
+  width: min(620px, 92vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.pcfg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--glass-border);
+  flex-shrink: 0;
+}
+.pcfg-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.pcfg-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.plugin-cfg-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 20px 12px;
+}
+.pcfg-empty {
+  padding: 18px 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.pcfg-row {
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--glass-border) 55%, transparent);
+}
+.pcfg-row:last-child {
+  border-bottom: 0;
+}
+.pcfg-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+.pcfg-row input,
+.pcfg-row select {
+  margin-bottom: 0;
+}
+.pcfg-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 5px;
+  line-height: 1.5;
+}
+.pcfg-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+/* bool 字段：复选框与说明同一行（勾选框孤零零一行很难读）。 */
+.pcfg-bool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  margin: 0;
+}
+.pcfg-bool input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+
+/* ===== 语义类（替代散落的内联 style）=====
+ *
+ * 内联 style 是"丑"的系统性来源：同页 35 处各写各的颜色/字号，
+ * 既改不动也不随主题变。这里把重复出现的意图收成语义类，
+ * 颜色/字号一律走 CSS 变量。
+ */
+.muted {
+  color: var(--text-muted);
+}
+.small {
+  font-size: 12px;
+}
+.sub {
+  font-size: 13px;
+}
+.mt-10 {
+  margin-top: 10px;
+}
+.danger {
+  color: var(--danger, #d1383d);
+}
+/* 卡片左侧强调条：danger 用于错误、accent 用于"本机/当前"。
+ * 用 inset box-shadow 而不是 border-left —— border 会改变盒模型宽度，
+ * 这两条卡与右侧普通卡并排时会差 3px。 */
+.card-danger {
+  box-shadow: inset 3px 0 0 0 var(--danger, #d1383d);
+  padding-left: 16px;
+}
+.card-accent {
+  box-shadow: inset 3px 0 0 0 var(--accent);
+  padding-left: 16px;
+}
+
+
+/* ===== 紧凑输入框与行内布局工具类 =====
+ *
+ * 设备页原先把同一套 border/bg/color 内联写了 10 遍，且**写死颜色绕过主题**
+ * （--border-color / --bg-input 是变量，但 border-radius:4px 与 font-size:13px
+ * 是硬编码，换主题时只有一半跟着变）。收敛成类后：
+ *   · 改一处即全站生效；
+ *   · 视觉细节统一走变量与 :focus 态（内联样式没法写 :focus）。
+ */
+.input-sm {
+  font-size: 13px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border-color);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  margin-bottom: 0;
+  width: auto;
+  transition: box-shadow 0.15s;
+}
+.input-sm:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.input-sm.grow {
+  flex: 1;
+  min-width: 120px;
+}
+.input-sm.w-70 {
+  width: 70px;
+}
+.input-sm.min-w-160 {
+  min-width: 160px;
+}
+
+/* 行内布局工具类 */
+.row-inline {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.row-wrap {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.row-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.row-gap8-mb8 {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.col-stretch {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.mr-4 {
+  margin-right: 4px;
+}
+.mr-8 {
+  margin-right: 8px;
+}
+.mb-8 {
+  margin-bottom: 8px;
+}
+.grow {
+  flex: 1;
+}
