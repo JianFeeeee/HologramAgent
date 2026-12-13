@@ -327,32 +327,64 @@
             <circle cx="16.5" cy="10.5" r="1" />
           </svg>
         </button>
-        <span
-          class="conn-dot dot-gray"
-          id="rail-conn-dot"
-          title="连接状态"
-        ></span>
+        <!--
+          底栏：连接开关 + 语言。
+
+          为何从顶栏挪下来：它们都是**全局开关**（不随当前页面变化），
+          属于侧栏底栏这一层；留在顶栏会与「当前页标题」抢同一行的视觉
+          重心，还造出中间那片空白（见顶栏注释）。
+
+          conn-indicator 保留原 id：updateConnIndicator() 直接按 id 取节点，
+          位置变了但契约不变。
+        -->
+        <button
+          class="conn-indicator rail-conn"
+          id="conn-indicator"
+          onclick="goSettingsConn()"
+          title="点击管理后端连接"
+        >
+          <span class="status-dot dot-gray" id="conn-dot"></span>
+          <span id="conn-name-display">未连接</span>
+        </button>
+        <button
+          class="rail-btn"
+          onclick="toggleLang()"
+          id="lang-btn"
+          title="切换语言 / Toggle language"
+        >
+          <span class="lang-text">EN</span>
+        </button>
       </aside>
 
       <div class="main">
+        <!--
+          顶栏（对齐 WebUI d66d32eb 的顶栏形态）。
+
+          ## 原本怪在哪
+
+          旧顶栏是：<h1>品牌</h1> + 连接胶囊 + 一大片空白 + EN。
+          三个问题：
+            ① 品牌固定占着字号最大的位置，而它**不告知任何信息** ——
+               用户已经知道自己在用哪个应用；真正该当标题的是「当前在哪个页」。
+            ② 右侧只有一颗孤零零的 EN，中间大片空白 —— 这是布局失衡的
+               直接观感来源。
+            ③ 连接胶囊夹在品牌与空白之间，悬在半空，是个工具控件却占着
+               标题的位置。
+
+          ## 改成什么
+
+          左侧「品牌 › 当前页」的面包屑（品牌降为次级小字，当前页做标题），
+          右侧清空，连接胶囊挪到侧栏底栏 —— 语言按钮也因此一起下去
+          （它们都是全局开关，属于同一类东西，不该分居两端）。
+
+          面包屑的「当前页」由 JS 根据 state.currentView 写入（见 navLabel）。
+        -->
         <div class="topbar">
-          <h1>HologramAgent</h1>
-          <span
-            class="conn-indicator"
-            id="conn-indicator"
-            onclick="goSettingsConn()"
-            title="点击管理后端连接"
-          >
-            <span class="status-dot dot-gray" id="conn-dot"></span>
-            <span id="conn-name-display">未连接</span>
-            <span style="font-size: 10px; margin-left: 4px; opacity: 0.6"
-              >▼</span
-            >
-          </span>
-          <div class="spacer"></div>
-          <button class="lang-btn" onclick="toggleLang()" id="lang-btn">
-            EN
-          </button>
+          <div class="breadcrumb" id="breadcrumb">
+            <span class="crumb-home">HologramAgent</span>
+            <span class="crumb-sep">›</span>
+            <span class="crumb-current" id="crumb-current">对话</span>
+          </div>
         </div>
 
         <div class="container">

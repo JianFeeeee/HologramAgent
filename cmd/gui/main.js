@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, screen, desktopCapturer, clipboard } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, screen, desktopCapturer, clipboard, shell } = require("electron");
 let screensueWin = null; // screensue 展示窗口（独立于主窗口，显示在配置的屏幕）
 // 设备桥直连远程网关：绕过系统代理（本机 clash 代理会导致 wss 被雷池 403）
 try {
@@ -747,6 +747,25 @@ async function doWebuiLogin(baseUrl, username, password, extraCookie) {
 ipcMain.on("log:r", (_e, m) => {
   log("[r] " + m);
 });
+
+// openExternal：用系统浏览器打开外部链接（反代页的「打开」入口）。
+//
+// ★ 只允许 http/https。渲染进程能被服务端返回的内容影响（插件 UI 声明的
+//   proxies 字段就是外部输入），若放行 file:// / javascript: 等协议，
+//   一个被篡改的插件声明就能让桌面端去执行本地文件或脚本。
+ipcMain.handle("openExternal", async (_e, url) => {
+  try {
+    const u = new URL(String(url || ""));
+    if (u.protocol !== "http:" && u.protocol !== "https:") {
+      return { ok: false, error: "只允许 http/https" };
+    }
+    await shell.openExternal(u.toString());
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 ipcMain.handle("log:r", (_e, m) => {
   log("[r] " + m);
   return true;

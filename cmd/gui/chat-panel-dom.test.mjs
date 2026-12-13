@@ -54,15 +54,7 @@ const CASES = [
   ],
 ];
 
-const PANELS = [
-  "chat",
-  "starmap",
-  "terminal",
-  "cmd",
-  "memory",
-  "context",
-  "knowledge",
-];
+const PANELS = ["chat", "starmap", "cmd", "knowledge"];
 
 // 数 div 深度：最终必须回到 0（配平），且中途不得为负（没有多余的闭合）。
 function divDepth(html) {

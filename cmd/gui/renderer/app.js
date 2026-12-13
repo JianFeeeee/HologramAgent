@@ -43,6 +43,7 @@ const state = {
   starmapData: null,
   chatHistory: [],
   terminals: [],
+  terminalsLoaded: false, // 终端/命令列表是否已拉过一次（区分“加载中”与“真的没有”）
   cmdHistory: [],
   termScreens: {},
   chatStick: true,
@@ -85,6 +86,9 @@ window._i18n = {
   navSettings: ["设置", "Settings"],
   navAdapters: ["适配器", "Adapters"],
   navKernel: ["内核", "Kernel"],
+  navDevices: ["设备", "Devices"],
+  navPersona: ["人设", "Persona"],
+  navProxy: ["反代", "Proxy"],
   navOps: ["运维", "Ops"],
   navLogout: ["退出登录", "Logout"],
   themeToggle: ["切换亮色/暗色模式", "Toggle theme"],
@@ -156,13 +160,17 @@ function toggleLang() {
 
 function applyI18n() {
   var lang = state.lang;
-  var btn = document.getElementById("lang-btn");
-  if (btn) btn.textContent = lang === "zh" ? "EN" : "中";
+  // 语言按钮内层有一个 <span class="lang-text">：侧栏图标栏的按钮宽度有限，
+  // 直接写 textContent 会把 span 抹掉（下一次切语言就找不到它了）。
+  var txt = document.querySelector("#lang-btn .lang-text");
+  if (txt) txt.textContent = lang === "zh" ? "EN" : "中";
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     var k = el.getAttribute("data-i18n");
     var m = window._i18n && window._i18n[k];
     if (m) el.textContent = lang === "en" ? m[1] : m[0];
   });
+  // 面包屑里的「当前页」也要跟着切（它不是 data-i18n，而是按 currentView 写的）。
+  updateBreadcrumb();
 }
 
 // ===== Theme =====
@@ -293,9 +301,9 @@ function toggleAppearance() {
         k +
         '" style="background:' +
         PALETTES_GUI[k] +
-        '" onclick="setColor(\'' +
+        '" onclick="setColor(\x27' +
         k +
-        "')\"></button>";
+        '\x27)"></button>';
     });
     pop.innerHTML =
       "<h4>" +
@@ -795,6 +803,24 @@ async function loadDiscoveredGateway() {
 }
 
 // ===== Navigation =====
+// updateBreadcrumb 把「当前页」写进顶栏面包屑。
+//
+// 为何要有（对齐 WebUI 顶栏形态）：顶栏原来的最大字号给了**固定不变**的
+// 应用名 —— 那等于把标题位置浪费在一个不告知任何信息的字符串上。
+// 面包屑的品牌部分是常数（用户已经知道自己在用哪个应用），真正需要
+// 标题字号的是「我现在在哪一页」。
+//
+// 标签从 i18n 表取（navChat / navOps / …），找不到就回退到视图 id，
+// 这样新增页面不写 i18n 也不会显示空白。
+function updateBreadcrumb() {
+  var el = document.getElementById("crumb-current");
+  if (!el) return;
+  var n = state.currentView || "chat";
+  var key = "nav" + n.charAt(0).toUpperCase() + n.slice(1);
+  var m = window._i18n && window._i18n[key];
+  el.textContent = m ? __(m[0], m[1]) : n;
+}
+
 function switchView(n) {
   document.querySelectorAll(".view").forEach((e) => {
     e.classList.remove("active");
@@ -807,6 +833,7 @@ function switchView(n) {
   var rb = document.getElementById("rail-" + n);
   if (rb) rb.classList.add("active");
   state.currentView = n;
+  updateBreadcrumb();
   if (n === "chat") {
     state.chatStick = true;
     var scrollToBottom = () => {
@@ -919,11 +946,13 @@ async function refreshDataOnly() {
   try {
     var s = await api("/status");
     state.status = s;
-    state.startedAt = s.startedAt ? new Date(s.startedAt).getTime() : null;
     updateConnIndicator();
   } catch (e) {}
   try {
     state.kernel = await api("/kernel");
+    // ★ 运行时长口径改成**内核**的启动时刻（/kernel.start_time），
+    //   不再用 /status.startedAt（那是 webui 插件进程的存活时间）。见 kernelStartedAt。
+    state.startedAt = kernelStartedAt() || null;
   } catch (e) {}
   try {
     // 运行态快照：只给指标与队列/阶段展示用，不影响其他卡片。
@@ -1007,11 +1036,13 @@ async function refreshAll() {
   try {
     var s = await api("/status");
     state.status = s;
-    state.startedAt = s.startedAt ? new Date(s.startedAt).getTime() : null;
     updateConnIndicator();
   } catch (e) {}
   try {
     state.kernel = await api("/kernel");
+    // ★ 运行时长口径改成**内核**的启动时刻（/kernel.start_time），
+    //   不再用 /status.startedAt（那是 webui 插件进程的存活时间）。见 kernelStartedAt。
+    state.startedAt = kernelStartedAt() || null;
   } catch (e) {}
   try {
     // 运行态快照（调度器/驻留子/通道），供总览的运行态面板使用。
@@ -1265,19 +1296,85 @@ function fmtUptime(ms) {
   return h + "h " + m + "m " + s + "s";
 }
 
+// parseDurationMs 把服务端给的 Go time.Duration 字符串（"1h2m3.5s" / "45s" /
+// "1.5ms"）转成毫秒。解析失败返回 0。
+//
+// 为何需要：/kernel.uptime 是 Go 的 `time.Since(...).Round(time.Second).String()`，
+// 而 ticker 要自己走秒就必须有毫秒基准。
+function parseDurationMs(s) {
+  var txt = String(s || "").trim();
+  if (!txt) return 0;
+  var re = /([0-9]+(?:\.[0-9]+)?)(h|ms|us|µs|ns|m|s)/g;
+  var total = 0;
+  var m;
+  var hit = false;
+  while ((m = re.exec(txt)) !== null) {
+    hit = true;
+    var v = parseFloat(m[1]);
+    switch (m[2]) {
+      case "h":
+        total += v * 3600000;
+        break;
+      case "m":
+        total += v * 60000;
+        break;
+      case "s":
+        total += v * 1000;
+        break;
+      case "ms":
+        total += v;
+        break;
+      case "us":
+      case "µs":
+        total += v / 1000;
+        break;
+      case "ns":
+        total += v / 1e6;
+        break;
+    }
+  }
+  return hit ? total : 0;
+}
+
+// kernelStartedAt 返回**内核**的启动时刻（毫秒时间戳），0 表示未知。
+//
+// ★ 唯一权威源是 /kernel.start_time（内核实例真实构造时刻）。
+//
+// 此前一直用 /status.startedAt —— 那是 **webui 插件进程**自己的 startTime
+// （internal/plugins/webui/handler.go 的 h.startTime），不是内核的。
+// 插件被重启过、或连接的是别人的内核时，两个数就分叉，界面上「运行时间」
+// 显示的是插件的存活时间。
+//
+// /kernel 顶层还有 uptime（Go duration 字符串），作为 start_time 缺失时的
+// 兜底：换算成 startedAt = now - uptime。
+function kernelStartedAt() {
+  var k = state.kernel || {};
+  var t = k.start_time ? Date.parse(k.start_time) : NaN;
+  if (!isNaN(t)) return t;
+  var ms = parseDurationMs(k.uptime);
+  if (ms > 0) return Date.now() - ms;
+  return 0;
+}
+
+// uptimeText 渲染当前运行时长。
+//
+// 优先用 ticker 的毫秒基准自走；基准还没建立时退回服务端字符串 ——
+// **不要回退成 "-"**，那会被误读成「没数据」。
+function uptimeText() {
+  var at = state.startedAt || 0;
+  if (at) return fmtUptime(Date.now() - at);
+  var k = state.kernel || {};
+  return k.uptime ? String(k.uptime) : "-";
+}
+
 var uptimeTick = null;
 var _chatSyncTick = null;
 function startUptimeTicker() {
   if (uptimeTick) clearInterval(uptimeTick);
   uptimeTick = setInterval(() => {
     var el = document.querySelector("#uptime-val");
-    if (el && state.startedAt) {
-      var now = Date.now();
-      el.textContent = fmtUptime(now - state.startedAt);
-    } else if (!state.startedAt) {
-      var el2 = document.querySelector("#uptime-val");
-      if (el2) el2.textContent = "-";
-    }
+    if (!el) return;
+    el.textContent = uptimeText();
   }, 1000);
   // 消息同步轮询兜底：每 3s 增量同步 chatHistory。
   //
@@ -1302,8 +1399,30 @@ function startUptimeTicker() {
 
 // ===== Overview =====
 function statCard(l, v) {
+  // ★ 长文本（域名 / 模式 / 主机名之类）不该用 26px 粗体强调色。
+  //
+  //   statCard 最初是给「运行状态 / 插件数 / 版本」这类**短值**设计的：
+  //   它们扮演的是 KPI，大字好认。但反代页把 base_domain（"localhost"）
+  //   和 mode（"host"）也往里塞 —— 于是一个域名比页面标题还大。
+  //
+  //   判据是「长度」而不是「页面」：同一页里也可能一半是数字一半是名字，
+  //   按页面切样式会得到不一致的同类卡。
+  //   判据改成「是不是短 KPI 值」，而不是「长度 > N」：
+  //   “localhost”(9) / “host”(4) 都很短，但它们是**名字**不是**计数**，
+  //   用 26px 强调色就像把一个域名当成成绩单。
+  //
+  //   短 KPI 值的形状很固定：纯数字（含 / . 与 %）、或者单个 ASCII 词
+  //   （running / unknown）、或者 v1.4.0 这类版本串。带中文/带空格/带点的一律当文本。
+  var plain = String(v == null ? "" : v).replace(/<[^>]*>/g, "").trim();
+  var isShortKpi =
+    /^[d.,%x/+-]+$/i.test(plain) ||
+    /^v?[d][w.+-]*$/i.test(plain) ||
+    /^(running|stopped|unknown|ok|error|idle|active)$/i.test(plain);
+  var long = plain.length > 0 && !isShortKpi;
   return (
-    '<div class="card stat-card"><div class="stat-value">' +
+    '<div class="card stat-card"><div class="stat-value' +
+    (long ? " stat-value-text" : "") +
+    '">' +
     v +
     '</div><div class="stat-label">' +
     l +
@@ -1808,38 +1927,127 @@ function renderProxy() {
   if (!el) return;
   var px = state.proxy || {};
   var svc = state.proxyServices || null;
+  var list = svc && Array.isArray(svc.services) ? svc.services : null;
+
+  // 顶部只留**有用的三条**：基础域名、模式、服务数。
+  // 原来还有「手动」一项 —— 它回答的是"配置来源"，而用户来这一页是为了
+  // "打开某个插件 UI"，那个数字不改变任何操作。
   var head =
     '<div class="card"><h2>' +
     __("反代", "Reverse Proxy") +
-    '</h2><div class="grid-4">' +
+    '</h2><div class="grid-3">' +
     statCard(__("基础域名", "Base domain"), px.base_domain || "-", "") +
     statCard(__("模式", "Mode"), px.mode || "-", "") +
-    statCard(__("总数", "Total"), px.total !== undefined ? String(px.total) : "-", "") +
-    statCard(__("手动", "Manual"), px.manual !== undefined ? String(px.manual) : "-", "") +
+    statCard(
+      __("服务", "Services"),
+      list ? String(list.length) : "-",
+      "",
+    ) +
     "</div>";
-  var body = "";
-  var list = svc && Array.isArray(svc.services) ? svc.services : null;  // 实测：services 是数组
-  if (list) {
-    body =
-      '<div class="card"><h2>' +
-      __("服务", "Services") +
-      "</h2><pre style=\"white-space:pre-wrap;word-break:break-word\">" +
-      escHtml(
-        list
-          .map((s) => {
-            // ★ 实测字段：{name, host, path, url, target, ok, auth, websocket}
-            return (
-              (s.ok === false ? "✗ " : "✓ ") +
-              (s.name || "?") +
-              " → " +
-              (s.target || s.url || "?")
-            );
-          })
-          .join("\n"),
-      ) +
-      "</pre></div>";
+
+  if (!list) {
+    el.innerHTML =
+      head +
+      '<p style="color:var(--text-muted);font-size:13px">' +
+      __("反代服务不可用", "Proxy services unavailable") +
+      "</p></div>";
+    return;
   }
-  el.innerHTML = head + body;
+
+  if (!list.length) {
+    el.innerHTML =
+      head +
+      '<p style="color:var(--text-muted);font-size:13px">' +
+      __(
+        "暂无被反代的插件服务。插件在 plugin.json 的 proxies 字段里声明后会自动出现在这里。",
+        "No proxied plugin services yet. Declare them in plugin.json's proxies field.",
+      ) +
+      "</p></div>";
+    return;
+  }
+
+  // ★ 不带 token 拼到链接里：GUI 与浏览器同源策略不同，
+  //   __token 是 WebUI 给浏览器子域场景用的；GUI 直接开系统浏览器，
+  //   用户在那里有自己的会话。硬塞 token 反而把凭据写进了 URL 历史。
+  var rows = list
+    .map((s) => {
+      var ok = s.ok !== false;
+      var dot =
+        '<span class="svc-dot" style="background:' +
+        (ok ? "var(--ok, #22c55e)" : "var(--danger, #d1383d)") +
+        '"></span>';
+      var tags =
+        (s.websocket ? '<span class="svc-tag">WS</span>' : "") +
+        (s.auth === "none"
+          ? '<span class="svc-tag svc-tag-warn">' +
+            __("未保护", "unprotected") +
+            "</span>"
+          : "");
+      // 主入口优先 url_portal（路径形态）：无 DNS 依赖，单端口穿透/子域无
+      // 证书时都能用。子域形态要求 DNS 能解析 <host>.<基域名>，外部常常不可达。
+      var primary = s.url_portal || s.url || "";
+      var secondary = s.url && s.url_portal && s.url !== s.url_portal ? s.url : "";
+      var action;
+      if (ok && primary) {
+        action =
+          '<button class="btn btn-primary btn-sm" onclick="openExternal(' +
+          JSON.stringify(primary).replace(/"/g, "&quot;") +
+          ')">' +
+          __("打开", "Open") +
+          "</button>";
+        if (secondary) {
+          action +=
+            '<button class="btn btn-ghost btn-sm" title="' +
+            escHtml(secondary) +
+            '" onclick="openExternal(' +
+            JSON.stringify(secondary).replace(/"/g, "&quot;") +
+            ')">' +
+            __("子域", "subdomain") +
+            "</button>";
+        }
+      } else {
+        action =
+          '<span class="svc-err" title="' +
+          escHtml(s.error || "") +
+          '">' +
+          escHtml(s.error || __("不可用", "unavailable")) +
+          "</span>";
+      }
+      return (
+        '<div class="svc-row">' +
+        dot +
+        '<span class="svc-name">' +
+        escHtml(s.plugin_name || s.plugin || "?") +
+        "</span>" +
+        '<span class="svc-sub">' +
+        escHtml(s.name || "") +
+        "</span>" +
+        tags +
+        '<span class="svc-actions">' +
+        action +
+        "</span>" +
+        "</div>"
+      );
+    })
+    .join("");
+
+  el.innerHTML =
+    head + '<div class="card"><div class="svc-list">' + rows + "</div></div></div>";
+}
+
+// openExternal 让系统浏览器打开反代入口。
+//
+// 为什么不在窗口内直接跳转：GUI 是受信任的本地面板，一旦被反代页的链接
+// 带进任意站点，那些站点就继承了本地面板的会话上下文（尤其是网关 cookie
+// 场景）。系统浏览器是独立上下文，且用户可以自己判断域名。
+// 主进程侧只允许 http/https（见 main.js 的 openExternal 实现）。
+function openExternal(url) {
+  if (!url) return;
+  if (window.homeagent && window.homeagent.openExternal) {
+    window.homeagent.openExternal(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 }
 
 // ===== Chat =====
@@ -3636,73 +3844,6 @@ async function interruptChat() {
   }
 }
 
-async function queryMemoryChat() {
-  var q = document.getElementById("mem-query")?.value;
-  var r = document.getElementById("mem-result-chat");
-  if (!r || !q) return;
-  r.innerHTML = '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
-  try {
-    var data = await api("/memory?q=" + encodeURIComponent(q) + "&depth=2");
-    r.innerHTML =
-      '<pre style="font-size:13px">' +
-      escHtml(JSON.stringify(data, null, 2)) +
-      "</pre>";
-  } catch (e) {
-    r.innerHTML =
-      '<p style="color:#fca5a5">' +
-      __("查询失败: ", "Query failed: ") +
-      escHtml(e.message) +
-      "</p>";
-  }
-}
-
-async function queryMemoryContext() {
-  var q = document.getElementById("ctx-query")?.value;
-  var r = document.getElementById("ctx-result");
-  if (!r) return;
-  r.innerHTML = '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
-  try {
-    var data = await api("/memory/context?q=" + encodeURIComponent(q || ""));
-    var ctx = data?.context || __("无上下文", "No context");
-    var summary = data?.summary || "";
-    var entities = data?.entities || [];
-    var tk = data?.token_estimate || 0;
-    var html = '<div style="font-size:13px">';
-    if (summary)
-      html +=
-        '<div class="kv-row"><span class="key">' +
-        __("摘要", "Summary") +
-        '</span><span class="val">' +
-        escHtml(summary) +
-        "</span></div>";
-    html +=
-      '<div class="kv-row"><span class="key">Token ' +
-      __("预估", "Estimate") +
-      '</span><span class="val">' +
-      tk +
-      "</span></div>";
-    if (entities.length) {
-      html +=
-        '<div class="kv-row"><span class="key">' +
-        __("实体", "Entities") +
-        '</span><span class="val">' +
-        entities.map((e) => escHtml(e.name || e.id || "")).join(", ") +
-        "</span></div>";
-    }
-    html +=
-      '<pre style="font-size:13px;margin-top:8px">' +
-      escHtml(ctx) +
-      "</pre></div>";
-    r.innerHTML = html;
-  } catch (e) {
-    r.innerHTML =
-      '<p style="color:#fca5a5">' +
-      __("获取失败: ", "Get failed: ") +
-      escHtml(e.message) +
-      "</p>";
-  }
-}
-
 async function searchKnowledgeChat() {
   var q = document.getElementById("know-query")?.value;
   var r = document.getElementById("know-result-chat");
@@ -3779,10 +3920,12 @@ function switchChatPanel(tab, el) {
       starmapAnimate();
     }
   }
-  if (tab === "terminal") renderTerminals();
-  if (tab === "cmd") renderCmdHistory();
-  if (tab === "memory") queryMemoryChat();
-  if (tab === "context") queryMemoryContext();
+  // 命令页现在是双栏（命令历史 + 终端会话），两个列表要一起刷。
+  // 「终端」「运行中命令」两个页签已合并（对齐 WebUI d66d32eb）。
+  if (tab === "cmd") {
+    renderCmdHistory();
+    renderTerminals();
+  }
   if (tab === "knowledge") searchKnowledgeChat();
 }
 
@@ -3943,7 +4086,13 @@ async function loadTerminals() {
   try {
     var data = await api("/terminals");
     if (data && data.terminals) state.terminals = data.terminals;
-  } catch (e) {}
+    // 拉过一次就置位：用来区分「还没拉」与「真的没有会话」——
+    // 两者在界面上长一样（都是“暂无”），而前者应该转三点动画。
+    state.terminalsLoaded = true;
+  } catch (e) {
+    // 失败也置位：否则永远停在加载动画上（比显示空列表更误导）。
+    state.terminalsLoaded = true;
+  }
 }
 
 async function loadCmdHistory() {
@@ -3969,10 +4118,14 @@ function renderTerminals() {
   var list = state.terminals || [];
   if (cnt) cnt.textContent = list.length;
   if (list.length === 0) {
-    r.innerHTML =
-      '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
-      __("暂无终端会话", "No terminal sessions") +
-      "</p>";
+    // ★ 区分「首次还在拉」与「确实没有」：
+    //   两者旧实现都直接写“暂无终端会话”，于是首屏那几百毫秒里
+    //   用户看到的是“你没有终端”，而不是“正在读”。
+    r.innerHTML = state.terminalsLoaded
+      ? '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
+        __("暂无终端会话", "No terminal sessions") +
+        "</p>"
+      : '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
     return;
   }
   var html = "";
@@ -4049,10 +4202,12 @@ function renderCmdHistory() {
   var running = (state.terminals || []).filter((t) => t.running);
   if (cnt) cnt.textContent = running.length;
   if (running.length === 0) {
-    r.innerHTML =
-      '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
-      __("暂无运行中的命令", "No running commands") +
-      "</p>";
+    // 同 renderTerminals：首次还在拉时给三点，别直接说“没有”。
+    r.innerHTML = state.terminalsLoaded
+      ? '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
+        __("暂无运行中的命令", "No running commands") +
+        "</p>"
+      : '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
     return;
   }
   var html =
@@ -5268,19 +5423,146 @@ function renderSettingsTabs() {
   var el = document.getElementById("settings-tabs");
   if (!el) return;
   el.innerHTML = "";
-  state.settingsPlugins.forEach((p) => {
+  // ★ 设置页只放**内核配置**（core）+ 外观（GUI 自己的）。
+  //
+  //   对齐 WebUI d66d32eb：「设置页只放内核配置（core）+ 外观。
+  //   插件配置已迁到「插件」页 —— 每个插件行有「配置」按钮」。
+  //
+  //   为何要这样分：
+  //     · settingsPlugins 里每个插件都往设置侧栏塞一个页签，装十几个插件
+  //       后侧栏就是一串插件名，而用户改内核超时时得先在一堆插件名里找 core；
+  //     · 插件的配置项本来就应该与插件本身在一起（哪个插件坏了就去看它那页）。
+  //
+  //   外观是 GUI 自己的配置（主题/配色/背景），它不是插件，所以单独一项。
+  var tabs = [{ id: "appearance", label: __("外观", "Appearance") }];
+  if ((state.settingsPlugins || []).indexOf("core") !== -1) {
+    tabs.push({ id: "core", label: pluginDisplayName("core") });
+  }
+  // 当前选中的若是已被移除的插件段，回落一项而不是渲染空页。
+  var ids = tabs.map((t) => t.id);
+  if (ids.indexOf(state.selectedSection) === -1) {
+    state.selectedSection = ids[ids.length - 1] || "core";
+  }
+  tabs.forEach((t) => {
     var s = document.createElement("span");
-    s.textContent = pluginDisplayName(p);
-    if (p === state.selectedSection) s.className = "active";
+    s.textContent = t.label;
+    if (t.id === state.selectedSection) s.className = "active";
     s.onclick = () => {
-      state.selectedSection = p;
+      state.selectedSection = t.id;
       renderOneSettings();
     };
     el.appendChild(s);
   });
 }
 
+// appearanceHtml 外观设置段：主题 + 配色 + 背景图。
+//
+// 为何要单独一段（对齐 WebUI d66d32eb）：外观是 GUI 自己的本地偏好，
+// 不是插件配置 —— 它不在 state.settings 里，也不该跟着内核走。
+// 而原来这些开关只藏在**侧栏底部的调色盘图标**里（palette-pop），
+// 那是"能找到但不好找"：用户要改主题，直觉是去设置页，不是去猜一个图标。
+//
+// 三个控件都直接复用已有的 setTheme / setColor / applyBgImg / applyBgBlur，
+// 不重写一套（否则侧栏弹层与设置页会各自维护状态、互相覆盖）。
+function appearanceHtml() {
+  var theme = document.documentElement.getAttribute("data-theme") || "dark";
+  var color = localStorage.getItem("ha-color") || "sakura";
+  var img = localStorage.getItem("ha-bg-img") || "";
+  var blur = localStorage.getItem("ha-bg-blur") || "0";
+
+  var dots = "";
+  Object.keys(PALETTES_GUI).forEach(function (k) {
+    // 用 data-color 属性 + 事件委托，**不把颜色名拼进 HTML 属性**。
+    // 拼字符串要处理三层引号（HTML 属性 / JS 字符串 / onclick 里的 JS），
+    // 极易漏转义（这处一开始就写坏过）。属性 + 委托只有一个层级。
+    dots +=
+      '<button class="ap-dot' +
+      (k === color ? " on" : "") +
+      '" data-color="' +
+      k +
+      '" title="' +
+      k +
+      '" style="background:' +
+      PALETTES_GUI[k] +
+      '"></button>';
+  });
+  return (
+    '<div class="card"><h2>' +
+    __("外观", "Appearance") +
+    "</h2>" +
+    '<div class="kv-row"><span class="key">' +
+    __("主题", "Theme") +
+    '</span><span class="val">' +
+    '<button class="btn btn-sm' +
+    (theme === "light" ? "" : " btn-ghost") +
+    '" onclick="pickGuiTheme(\'light\')">' +
+    __("浅色", "Light") +
+    "</button> " +
+    '<button class="btn btn-sm' +
+    (theme === "dark" ? "" : " btn-ghost") +
+    '" onclick="pickGuiTheme(\'dark\')">' +
+    __("深色", "Dark") +
+    "</button>" +
+    "</span></div>" +
+    '<div class="kv-row"><span class="key">' +
+    __("配色", "Accent") +
+    '</span><span class="val"><span class="ap-dots">' +
+    dots +
+    "</span></span></div>" +
+    "<label>" +
+    __("背景图片 URL", "Background image URL") +
+    "</label>" +
+    '<input type="text" id="ap-bg-img" value="' +
+    escHtml(img) +
+    '" placeholder="https://...jpg / png">' +
+    '<div style="display:flex;gap:8px;margin-top:8px">' +
+    '<button class="btn btn-sm" onclick="applyBgImg(document.getElementById(\'ap-bg-img\').value)">' +
+    __("应用", "Apply") +
+    "</button>" +
+    '<button class="btn btn-ghost btn-sm" onclick="applyBgImg(\'\');var e=document.getElementById(\'ap-bg-img\');if(e)e.value=\'\'">' +
+    __("清除", "Clear") +
+    "</button>" +
+    "</div>" +
+    '<label style="margin-top:12px;display:block">' +
+    __("背景模糊", "Background blur") +
+    "：<span id=\"ap-blur-val\">" +
+    blur +
+    "px</span></label>" +
+    '<input type="range" id="ap-blur-range" min="0" max="30" value="' +
+    blur +
+    '" oninput="applyBgBlur(this.value);var v=document.getElementById(\'ap-blur-val\');if(v)v.textContent=this.value+\'px\'">' +
+    '<p style="color:var(--text-muted);font-size:12px;margin-top:10px">' +
+    __(
+      "配色只影响本客户端界面的强调色，不改动 Agent 的人格或数据。",
+      "Colors only affect this client's accent; agent behavior and data are unchanged.",
+    ) +
+    "</p></div>"
+  );
+}
+
+// pickGuiTheme / pickGuiColor：设置页里改完要**重绘当前段**，
+// 否则按钮的选中态还停在旧值上（用户会以为没生效）。
+function pickGuiTheme(name) {
+  setTheme(name);
+  renderOneSettings();
+}
+
+// 配色圆点走事件委托（见 appearanceHtml 里的 data-color）。
+document.addEventListener("click", function (e) {
+  var t = e.target;
+  if (!t || !t.classList || !t.classList.contains("ap-dot")) return;
+  var c = t.getAttribute("data-color");
+  if (c) pickGuiColor(c);
+});
+
 function renderOneSettings() {
+  // 外观段：不走内核配置表（它不是插件、不在 state.settings 里），
+  // 而是 GUI 自己的本地偏好（主题/配色/背景）。
+  if (state.selectedSection === "appearance") {
+    var host0 = document.querySelector(".settings-content");
+    if (host0) host0.innerHTML = appearanceHtml();
+    return;
+  }
   var prefix = state.selectedSection + ".";
   var allKeys = Object.keys(state.settings || {});
   var filtered = allKeys.filter(
@@ -6040,20 +6322,17 @@ async function deleteAdapter(name) {
 function updateConnIndicator() {
   var el = document.getElementById("conn-name-display");
   var dot = document.getElementById("conn-dot");
-  var rdot = document.getElementById("rail-conn-dot");
+  // rail-conn-dot（侧栏底部的裸状态点）已随顶栏重构移除 ——
+  // 连接胶囊本身现在就在侧栏底栏，不需要两个地方重复表状态。
+  if (!el || !dot) return;
   if (state.currentConn) {
     el.textContent = state.currentConn.name;
     var cls =
       state.status.status === "running" ? "dot-green pulse" : "dot-yellow";
     dot.className = "status-dot " + cls;
-    if (rdot)
-      rdot.className =
-        "conn-dot " +
-        (state.status.status === "running" ? "dot-green" : "dot-yellow");
   } else {
     el.textContent = __("未连接", "Not connected");
     dot.className = "status-dot dot-gray";
-    if (rdot) rdot.className = "conn-dot";
   }
 }
 
@@ -7698,3 +7977,4 @@ function deviceSendCmd(deviceID) {
       toast(__("下发失败: ", "Send failed: ") + e.message, true);
     });
 }
+

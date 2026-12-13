@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("homeagent", {
+  // openExternal：交给系统浏览器打开（主进程侧限制为 http/https）。
+  openExternal: (url) => ipcRenderer.invoke("openExternal", url),
   win: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
     toggleMaximize: () => ipcRenderer.invoke("window:toggleMaximize"),

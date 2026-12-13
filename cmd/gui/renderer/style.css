@@ -95,7 +95,7 @@
   --bg-primary: #ffffff;
   --bg-secondary: rgba(255, 255, 255, 0.78);
   --bg-card: rgba(255, 255, 255, 0.72);
-  --bg-input: rgba(255, 224, 233, 0.55);
+  --bg-input: rgba(255, 255, 255, 0.55);
   --bg-hover: rgba(255, 127, 172, 0.08);
   --text-primary: #3b2030;
   --text-secondary: #6b4b5c;
@@ -128,7 +128,7 @@
 }
 [data-color="sakura"][data-theme="light"] {
   --bg-primary: #ffffff;
-  --bg-input: rgba(255, 224, 233, 0.55);
+  --bg-input: rgba(255, 255, 255, 0.55);
   --bg-hover: rgba(255, 127, 172, 0.08);
   --pre-bg: #fff0f5;
   --chat-bg: #fff0f5;
@@ -153,7 +153,7 @@
   --msg-user-color: #0f766e;
   --loading-top: #0f766e;
   --bg-primary: #f0fdfa;
-  --bg-input: rgba(204, 251, 241, 0.6);
+  --bg-input: rgba(255, 255, 255, 0.55);
   --bg-hover: rgba(13, 148, 136, 0.08);
   --pre-bg: #e7f9f3;
   --chat-bg: #e7f9f3;
@@ -178,7 +178,7 @@
   --msg-user-color: #7c3aed;
   --loading-top: #7c3aed;
   --bg-primary: #f8f6ff;
-  --bg-input: rgba(237, 233, 254, 0.6);
+  --bg-input: rgba(255, 255, 255, 0.55);
   --bg-hover: rgba(124, 58, 237, 0.08);
   --pre-bg: #f3f0ff;
   --chat-bg: #f3f0ff;
@@ -203,7 +203,7 @@
   --msg-user-color: #059669;
   --loading-top: #059669;
   --bg-primary: #f0fdf6;
-  --bg-input: rgba(209, 250, 229, 0.6);
+  --bg-input: rgba(255, 255, 255, 0.55);
   --bg-hover: rgba(5, 150, 105, 0.08);
   --pre-bg: #e9f9f0;
   --chat-bg: #e9f9f0;
@@ -228,7 +228,7 @@
   --msg-user-color: #b45309;
   --loading-top: #d97706;
   --bg-primary: #fffdf4;
-  --bg-input: rgba(254, 243, 199, 0.6);
+  --bg-input: rgba(255, 255, 255, 0.55);
   --bg-hover: rgba(217, 119, 6, 0.08);
   --pre-bg: #fdf6e1;
   --chat-bg: #fdf6e1;
@@ -253,7 +253,7 @@
   --msg-user-color: #2563eb;
   --loading-top: #2563eb;
   --bg-primary: #f7faff;
-  --bg-input: rgba(219, 234, 254, 0.6);
+  --bg-input: rgba(255, 255, 255, 0.55);
   --bg-hover: rgba(37, 99, 235, 0.08);
   --pre-bg: #eef4ff;
   --chat-bg: #eef4ff;
@@ -305,6 +305,16 @@ body {
 }
 
 /* ===== 沉浸式标题栏 ===== */
+/* 系统拖拽区：**透明无边框**。
+ *
+ * 原本它是一条有底色、有底边框的 36px 带子，但里面只有最右边三个窗口按钮 ——
+ * 于是左侧图标栏的顶端被这条带子切成两段，顶栏也浮在它下面，整体看着
+ * 像"顶部被单独切出来一块"。
+ *
+ * 现在：不画任何背景/边框，只负责拖拽与承载右侧按钮；
+ * 页面内容从它下面开始（由 #app 的 padding-top 一次性让位），
+ * 图标栏与顶栏因此共享同一个顶部基线。
+ */
 .titlebar {
   position: fixed;
   top: 0;
@@ -314,12 +324,17 @@ body {
   z-index: 1100;
   display: flex;
   align-items: center;
-  background: var(--bg-secondary);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  border-bottom: 1px solid var(--glass-border);
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
   -webkit-app-region: drag;
   user-select: none;
+  /* 这一层只承载窗口按钮；其余区域让鼠标事件穿透到下面的顶栏。 */
+  pointer-events: none;
+}
+.titlebar-controls {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 .titlebar-title {
   font-size: 12px;
@@ -379,17 +394,19 @@ body.maximized .tb-max svg {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 12px 0;
+  /* logo 34px + 1px 上边距 = 落在顶部 36px 带子内，
+     与面包屑、窗口按钮同一条基线。 */
+  padding: 1px 0 12px;
   gap: 4px;
-  position: sticky;
-  top: 36px;
-  height: calc(100% - 36px);
+  position: relative;
+  top: 0;
+  height: 100%;
   z-index: 100;
 }
 .rail .rail-logo {
   width: 34px;
   height: 34px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
   overflow: hidden;
 }
 .rail .rail-logo img {
@@ -480,13 +497,23 @@ body.maximized .tb-max svg {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 36px;
+  /* 顶部让位已由 #app 统一处理（见 #app 注释）。 */
 }
+/* 顶栏 = 窗口最上面那条 36px 带子。
+ *
+ * 它与系统拖拽区（titlebar）**重合**，不是让出它：
+ * 因此 logo、面包屑、右侧窗口按钮在同一水平线上，页面内容从这条带子
+ * 之下开始。之前让 #app 让出 36px，等于在顶部留了一条空带子 ——
+ * 除了右边三个按钮什么都没有，却把 logo 和标题整体压了下去。
+ */
 .topbar {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 24px;
+  height: 36px;
+  box-sizing: border-box;
+  -webkit-app-region: drag;
+  padding: 0 24px 0 16px;
   background: var(--bg-secondary);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
@@ -496,31 +523,74 @@ body.maximized .tb-max svg {
   z-index: 50;
   flex-shrink: 0;
 }
-.topbar h1 {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--accent);
+/* 面包屑：品牌做次级小字，当前页做标题。
+ *
+ * 为什么这么分主次：品牌名是**常数**（不随操作变化），而顶栏最大字号
+ * 应该留给「我现在在哪」—— 旧实现反过来，于是顶栏最显眼的信息
+ * 是一句用户早就知道的话，右侧再堆一颗孤零零的 EN，中间大片空白。
+ */
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.breadcrumb .crumb-home {
+  font-size: 12.5px;
+  opacity: 0.75;
   white-space: nowrap;
 }
-.topbar .conn-indicator {
+.breadcrumb .crumb-sep {
+  font-size: 12px;
+  opacity: 0.45;
+  user-select: none;
+}
+.breadcrumb .crumb-current {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 连接胶囊：现在住在侧栏底栏（与语言按钮同层），不再是顶栏里的浮岛。 */
+.conn-indicator {
   display: flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  padding: 4px 10px;
+  padding: 5px 8px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-secondary);
+  background: transparent;
   border: 1px solid var(--glass-border);
   transition: all 0.15s;
   user-select: none;
+  max-width: 44px;
+  justify-content: center;
+  overflow: hidden;
 }
-.topbar .conn-indicator:hover {
+.conn-indicator:hover {
   background: var(--glass-hover);
   color: var(--text-primary);
 }
-.topbar .spacer {
-  flex: 1;
+/* 侧栏只有 56px 宽，连接名放不下 —— 只留状态点，
+   名字靠 title 提示（悬停可见），点一下仍进连接管理。 */
+.rail .conn-indicator {
+  padding: 5px 6px;
+}
+.rail .conn-indicator #conn-name-display {
+  display: none;
+}
+.rail .lang-text {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 .theme-btn {
   background: none;
@@ -658,7 +728,7 @@ body.maximized .tb-max svg {
   border-color: var(--accent);
 }
 .container {
-  padding: 16px 24px;
+  padding: 18px 28px 28px;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -685,26 +755,27 @@ body.maximized .tb-max svg {
 }
 
 /* ===== Cards ===== */
+/* .card 是**分组容器**，不是玻璃面板。
+ *
+ * 对齐 WebUI d66d32eb：「现在 .card 只是分组容器（留白 + 标题），
+ * 不画背景/边框/阴影。需要悬浮感的元素（按钮/页签/工具卡/气泡/输入框）
+ * 自己就是玻璃。」
+ *
+ * 两个具体理由：
+ *   ① 每块都描一圈边框时，「哪里是一组、哪里是重点」只能靠数边框 ——
+ *      边框太多等于都没有重点；
+ *   ② .card 原来是**静态容器却带 hover 位移 + 边框变色**，鼠标划过页面
+ *      任意位置整块都在抖，把「可交互」的信号浪费在了不可交互的东西上。
+ *
+ * 需要玻璃感的场合（对话消息区、工具卡等）由各自的类显式声明。 */
 .card {
   position: relative;
-  background: var(--bg-card);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  margin-bottom: 16px;
-  box-shadow: var(--shadow-sm);
-  transition:
-    background 0.2s,
-    border 0.2s,
-    box-shadow 0.2s,
-    transform 0.2s var(--ease-out);
-}
-.card:hover {
-  box-shadow: var(--shadow-md);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-  transform: translateY(-1px);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0 0 18px;
+  margin-bottom: 10px;
+  box-shadow: none;
 }
 .card h2 {
   font-size: 16px;
@@ -897,7 +968,11 @@ input,
 textarea,
 select {
   background: var(--bg-input);
-  border: 1px solid var(--border-color);
+  /* 去硬边框，用内发光描边（与 .tool-card 同一套玻璃语言）。
+   * 一屏几十个输入框时，1px 硬线会把页面切成"表格"，而输入区域只需要
+   * 一个比背景略深的底 + 一圈几乎看不见的边。 */
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border-color);
   border-radius: var(--radius-sm);
   padding: 8px 12px;
   color: var(--text-primary);
@@ -1293,12 +1368,17 @@ code {
 .tool-card {
   background: var(--bg-panel, var(--bg-hover));
   color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
   margin: 6px 0;
   font-size: 11px;
-  border: 1px solid var(--kv-border);
-  border-left: 3px solid var(--accent);
+  /* ★ 去硬边框（对齐 WebUI d66d32eb）：用内发光描边表达「这是一块玻璃」，
+   * 不再用 1px 硬线 + 3px 左色条。左色条看着像「侧栏高亮」，而它实际上
+   * 是在表达状态（运行/完成/失败）—— 状态已经有独立的小圆点与文字。 */
+  border: 0;
+  box-shadow:
+    inset 0 0 0 1px var(--glass-border),
+    0 2px 8px rgba(0, 0, 0, 0.04);
   cursor: pointer;
   position: relative;
   transition:
@@ -1323,13 +1403,19 @@ code {
   z-index: -1;
 }
 .tool-card.tc-running {
-  border-left-color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 2px 10px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .tool-card.tc-done {
-  border-left-color: rgba(23, 169, 100, 0.8);
+  box-shadow:
+    inset 0 0 0 1px rgba(23, 169, 100, 0.4),
+    0 2px 8px rgba(23, 169, 100, 0.08);
 }
 .tool-card.tc-error {
-  border-left-color: var(--error, #db3694);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--error, #db3694) 55%, transparent),
+    0 2px 8px color-mix(in srgb, var(--error, #db3694) 12%, transparent);
 }
 @keyframes haRunBreathe {
   0%,
@@ -2849,4 +2935,181 @@ td .switch {
 }
 .ops-stack {
   color: var(--text-muted);
+}
+
+/* ===== 命令页双栏（对齐 WebUI d66d32eb 的「终端 + 运行中命令」合并）=====
+ *
+ * 左栏命令历史、右栏终端会话。两者回答同一个问题（刚才跑了什么），
+ * 并排才能一眼对照；分成两个页签要切两次屏。
+ *
+ * 窄屏落成单列：两栏各只有一张表，横向挤到 400px 以下时
+ * 单列反而更好读（每列都能拿到整宽）。
+ */
+.cmd-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  min-height: 0;
+}
+@media (max-width: 900px) {
+  .cmd-split {
+    grid-template-columns: 1fr;
+  }
+}
+.cmd-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.cmd-col-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--glass-border);
+  flex-shrink: 0;
+}
+.cmd-list {
+  flex: 1;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 8px 10px;
+  font-size: 12px;
+  min-height: 0;
+}
+
+/* ===== 表格：去硬边框（对齐 WebUI 的"去硬分割线"取向）=====
+ *
+ * 原来每个单元格都描 1px 边线，一屏十几行就是一张网格 —— 视线被横线切碎，
+ * 反而读不出内容。改为：只保留行底一条极淡的分隔，表头弱化成小字。
+ */
+.view table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.view table th,
+.view table td {
+  border: 0;
+  text-align: left;
+  padding: 9px 10px;
+  vertical-align: middle;
+}
+.view table th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--glass-border);
+}
+.view table td {
+  border-bottom: 1px solid color-mix(in srgb, var(--glass-border) 55%, transparent);
+}
+.view table tr:last-child td {
+  border-bottom: 0;
+}
+.view table tbody tr {
+  transition: background 0.15s;
+}
+.view table tbody tr:hover {
+  background: var(--glass-hover);
+}
+
+/* ===== 侧栏 tooltip 兜底 =====
+ *
+ * 原来 .rail-btn[title]:hover::after 只在 :hover 期间存在，但窗口失焦
+ * （或鼠标移出后立刻被别的窗口盖住）时，:hover 与 DOM 状态可能不同步，
+ * tooltip 会**永久留在屏幕上**（用户实测截图里"设备"气泡卡住不走）。
+ * 这里加一道保险：窗口失焦时强制隐藏。
+ */
+body:not(:focus-within) .rail .rail-btn::after {
+  display: none !important;
+}
+
+/* ===== 反代页服务行（对齐 WebUI renderProxyServicesCard）=====
+ *
+ * 一行一个服务：状态点 / 插件名 / 服务名 / 标签 / 打开按钮。
+ * 原来是一段 <pre> 文本转储，既把内部 target 地址印在页面上，也无法点击。
+ */
+.svc-list {
+  display: flex;
+  flex-direction: column;
+}
+.svc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  font-size: 13px;
+  border-bottom: 1px solid color-mix(in srgb, var(--glass-border) 55%, transparent);
+}
+.svc-row:last-child {
+  border-bottom: 0;
+}
+.svc-row:hover {
+  background: var(--glass-hover);
+  border-radius: var(--radius-sm);
+}
+.svc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 6px currentColor;
+}
+.svc-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.svc-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+/* 标签：WS / 未保护。都是"能力声明"，用极小 pill 表达，不抢主信息。 */
+.svc-tag {
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-hover);
+  border: 1px solid var(--glass-border);
+  color: var(--text-muted);
+}
+.svc-tag-warn {
+  color: var(--warn, #d99a2b);
+  border-color: color-mix(in srgb, var(--warn, #d99a2b) 45%, transparent);
+}
+.svc-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.svc-err {
+  font-size: 12px;
+  color: var(--danger, #d1383d);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* statCard 的「文本值」变体：域名/模式这类长字符串。
+ *
+ * 26px 粗体强调色是给 KPI 短值（running / 12 / v1.4.0）用的；
+ * 一个域名塞进去会比页面标题还大，反而没有重点。
+ * 这里降字号、去强调色、允许换行不溢出。 */
+.stat-value.stat-value-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+  word-break: break-all;
 }

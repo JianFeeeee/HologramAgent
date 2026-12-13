@@ -42,6 +42,8 @@
 function buildChatLayout(p) {
   var k = (p && p.kernel) || {};
   var html = '<div class="chat-layout">';
+  // ★ 4 个页签（对齐 WebUI d66d32eb 的页面精简）：删「记忆」「上下文」，
+  //   「终端」+「运行中命令」合并成「命令」。理由见本文件顶部注释。
   html +=
     '<div class="chat-tabs">' +
     '<span class="active" onclick="switchChatPanel(\'chat\',this)">' +
@@ -50,17 +52,8 @@ function buildChatLayout(p) {
     "<span onclick=\"switchChatPanel('starmap',this)\">" +
     p.t("星图", "Star Map") +
     "</span>" +
-    "<span onclick=\"switchChatPanel('terminal',this)\">" +
-    p.t("终端", "Terminal") +
-    "</span>" +
     "<span onclick=\"switchChatPanel('cmd',this)\">" +
-    p.t("运行中命令", "Running Commands") +
-    "</span>" +
-    "<span onclick=\"switchChatPanel('memory',this)\">" +
-    p.t("记忆", "Memory") +
-    "</span>" +
-    "<span onclick=\"switchChatPanel('context',this)\">" +
-    p.t("上下文", "Context") +
+    p.t("命令", "Commands") +
     "</span>" +
     "<span onclick=\"switchChatPanel('knowledge',this)\">" +
     p.t("知识", "Knowledge") +
@@ -83,10 +76,11 @@ function buildChatLayout(p) {
       p.t("前往设置添加后端", "Go to Settings to add backend") +
       "</button>" +
       "</div></div>";
-    for (var p2 = 0; p2 < 6; p2++) {
+    var offlinePanels = ["starmap", "cmd", "knowledge"];
+    for (var p2 = 0; p2 < offlinePanels.length; p2++) {
       html +=
         '<div class="chat-panel" id="chat-panel-' +
-        ["starmap", "terminal", "cmd", "memory", "context", "knowledge"][p2] +
+        offlinePanels[p2] +
         '"><div class="card"><p style="color:var(--text-muted)">' +
         p.t(
           "请先在设置中添加后端连接",
@@ -99,10 +93,13 @@ function buildChatLayout(p) {
   }
   html +=
     '<div class="chat-panel active" id="chat-panel-chat"><div class="chat-main">';
+  // ★ 不再自建「对话」标题（对齐 WebUI d66d32eb「页面内部自建 <h2> 标题
+  //   全部移除，只留全局顶栏面包屑」）。面包屑已经写着「对话」，
+  //   这里再写一遍就是同一屏内重复两次同一个词。
+  //   只保留带信息的徐标行（阶段/用量）。
   html +=
-    '<div class="card"><h2>' +
-    p.t("对话", "Chat") +
-    ' <span id="chat-stage" class="badge" style="font-size:12px;font-weight:400;display:none">' +
+    '<div class="card"><h2 class="panel-badges">' +
+    '<span id="chat-stage" class="badge" style="font-size:11px;font-weight:400;display:none">' +
     p.esc(p.chatStage || "") +
     '</span></h2><div class="chat-messages" id="chat-msgs">';
   if (p.messages.length === 0) {
@@ -141,51 +138,26 @@ function buildChatLayout(p) {
     "</h2>" +
     '<div id="sm-container-chat" style="display:flex;align-items:center;justify-content:center;min-height:480px"><div class="ha-dots-panel"><span class="ha-dots ha-dots-lg"><i></i><i></i><i></i></span></div></div></div></div>';
   html +=
-    '<div class="chat-panel" id="chat-panel-terminal"><div class="card"><h2>' +
-    p.t("终端", "Terminal") +
-    ' <span id="term-count-badge" class="badge badge-blue">0</span></h2>' +
-    '<div id="term-list" style="max-height:60vh;overflow-y:auto;font-size:12px"></div></div></div>';
-  html +=
-    '<div class="chat-panel" id="chat-panel-cmd"><div class="card"><h2>' +
-    p.t("运行中命令", "Running Commands") +
-    ' <span id="cmd-count-badge" class="badge badge-blue">0</span></h2>' +
-    '<div id="cmd-list" style="max-height:60vh;overflow-y:auto;font-size:12px"></div></div></div>';
-  html +=
-    '<div class="chat-panel" id="chat-panel-memory"><div class="card"><h2>' +
-    p.t("记忆", "Memory") +
-    "</h2>" +
-    '<div class="kv-row"><span class="key">' +
-    p.t("实体", "Entities") +
-    '</span><span class="val">' +
-    (k?.memory?.entity_count || "-") +
-    "</span></div>" +
-    '<div class="kv-row"><span class="key">' +
-    p.t("关系", "Relations") +
-    '</span><span class="val">' +
-    (k?.memory?.relation_count || "-") +
-    "</span></div>" +
-    '<div style="margin-top:8px">' +
-    '<input id="mem-query" placeholder="' +
-    p.t("关键词查询", "Keyword query") +
-    '">' +
-    '<button class="btn btn-primary btn-sm" onclick="queryMemoryChat()">' +
-    p.t("查询", "Query") +
-    "</button>" +
-    '</div><div id="mem-result-chat" style="margin-top:8px;max-height:180px;overflow:auto"></div>' +
-    "</div></div>";
-  html +=
-    '<div class="chat-panel" id="chat-panel-context"><div class="card"><h2>' +
-    p.t("上下文", "Context") +
-    "</h2>" +
-    '<div style="margin-top:8px">' +
-    '<input id="ctx-query" placeholder="' +
-    p.t("输入当前话题", "Enter current topic") +
-    '">' +
-    '<button class="btn btn-primary btn-sm" onclick="queryMemoryContext()">' +
-    p.t("获取上下文", "Get Context") +
-    "</button>" +
-    '</div><div id="ctx-result" style="margin-top:8px;max-height:200px;overflow:auto"></div>' +
-    "</div></div>";
+    // ★ 「终端」+「运行中命令」合并成一个「命令」页，双栏并排
+    //   （对齐 WebUI d66d32eb）。两者回答的是同一个问题「刚才跑了什么」，
+    //   分成两个页签要把屏幕切两次才能拼出全貌。
+    //   容器 id（term-list / cmd-list 与两个计数徽标）保持不变，
+    //   renderTerminals / renderCmdHistory 无需改动。
+    '<div class="chat-panel" id="chat-panel-cmd"><div class="card">' +
+    '<div class="cmd-split">' +
+    '<div class="cmd-col">' +
+    '<div class="cmd-col-head">' +
+    p.t("命令历史", "Command history") +
+    ' <span id="cmd-count-badge" class="badge badge-blue">0</span></div>' +
+    '<div id="cmd-list" class="cmd-list"></div>' +
+    "</div>" +
+    '<div class="cmd-col">' +
+    '<div class="cmd-col-head">' +
+    p.t("终端会话", "Terminal sessions") +
+    ' <span id="term-count-badge" class="badge badge-blue">0</span></div>' +
+    '<div id="term-list" class="cmd-list"></div>' +
+    "</div>" +
+    "</div></div></div>";
   html +=
     '<div class="chat-panel" id="chat-panel-knowledge"><div class="card"><h2>' +
     p.t("知识", "Knowledge") +
