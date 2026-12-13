@@ -186,7 +186,46 @@ pollChatIncremental()
 
 ---
 
-### 2.7 新增的两个纯函数模块（判据要求）
+### 2.7 反代入口：应用内窗口 + 带凭据（2026-12-13）
+
+用户指出两个错误判断，都已修正：
+
+**① 不该甩到系统浏览器。** 反代页的用途就是打开插件 UI。弹到系统浏览器
+意味着用户要在两个应用之间切换、且在浏览器里没有本应用已建立的会话。
+WebUI 用 `target="_blank"`，在浏览器里天然是"同上下文开新标签"——
+桌面端要还原的是这个语义。
+
+**② 应该带 key。** 原先我把凭据从链接里剥掉了（理由是"用户自己有会话"
+—— 见 ① 的错误前提）。服务端 `proxy.go` 的 authorizeProxy 接受三种凭证，
+其中 `?__token=` 与 `X-API-Key` 是同一把密钥，正是"点一下就打开"用的。
+
+实测链路（公网门户 `https://homeagent.jianfgit.xyz`）：
+
+    POST /api/v1/login               → Set-Cookie: homeagent_session=…
+    setAuth 写入 session.defaultSession    ← 关键：写进 cookie jar
+    反代页点「打开」→ openServiceUi() → window.open
+    setWindowOpenHandler 放行 → 应用内新窗口（同 session）
+    GET /qq/                          → 200 + 完整插件 UI（真实群消息）
+
+**踩过的坑：`partition: "persist:external"`**
+
+我一开始给新窗口加了独立 session 分区，理由是"避免第三方页面读主窗口的
+localStorage"。实测发现它把**门户登录 cookie 也隔离掉了** —— 弹出的窗口
+直接返回"需要先登录门户"。而"打开插件 UI 并保留登录态"正是改应用内打开的
+全部理由，等于把刚修的东西又破坏了。
+
+正解：用默认 session。隔离靠 `contextIsolation` + 无 node + 无 preload，
+不是靠分区；而 localStorage 本来就按 **origin** 隔离（`file://` 与
+`https://` 不同 origin），不存在"第三方页面读主窗口 localStorage"的风险。
+
+**跨域时的行为（正确，不是 bug）**
+
+反代入库与当前连接不同域时，cookie 不共享（浏览器同源策略）。此时要么
+`?__token=` 生效，要么提示用户先登录门户。实测：连接指向
+`192.168.2.60` 而入口在 `homeagent.jianfgit.xyz` 时，后者 401 —— 那是
+正确的安全边界。
+
+### 2.8 新增的纯函数模块（判据要求）
 
 | 文件 | 职责 | 判据 |
 |---|---|---|

@@ -180,9 +180,24 @@ const targets = await new Promise((res, rej) => {
     })
     .on("error", rej);
 });
-const page = targets.find((t) => t.type === "page");
+// ★ 必须精确选中**主窗口**（file://…/index.html）。
+//
+//   原来写的是“第一个 type===page”—— 而主窗口打开过插件 UI
+//   之后，CDP 的 target 列表里会多出那些页面，顺序不保证。
+const page = targets.find(
+  (t) => t.type === "page" && /\/index\.html$/.test(t.url || ""),
+);
+//   实测：连到了 /qq/ 页面 ⇒ 所有函数都 typeof=undefined，
+//   判据全红，而真相是“没连对窗口”。
+//
+//   这是判据自身的缺陷：宁可报“找不到主窗口”，
+//   也不能拿别的窗口去断言。
 if (!page) {
-  console.log("\n  ⓘ 跳过：CDP 没有 page target。");
+  console.log(
+    "\n  ⓘ 跳过：CDP 没有主窗口（需 url 以 /index.html 结尾）。\n" +
+      "    现有 target：" +
+      targets.map((t) => t.url).join(", "),
+  );
   process.exit(0);
 }
 

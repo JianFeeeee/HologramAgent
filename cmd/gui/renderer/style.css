@@ -19,6 +19,8 @@
   --glass-bg-strong: rgba(13, 18, 34, 0.82);
   --glass-blur: 14px;
   --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-sheen-lt: inset 0 -1px 0 rgba(136, 192, 208, 0.05);
   --glass-hover: rgba(255, 255, 255, 0.05);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.28);
@@ -86,6 +88,8 @@
   --glass-bg: rgba(255, 255, 255, 0.66);
   --glass-bg-strong: rgba(255, 255, 255, 0.88);
   --glass-border: rgba(255, 127, 172, 0.22);
+  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-sheen-lt: inset 0 -1px 0 rgba(201, 36, 98, 0.04);
   --glass-hover: rgba(255, 127, 172, 0.07);
   --shadow-sm: 0 1px 3px rgba(153, 27, 75, 0.08);
   --shadow-md: 0 6px 20px rgba(153, 27, 75, 0.1);
@@ -327,14 +331,19 @@ body {
   justify-content: flex-end;
   background: transparent;
   border: 0;
+  /* ★ 不能用 pointer-events: none。
+   *
+   *   原来为了让「空白区域”的鼠标事件穿透到下面的顶栏，给整个 titlebar
+   *   加了 pointer-events: none，再给按钮区加 auto。实测：**三个窗口按钮
+   *   全部点不了** —— Electron 的 -webkit-app-region: drag 会抢走
+   *   整个区域的鼠标命中，子元素即使 no-drag + pointer-events:auto 也不保证能收到
+   *   （Chromium 对 drag 区域的事件路由有特殊处理）。
+   *
+   *   正解：titlebar 保持可拖拽（不加 pointer-events），按钮区 no-drag。
+   *   空白区域的事件不需要穿透 —— 顶栏在它下面，但两者重叠区域
+   *   本来就是拖拽区（用户在那里拖窗口是对的）。 */
   -webkit-app-region: drag;
   user-select: none;
-  /* 这一层只承载窗口按钮；其余区域让鼠标事件穿透到下面的顶栏。 */
-  pointer-events: none;
-}
-.titlebar-controls {
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
 }
 .titlebar-title {
   font-size: 12px;
@@ -370,6 +379,13 @@ body {
   justify-content: center;
   cursor: pointer;
   transition: background 0.13s;
+  /* ★ -webkit-app-region 不会从父级继承到子元素。
+   *
+   *   原来只在 .titlebar-controls 上写了 no-drag，而实测子元素的
+   *   -webkit-app-region 是 "none"（没有继承）—— 于是按钮仍被
+   *   父级的 drag 区域吞掉命中，**三个窗口按钮全部点不了**。
+   *   必须在每个可点元素自己身上显式声明。 */
+  -webkit-app-region: no-drag;
 }
 .tb-btn:hover {
   background: var(--glass-hover);
@@ -387,21 +403,41 @@ body.maximized .tb-max svg {
 .rail {
   width: 56px;
   flex-shrink: 0;
-  background: var(--bg-secondary);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  border-right: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  border: 0;
+  box-shadow: var(--glass-sheen), 2px 0 12px rgba(0, 0, 0, 0.05);
   display: flex;
   flex-direction: column;
   align-items: center;
   /* logo 34px + 1px 上边距 = 落在顶部 36px 带子内，
      与面包屑、窗口按钮同一条基线。 */
-  padding: 1px 0 12px;
-  gap: 4px;
+  padding: 1px 0 10px;
+  /* 图标之间留呼吸：4px 太挤，10 个图标连成一片没有分组感。
+     6px + 分组间的 .rail-sep 才是"几个区块"。 */
+  gap: 5px;
   position: relative;
   top: 0;
   height: 100%;
   z-index: 100;
+  /* ★ 必须允许缩放与滚动：
+   *
+   *   logo(35) + 10 个图标(40*10=400) + gap(6*11=66) + 两条分隔(28)
+   *   + 底部两项(约 56) ≈ 585px。
+   *   窗口矮于这个数字时，底部的连接圆点与 EN 会被直接截断
+   *   —— 而它们是**全局开关**，截了就彻底点不到。
+   *
+   *   overflow-y:auto + rail-sep-bottom 的 margin-top:auto 配合：
+   *   空间富余时底部贴底（分隔线把它们分开），空间不够时可滚动。
+   *   滚动条隐藏（56px 宽的栏里滚动条会占一半）。 */
+  justify-content: flex-start;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.rail::-webkit-scrollbar {
+  display: none;
 }
 .rail .rail-logo {
   width: 34px;
@@ -416,17 +452,24 @@ body.maximized .tb-max svg {
   object-fit: cover;
 }
 .rail .rail-btn {
-  width: 38px;
-  height: 38px;
+  /* 36px（不是 40）：10 个图标 + 两条分隔 + 底部两项要装进 860px 窗口。
+   * 40px 时底部会被截断（实测），36px 刚好留出余量且仍大于最小可点尺寸 32px。 */
+  width: 36px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  /* 未激活：比正文淡一档。十个图标同亮度会彼此淹没，
+     这里是"可用但不在焦点上"的正确表达。 */
+  color: color-mix(in srgb, var(--text-muted) 88%, transparent);
   cursor: pointer;
   border-radius: var(--radius-md);
-  transition: all 0.15s;
+  transition:
+    background 0.15s var(--ease-out),
+    color 0.15s var(--ease-out),
+    transform 0.12s var(--ease-out);
   position: relative;
 }
 .rail .rail-btn svg {
@@ -437,17 +480,33 @@ body.maximized .tb-max svg {
   color: var(--text-primary);
   background: var(--glass-hover);
 }
+/* 激活态：强调色底 + 图标着色 + 左侧短条。
+ *
+ * 左条原来写的 left:-8px —— 那会跑出 56px 宽的 rail 外面，
+ * 被下一层的内容区遮住，看不见。改为贴在 rail 内侧边缘。 */
+/* 分组分隔：主区（常用页面）与次区（桌面专有）之间。
+ *
+ * 10 个图标排一列时没有分组，读者得数图标才知道哪些是常用的。
+ * 一条极淡的短线就能把它们分成两段。 */
+.rail-sep {
+  width: 22px;
+  height: 1px;
+  flex-shrink: 0;
+  margin: 6px 0;
+  background: var(--glass-border);
+}
 .rail .rail-btn.active {
   color: var(--accent);
   background: var(--accent-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .rail .rail-btn.active::before {
   content: "";
   position: absolute;
-  left: -8px;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
+  left: -6px;
+  top: 10px;
+  bottom: 10px;
+  width: 2.5px;
   background: var(--accent);
   border-radius: var(--radius-pill);
 }
@@ -514,10 +573,13 @@ body.maximized .tb-max svg {
   box-sizing: border-box;
   -webkit-app-region: drag;
   padding: 0 24px 0 16px;
-  background: var(--bg-secondary);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  border-bottom: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  /* 去硬边框：改用阴影表达"内容从它下方滚过"的层次。
+   * 原来那条 1px border-bottom 是一条硬截断线，把顶栏与页面切成两块。 */
+  border: 0;
+  box-shadow: var(--glass-sheen), 0 2px 12px rgba(0, 0, 0, 0.06);
   position: sticky;
   top: 0;
   z-index: 50;
@@ -625,93 +687,8 @@ body.maximized .tb-max svg {
   transition: filter 0.25s var(--ease-out);
 }
 
-.palette-pop {
-  position: fixed;
-  bottom: 56px;
-  left: 6px;
-  width: 216px;
-  max-width: calc(100vw - 24px);
-  max-height: calc(100vh - 120px);
-  overflow-y: auto;
-  padding: 12px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  display: none;
-  z-index: 300;
-}
-.palette-pop.on {
-  display: block;
-  animation: viewIn 0.16s var(--ease-out);
-}
-.palette-pop h4 {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  margin: 2px 0 6px;
-}
-.palette-pop button.cdot {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  cursor: pointer;
-  margin: 3px;
-  padding: 0;
-  vertical-align: middle;
-  transition:
-    transform 0.15s,
-    box-shadow 0.15s;
-}
-.palette-pop button.cdot:hover {
-  transform: scale(1.25);
-}
-.palette-pop button.cdot.on {
-  border-color: var(--text-primary);
-  box-shadow: var(--shadow-glow);
-  transform: scale(1.15);
-}
-.palette-pop input[type="text"] {
-  background: var(--bg-input);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  padding: 5px 8px;
-  color: var(--text-primary);
-  font-size: 11px;
-  width: 100%;
-  margin-bottom: 6px;
-  outline: none;
-}
-.palette-pop .pp-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  margin-top: 4px;
-}
-.palette-pop .pp-row .btn {
-  padding: 3px 9px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.palette-pop .pp-val {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  color: var(--text-muted);
-  min-width: 0;
-  text-align: right;
-  margin-left: auto;
-}
-.palette-pop input[type="range"] {
-  width: 72px;
-  margin: 0;
-  accent-color: var(--accent);
-  vertical-align: middle;
-}
+/* palette-pop（侧栏调色盘弹层）已移除 —— 对齐 WebUI d66d32eb：
+   主题/配色入口只在设置页外观段。*/
 .lang-btn {
   font-size: 13px;
   min-width: 28px;
@@ -794,15 +771,22 @@ body.maximized .tb-max svg {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 }
-.grid-3 {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 16px;
-}
+/* 数据卡栅格。
+ *
+ * ★ 为什么不用 1fr：1fr 会把总宽**平分**给每一列。
+ *   1200px 宽下三列各 400px，而里面只有一个 "localhost" 字串
+ *   —— 字在左边、右边三百多像素全空，整行看着就是“留白太大”。
+ *
+ *   改成 auto-fit + minmax：每列至少 140px，容得下就多放几列，
+ *   最大 240px —— 数据卡是“小方块”，不是“横条”。
+ *   总宽不够时自动减列（不会挤成细条）。
+ */
+.grid-3,
 .grid-4 {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 240px));
+  gap: 12px;
+  justify-content: start;
 }
 .stat-value {
   font-size: 26px;
@@ -815,7 +799,7 @@ body.maximized .tb-max svg {
   margin-top: 2px;
 }
 .stat-card {
-  padding: 16px 20px;
+  padding: 12px 14px;
   transition: transform 0.12s var(--ease-out);
 }
 .stat-card:hover {
@@ -918,14 +902,31 @@ tr:hover td {
   background: rgba(63, 110, 245, 0.18);
   color: #a3b8ff;
 }
+/* 按钮：全部悬浮玻璃（对齐 WebUI「按钮全部悬浮态」）。
+ *
+ * 原来是无边框的纯色块 —— 视觉上"贴"在背景里，没有可点的暗示。
+ * 玻璃化后：半透明底 + 内高光 + 外阴影，边缘有厚度，才像一颗按钮。
+ * 悬浮时抬高一档（更强的高光 + 更大阴影），这是"可交互"的反馈。 */
 .btn {
   padding: 6px 14px;
   border-radius: var(--radius-md);
-  border: none;
+  border: 0;
   font-size: 12px;
   cursor: pointer;
   font-weight: 500;
-  transition: all 0.12s var(--ease-out);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  backdrop-filter: blur(10px) saturate(1.4);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  box-shadow: var(--glass-sheen), 0 2px 10px rgba(0, 0, 0, 0.05);
+  transition:
+    background 0.15s var(--ease-out),
+    box-shadow 0.15s var(--ease-out),
+    transform 0.12s var(--ease-out);
+}
+.btn:hover {
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-sheen), 0 4px 14px rgba(0, 0, 0, 0.09);
 }
 .btn:active {
   transform: scale(0.97);
@@ -1039,28 +1040,45 @@ code {
 }
 .chat-tabs {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--border-color);
+  /* 去硬分割线（对齐 WebUI「去硬边框」）：页签自己带玻璃，外层不需要再描线。 */
+  border: 0;
   padding-bottom: 10px;
 }
+/* 页签：每个页签自己是一块悬浮玻璃（对齐 WebUI「与聊天页 .chat-tabs 一致：
+ * 外层只排布，每个页签自己是一块悬浮玻璃」）。
+ *
+ * 原来未选中时完全透明 + 透明边框 —— 看着像一行纯文字，
+ * 没有"可点的块"的形状；选中态才突然出现一圈边框，切换时会跳。 */
 .chat-tabs span {
   padding: 6px 14px;
   font-size: 13px;
   cursor: pointer;
   color: var(--text-muted);
   border-radius: var(--radius-pill);
-  border: 1px solid transparent;
-  transition: all 0.15s;
+  border: 0;
+  background: var(--glass-bg);
+  backdrop-filter: blur(10px) saturate(1.4);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  box-shadow: var(--glass-sheen), 0 1px 6px rgba(0, 0, 0, 0.04);
+  transition:
+    background 0.15s,
+    box-shadow 0.15s,
+    color 0.15s;
 }
 .chat-tabs span:hover {
   color: var(--text-primary);
-  background: var(--bg-hover);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-sheen), 0 3px 12px rgba(0, 0, 0, 0.07);
 }
 .chat-tabs span.active {
   color: var(--accent);
-  background: var(--accent-bg);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--glass-bg-strong));
+  box-shadow:
+    var(--glass-sheen),
+    0 3px 14px color-mix(in srgb, var(--accent) 20%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .chat-panel {
   display: none;
@@ -1200,13 +1218,22 @@ code {
   border: 1px solid var(--msg-bubble-border);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
 }
+/* 气泡：独立悬浮玻璃（对齐 WebUI「对话气泡、工具卡、页签各自独立悬浮玻璃」）。
+ *
+ * 原来气泡是纯色块 + 1px 硬边框 —— 在浅色主题下与卡片背景几乎同色，
+ * 一屏多轮对话时层级全靠边框区分，读起来累。 */
 .msg-bubble {
-  padding: 9px 12px;
-  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
   font-size: 15px;
   line-height: 1.62;
   word-break: break-word;
   position: relative;
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: 0;
+  box-shadow: var(--glass-sheen), 0 2px 10px rgba(0, 0, 0, 0.05);
 }
 .msg-source {
   font-size: 11px;
@@ -1408,9 +1435,12 @@ code {
     0 2px 10px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .tool-card.tc-done {
-  box-shadow:
-    inset 0 0 0 1px rgba(23, 169, 100, 0.4),
-    0 2px 8px rgba(23, 169, 100, 0.08);
+  /* 完成是**常态**，不描边。
+   *
+   * 一屏 4 张卡全带绿边时，绿色不再表示"成功"，而只是背景噪音；
+   * 状态已经由卡内的圆点/文字表达（done/running/denied）。
+   * 只有"运行中"（要看见在动）与"失败"（要看见出问题）值得视觉强调。 */
+  box-shadow: var(--glass-sheen), 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 .tool-card.tc-error {
   box-shadow:
@@ -1866,11 +1896,22 @@ code {
     transform: none;
   }
 }
+/* 输入区：独立悬浮玻璃面板（对齐 WebUI「消息区改独立悬浮玻璃面板」）。
+ *
+ * 原来输入框直接贴在消息流底部，与最后一条气泡之间只有 10px 空隙 ——
+ * 长对话滚到底时，输入框看起来像是消息流的一部分。加一层玻璃面板
+ * 把它明确地"抬"起来。 */
 .chat-input-row {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
-  padding-top: 10px;
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow: var(--glass-sheen), 0 2px 14px rgba(0, 0, 0, 0.06);
 }
 .chat-input-row input {
   flex: 1;
@@ -3041,6 +3082,12 @@ body:not(:focus-within) .rail .rail-btn::after {
   display: flex;
   flex-direction: column;
 }
+/* 服务行：文字部分可收缩，操作区**永不收缩**。
+ *
+ * 原来所有子项都不收缩，窗口一窄就把「子域」按钮挤出容器右边界
+ * （被裁掉一半，肉眼看着像缺了一块）。flex 的默认收缩行为对按钮
+ * 是灾难：按钮里的文字会被压成竖排或被裁。
+ * 规则：中间的文字区 min-width:0 + 省略号，右侧操作区 flex-shrink:0。 */
 .svc-row {
   display: flex;
   align-items: center;
@@ -3048,6 +3095,21 @@ body:not(:focus-within) .rail .rail-btn::after {
   padding: 10px 4px;
   font-size: 13px;
   border-bottom: 1px solid color-mix(in srgb, var(--glass-border) 55%, transparent);
+  min-width: 0;
+}
+.svc-row > .svc-name,
+.svc-row > .svc-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.svc-row > .svc-name {
+  flex-shrink: 0;
+  max-width: 40%;
+}
+.svc-row > .svc-sub {
+  flex-shrink: 1;
 }
 .svc-row:last-child {
   border-bottom: 0;
@@ -3090,7 +3152,10 @@ body:not(:focus-within) .rail .rail-btn::after {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 永不收缩：按钮被压扁/裁掉比整行换行更糟。 */
   flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .svc-err {
   font-size: 12px;
@@ -3106,6 +3171,8 @@ body:not(:focus-within) .rail .rail-btn::after {
  * 26px 粗体强调色是给 KPI 短值（running / 12 / v1.4.0）用的；
  * 一个域名塞进去会比页面标题还大，反而没有重点。
  * 这里降字号、去强调色、允许换行不溢出。 */
+/* 占位符 "-" 不该继承 26px KPI 字号 —— 它会变成一条突兀的横杠。
+ * 空数据在界面上应该"轻"，而不是最显眼。 */
 .stat-value.stat-value-text {
   font-size: 15px;
   font-weight: 600;
@@ -3311,4 +3378,54 @@ body:not(:focus-within) .rail .rail-btn::after {
 }
 .grow {
   flex: 1;
+}
+
+/* 通用工具类（另一半内联样式收敛）。 */
+.mt-12 {
+  margin-top: 12px;
+}
+.pre-wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-sheen), inset 0 0 0 1px var(--glass-border);
+  overflow-x: auto;
+}
+
+/* 底部分隔线往上推一格：把导航区与全局开关分开。
+ *
+ * margin-top:auto 让它在导航项不满时把底部元素推到最下 ——
+ * 但只在**空间富余**时生效，窗口矮时自然跟随（不会挤掉内容）。
+ */
+.rail-sep-bottom {
+  margin-top: auto;
+  margin-bottom: 2px;
+}
+/* 连接胶囊与 EN 在底栏：比导航图标小一号，明确"不是导航项"。 */
+.rail .conn-indicator {
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rail #lang-btn {
+  width: 34px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+.rail #lang-btn:hover {
+  color: var(--text-primary);
+  background: var(--glass-hover);
 }

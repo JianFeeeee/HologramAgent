@@ -182,8 +182,7 @@ var ICON_MOON_GUI =
 function setTheme(name) {
   document.documentElement.setAttribute("data-theme", name);
   localStorage.setItem("ha-theme", name);
-  var btn = document.getElementById("theme-btn");
-  if (btn) btn.innerHTML = name === "light" ? ICON_SUN_GUI : ICON_MOON_GUI;
+  // 侧栏的主题按钮已移除（对齐 WebUI），主题入口只在设置页外观段。
 }
 
 function toggleTheme() {
@@ -204,13 +203,7 @@ var PALETTES_GUI = {
 function setColor(name) {
   document.documentElement.setAttribute("data-color", name);
   localStorage.setItem("ha-color", name);
-  var pop = document.getElementById("palette-pop");
-  if (!pop) return;
-  var btns = pop.querySelectorAll("button.cdot");
-  for (var i = 0; i < btns.length; i++) {
-    btns[i].className =
-      btns[i].getAttribute("data-c") === name ? "cdot on" : "cdot";
-  }
+  // 侧栏的调色盘弹层已移除，配色入口只在设置页外观段。
 }
 
 async function applyBgImg(input) {
@@ -251,29 +244,6 @@ function setBgImgVar(finalSrc) {
   );
 }
 
-function pickBgFile() {
-  var fi = document.getElementById("bg-file-input");
-  if (!fi) {
-    fi = document.createElement("input");
-    fi.type = "file";
-    fi.id = "bg-file-input";
-    fi.accept = "image/*";
-    fi.style.display = "none";
-    fi.onchange = () => {
-      var f = fi.files && fi.files[0];
-      if (!f) return;
-      var rd = new FileReader();
-      rd.onload = () => {
-        applyBgImg(rd.result);
-      };
-      rd.readAsDataURL(f);
-      fi.value = "";
-    };
-    document.body.appendChild(fi);
-  }
-  fi.click();
-}
-
 function applyBgBlur(n) {
   n = Math.max(0, Math.min(30, Number(n) || 0));
   document.documentElement.style.setProperty("--bg-blur", String(n));
@@ -282,65 +252,6 @@ function applyBgBlur(n) {
   if (v) v.textContent = n + "px";
   var r = document.getElementById("bg-blur-range");
   if (r) r.value = String(n);
-}
-
-function toggleAppearance() {
-  var pop = document.getElementById("palette-pop");
-  if (!pop) return;
-  var on = pop.classList.contains("on");
-  if (!pop.querySelector("button.cdot")) {
-    var cur = localStorage.getItem("ha-color") || "sakura";
-    var img = localStorage.getItem("ha-bg-img") || "";
-    var blur = localStorage.getItem("ha-bg-blur") || "0";
-    var dots = "";
-    Object.keys(PALETTES_GUI).forEach((k) => {
-      dots +=
-        '<button class="cdot" data-c="' +
-        k +
-        '" title="' +
-        k +
-        '" style="background:' +
-        PALETTES_GUI[k] +
-        '" onclick="setColor(\x27' +
-        k +
-        '\x27)"></button>';
-    });
-    pop.innerHTML =
-      "<h4>" +
-      __("主题色", "Theme color") +
-      "</h4><div>" +
-      dots +
-      "</div>" +
-      '<h4 style="margin-top:8px">' +
-      __("背景图片 URL", "Background image URL") +
-      "</h4>" +
-      '<input type="text" id="bg-img-input" placeholder="https://...jpg / png" value="' +
-      escHtml(img) +
-      '">' +
-      '<div class="pp-row"><button class="btn btn-ghost btn-sm" onclick="applyBgImg(document.getElementById(\'bg-img-input\').value)">' +
-      __("应用", "Apply") +
-      "</button>" +
-      '<button class="btn btn-ghost btn-sm" onclick="pickBgFile()">' +
-      __("本地图片…", "Local image…") +
-      "</button>" +
-      '<button class="btn btn-ghost btn-sm" onclick="applyBgImg(\'\')">' +
-      __("清除", "Clear") +
-      "</button>" +
-      '<span class="pp-val">' +
-      __("模糊", "Blur") +
-      ' <input type="range" id="bg-blur-range" min="0" max="30" value="' +
-      blur +
-      '" oninput="applyBgBlur(this.value)">' +
-      '<span id="bg-blur-val">' +
-      blur +
-      "px</span></span></div>";
-    setColor(cur);
-    var rr = document.getElementById("bg-blur-range");
-    if (rr) rr.value = blur;
-    var vv = document.getElementById("bg-blur-val");
-    if (vv) vv.textContent = blur + "px";
-  }
-  pop.classList.toggle("on", !on);
 }
 
 (() => {
@@ -1419,9 +1330,12 @@ function statCard(l, v) {
     /^v?[d][w.+-]*$/i.test(plain) ||
     /^(running|stopped|unknown|ok|error|idle|active)$/i.test(plain);
   var long = plain.length > 0 && !isShortKpi;
+  // 占位符 "-"（数据未就绪）也不该用 26px 强调色 ——
+  // 一条粗横杠比真实数值还显眼，而它代表的是“没数据”。
+  var isPlaceholder = plain === "-" || plain === "—";
   return (
     '<div class="card stat-card"><div class="stat-value' +
-    (long ? " stat-value-text" : "") +
+    (long || isPlaceholder ? " stat-value-text" : "") +
     '">' +
     v +
     '</div><div class="stat-label">' +
@@ -1914,9 +1828,9 @@ function renderPersona() {
     ) +
     statCard(__("提示词长度", "Prompt length"), String(prompt.length), "") +
     "</div>" +
-    '<h2 style="margin-top:12px">' +
+    '<h2 class="mt-12">' +
     __("当前提示词", "Current prompt") +
-    '</h2><pre style="white-space:pre-wrap;word-break:break-word">' +
+    '</h2><pre class="pre-wrap">' +
     escHtml(prompt || __("（空）", "(empty)")) +
     "</pre></div>";
 }
@@ -1985,12 +1899,32 @@ function renderProxy() {
           : "");
       // 主入口优先 url_portal（路径形态）：无 DNS 依赖，单端口穿透/子域无
       // 证书时都能用。子域形态要求 DNS 能解析 <host>.<基域名>，外部常常不可达。
-      var primary = s.url_portal || s.url || "";
+      //
+      // ★ 带上 ?__token=<api_key>（对齐 WebUI renderProxyServicesCard）。
+      //
+      //   服务端 proxy.go 的 authorizeProxy 接受三种凭证：
+      //     ① 门户会话 cookie（同站子域导航时自带）
+      //     ② X-API-Key / Bearer（脚本与非浏览器客户端）
+      //     ③ ?__token=（与 X-API-Key 同一把密钥，专为「点一下直接打开」）
+      //
+      //   不带 token 时，反代入口与当前连接**不同域**就必迒 401：
+      //   cookie 按域名隔离（正确的安全行为），而 GUI 的会话建在连接的 host 上。
+      //   实测：连接是 192.168.2.60，打开 homeagent.jianfgit.xyz/qq/ → 直接返回
+      //   “需要先登录门户或用 X-API-Key 访问”。
+      //
+      //   ★ token 只加在**主入口**，不加在子域备选上：子域形态
+      //     本来就靠同站 cookie 工作，往里塞密钥会让凭据进入 URL 历史与日志。
+      var apiKey = (state.currentConn && state.currentConn.apiKey) || "";
+      function withToken(u) {
+        if (!u || !apiKey) return u;
+        return u + (u.indexOf("?") >= 0 ? "&" : "?") + "__token=" + encodeURIComponent(apiKey);
+      }
+      var primary = withToken(s.url_portal || s.url || "");
       var secondary = s.url && s.url_portal && s.url !== s.url_portal ? s.url : "";
       var action;
       if (ok && primary) {
         action =
-          '<button class="btn btn-primary btn-sm" onclick="openExternal(' +
+          '<button class="btn btn-primary btn-sm" onclick="openServiceUi(' +
           JSON.stringify(primary).replace(/"/g, "&quot;") +
           ')">' +
           __("打开", "Open") +
@@ -1999,7 +1933,7 @@ function renderProxy() {
           action +=
             '<button class="btn btn-ghost btn-sm" title="' +
             escHtml(secondary) +
-            '" onclick="openExternal(' +
+            '" onclick="openServiceUi(' +
             JSON.stringify(secondary).replace(/"/g, "&quot;") +
             ')">' +
             __("子域", "subdomain") +
@@ -2035,19 +1969,28 @@ function renderProxy() {
     head + '<div class="card"><div class="svc-list">' + rows + "</div></div></div>";
 }
 
-// openExternal 让系统浏览器打开反代入口。
+// openServiceUi 在应用内新窗口打开反代入口（带 ?__token= 或门户会话）。
 //
-// 为什么不在窗口内直接跳转：GUI 是受信任的本地面板，一旦被反代页的链接
-// 带进任意站点，那些站点就继承了本地面板的会话上下文（尤其是网关 cookie
-// 场景）。系统浏览器是独立上下文，且用户可以自己判断域名。
-// 主进程侧只允许 http/https（见 main.js 的 openExternal 实现）。
-function openExternal(url) {
+// 为什么不在**主窗口**直接跳转：主窗口是应用本体，被导航走就回不来了。
+// 开新窗口则既保留会话（同 session），又能随时关掉。
+// 主进程侧只放行 http/https（见 main.js 的 setWindowOpenHandler）。
+// openServiceUi 在**应用内新窗口**打开插件 UI（带 ?__token=）。
+//
+// 为什么不是"openExternal 到系统浏览器"：反代页的用途就是打开插件 UI，
+// 甩到系统浏览器用户要在两个应用之间切换、且浏览器里没有本应用的门户会话。
+// （主进程侧仍有 openExternal IPC，留给确实需要离开应用的场景。）
+function openServiceUi(url) {
   if (!url) return;
-  if (window.homeagent && window.homeagent.openExternal) {
-    window.homeagent.openExternal(url);
-  } else {
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
+  // ★ 应用内新窗口打开，不抽系统浏览器。
+  //
+  //   反代页的用途就是打开插件 UI。甩到系统浏览器意味着用户要在两个
+  //   应用之间切换、而且浏览器里没有本应用已建立的登录态。
+  //   WebUI 用 target="_blank"，在浏览器里天然就是“同上下文开新标签”——
+  //   桌面端要还原的是**这个语义**。
+  //
+  //   安全边界在主进程侧（main.js 的 setWindowOpenHandler）：
+  //   只放行 http/https、新窗口不给 preload/node、用独立 session 分区。
+  window.open(url, "_blank", "noopener");
 }
 
 // ===== Chat =====

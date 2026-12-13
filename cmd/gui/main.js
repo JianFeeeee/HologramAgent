@@ -491,6 +491,83 @@ function createWindow(show = true) {
 
   // renderer 活着但无响应（主线程被长任务卡死）：此时页面还在，
   // 只是不响应。给一次刷新机会，不自动刷（误判会让正在用的用户丢状态）。
+  // ★ 窗口内打开外部链接（反代页的「打开」入口）。
+  //
+  // ## 为什么是应用内新窗口，而不是系统浏览器
+  //
+  // 反代页的用途就是**打开插件 UI**（qq 管理界面、华为智慧生活等）。
+  // 甩到系统浏览器意味着：用户要在两个应用之间切换、且在浏览器里没有
+  // 本应用已建立的登录态 —— 每次都得重新登一次。WebUI 用 target="_blank"，
+  // 在浏览器里天然就是"同上下文开新标签"，桌面端要还原的是**这个语义**。
+  //
+  // ## 安全边界（不能因为"应用内"就放开）
+  //
+  // 只放行 http/https：
+  //   · 插件在 plugin.json 的 proxies 字段里声明的地址是**外部输入**，
+  //     一个被篡改的声明就可能塞进 file:// 或 javascript:；
+  //   · 新窗口一律 contextIsolation + 无 nodeIntegration + 无 preload ——
+  //     它打开的是第三方页面，不该拿到主应用的 IPC 面；
+  //   · 禁止它再弹新窗口（allowWindowOpenHandler 返回 deny），
+  //     否则第三方页面可以无限弹窗。
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    let u;
+    try {
+      u = new URL(url);
+    } catch (e) {
+      return { action: "deny" };
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") {
+      return { action: "deny" };
+    }
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions: {
+        width: 1100,
+        height: 800,
+        title: u.host,
+        autoHideMenuBar: true,
+        webPreferences: {
+          // 第三方页面：不给 preload、不给 node、保持上下文隔离。
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          // ★★ 不能用独立 partition（原来写了 persist:external）。
+          //
+          //   它看着像“安全隔离”，实际把**门户登录 cookie 也隔离掉了**。
+          //   实测：弹出的窗口直接返回“需要先登录门户或用 X-API-Key 访问”。
+          //   而“打开插件 UI 并保留登录态”正是改**应用内**打开的全部理由。
+          //
+          //   用默认 session 才等于浏览器语义（WebUI 的 target="_blank"）：
+          //   cookie 按域名共享（这正是需要的），
+          //   localStorage 按**origin** 隔离（file:// 与 https:// 不同 origin）
+          //   —— 所以不存在“第三方页面读主窗口 localStorage”这个风险。
+          //   隔离要靠 contextIsolation / 无 node / 无 preload，不是靠分区。
+        },
+      },
+    };
+  });
+
+  // 兜底：万一有页面用 location.href 直接跳转（而不是 window.open），
+  // will-navigate 会拦下来 —— 主窗口本身绝不能被导航走，
+  // 否则整个应用就变成那个网站了，且再也回不来。
+  mainWindow.webContents.on("will-navigate", (e, url) => {
+    const cur = mainWindow.webContents.getURL();
+    if (url === cur) return;
+    // 只允许留在自己的 index.html
+    if (url.startsWith("file://")) return;
+    e.preventDefault();
+    try {
+      const u = new URL(url);
+      if (u.protocol === "http:" || u.protocol === "https:") {
+        // 注意：这里调的是**渲染进程**的 openServiceUi（不是主进程的
+        // openExternal IPC）—— 名字改过，旧写法会 ReferenceError。
+        mainWindow.webContents.executeJavaScript(
+          "openServiceUi(" + JSON.stringify(url) + ")",
+        ).catch(() => {});
+      }
+    } catch (err) {}
+  });
+
   mainWindow.webContents.on("unresponsive", () => {
     console.error("[window] renderer unresponsive");
   });
@@ -748,7 +825,12 @@ ipcMain.on("log:r", (_e, m) => {
   log("[r] " + m);
 });
 
-// openExternal：用系统浏览器打开外部链接（反代页的「打开」入口）。
+// openExternal：用**系统浏览器**打开外部链接。
+//
+// ★ 反代页不走这条了（改走应用内新窗口，见 setWindowOpenHandler 的注释）
+//   —— 反代页要的是“打开插件 UI 并保留登录态”，而系统浏览器是一个
+//   完全无关的上下文。这个 IPC 保留给**确实需要离开应用**的场景
+//   （如打开文档站、反馈页面）。
 //
 // ★ 只允许 http/https。渲染进程能被服务端返回的内容影响（插件 UI 声明的
 //   proxies 字段就是外部输入），若放行 file:// / javascript: 等协议，

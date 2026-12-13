@@ -164,6 +164,26 @@
         </button>
         <button
           class="rail-btn"
+          id="rail-settings"
+          onclick="switchView('settings')"
+          title="设置"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
+          </svg>
+        </button>
+        <button
+          class="rail-btn"
           id="rail-adapters"
           onclick="switchView('adapters')"
           title="适配器"
@@ -220,6 +240,11 @@
             />
           </svg>
         </button>
+        <!-- 主区分界：上面是常用页面（对话/概览/插件/设置/适配器/运维/内核，
+             与 WebUI 同一套信息架构），下面是 GUI 独有的桌面能力
+             （受控设备桥 / 本机人格 / 反代入口）。
+             10 个图标排一列时没有分组，读者得数图标才知道哪些是常用的。 -->
+        <div class="rail-sep" aria-hidden="true"></div>
         <button
           class="rail-btn"
           id="rail-devices"
@@ -240,14 +265,13 @@
             <path d="M7 7h7a3 3 0 0 1 3 3v4" />
           </svg>
         </button>
-        <div class="rail-spacer"></div>
         <button
           class="rail-btn"
           id="rail-persona"
           onclick="switchView('persona')"
           title="人设"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="8" r="4" />
             <path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" />
           </svg>
@@ -258,75 +282,15 @@
           onclick="switchView('proxy')"
           title="反代"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M4 8h16M4 16h16" />
             <circle cx="8" cy="8" r="2" />
             <circle cx="16" cy="16" r="2" />
           </svg>
         </button>
-        <button
-          class="rail-btn"
-          id="rail-settings"
-          onclick="switchView('settings')"
-          title="设置"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="12" cy="12" r="3" />
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
-            />
-          </svg>
-        </button>
-        <button
-          class="rail-btn"
-          onclick="toggleTheme()"
-          title="切换亮色/暗色模式"
-          id="theme-btn"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            width="15"
-            height="15"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-          >
-            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-          </svg>
-        </button>
-        <div class="palette-pop" id="palette-pop" title="外观"></div>
-        <button
-          class="rail-btn"
-          onclick="toggleAppearance()"
-          id="palette-btn"
-          title="外观：主题色 / 背景图"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            width="15"
-            height="15"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path
-              d="M12 22a10 10 0 1 1 10-10c0 2.2-1.8 4-4 4h-2a3 3 0 0 0-3 3c0 1.1.9 2 2 2 1.4 0 2.5-1.1 3.6-2.1C19.3 18.5 20 20 21.5 20.5A1 1 0 0 0 22 19c0-4-3.6-7-10-7-5.5 0-9 3.8-9 9z"
-            />
-            <circle cx="7.5" cy="10.5" r="1" />
-            <circle cx="12" cy="7.5" r="1" />
-            <circle cx="16.5" cy="10.5" r="1" />
-          </svg>
-        </button>
+        <!-- 主题与调色盘入口已移除（对齐 WebUI d66d32eb）：
+             设置页已有「外观」段（主题 / 配色 / 背景图 / 模糊），
+             同一开关放两处会改一处另一处不联动，用户以为没生效。 -->
         <!--
           底栏：连接开关 + 语言。
 
@@ -337,6 +301,9 @@
           conn-indicator 保留原 id：updateConnIndicator() 直接按 id 取节点，
           位置变了但契约不变。
         -->
+        <!-- 底部分界：把「导航」与「全局开关」分开。
+             没有它时，连接圆点和 EN 会被当成导航列表的第 11、12 项。 -->
+        <div class="rail-sep rail-sep-bottom" aria-hidden="true"></div>
         <button
           class="conn-indicator rail-conn"
           id="conn-indicator"

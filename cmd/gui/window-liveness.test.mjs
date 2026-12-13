@@ -216,6 +216,53 @@ check(
 console.log("");
 console.log(`  show() 调用 ${directShows} 处 / showMainWindow() 调用 ${showMainCalls} 处`);
 console.log("");
+
+// ── 窗口三键必须可点（2026-12-13 实测事故）──
+//
+// ## 事故
+//
+// 为了把图标与标题上移到顶部，我把 .topbar 与系统拖拽区重合，
+// 并把 .titlebar 改成透明浮层，顺手加了 pointer-events: none 想让空白区域
+// 的事件穿透—— 结果**三个窗口按钮全点不动**。
+//
+// ## 真正原因（比 pointer-events 更隐蔽）
+//
+// -webkit-app-region: drag **不会从父级继承到子元素**。只在
+// .titlebar-controls 写 no-drag 时，实测子元素算出来的 app-region 仍是
+// "none" —— 按钮被父级 drag 区域吞掉命中。必须在每个可点元素上显式声明。
+{
+  const css = readFileSync(join(here, "renderer", "style.css"), "utf8");
+
+  // 先剥掉注释再找块：注释里也会有 } 会让 [^}]* 提前截断。
+  const noComment = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  function blockOf(sel) {
+    const at = noComment.indexOf(sel + " {");
+    if (at < 0) return "";
+    const open = noComment.indexOf("{", at);
+    const close = noComment.indexOf("}", open);
+    return close < 0 ? "" : noComment.slice(open + 1, close);
+  }
+
+  check(
+    "能找到 .tb-btn 规则块",
+    blockOf(".tb-btn").length > 0,
+    "CSS 里没有 .tb-btn{…}，判据可能已与写法漂移",
+  );
+  check(
+    "窗口按钮自身带 -webkit-app-region: no-drag",
+    blockOf(".tb-btn").indexOf("-webkit-app-region: no-drag") >= 0,
+    "app-region 不继承 —— 只在父级写 no-drag 时子元素仍是 drag 区，按钮点不动",
+  );
+
+  for (const sel of [".titlebar", ".titlebar-controls"]) {
+    const bad = blockOf(sel).indexOf("pointer-events: none") >= 0;
+    check(
+      sel + " 没有 pointer-events: none",
+      !bad,
+      "那会让窗口按钮收不到点击（实测三键全废）",
+    );
+  }
+}
 if (failures > 0) {
   console.log(`失败 ${failures} 条`);
   process.exit(1);
