@@ -19,7 +19,6 @@ import (
 )
 
 // Daemon 模式：后台驻留，维持 homed 连接 + 设备桥 + 消息缓冲
-//
 // 工作原理：
 //   - daemon 保持一个到 homed 的持久连接
 //   - TUI 实例通过 Unix socket 连接到 daemon
@@ -305,9 +304,7 @@ func startDaemonDeviceBridge(cfg *Config) {
 		return
 	}
 	// ★ 命令白名单必须在**这里**也赋值一次。
-	//
 	// 原因：daemon 模式（waiter --daemon，生产两台都这么跑）走的是本函数，不经过 main.go 里那处赋值。
-	//
 	// 赋值放在 goroutine 之前：白名单在收到第一帧命令时就要就绪。
 	if len(cfg.DeviceCmdAllowlist) > 0 {
 		deviceCmdAllowed = buildCmdMatcher(cfg.DeviceCmdAllowlist)

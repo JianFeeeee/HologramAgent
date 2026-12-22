@@ -1,13 +1,10 @@
 package main
 
 // runtime.go —— **运行期起点**（装配完成后才执行）。
-//
 // ## 为什么单独一个文件
-//
 // 在此之前，运行期的起点散落在**装配点**里：`agent.Start()`、supervisor 心跳、
 // 日志管理器的 goroutine、定时任务、事件投递的订阅者启动……它们和 `Init`
 // 混在同一个函数里，于是"跑起来"与"装起来"不可分辨。
-//
 // 现在：装配（`RunKernelModules` + 各模块 `Init`）在一个阶段里**结束**，
 // 之后由本文件的 `startRuntime` 统一把已装好的东西推动起来。
 // 装配那一侧**一行都不改**（分层、Provides/Requires、Init 只 Provide 照旧）。
@@ -25,7 +22,6 @@ import (
 )
 
 // startRuntime 装配完成之后启动运行期事件循环。
-//
 // 它做四件事，且**只做这四件**（全部是"推动已装好的东西"，不是"装配"）：
 //
 //	① 挂投递驱动者：此后事件总线的投递由本循环推动，而不是发布者栈上同步跑完
@@ -37,7 +33,6 @@ import (
 func startRuntime(ks *kstate.State, logDir string, ctx context.Context,
 	heartbeatPath string, agentStarter func(), periodic []kernelloop.PeriodicTask,
 	iom *agentIO.IOManager, outputConsumer func(kernelloop.OutputEvent)) (func(), error) {
-
 	// periodic 由调用方从**类型模块的声明面**转换而来（agent.PeriodicTask →
 	// kernelloop.PeriodicTask）。转换留在装配点，内核循环不认识任何 agent 类型。
 
@@ -62,9 +57,7 @@ func startRuntime(ks *kstate.State, logDir string, ctx context.Context,
 	}
 
 	// ②b **输出通道分发器**。
-	//
 	// ★ 为什么必须有：`EmitOutputTo` 只是把事件塞进 `outputCh`。
-	//
 	// ★ 为什么在 iom 上而不是在这里：分发读的是 iom 自己的 device 表与
 	//   自己的队列，是 IO 面的实现；循环只提供"随它生灭"的载体。
 	if iom != nil {
@@ -81,7 +74,6 @@ func startRuntime(ks *kstate.State, logDir string, ctx context.Context,
 	loop.Start()
 
 	// ④ 主 agent 的 agentloop 从这一刻开始转（它与本循环天然并行）。
-	//
 	// ★ 这是**运行期**动作：装配期只 Instantiate（造实例），不启动。
 	if agentStarter != nil {
 		agentStarter()
@@ -97,7 +89,6 @@ func startRuntime(ks *kstate.State, logDir string, ctx context.Context,
 }
 
 // ioOutputSource 把 agent/io 的输出通道适配成内核循环的 OutputSource。
-//
 // ★ 适配放装配侧：循环不认识 agent/io 的具体类型（否则"内核认识模块"重演）。
 type ioOutputSource struct{ iom *agentIO.IOManager }
 
@@ -116,7 +107,6 @@ func (s ioOutputSource) Output() <-chan kernelloop.OutputEvent {
 }
 
 // periodicOf 把 agent 声明的定时任务转成内核循环的刻度项。
-//
 // ★ 转换点在**装配侧**（本文件）而不是内核循环里：循环不认识任何 agent 类型
 // （否则"内核认识模块"就重新成立了）。agent 侧只负责声明"我要什么任务"。
 func periodicOf(a *agentCore.Agent) []kernelloop.PeriodicTask {

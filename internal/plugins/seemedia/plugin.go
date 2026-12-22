@@ -1,19 +1,14 @@
 // Package seemedia 让模型**主动一手**去看图/看视频/听音频。
-//
 // # 与 multimodal 插件的分工
-//
 // `multimodal`（describe_image / transcribe_audio / ocr_image）走的是**二手**路：插件自己起一次 VLM 子调用，把结果**文字**喂回主模型。
-//
 // 本插件走的是**一手**路：把图/帧/音频的字节**直接投给主模型**，经
 // `PluginSDK.SetToolBlocks` → 内核在紧随的 user message 里带上 image_url/audio_url
 // 块（task.go `ConsumeToolBlocks`）。模型是**自己看到**原始像素，而不是读描述。
-//
 // 两者刻意并存：
 //   - 要省 token、要把结论写进记忆、主模型不支持该模态 → describe_image（二手）
 //   - 要模型亲自判读细节（看清一张截图、逐帧看一段操作） → see_image/see_video（一手）
 //
 // # 直视不可用时会怎样（内核已兜底，插件不必关心）
-//
 // 主模型不支持视觉/音频时，内核 `prepareToolBlocks` 会把这些块走回退链批量
 // 转写成文字再并入上下文（modalfallback.go），**不会**把 image_url 静默塞给不支持
 // 的网关（那会被剥离后返回 200，模型答「没看到图」而内核以为成功）。所以本插件
@@ -25,10 +20,8 @@
 //	          视频则交给 ffmpeg 直接读取（ffmpeg 原生支持 http 输入）
 //
 // # 媒体入记忆（天然打通，本插件无需自己写库）
-//
 // 所以记忆载体块化之后，一手看到的图/帧**同时**进了记忆，之后能按多模态向量被 coldcontext_query / memory_recall 召回。
 // 本插件不写任何入库代码。
-//
 // ★ 但有一个边界：`captureBlockMedia` 只对 **data URL** 做 CAS 入库，http(s) URL
 // 会被跳过（不下载、不入记忆、不算向量——避免下载引入超时/SSRF）。因此：
 //
@@ -399,7 +392,6 @@ func (p *Plugin) resolveVideoInput(args map[string]interface{}) (input string, c
 // ── 抽帧 ───────────────────────────────────────────────────
 
 // extractFrames 从视频里均匀抽 n 帧，返回每帧的 PNG 字节。
-//
 // 策略：先用 ffprobe 探时长，再在 duration*(i+0.5)/n 处逐帧快速定位（-ss 在 -i 前，
 // 关键帧 seek，快）。探时长失败（直播流/损坏头）时退回单遍 fps 滤镜抽前 n 帧。
 func (p *Plugin) extractFrames(input string, n int) ([][]byte, error) {
@@ -575,7 +567,6 @@ func toInt(v interface{}) int {
 }
 
 // mediaBlockBytes 按媒体块引用从图库里取回字节与 MIME（**自己读 SQLite**）。
-//
 // 路径规则见 docs §12.2：<data_dir>/memory/graph.db。块 ID 是内容派生的
 // （blk_media_<hash>），前缀足以唯一定位（与内核的 BlockByIDPrefix 同口径：
 // 至少 12 字符，否则一个短前缀会 LIKE 中一大批块）。

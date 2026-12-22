@@ -1,15 +1,11 @@
 package mainagent
 
 // statussections.go —— **主 agent 注册自己的状态段**（谁持有数据谁注册）。
-//
 // ## 为什么这些段不由基座填
-//
 // 现在：主 agent 在自己 `Initialize` 里注册它持有的那些段；
 // 驻留子注册 `"resident"`；rt 注册 `"rt"`；knowledge 插件注册 `"knowledge"`。
 // 基座只留 `runtime` / `llm` 两个与 agent 无关的段（见 agent/status.go）。
-//
 // ## 本文件目前只注册两段
-//
 //	"context"    5 个纯读数字 + 超页记账（**主 agent 的策略形态**）
 //	"scheduler"  主 agent 自己那份（驻留子另注册它自己的）
 
@@ -18,7 +14,6 @@ import (
 )
 
 // ContextSection 是主 agent 的 `"context"` 段。
-//
 // ★ 这 5 个数字都在基座的**纯读接口**上，但"什么时候算、算哪些、怎么解释"
 // 是主 agent 的策略：驻留子是整窗、rt 是滑窗，它们的段完全不同。
 type ContextSection struct {
@@ -31,7 +26,6 @@ type ContextSection struct {
 }
 
 // registerStatusSections 注册主 agent 持有的状态段（`Initialize` 里调一次）。
-//
 // 段内容用**函数**延迟求值：状态面每 3 秒被轮询，而有些值要现场读句柄
 // （当前条数、当前水位）。基座只管序列化，不在错误时刻算它。
 func registerStatusSections(a *agent.Agent) {

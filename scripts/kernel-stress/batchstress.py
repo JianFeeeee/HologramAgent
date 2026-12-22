@@ -44,7 +44,6 @@ import threading
 import time
 
 # 正则**预编译**。
-#
 # 不预编译的话，re 模块内部有缓存，但每次调用仍要走一遍缓存查找 ——
 # 而 tool_names 对**每一行**响应都要跑一次，压测规模下（万级调用 ×
 # 每次若干行）这是纯浪费。模块级编译一次，零成本。
@@ -53,7 +52,6 @@ _NAME_RE = re.compile(r'"name"\s*:\s*"([a-z_]+)"')
 BATCHES = 40
 TOOLS = 8
 CONC = 4
-
 
 def arg_int(pos, default, name):
     """解析位置参数为正整数；非法时给出**可执行**的报错而不是裸 ValueError。
@@ -72,7 +70,6 @@ def arg_int(pos, default, name):
         sys.exit(f"参数 {name} 必须 > 0，收到 {v}")
     return v
 
-
 def connect(sock, key, timeout=120):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
@@ -83,7 +80,6 @@ def connect(sock, key, timeout=120):
     if b"error" in line.lower():
         raise RuntimeError(f"auth failed: {line}")
     return s, buf
-
 
 def send_wait(s, buf, text, timeout=180):
     """发一条输入，等到终止帧（response/error）。返回原始响应。"""
@@ -96,13 +92,9 @@ def send_wait(s, buf, text, timeout=180):
             break
         out.append(line.decode("utf-8", "replace").strip())
         # ★ 终止帧是 **JSON**（{"type":"response",...}），不是行前缀。
-        #   第一版用 startswith(("response","error")) 判终止 —— 永远匹配不上，
-        #   于是每轮都读到超时，而内核其实 274ms 就回了。
-        #   症状：脚本看起来"卡住"，真因是判据看错了帧格式。
         if frame_type(out[-1]) in ("response", "error"):
             break
     return out
-
 
 def frame_type(txt):
     """取一帧的 type；非 JSON 帧返回 ""。
@@ -116,7 +108,6 @@ def frame_type(txt):
     except (ValueError, AttributeError):
         return ""
 
-
 def tool_names(resp_lines):
     """从响应里抽出工具名序列（按出现顺序）。"""
     names = []
@@ -124,7 +115,6 @@ def tool_names(resp_lines):
         for m in _NAME_RE.finditer(ln):
             names.append(m.group(1))
     return names
-
 
 def one_batch(sock, key, marker, tools, results, idx):
     try:
@@ -145,7 +135,6 @@ def one_batch(sock, key, marker, tools, results, idx):
     except Exception as e:  # noqa: BLE001 — 压测要看到任何异常
         results[idx] = {"ok": False, "elapsed": 0, "lines": 0, "tools": [],
                         "err": repr(e)}
-
 
 def run_group(sock, key, label, marker, batches, conc, tools):
     results = [None] * batches
@@ -188,7 +177,6 @@ def run_group(sock, key, label, marker, batches, conc, tools):
     return {"ok": ok, "batches": batches, "tools": tools, "wall": wall,
             "median": med, "errs": errs, "results": results}
 
-
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -218,7 +206,6 @@ def main():
         print(f"\n✗ 有批次失败（{len(bad)} 组）")
         sys.exit(1)
     print("\n✓ 全部批次有响应")
-
 
 if __name__ == "__main__":
     main()

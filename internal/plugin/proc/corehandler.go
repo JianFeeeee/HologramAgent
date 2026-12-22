@@ -10,9 +10,7 @@ import (
 )
 
 // coreHandler 把插件发来的 RPC 调用路由到内核 PluginSDK。
-//
 // 这是 cabi/loader.go 那 51 个 case 体的**整块平移**（§3.2）：参数解析、调用、错误处理逻辑不变，只把「整数 method id + 三个 C 字符串槽」换成「method 名 + 结构化 JSON 参数」。
-//
 // 平移带来的直接改善：
 //   - 参数不再挤进 s1/s2/s3 + i1/i2 五个固定槽（C ABI 的形状约束）
 //   - 不需要 CORE_FREE_STRING：跨进程各自 GC
@@ -59,7 +57,6 @@ type EvtRingSubscriber interface {
 	EvtRingSubscribe(types []pubsdk.EventType) func()
 
 	// EvtRingSubscribeTracked 与上面相同，但订阅会被登记、可在内核关停时统一退订。
-	//
 	// ★ 为什么需要单独的 tracked 版本：这些 handler 会写共享内存，而
 	// Host.Close() 会 munmap 整块区域。若订阅不在关停前撤销，一条事件就会让
 	// handler 写已解除映射的内存 ⇒ SIGSEGV（Bus.safeCall 的 recover 捕不到
@@ -68,7 +65,6 @@ type EvtRingSubscriber interface {
 }
 
 // evtCloser 是可关闭的事件环适配层（可选实现）。
-//
 // Host.Close 在 munmap 前调用它，撤掉全部写共享内存的 Bus handler。
 type evtCloser interface{ Close() }
 
@@ -80,7 +76,6 @@ func (h *coreHandler) invokeStageWithCtx(ctx context.Context, stage string, seq 
 }
 
 // CoreSDK 是 coreHandler 依赖的内核能力面。
-//
 // 定义为接口而非直接依赖 internal/sdk.PluginSDK，原因：
 //  1. 避免 internal/plugin/proc → internal/sdk 的强耦合（后者已依赖 internal/plugin 的类型）
 //  2. 单测可注入假实现，无需构造完整内核
@@ -95,7 +90,6 @@ type CoreSDK interface {
 	// Secrets 是**全进程共享**的变量库（非 per-plugin）。
 	Secrets() pubsdk.SecretsAPI
 	// Security 是**策略声明面**（插件声明命名档位；判定由内核执行）。
-	//
 	// ★ 只声明、不判定：本接口刻意没有 CheckTool 之类的方法 ——
 	// 那属于内核。插件自判会让策略分散、且插件崩溃即策略失效。
 	Security() pubsdk.SecurityAPI
@@ -136,12 +130,10 @@ type CoreSDK interface {
 
 	// RegisterProxy 是**运行期反代声明**（插件告诉内核「我起了个 HTTP 服务，
 	// 请把它反代出去」）。
-	//
 	// ★ 内置插件与外部插件都走这里：内置插件的实现把声明登记进内核的
 	// 内置声明表（进程内）；外部插件经 proc 协议回到 `proxy.register`，
 	// 落到**同一张表**。两条入口收成一张表，反代层只认表（见 webui 的
 	// currentProxyTable）。
-	//
 	// 权限：CapCore（与 tool/stage/output/input.register 同组 —— 注册自身
 	// 的工具与入口是插件的本分，不是额外能力）。
 	RegisterProxy(name string, def pubsdk.ProxyDef)
@@ -150,16 +142,13 @@ type CoreSDK interface {
 }
 
 // Handle 分派一次插件 → 内核的调用。
-//
 // 权限梯度在此强制（§3.8）：manifest 未声明的能力组被**明确拒绝**。
 // 不静默忽略：C ABI 时代 case 23/24 返回成功但永远收不到事件
 // （§1.3 的「给不了」而非「不给」），插件作者无从得知。
 // Handle 分派一次插件 → 内核的调用。
-//
 // 权限梯度在此强制（§3.8）：manifest 未声明的能力组被**明确拒绝**。
 // 不静默忽略：C ABI 时代 case 23/24 返回成功但永远收不到事件
 // （§1.3 的「给不了」而非「不给」），插件作者无从得知。
-//
 // 体量上这里只做「method → 分部函数」一跳：原 51 个 case 的 550 行大 switch
 // 已按协议面拆进同包 corehandler_register / _inject / _memory /
 // _settings / _runtime。
@@ -229,7 +218,6 @@ func (h *coreHandler) Handle(method string, params json.RawMessage) (interface{}
 
 	case MethodArenaAlloc, MethodArenaFree:
 		return h.handleArena(method, params)
-
 	}
 
 	return nil, fmt.Errorf("未知 method: %s", method)
@@ -237,7 +225,6 @@ func (h *coreHandler) Handle(method string, params json.RawMessage) (interface{}
 
 // resolveText 从 injectParams 中提取 text：优先使用 TextRef（共享槽），
 // 否则使用内联 Text。兼容新旧两种协议。
-//
 // 子进程分配自己的槽并在收到应答后释放，因此这里读到的一定是 busy 槽。
 func (h *coreHandler) resolveText(p injectParams) string {
 	if !p.TextRef.IsZero() {
@@ -264,16 +251,13 @@ type injectParams struct {
 	// ScenePolicy 声明此次注入是否参与场面识别（场景式记忆）。
 	ScenePolicy string `json:"scene_policy,omitempty"`
 	// SecurityProfile 选择本插件声明的**命名安全限式**（如 "qq.guest"）。
-	//
 	// ★ 漏了它等于「插件声明了档位、注入时带了、内核从没收到」——
 	//   策略静默不生效，且没有任何报错。
 	SecurityProfile string `json:"security_profile,omitempty"`
 }
 
 // injectMediaParams 是带媒体注入/工具块注入的参数。
-//
 // blocks 优先经共享内存传递（BlocksRef）。
-//
 // 没有 BlocksRef 时（直连 RPC 测试、arena 不可用）回退内联 Blocks。
 type injectMediaParams struct {
 	Source        string                `json:"source"`
@@ -292,7 +276,6 @@ type injectMediaParams struct {
 }
 
 // asInjectParams 把媒体注入参数降成通用注入参数（只取共有的 opts 字段）。
-//
 // 为什么要有这个转换：pubSdkInjectOpts 接收 injectParams，而媒体路径用的是
 // injectMediaParams（多 Blocks/BlocksRef）。与其让 pubSdkInjectOpts 收两个类型
 // 或改签名成 8 个裸参数，不如显式降一次。
@@ -307,7 +290,6 @@ func (p injectMediaParams) asInjectParams() injectParams {
 }
 
 // pubSdkInjectOpts 把 RPC 报文里的三个字段转成公开 SDK 的 InjectOptions。
-//
 // 单独提一个转换函数是为了让「默认值」只有一个出处：零值即记入记忆 + 不裁剪，
 // 与旧三参数注入等价。
 // ★ 签名接收整个 injectParams 而**不是逐个字段**：
@@ -324,10 +306,8 @@ func pubSdkInjectOpts(p injectParams) pubsdk.InjectOptions {
 }
 
 // clampExternalPriority 把外部插件声明的优先级夹到 L1..L3。
-//
 // 走本桥的必然是外部插件（独立进程/动态库），它们**不是内核级插件**，
 // 因此不能声明 L4——“立即打断”那类能力只属于编译期内置插件（如 WebUI 终止按钮）。
-//
 // 为什么在这里夹而不是只在内核里按 source 判：source 是插件自报的字段，
 // 外部插件可以冒用 "webui" 之名；而本函数所在的位置能确知“这来自外部进程”。
 // 内核侧的 isKernelLevelSource 是第二道闸（纵深防御）。
@@ -341,7 +321,6 @@ func clampExternalPriority(priority string) string {
 }
 
 // validateContextPolicy 校验上下文策略取值，与 tool.register 同一套规则。
-//
 // 空串等价于 none（不裁剪）。非法值必须报错而不是当成 none：把拼写错误
 // 静默降级成「不裁剪」会让调用方以为自己声明的裁剪在生效。
 func validateContextPolicy(where, policy string) error {
@@ -361,7 +340,6 @@ func validateRecallPolicy(where, policy string) error {
 
 // resolveJSONRef 若 ref 非零则从共享内存读取并 JSON 反序列化到 out；
 // ref 为零时不动 out（调用方已填的内联值生效）。
-//
 // 供「大 payload 优先走共享内存、否则内联」的字段对共用。
 func (h *coreHandler) resolveJSONRef(ref SharedRef, out interface{}) error {
 	if ref.IsZero() {
@@ -421,7 +399,6 @@ func (h *coreHandler) cleanerProxy(scope, name string, enabled bool) (func(strin
 }
 
 // invokeCleanerText 完成一次 Cleaner 往返，使用与工具调用相同的 funccall 帧模型。
-//
 // 内核（caller）标定帧：输入段 + 结果预算段，插件在帧内写结果；
 // 只有结果超出预算时插件才向内核申请扩容块（插件只申请，回收由内核做）。
 func (h *coreHandler) invokeCleanerText(scope, name, text string) (string, error) {
@@ -470,14 +447,11 @@ func (h *coreHandler) invokeCleanerText(scope, name, text string) (string, error
 }
 
 // ---- 共享内存的 syscall 风格接口（插件 RPC）----
-//
 // 共享内存是内部实现，不向插件开发者暴露；模板运行时在传输层调用它们，
 // 公开 SDK 仍是普通字符串/Map。
 
 // arenaAlloc 给本插件分配一块共享内存。
-//
 // 用途：结果超出内核标定帧的预算时，插件据此申请扩容块。
-//
 // callID 非 0 时把该块**登记到这次调用名下**，供取消超时时强制回收：
 // 插件被取消后可能静默退出（正确行为），内核就再也看不到那个 ResultRef，
 // 块会永久泄漏。有了归属，内核能在"取消也超时"时自己把账清了。
@@ -495,7 +469,6 @@ func (h *coreHandler) arenaAlloc(size uint32, callID uint64) (SharedRef, error) 
 }
 
 // arenaFree 归还本插件申请的块。
-//
 // 内核会走块链校验 offset 确实是某个已分配块的数据起点、owner 匹配，
 // 伪造引用不能改动分配器状态。
 func (h *coreHandler) arenaFree(ref SharedRef) error {
@@ -536,7 +509,6 @@ func (h *coreHandler) toolRegister(params json.RawMessage) (interface{}, error) 
 }
 
 // stageRegister 注册阶段处理器（原 case 2）。
-//
 // **与 C ABI 路径的本质差异**：这里不做「快照 → 副本 → 写回」。
 // StageContext 的数据在共享段，插件直接在同一份状态上读改写，
 // 由锁仲裁串行化——消除了副本模型的 lost update。
@@ -564,7 +536,6 @@ func (h *coreHandler) stageRegister(params json.RawMessage) (interface{}, error)
 }
 
 // outputRegister 注册输出通道（原 case 3）。
-//
 // **与 C ABI 路径的本质差异**：可同步等真实结果。
 // C ABI 下因 cgo 不可嵌套，只能异步 fire-and-forget，导致 output_send
 // 永远返回成功（§9.4，现网 2 次消息发不出而模型以为成功）。
@@ -588,7 +559,6 @@ func (h *coreHandler) outputRegister(params json.RawMessage) (interface{}, error
 		return nil, fmt.Errorf("output.register: %w", err)
 	}
 	// ★ 整体传 p.Def（只把函数型的 Cleaner 换成代理），**不要手写字段白名单**。
-	//
 	// 现在两侧同构。
 	def := p.Def
 	def.Cleaner = cleaner
@@ -627,7 +597,6 @@ func (h *coreHandler) settings(method string, params json.RawMessage) (interface
 		sett.RegisterDef(p.Def)
 		return nil, nil
 	// ---- 密文读写（强制加密，不看键名）----
-	//
 	// 与 Set/Get 的区别：这两个**必然**走加密路径，用于插件用
 	// `blob`/`payload`/`conn` 这类中性键名存凭据的场景 ——
 	// 光靠键名模式猜不出它是敏感的。

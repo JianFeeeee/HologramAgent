@@ -1,7 +1,6 @@
 package resident
 
 // state.go —— 驻留子的**类型私有状态**（不占基座的格子）。
-//
 // ★ 形态：载体 `M` 自己持有它。
 
 import (

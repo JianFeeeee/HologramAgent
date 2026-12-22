@@ -1,23 +1,16 @@
 package provider
 
 // Package provider 承载 **provider 的实现层**。
-//
 // ## 为什么它必须从 internal/agent/api 搬出来
-//
 // api 是纯 DTO + 接口层（依赖只有 stdlib）。而这里的东西带**实现依赖**：
-//
 //	LuaAdaptedProvider       → internal/lua.VM（协议变换脚本）
 //	secureProviderDecorator  → internal/security.Store（出向明文换别名）
 //	ProviderManager          → 两者 + HTTP 客户端 + 可用性事件
-//
 // 它们留在 api 里，api 就必须 import lua / security —— 于是任何"只 import
 // 接口"的模块被迫拉进整条实现链。这正是本次解耦要消灭的形态。
-//
 // ## 依赖方向（编译器强制，单向）
-//
 //	provider → api（纯类型）
 //	provider → lua / security（实现包，允许：本包**就是**实现层）
-//
 // api 侧判定标准：`go list -deps ./internal/agent/api | grep internal/` = 空。
 
 import (
@@ -221,9 +214,7 @@ func (p *LuaAdaptedProvider) Chat(ctx context.Context, req *CompletionRequest) (
 	result.TokenUsage.DeriveCacheMiss()
 
 	// 诊断：tool_calls 存在但参数为空——上游/适配器丢参数，打印原始响应片段定位。
-	//
 	// ★ 判定标准是 argsLookDropped(tc.RawArguments)，不是 len(tc.Arguments)==0。
-	//
 	//   零参数工具（seq_list / *_list / seq_help，properties 本来就是 {}）
 	//   上游会明确回 "arguments":"{}"。旧判定把"空 map"当"丢了参数"，
 	//   部署后误报 14 次 —— 而这条诊断的本职是抓**真丢参数**，
@@ -336,13 +327,11 @@ func parseOpenAICompatibleSSEBody(raw []byte) (*CompletionResponse, bool) {
 		reasoningBuf.WriteString(ck.ReasoningContent)
 		for _, tc := range ck.ToolCalls {
 			// ★ 必须用**上游的 index**（StreamIndex），不能用切片下标。
-			//
 			// 流式协议里每个分片带 index 表明它属于第几个 tool_call。
 			// 并行多工具时上游会**分成多个 chunk**下发：每个 chunk 的
 			// ToolCalls 切片长度可能都是 1（下标恒为 0），若用切片下标累积，
 			// 12 个并行调用的参数分片会**全部拼进 accs[0]**，其余 11 个
 			// 拿到空串 ⇒ 被 argsLookDropped 判为"丢参数"。
-			//
 			// 线上实证：2 小时内 74 次 "has empty arguments"，
 			// 每次恰好 12 条（= 同一响应的 12 个并行 tool_call 全部报空），
 			// 模型侧表现为"工具拿不到参数"，用户侧表现为"agent 忘了刚说要做什么"。
@@ -458,7 +447,6 @@ func normalizeStreamToolCalls(raw []openAIToolCall) []ToolCall {
 }
 
 // normalizeStreamToolCall 是单元素的归一化逻辑。
-//
 // ★ 之所以从循环里抽成单元素函数：C 快速路径逐元素处理（而不是整块
 // unmarshal 成 []openAIToolCall），必须与本函数**共用**同一份归一化逻辑，
 // 否则两条路径会在「name 回退 / type 补全 / arguments 取哪一份」这些
@@ -488,9 +476,7 @@ func normalizeStreamToolCall(tc openAIToolCall) ToolCall {
 }
 
 // argsLookDropped 报告「上游/适配器把 tool_call 的参数丢了」。
-//
 // 上游 JSON 里 arguments 有三种形态，只有第一种是真丢参数：
-//
 // 刻意**不看**解析后的 Arguments map：`parseToolArguments("{}")` 返回的是
 // 非 nil 的空 map，用 len()==0 判定必然误伤零参数工具。
 func argsLookDropped(rawArgs string) bool {
@@ -564,7 +550,6 @@ func stringifyContent(v interface{}) string {
 func parseOpenAICompatibleStreamChunkFull(data string) (StreamChunk, bool) {
 	// ★ C 快速路径（结构导航）：定位在 C（零分配、零解码），类型检查与
 	//   需要重新序列化的形态交回 Go 的 encoding/json。
-	//
 	//   契约：必须与 chunkParseGo 对所有输入产出完全相同的结果。
 	//   保证方式见 codec_chunkfast_c.go 顶部：任一环节「不确定」即**整体回退**
 	//   chunkParseGo，且拼装/归一化两条路径**共用**同一份代码。
@@ -807,11 +792,9 @@ type providerStatus struct {
 type ProviderManager struct {
 	mu sync.RWMutex
 	// secretStore 是**变量库**（凭据别名），用于出向装饰。
-	//
 	// ★ 为什么是注入字段而不是 security.Global()：
 	// 包级单例绕开了内核的统一挂载点（kstate.State.Security）。
 	// 现在由内核装配时调 SetSecretStore 注入；未注入时装饰器零成本跳过。
-	//
 	// nil 合法：未启用安全模块、或测试未注入。
 	secretStore kernelapi.SecretStore
 	providers   map[string]Provider
@@ -820,7 +803,6 @@ type ProviderManager struct {
 	status      map[string]*providerStatus
 
 	// caps 是**配置层声明**的模态能力（源名 → vision/audio）。
-	//
 	// ★ 为什么不靠 `provider.(ModalProvider)` 断言：是否支持视觉是**配置事实**（core.llm.sources.<name>.vision=true），而 adapter 只负责格式转换。
 	// 用类型断言去"猜"能力，等于让能力声明穿过 adapter 与安全装饰器两层——任何一层漏实现方法，能力就静默变成false（这就是反复出现的"配了视觉却说没有视觉"）。
 	caps map[string]ProviderCaps
@@ -900,18 +882,14 @@ func (m *ProviderManager) Reset() {
 }
 
 // Register 登记一个 provider。
-//
 // ★ 这里是**安全模块的唯一挂载点**：出向改写的装饰器包在这里，
 // 就覆盖了全部取用路径（Get / Default / OrderedProviders /
 // ResolveForModel 都从同一张 map 取，已核）。
-//
 // 为何不逐个改调用方：CodeGraph 交叉验证显示 NewLuaAdaptedProvider 有 6 个
 // 调用者（含插件运行时动态注册 llm_impl.go:115、failback.go:28），
 // 逐个改必漏；而且插件新增 provider 时无人在意去挂装饰器。
-//
 // 安全模块未启用时 security.Global() 返回 nil ⇒ 装饰器完全不介入，零成本。
 // SetSecretStore 注入变量库（内核装配时调用一次）。
-//
 // 注入后**已注册的 provider 不会补装饰**：装饰发生在 Register 时。
 // 因此内核必须在注册任何 provider 之前调用本方法（llm 模块的 Init 顺序保证）。
 func (m *ProviderManager) SetSecretStore(s kernelapi.SecretStore) {
@@ -932,7 +910,6 @@ func (m *ProviderManager) secretStoreOf() kernelapi.SecretStore {
 
 func (m *ProviderManager) Register(name string, p Provider) {
 	// 出向明文 → 别名（防泄漏）。未启用时原样透传。
-	//
 	// 守卫：已是本层装饰过的实例就不再包一层。
 	// 双重包裹本身无害（第二遍看到的已无明文，是空转），但会白跑一遗
 	// 正则扫描 —— 而热路径上每条消息都扫一遍，不值得。
@@ -1155,7 +1132,6 @@ var contextFullMarkers = []string{
 }
 
 // classifyProviderError 给定状态码与上游报文，判定错误类别。
-//
 // 判定标准优先级：凭证 → 上下文超限 → 瞬时。
 // 顺序不能换：401/403 的报文偶尔也会提到 context（网关模板文案），
 // 但凭证错误永远不该按「裁剪重试」处理。

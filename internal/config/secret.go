@@ -1,32 +1,22 @@
 package config
 
 // 配置落盘加密（敏感项 at-rest encryption）。
-//
 // ## 要解决的问题
-//
 // `config.db` 是 **0644 全局可读**的（它同目录还有 WAL/SHM），
 // 而里面装着 LLM API 密钥、WebUI 口令、插件凭据等 —— 任何本机用户
 // `sqlite3 config.db 'select * from config'` 就能拿到全部明文。
-//
 // ## 做法：在**存储边界**加密，读写接口不变
-//
 //	Set/Register/seed  →  Seal  →  DB 里是 `enc:v1:<base64>`
 //	Get/Dump/ToConfig  →  Open  →  调用方永远只看到明文
-//
 // ★ 关键取舍：**读接口保持"返回明文"**。
-//
 // 初稿曾考虑让 `Dump()` 返回掩码、让 WebUI 看不到明文。但那样会同时
 // 打断 `ToConfig()`（它靠 Dump 重建 LLMSource，含 api_key）与任何
 // 需要真实值的内部读取方 —— 而它们**本来就在可信边界内**。
 // 本需求要防的是「静态文件泄漏」，不是「内部读取」。
-//
 // ## 标记来源（两种都支持）
-//
 //	1. `ConfigDef.Secret == true`   ← SDK 里早就有这个字段，但从未被实现
 //	2. `ConfigDef.Type == "password"` / `"secret"`
-//
 // ## 无 def 的键怎么办
-//
 // 插件的 key 常常没有 def（`Set()` 可以直接写任意键）。
 // 所以还要靠**键名模式**兜底（`secretKeyPattern`），否则
 // `plugin.qq.token` 这类会被漏掉。
@@ -40,7 +30,6 @@ import (
 )
 
 // secretSegmentPattern 是无 def 时的兜底判定。
-//
 // ## 为何不能直接 `strings.Contains(key, "token")`
 //
 //	core.llm.max_tokens                  ← 输出 token 上限
@@ -48,9 +37,7 @@ import (
 //
 // 功能上无害（透明解密，仍可用），但语义错了，且库变得难以人工检查。
 // 根因：`max_tokens` 包含子串 "token"，而它是**复数、指数量**。
-//
 // ## 现在的判定标准：按**词段**匹配
-//
 // 先把键按 `.` `_` `-` 切成词段，再看：
 //
 //	词段完全等于敏感词          → 命中（token / password / apikey …）
@@ -65,7 +52,6 @@ var secretWords = []string{
 }
 
 // secretExactSegments 是允许“整词即敏感”的情形。
-//
 // `key` 单独成词段（如某插件的配置就叫 `key`）算敏感；但像 `keyboard`、
 // `keys`（复数）这样的就不算。
 func looksLikeSecretKey(key string) bool {
@@ -90,7 +76,6 @@ func looksLikeSecretKey(key string) bool {
 }
 
 // isSecretKey 判定一个（全局或插件内局部的）键是否敏感。
-//
 // 判定顺序：显式 def（最权威） → 键名模式（兜底）。
 func (r *ConfigRegistry) isSecretKey(key string) bool {
 	// 调用方须持锁（读或写皆可）
@@ -108,7 +93,6 @@ func (p *PluginSettings) isSecretKeyLocal(key string) bool {
 }
 
 // sealForStorage 在写库前加密（仅对敏感键 + 编解码器已装配时）。
-//
 // 返回值语义：加密发生则 mem=false（调用方据此决定是否需回读校验）；
 // 非敏感键或未装配 codec 时原样返回。
 func (r *ConfigRegistry) sealForStorage(key, value string) (string, bool) {
@@ -127,7 +111,6 @@ func (r *ConfigRegistry) sealForStorage(key, value string) (string, bool) {
 }
 
 // openFromStorage 在读库后解密。
-//
 // 非密文原样返回（**存量明文兼容**）：老数据不需要一次性迁移。
 // 密文但解不开 ⇒ **响亮失败**（返回错误而非密文），因为把密文
 // 当明文交出去会让下游拿到垃圾（比如把 `enc:v1:...` 当 API key 发出去）。
@@ -148,16 +131,11 @@ func (r *ConfigRegistry) openFromStorage(key, stored string) (string, error) {
 }
 
 // EncryptExistingSecrets 把库里**尚为明文**的敏感项就地加密（启动时跑一次）。
-//
 // ## 为何需要
-//
 // 加密只对新写入生效。升级前库里已有的 api_key / 口令仍是明文 ——
 // 不迁移的话"升级了但密钥还在裸奔"，而且用户无法察觉。
-//
 // ## 可回滚
-//
 // 所以升级要么配套换二进制，要么备份。
-//
 // 返回 (加密条数, 错误)。幂等：已加密的项不会被二次加密。
 func (r *ConfigRegistry) EncryptExistingSecrets() (int, error) {
 	c := r.codecOf()
@@ -229,14 +207,12 @@ func (r *ConfigRegistry) EncryptExistingSecrets() (int, error) {
 }
 
 // RekeySecrets 把库里的密文重加密到**当前**主密钥（E-1 密钥轮换后的收口）。
-//
 // 与 EncryptExistingSecrets 的区别：
 //   - 后者处理「明文 → 密文」（升级路径）；
 //   - 本函数处理「旧钥密文 → 新钥密文」（轮换路径）。
 //
 // 为何必须有：轮换只换密钥文件 / keyring 是不够的 —— 旧密文仍由旧钥保护，
 // 而旧钥必须留在环里才能读它们。不重加密的话，旧钥永远不会退出。
-//
 // 幂等：已是当前钥的项不动。解不开的项**响亮计数**并跳过（不静默删）。
 func (r *ConfigRegistry) RekeySecrets() (int, int, error) {
 	c := r.codecOf()
@@ -293,9 +269,7 @@ func (r *ConfigRegistry) RekeySecrets() (int, int, error) {
 }
 
 // AuditSecrets 统计库里密文的可读性（E-2：备份跨机器恢复的诊断）。
-//
 // 为何需要：备份恢复到另一台机器时，DB 里的密文是**旧机器的密钥**加的。
-//
 // 返回 (可解, 不可解)。不可解 > 0 就是密钥不匹配/缺代的硬信号。
 func (r *ConfigRegistry) AuditSecrets() (int, int, error) {
 	c := r.codecOf()
@@ -354,10 +328,8 @@ func (r *ConfigRegistry) ListPluginsLocked() []string {
 }
 
 // IsSecret 报告某个（全局或 plugin. 前缀的）键是否敏感。
-//
 // 用途（E-3）：WebUI 在返回设置时必须用它**屏蔽明文**，否则任何能打开
 // 设置页的人都看得到全部密钥（含其他插件的）。
-//
 // 它刻意复用与落盘加密**同一套判定**（isSecretKey）：两处判定若不一致，
 // 就会出现「已加密但界面照旧显示明文」或反向的漏洞。
 func (r *ConfigRegistry) IsSecret(key string) bool {
@@ -382,15 +354,12 @@ func (r *ConfigRegistry) SecretKeys() []string {
 }
 
 // DB 暴露底层连接（仅供**同仓测试**读取原始密文用）。
-//
 // 语义警告：它绕过全部加解密与权限逻辑，仅用于判定标准里断言
 // 「磁盘上确实是密文」。生产代码不得使用。
 func (r *ConfigRegistry) DB() *sql.DB { return r.db }
 
 // New相关行为 造一把固定主密钥的配置 codec（供判定标准注入 Registry）。
-//
 // 现在返回实例，由调用方 `reg.SetCodec(c)` 注入 —— 与生产注入路径一致。
-//
 // 单独放在非 _test 文件里，是因为 proc 包（另一个包）的端到端判定标准
 // 也需要它 —— 跨包无法直接调 *_test.go 里的辅助函数。
 func New相关行为(t interface {

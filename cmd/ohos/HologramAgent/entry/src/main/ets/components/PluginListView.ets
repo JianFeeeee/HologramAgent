@@ -50,7 +50,7 @@ export struct PluginListCard {
                   .fontColor(this.palette().textMuted)
               }
             }
-            // 徽标全部去掉（用户要求）：状态用一个 3vp 圆点表达，
+            // 徽标全部去掉：状态用一个 3vp 圆点表达，
             // 其余信息退化为一行灰字副标题 —— 列表只负责"选谁"，细节看详情页。
             Row({ space: 6 }) {
               Circle({ width: 6, height: 6 })

@@ -60,14 +60,12 @@ type Distiller struct {
 	embed EmbedFunc
 
 	// splitter 是小模型拆分器（pkg/generation 提供的 provider）。
-	//
 	// splitter 为 nil 时回退 extractKeyTriples（现有 jieba 路），
 	// 保持蒸馏不停摆 —— 哪怕产出 0 条也比整体失败好。
 	splitter RecordSplitter
 }
 
 // RecordSplitter 把一条原始记录拆成三元组。
-//
 // 抽成接口是为了让 pipeline 不依赖 internal/memory/distill（那个包依赖
 // pkg/generation，而 pipeline 在早期启动阶段不该拉起生成侧依赖）。
 type RecordSplitter interface {
@@ -115,7 +113,6 @@ func (d *Distiller) Stop() {
 }
 
 // Stopped 报告蒸馏循环是否已被 Stop() 取消。
-//
 // Stop() 里的 cancel() 是同步生效的，所以本方法在 Stop() 返回后立即为 true，不受循环 goroutine 何时退出的影响。
 func (d *Distiller) Stopped() bool {
 	select {
@@ -143,7 +140,6 @@ func (d *Distiller) flush() {
 }
 
 // flushLocked 把**尚未落盘**的记录追加写入一个新的 raw 文件（原子写）。
-//
 // 只写 !persisted 的记录：loadExisting 载入的记录已经在磁盘上，若 flush 再把
 // 它们整体重写一份，重启后同一批记录会同时从旧文件与新文件被读回，
 // 实体 mention_count 与关系被重复蒸馏。
@@ -250,7 +246,6 @@ func (d *Distiller) distillLoop() {
 	defer ticker.Stop()
 	for {
 		// ★ 伪关机门（Quiesce/Resume）：迁移数据目录时必须完全不写。
-		//
 		// 为什么不用 cancel：cancel 是**不可逆**的，恢复只能重建整个 Distiller
 		// （而它持有 rawPath/records 状态）。迁移要"停下来→搬→再起来" ⇒ 需要可逆。
 		if paused := d.waitNotPaused(); paused {
@@ -299,7 +294,6 @@ func (d *Distiller) Pause() error {
 	d.pauseMu.Unlock()
 
 	// 等在途的那一次结束（最多等到 ctx 取消）
-	//
 	// ★ 用 safeclose.Safe 而不是裸 close：本仓 close 纪律要求"只要调 close就要有前置检查"（见 internal/safeclose 的判定标准）。
 	done := make(chan struct{})
 	var doneOnce sync.Once
@@ -391,7 +385,6 @@ func (d *Distiller) distillBatch(batch []RawRecord) bool {
 		}
 	}
 	// 块路径优先（正确形态），Triple 路保留为对照期回退。
-	//
 	// ★ 为什么改（本会话认知纠错）：拆解产物的正确落库形态是【句子】【contains 边】【块】—— 节点已从纯文本实体升级为带向量的memory_blocks（46f833c）。
 	if d.splitter != nil {
 		if wb, ok := d.splitter.(BlockSplitter); ok {
@@ -420,7 +413,6 @@ func (d *Distiller) distillBatch(batch []RawRecord) bool {
 }
 
 // BlockSplitter 是能产出块形态的拆解器（distill.Extractor 实现）。
-//
 // 与 RecordSplitter 并存的原因：RecordSplitter.Split 返回 Triple（对照期
 // 仍被 memoryface 接口使用），块形态经 Blocks 返回。两个方法由同一个
 // Extractor 实现，共用同一套闸门，不重复实现。
@@ -491,7 +483,6 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 // rawKey 唯一标识一条原始记录，用于在 raw 文件里按内容定位并删除。
-//
 // 为什么按内容而不是 ID：loadExisting 读回记录时会重新分配连续 ID，
 // 文件里的 ID 与内存 ID 并不一一对应。
 func rawKey(session, role, content string, ts int64) string {
@@ -499,7 +490,6 @@ func rawKey(session, role, content string, ts int64) string {
 }
 
 // removeRawRecords 从磁盘 raw 文件中删除已成功蒸馏的记录。
-//
 // 蒸馏成功后记录若只从内存移除、磁盘文件不动，下次启动 loadExisting 会把
 // 它们当未蒸馏记录重新读回，导致每次重启都重蒸同一批历史（实体
 // mention_count 膨胀，且 distillBatch 的 sessionID 取自 map 首个键，
@@ -585,7 +575,6 @@ func extractKeyTriples(userContent, assistantContent string, embedder nlp.Vector
 }
 
 // extractTriples 按「有 splitter 用 splitter，否则回退 jieba」的顺序抽取。
-//
 // 必须能区分「splitter 跑了但没拆出东西」与「splitter 没跑/失败」：
 //   - 跑出 0 条 = 正常（这类记录本就无字段可拆，例如纯叙述句）
 //   - 报错     = 异常，回退 jieba 路并保留记录等下次重试
@@ -648,7 +637,6 @@ func (d *Distiller) Stats() map[string]interface{} {
 }
 
 // splitSentences 按中英文句读切分文本。
-//
 // 蒸馏的块语义单位是句子；这里只做粗切（。！?；\n），不做 NLP 级
 // 句法分析 —— 粗切足够给块提供「同一场对话里的一个片段」边界。
 func splitSentences(text string) []string {
@@ -659,9 +647,7 @@ func splitSentences(text string) []string {
 }
 
 // memoryTripleOf 把 nlp 的解析结果转成本包的 Triple。
-//
 // ★ 方向：memory → nlp（不是反过来）。
-//
 // 转换的目标类型（Triple）在本包，所以它本来就该在这里 —— 谁定义类型谁负责转换。
 func memoryTripleOf(t nlp.Triple) memory.Triple {
 	return memory.Triple{

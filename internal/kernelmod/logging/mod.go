@@ -1,12 +1,9 @@
 // Package logging 把**日志目录**提供成设施（Requires FacDataDir）。
-//
 // ## ★ 为什么文件日志的**初始化**不在本模块
-//
 // 日志必须在最早时刻就能落盘 —— 否则 bootstrap-args / config 阶段的错误
 // （比如 config.db 打不开）只打到 stderr，重启后查不到。所以 cmd/homed 在
 // 装配**之前**调 setupLogging（那是"对外部观察者的副作用"，与心跳首写同类，
 // 按裁定不进图）。
-//
 // 本模块只做一件可进图的事：把已算好的 logDir 变成 `FacLogDir` 设施，
 // 让下游（config-snapshot 等）能 `Requires{FacLogDir}` 表达"我需要日志目录
 // 已就绪"。这是数据依赖，不是副作用顺序。

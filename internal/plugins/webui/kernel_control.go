@@ -1,19 +1,14 @@
 package webui
 
 // 内核重启 / 关机的 HTTP 端点。
-//
 // ## 为什么这两个端点必须在 WebUI 里
-//
 // 有些状态变更只能靠重启内核生效（换 LLM 源、换主密钥、装配期配置）。
 // 没有这两个按钮时，用户只能自己 ssh 上去敲 systemctl —— 而 WebUI
 // 是大多数人唯一的界面。
-//
 // ## 断线是**预期行为**，不是故障
-//
 // 两个动作都会让内核进程消失：
 //   · 重启：guard 用当前二进制重拉，断线几秒
 //   · 关机：systemd 不再拉起，断线到人工启动
-//
 // ⇒ 必须**先把响应写回浏览器**，再让内核退出。
 
 import (
@@ -68,7 +63,6 @@ func (h *Handler) kernelControl(w http.ResponseWriter, r *http.Request, action s
 	}
 
 	// ★ 先把响应写回去（Flush），再让内核消失。
-	//
 	// 不 Flush 的话响应可能还在 net/http 的缓冲里，进程就退出了 ⇒
 	// 浏览器收到的是 connection reset，用户以为出错了。
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

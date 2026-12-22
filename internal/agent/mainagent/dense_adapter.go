@@ -2,18 +2,14 @@ package mainagent
 
 // dense_adapter.go —— 把基座的**稠密语义计算 syscall** 包成本类型自己的
 // `vector.MultimodalEmbedder`，供 ctx / indexer / coldcontext 三个实现使用。
-//
 // ## 为什么必须有这一层
-//
 // 那三个实现要的是 `vector.MultimodalEmbedder`（`VectorizeDense` /
 // `EmbedImageDense` / `Fingerprint` / `Dim` / `Loaded` / `Close`）。
 // 而**基座不能把内核对象交给类型**（docs §0.1 结论 12）：主 agent 拿不到
 // `kernelapi.MultimodalSpace`，只能调 `EmbedTextsDense` / `ImageDense` /
 // `DenseFingerprint` / `DenseDim` 这几个 syscall。
-//
 // 于是适配器住在**类型侧**：它自己不持有任何内核对象，每个方法都只是
 // 一次 syscall 转发。资产（模型、ONNX 会话）仍只有内核那一份。
-//
 // ★ 为什么不是"基座导出空间对象"：那样换 provider 就要回头改类型，
 // 而且类型的生命周期（Close）会作用到内核共享的那一份。
 
@@ -25,7 +21,6 @@ type denseAdapter struct {
 }
 
 // DenseCall 返回本类型的稠密空间适配器（未挂载 ⇒ nil）。
-//
 // 装配期由 installState 调一次；运行期三个实现各自持有它。
 func (m *Module) DenseCall() *denseAdapter {
 	if m == nil || m.a == nil || m.a.DenseFingerprint() == "" {
@@ -47,7 +42,6 @@ func (d *denseAdapter) VectorizeDense(text string) ([]float64, error) {
 }
 
 // VectorizeDenseBatch 批量句 → 稠密向量（docs §3.4：一 call 多发）。
-//
 // ★ 这是**新增**于接口之外的批量能力：`vector.MultimodalEmbedder` 只有
 // 单发方法，但 L1 事件进上下文、候选页剔除、冷文档重建索引全都是批量场景。
 // 调用方按类型断言取它（`interface{ VectorizeDenseBatch([]string) ([][]float64, bool) }`），
@@ -91,7 +85,6 @@ func (d *denseAdapter) Dim() int {
 func (d *denseAdapter) Loaded() bool { return d.Fingerprint() != "" }
 
 // Close 是**空操作**。
-//
 // ★ 刻意不转调内核空间的 Close：那份空间是全进程共享的一份（多个实例、
 // 多个类型都在用）。类型"自己的"关闭动作不成立 —— 它不拥有它。
 func (d *denseAdapter) Close() {}

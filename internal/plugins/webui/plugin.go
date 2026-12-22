@@ -22,7 +22,6 @@ func init() {
 	plugin.RegisterPluginMeta("webui", "Web 控制台", "WebUI")
 	plugin.RegisterFactory("webui", func(name string, config map[string]interface{}) (sdk.Plugin, error) {
 		// ★ 监听地址覆盖从**内核注入的配置**读（§7.6），不再写包级全局。
-		//
 		// 现在：plghost 把 `kernel.webui_addr` 注进 factory cfg，插件自己读。
 		addr, _ := config[plugin.KernelCfgWebUIAddr].(string)
 		return NewWithOverride(name, addr), nil
@@ -36,7 +35,6 @@ type Plugin struct {
 	mux     *http.ServeMux
 
 	// llmShown 记录每个 agent **已推送过**的正文/思维链长度（用于算增量）。
-	//
 	// 按 agentID 分开：主 agent 与子 agent 并发跑时各自有独立的流，
 	// 共用一份计数会把两边的增量算错（串号）。
 	llmShownMu sync.Mutex
@@ -81,9 +79,7 @@ var webDataDir string
 var uploadsDir string
 
 // listenOverride 是**本实例**的监听地址覆盖（来自工厂 cfg，§7.6）。
-//
 // # 为什么从包级全局改成实例字段
-//
 // 现在由 plghost 在装配期把 `kernel.webui_addr` 注进工厂 cfg，
 // 插件从自己的配置里读 —— 内核模块对 internal/plugins 的 import 归零。
 func (p *Plugin) resolveAddr(setting string) string {
@@ -91,7 +87,6 @@ func (p *Plugin) resolveAddr(setting string) string {
 }
 
 // resolveListenAddr 是纯判定（优先级：覆盖值 > 插件设置 > 内置默认）。
-//
 // ★ 抽成纯函数是为了能被单测直接钉住优先级；生产路径经
 func resolveListenAddr(setting, override string) string {
 	addr := ":8080"
@@ -352,7 +347,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	// 最外层套 logged 中间件：记录每个请求的来源 IP / 方法 / 路径 / 认证方式 / 状态码。
 	// 用于排查“谁调用了什么接口”（如插件禁用等变更操作）。
-	//
 	// 同步 Listen：端口被占时必须**在这里**失败并把错误交回加载器，
 	// 而不是“后台 goroutine 里报一行日志、插件仍被当成加载成功”。
 	ln, err := net.Listen("tcp", addr)
@@ -364,14 +358,12 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 		p.handler.hostPort = ":" + port
 	}
 	// 超时配置。为什么不"全设上"（读侧全设、写侧全不设）：
-	//
 	// 读侧必须有超时，否则 Slowloris —— 攻击者只占连接不发完整请求头，
 	// 每个连接挂几 KB。MaxHeaderBytes 限的是头部**大小**，"慢慢发"不占大小，
 	// 因此不受它约束；几百个连接就能耗尽 fd。这里三个读侧超时分别覆盖：
 	//   ReadHeaderTimeout —— 请求头必须在此时间内发完（Slowloris 的正解）
 	//   ReadTimeout       —— 读完整请求（含 body）的预算，防慢速上传
 	//   IdleTimeout       —— keep-alive 空闲连接（另外两个都管不到）
-	//
 	// 写侧**刻意不设**：webui 有长连接 SSE（/api/v1/chat/events）与可跑300s 的流式 /v1/chat/completions。
 	p.server = &http.Server{
 		Handler:           p.handler.Handler(),

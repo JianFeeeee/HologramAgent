@@ -8,16 +8,13 @@ import (
 )
 
 // 视觉输入（图像与视频）的模型输入构造。
-//
 // 图像与视频的模板结构完全一致，只有两点不同：
 //   1. 占位符：<|image_pad|>（id 151655）vs <|video_pad|>（id 151656）；
 //   2. 时间组数：图像恒为 1 组（576 个视觉 token），视频为 G 组（G×576）。
-//
 // 因此两者共用同一个构造器。分开写两份必然漂移，而漂移的表现是
 // 「嵌入略有不同」——不报错，只是检索慢慢变差。
 
 // visionModelInput 构造视觉输入的 token 序列与 M-RoPE 位置。
-//
 // padToken 是 <|image_pad|> 或 <|video_pad|>；groups 是时间组数。
 func (t *Tokenizer) visionModelInput(instruction, padToken string, groups, maxLen int) (ids []int, attention, position []int64, visual []bool, err error) {
 	if instruction == "" {
@@ -70,7 +67,6 @@ func (t *Tokenizer) visionModelInput(instruction, padToken string, groups, maxLe
 			}
 			// 每个时间组独立取位置：t 在组内固定为 base，h/w 在组内递增，
 			// 组间 base 前进一个视觉步长。
-			//
 			// 与 transformers 的实现对应：get_rope_index 对视频先把
 			// video_grid_thw 按 grid_t 展开成 G 个 (1,h,w) 的 grid 项，
 			// 每项单独调用 get_vision_position_ids(current_pos, (1,h,w))，
@@ -99,11 +95,9 @@ func (t *Tokenizer) imageModelInput(instruction string, maxLen int) (ids []int, 
 }
 
 // videoModelInput 构造 Qwen3-VL 视频对话模板及对应 M-RoPE 位置。
-//
 // groups 是时间组数（每组合 2 帧），共 2×groups 帧、groups×576 个视觉 token。
 // 占位符是 <|video_pad|>（id 151656），与图像的 <|image_pad|> 不同——
 // 用错占位符不会报错，只会让模型把它当成另一种模态。
-//
 // 这里不限制 groups 上限：哪些档位真的可用由产物目录（Vision_g{N}.onnx）决定，
 // 硬编码一份清单在这里只会与导出脚本漂移。序列过长会因 tokenizer 截断
 // 而在下面的视觉区间长度校验处明确报错。

@@ -31,18 +31,15 @@ func (m *Module) autoReloadPlugins() {
 }
 
 // builtinToolOwner 是**内置工具的显式归属表**。
-//
 // 后果不只是 get_plugin_tools 会报「插件 ocr 没有可用的工具定义」，
 // 而 resolveToolPlugin 还被 **7 处** 用来做工具路由与错误归因
 // （toolcall.go:42 / task.go:710,892,939 / tooldefs.go:266），
 // 猜错会把归属报给插件健康与监控，指向不存在的名字。
-//
 // 形态：**显式列举**而不是前缀规则。像 memory_* / doc_* / person_* 这些
 // 根本不是插件，靠规则永远猜不对。
 var builtinToolOwner = map[string]string{
 	// ★ 这张表**只剩内核原语**：它们没有注册者（不是 registry.Tool），
 	//   也没有能猜对的插件前缀（名字里第一个下划线后面不是插件名）。
-	//
 	// 判定标准：本表里出现一个"能被 registry 查到归属"的名字 ⇒ 红。
 	"toolresult_read": "core",
 }

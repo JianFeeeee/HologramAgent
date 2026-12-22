@@ -1,7 +1,6 @@
 package resident
 
 // 驻留子的**工具面**（对照设计 §7 控制面与 §8 处理表）。
-//
 //	父 → 子   admin_child(type, action, meta, arg) + admin_child_help + admin_child_list
 //	子 → 父   CallParent(level, kind, text, meta)
 
@@ -41,7 +40,6 @@ func reclaimKeepAll(_ []InputchRecord, triples []model.Triple) []model.Triple {
 }
 
 // residualPolicyOf 从工具参数读残余任务的处置策略（keep/drop）。
-//
 // 默认 keep：父没明确说丢时，一律转回自己而不是丢弃。
 // "宁可多做一件，不可默默丢一条"——吞掉一条输入比多处理一条更糟。
 func residualPolicyOf(tc agentAPI.ToolCall) ResidualPolicy {
@@ -59,7 +57,6 @@ func residualPolicyOf(tc agentAPI.ToolCall) ResidualPolicy {
 }
 
 // channelDispositionOf 从工具参数读**通道**的处置方式。
-//
 // 但它们现在与 orphan 完全同义，不再声称有额外语义。
 func channelDispositionOf(tc agentAPI.ToolCall) ChannelDisposition {
 	switch strings.ToLower(strArg(tc, "channels")) {
@@ -72,7 +69,6 @@ func channelDispositionOf(tc agentAPI.ToolCall) ChannelDisposition {
 }
 
 // handoverTargetOf 读交接目标（空 = 父自己）。
-//
 // 为什么单独一个字段：`channels` 是**处置方式**，目标 agent 是另一件事。
 // 塞进同一个字符串（"handover:res_1"）会让参数解析变成字符串切片游戏，
 // 且模型很容易写错分隔符。分开更不容易错。

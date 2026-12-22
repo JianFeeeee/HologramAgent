@@ -1,23 +1,16 @@
 package security
 
 // 安全闸门（Security Gate）：**所有跨模块数据流的必经点**。
-//
 // ## 为什么它不是一个"调用方要记得调"的辅助函数
-//
 // 因此本文件定义的是**边界契约**：出向（Core → 外部）与入向（外部 → Core）
 // 两个方向、各自一个入口。谁想跨过这条边界，就只能走这两个函数 ——
 // 而不是各自决定"要不要顺手扫一下"。
-//
 // ## 实现形态：显式代理，不是运行时魔法
-//
 // 落地方式是**显式代理**（KernelState 里换掉公共挂载点，见
 // internal/kernelmod/security）。这里只提供闸门本身：
-//
 //	出向：PrepareOutbound —— 拦截明文（换成 @{别名}），保留别名回填能力
 //	入向：ScrubInbound    —— 把返回内容里的明文换成 @{别名}
-//
 // ## 与 Store 的分工
-//
 // Store 是"变量库"（别名、加密、回填、替换）。
 // Gate 是"边界"（方向、来源、放行/拒绝/改写、审计）。
 // 上层只认 Gate；Store 的细节不外泄给业务模块。
@@ -29,7 +22,6 @@ import (
 // Direction 是数据流方向。
 
 // Inspection 描述一次过境的数据属于谁、往哪去。
-//
 // ★ 只放**定位信息**，不放内容：内容走参数，避免这里成为明文副本。
 
 // where 返回审计用的位置串（形如 "tool_args:coldcontext_query"）。
@@ -63,11 +55,9 @@ func (g *Gate) Store() *Store {
 func (g *Gate) Enabled() bool { return g != nil && g.store != nil }
 
 // PrepareOutbound 处理 Core → 外部的文本。
-//
 // 语义：把**明文凭据**换成 `@{别名}` 交给外部，而不是把明文发出去。
 // 外部若需要真实值，由 Fill* 在真正调用插件/设备前回填
 // （对外部保持"它看到的是明文"的既有语义，对 LLM 保持"只有别名"）。
-//
 // 返回 (改写后文本, 拦截事件数)。未启用时原样返回。
 func (g *Gate) PrepareOutbound(ins Inspection, text string) (string, int) {
 	if !g.Enabled() || text == "" {
@@ -82,10 +72,8 @@ func (g *Gate) PrepareOutbound(ins Inspection, text string) (string, int) {
 }
 
 // ScrubInbound 处理外部 → Core 的文本。
-//
 // ★ 为什么入向也必须扫：入向内容会直接进入模型上下文（role=tool）。
 // 只在"写记忆"时清洗是**最坏的组合**——记忆侧干净、当轮泄漏、事后查不到
-//
 // 返回 (清洗后文本, 拦截事件数)。未启用时原样返回。
 func (g *Gate) ScrubInbound(ins Inspection, text string) (string, int) {
 	if !g.Enabled() || text == "" {
@@ -100,7 +88,6 @@ func (g *Gate) ScrubInbound(ins Inspection, text string) (string, int) {
 }
 
 // FillForExecution 在**真正交给外部执行前**把 `@{别名}` 换回明文。
-//
 // 语义边界：别名只出现在 LLM 侧；外部（插件/设备）看到真实值且对替换无感知。
 // 返回 (回填后文本, 回填处数)。
 func (g *Gate) FillForExecution(ins Inspection, text string) (string, int) {

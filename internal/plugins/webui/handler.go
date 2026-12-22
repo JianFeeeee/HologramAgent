@@ -29,7 +29,6 @@ import (
 var dashboardFS embed.FS
 
 // static/ 放前端第三方库（three.js / OrbitControls / marked / DOMPurify）。
-//
 // ★ 为什么必须 vendor 而不是走 CDN（这是星图「看不了」的直接原因）：
 //
 //go:embed static
@@ -68,7 +67,6 @@ document.getElementById('password').addEventListener('keydown',function(e){if(e.
 </script></body></html>`
 
 // dashboardHTML 是组装好的控制台页面：dashboard.html 外壳 + dashboard.css + dashboard.js。
-//
 // 前端刻意没有构建链，所以拆分的办法是：外壳里留 {{DASHBOARD_CSS}} / {{DASHBOARD_JS}}
 // 两个占位符，启动时把两个资产原样填回去——**发出的 HTML 与拆分前逐字节一致**，
 // 但 6637 行的单文件变成「外壳 + 样式 + 脚本」三份，便于编辑与评审。
@@ -97,7 +95,6 @@ type Handler struct {
 	chatStopOnce2 sync.Once // close 纪律：chatStop 的幂等守卫
 
 	// llmShown 记录每个 agent **已推送过**的正文/思维链长度（用于算增量）。
-	//
 	// 按 agentID 分开：主 agent 与子 agent 并发跑时各自有独立的流，
 	// 共用一份计数会把两边的增量算错（串号）。
 	llmShownMu sync.Mutex
@@ -143,13 +140,11 @@ type Handler struct {
 	sseEvents *sseEventRing // SSE 事件环状缓冲区，Last-Event-ID 重放用
 
 	// streamMu / streams 是**当前活着的 SSE 连接**（插件自己的状态）。
-	//
 	// ★ 为什么不用事件总线：
 	// 流式增量与阶段进度是 **agent 的状态**，不是内核事实。把它们塞进
 	// 内部 bus 等于"插件订阅自己该直接拿的东西"——同一件事走两圈，
 	// 还要过安全模块的总线代理。输出通道 handler 与 stage handler 都是
 	// **本插件自己的闭包**，它们直接往这里写就够了。
-	//
 	// 这里也没有"事件类型"与"订阅协议"：只有"当前有哪些连接"。
 	streamMu  sync.Mutex
 	streams   map[int64]chan string
@@ -430,9 +425,7 @@ func (h *Handler) logged(next http.Handler) http.Handler {
 			authType = "session"
 		}
 		// SSE 长连接：不阻塞在完成时记录（连接可能持续很久），启动即记一条。
-		//
 		// ★ 状态码记 -1（日志里显示 `status=-`），不是 200。
-		//
 		// 而那 190 次一次都没进 handler。
 		if strings.HasSuffix(r.URL.Path, "/chat/events") {
 			requestLog(r, authType, clientIP(r), -1, 0)
@@ -476,9 +469,7 @@ func (sw *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 // proxyDispatch 是**最外层**的 Host 分发中间件。
-//
 // 为什么不放在 mux 的 "/" 兜底里：stdlib ServeMux 是最长前缀优先，任何更具体的模式都会先命中。
-//
 // 包在 mux 外层后，Host 判定先于任何路径匹配发生：插件子域整体交给反代，
 // 主门户 Host 则原样下沉给 mux 走各自路由，两边互不干扰。
 // Handler 返回**生产用的完整处理链**（外 → 内：Host 分发 → gzip → 日志 → mux）。
@@ -486,7 +477,6 @@ func (h *Handler) Handler() http.Handler {
 	// gzip 夹在 proxyDispatch 与 logged 之间：proxyDispatch 命中时直接
 	// return，响应来自上游（其 Content-Encoding 由 httputil 处理），
 	// 我们不插手；门户自身的全部响应则都被压缩。
-	//
 	// ★ safeModeGate 夹在 gzipMW 内侧、logged 外侧：安全模式下几乎所有
 	//   业务路径被拦成蓝屏页（不需要登录即可看到）。
 	return h.proxyDispatch(gzipMW(h.logged(h.safeModeGate(h.mux))))
@@ -508,7 +498,6 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/logout", h.handleLogout)
 	mux.HandleFunc("/api/v1/status", h.requireAPI(h.handleStatus))
 	// 内核控制：重启 / 关机。
-	//
 	// 都要鉴权：能停服务的人必须是已认证的管理者。这两个端点比"读状态"
 	// 危险一个量级 —— 关机之后只能 ssh 上去才能恢复。
 	mux.HandleFunc("/api/v1/kernel/restart", h.requireAPI(h.handleKernelRestart))
@@ -569,12 +558,10 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/plugins", h.requireAPI(h.handlePlugins))
 	mux.HandleFunc("/api/v1/plugins/", h.requireAPI(h.handlePluginByID))
 	// 设备网关的**遗留路径反代**（装置开关 device_gateway_enabled 控制）。
-	//
 	// 鉴权**不再套 requireAPI**：该路由的调用方是设备与嵌入式客户端，
 	// 它们带的是设备接入令牌（?token= / X-API-Key），不是门户凭证；套上
 	// requireAPI 会把它们全部挡在 401。
 	// 上游 remotedevice 自己用 requireToken 强制校验令牌，安全性不降级。
-	//
 	// 声明了 path 的服务（新机制）会在最外层 Host 分发里更早命中，
 	// 走不到这里；这条保留是为了「只开开关、不写声明」的老部署仍可用。
 	mux.HandleFunc("/api/v1/device/", h.handleDeviceGatewayProxy)
@@ -634,12 +621,10 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	// 体积限制必须在解码**之前**生效，且不能只依赖解码器报错：
-	//
 	//   json.Decoder 是**按需读流**的。若请求体是「超大且非法 JSON」，
 	//   解码器会在第 0 个字节就报语法错误，**永远不会读到上限**，
 	//   于是 MaxBytesError 根本不会出现 —— 而 8MB 数据仍已被读入缓冲。
 	//   那样「限体积」只对「合法到能继续解析的大 JSON」生效。
-	//
 	// 所以先用 ContentLength 快速拒绝（覆盖绝大多数真实攻击：直接发
 	// 声明很大的 Content-Length），再用 MaxBytesReader 兜住分块传输
 	// 与谎报 Content-Length 的情况。
@@ -698,7 +683,6 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleStaticVendor 提供内嵌的第三方前端库（/static/<file>）。
-//
 // 独立于 handleStatic 且**不走 requireWeb**：未登录时页面也要能加载这些库
 // 才能渲染出登录框，否则用户看到白屏（比 401 更难自查）。
 func (h *Handler) handleStaticVendor(w http.ResponseWriter, r *http.Request) {
@@ -762,7 +746,6 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 // ── 活着的 SSE 连接（插件自己的状态，不是事件总线）──
 
 // addStream 登记一路 SSE 连接，返回其发送通道与注销函数。
-//
 // agentFilter 非空 ⇒ 该连接只接收 payload.agent_id 匹配的事件（E2）；
 // 空 ⇒ 全量（兼容旧前端）。
 func (h *Handler) addStream(agentFilter string) (chan string, func()) {
@@ -788,7 +771,6 @@ func (h *Handler) addStream(agentFilter string) (chan string, func()) {
 }
 
 // sendToStreams 把一行 SSE 内容写给**匹配的**连接。
-//
 // ★ 按连接过滤（E2）：连接登记了 agentFilter 的，只收到 payload.agent_id
 //
 //	匹配的事件；未登记（空）的收到全量（兼容旧前端）。事件没有 agent_id 的
@@ -812,7 +794,6 @@ func (h *Handler) sendToStreams(eventType, id, data string) {
 
 // ── 增量的**内部投递**（插件的函数注册，不是事件订阅）──
 // addDeltaSink 登记一个增量消费者，返回注销函数。
-//
 // ★ 与 `addStream` 的分工：stream 是"写 SSE 行"的连接，deltaSink 是
 // "按 payload 自己决定怎么处理"的消费者（OpenAI 兼容端点要把 token 攒成
 // 它自己的帧格式）。两者都不是事件总线的一部分。

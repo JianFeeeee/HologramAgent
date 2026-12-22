@@ -1,20 +1,14 @@
 package security
 
 // principals_facts.go —— 主体策略改从 **agent 记录** 读（§3.2.2 五表合一）。
-//
 // ## 删掉的是什么
-//
 // 现在这些声明全在 `AgentRecord.Facts` 一个地方：
-//
 //	AllowedOutputs  → CheckOutput
 //	AllowedTools    → 本文件（主体 allow）
 //	DenyTools       → 本文件（主体 deny，**优先**）
 //	LongtimeProfile → AgentScope.EffectiveProfile
-//
 // ⇒ 清理点只剩"记录消失"一处。
-//
 // ## 保留的是什么
-//
 // `byTag` 仍是**部署级**声明（插件声明 tag=external 这类策略），
 // 它的生命周期不跟随任何具体执行体，所以它继续住在 `principalRegistry`。
 
@@ -31,7 +25,6 @@ func (r *Runtime) declareChildFacts(childID string, allow, deny []string) error 
 }
 
 // revokeChildFacts 撤销父为子声明的工具策略。
-//
 // ★ 现在它**什么都不用做**：记录消失时策略随之消失。保留函数是为了让
 //
 //	`child.StopDeps.RevokePolicy` 的调用点语义不变（一处 Remove 覆盖全部）。
@@ -49,7 +42,6 @@ func clones(s []string) []string {
 }
 
 // lookup 取出与主体相关的全部策略（**记录事实** + 每个标签的部署级策略）。
-//
 // ★ 顺序有意义：记录事实在前（父为子声明的收窄），标签策略在后。
 //
 //	两者都是"声明"，判定侧不区分来源 —— 它们都只能收窄（全局 deny 先判）。

@@ -30,7 +30,6 @@ const (
 )
 
 // resolveToolTimeout 取某个工具应使用的超时。
-//
 // 顺序：ToolDef.Timeout（插件声明）→ defaultToolTimeout。
 // 声明值非法（解析失败 / ≤0 / 超上限）时**回退默认并记日志**，
 // 不静默接受：写错单位（如 "130" 少了 s）是最容易犯的错，
@@ -45,13 +44,11 @@ func (m *Module) resolveToolTimeout(toolName string, args map[string]interface{}
 		def = &sdk.ToolDef{}
 	}
 	// ★ 第二条通道：调用参数里的 timeout。
-	//
 	// 有些工具的时长**不是固定的**，而是由本次调用参数决定 —— 典型是
 	// cmd_run（模型自己传 timeout）。只做静态声明修不好它：
 	//   声明 130s：模型传 timeout=10s 时白等（浪费配额）
 	//   声明 30s ：模型传 timeout=2m  时仍被砍
 	// 所以这里把参数值也算进来，取**较大者**。
-	//
 	// 为什么取较大而不是直接用参数值：参数是模型给的，可能写成
 	// "1" 这种缺单位的或是恶意的超大值。
 	// 用 max(声明值, 参数值) 并夹到硬上限，两边都兜住。
@@ -112,7 +109,6 @@ func (m *Module) resolveToolTimeoutDeclared(toolName string) time.Duration {
 }
 
 // fmtDuration 把时长写成给模型看的中文形式（秒/分钟）。
-//
 // 不用 time.Duration.String()：它给出 "1m0s"、"1h30m0s" 这类紧凑写法，
 // 模型读得懂，但用户看错误提示时"1m0s"不如"1 分钟"直观。
 func fmtDuration(d time.Duration) string {
@@ -124,7 +120,6 @@ func fmtDuration(d time.Duration) string {
 
 // toolOutcome 是一次工具执行的完整结果：**文本**（给模型）与
 // **原值**（给契约判断）分开携带。
-//
 // 为何必须分开：executeToolCall 历来只返回 string，结构化信息在这一步
 // 被抹平，导致（a）ToolResult.Success 无法诚实化、（b）after_toolcall
 // 阶段插件对结构化结果的改写因类型断言失败而静默失效。
@@ -134,7 +129,6 @@ type toolOutcome struct {
 	// Denied 表示被授权拒绝或插件不健康而未执行（已落 tool 消息）。
 	Denied bool
 	// Tool 是这条结果对应工具的**声明**（内核那条路带回来，本类型那条路为空）。
-	//
 	// ★ 标记（NoMemory / Cleaner / ContextPolicy / RecallPolicy）由 agentloop
 	//   在 stepToolAfter 里消费 —— 内核只执行、不解释。
 	Tool sdk.ToolDef
@@ -162,22 +156,16 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 			out = toolOutcome{Text: te.Error(), Raw: te}
 		}
 		// ★★ 出向脱敏：工具返回值在交给模型**之前**必须清洗。
-		//
 		// 安全模块只做了**入向**回填（StageHost.ExecuteTool 里 FillMap，
 		// 把别名换成真凭据给插件用），**从不处理出向**。于是：
-		//
 		//	模型调 enc_shell 跑 curl → 服务端把 key 回显在响应体里
 		//	→ 工具原样返回 → f.CurResult → f.Msgs（role=tool）
 		//	→ **明文 key 直接进了模型上下文**
-		//
 		// ## 为什么 scrubbing 已有却不管用
-		//
 		// `scrubEventSecrets` 只在 `agenttypes.ContextManager.Append`（写上下文/记忆）
 		// 时运行 —— 那是**工具结果已经发出去之后**。同一轮里模型看到的是
 		// 未清洗的 f.Msgs。记忆侧干净、当轮泄漏，是最坏的组合：事后查不到。
-		//
 		// ## 为什么放在这个 defer 里
-		//
 		// executeToolCallOutcome 有多个 return 出口（插件工具、io 工具、
 		// 设备授权拒绝、不存在、panic），逐个加必然漏。defer 是唯一
 		// 能覆盖全部分支的位置，且 panic 路径也一起覆盖。
@@ -192,16 +180,12 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 				}
 			}
 			// ★ 内容审查的**第二条入向路径**。
-			//
 			// future-plan §1.2 明确要求接两处，不能只接插件输入：
-			//
 			//	"入向有两条路——工具结果、插件输入事件。只接一条会留下
 			//	 「工具的返回被扫了、插件消息没扫」的缺口，而后者才是注入的
 			//	 主要入口。"
-			//
 			// 反过来同样成立：只扫插件消息、不扫工具结果，则**工具返回里的
 			// 注入**（网页/文档/邮件正文）完全没人看 —— 那正是最常见的注入载体。
-			//
 			// 放在这个 defer 里而不是某个 return 前面：本函数有多个出口
 			// （插件工具/io 工具/授权拒绝/不存在/panic），defer 是唯一能覆盖
 			// 全部分支的位置（与上面出向脱敏同一理由）。
@@ -212,7 +196,6 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 	}()
 
 	// ★ 取消必须**真的传到对端**，而不只是让本函数不再等。
-	//
 	// 现在把 ctx 沿执行链传下去（经 args 旁路，见 StageHost.ExecuteToolCtx），
 	// 由 proc 桥的 CallContext 在取消时向插件发 call.cancel。
 	// **插件作者一行都不用改**：handler 签名不变。
@@ -228,11 +211,9 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 	}()
 
 	// ★ 超时：优先用工具**自己声明**的时长，而不是一刀切 60s。
-	//
 	// 而 cmd_run 内部明明有自己的 ctx（按 timeout 参数）；healthcheck
 	// 更是声明默认 120s —— 直接砍掉一半。output_send__*（向开发线投递，
 	// 子 pipeline 执行）天然就是长任务，也一起被误杀。
-	//
 	// 现在：ToolDef.Timeout 声明多久就给多久，但仍有**硬上限**
 	// （maxToolTimeout = 10m）兜住"插件声明成 0/无限"这种把队列堵死的写法。
 	toolTimeout := m.resolveToolTimeout(tc.Name, tc.Arguments)
@@ -250,7 +231,6 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 }
 
 // executeToolCallInner 执行一个**本类型私有**的工具。
-//
 // ## 这里只剩私有族
 //
 //	类型 agentloop 过滤出**自己定义的工具**自己执行，
@@ -290,7 +270,6 @@ func (m *Module) executeToolCallInner(ctx context.Context, tc agentAPI.ToolCall,
 
 	// 不属于本类型的私有工具 ⇒ 不该走到这里（`executeOrDelegateTool` 已先分岔）。
 	// 走到这里说明分岔判定标准与登记不自洽 —— 响亮报错，不静默当"不存在"。
-	//
 	// ★ 拒绝文案要给可执行指引：模型据此知道该换工具而不是重试。
 	return toolOutcome{Text: fmt.Sprintf("工具 %s 不属于本 agent 的类型私有工具，也不在内核执行设施里："+
 		"这是归属声明缺失（registry.DeclareOwnership 未登记）。请换一个工具，或把此问题报告给用户。", tc.Name)}
@@ -342,7 +321,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 			keywords = m.a.ExtractKeywords(query)
 		}
 		// 排序模式：默认相关性；显式要"最近/最新"时用 recent。
-		//
 		// ★ 为什么要分两种：overwrite 组考的是"新值覆盖旧值"，
 		// 相关性排序下新旧同名实体的命中层级完全相同，只能靠时间分胜负；
 		// 而 casual 组问"某个服务端口是多少"，要的是实词精确命中。
@@ -350,7 +328,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		sortMode := model.SortMode(m.a.ParseSortMode(fmt.Sprint(tc.Arguments["sort"])))
 
 		// 块向量召回优先。
-		//
 		// 混合而非替换：端口号（8328）、分机号（4324）这类纯数字串向量天然弱，
 		// 而它们恰是本项目最常问的。两条路都跑，块向量在前，符号路兜底。
 		if blockOut := m.recallByBlocks(query); blockOut != "" {
@@ -461,7 +438,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		// remember 工具是用户/模型显式写入，不涉及归档删除，
 		// 因此不需要 mediaBound——没有旧引用要释放。
 		// ★★ 写入前取块数基线
-		//
 		// 旧表双写已停 ⇒ Commit 的 ec/rc 恒为 0，
 		// 拿它们判断「有没有写进去」会**永远判成没写进去**。
 		blocksBefore, err := m.graphDB().MemoryBlockCount()
@@ -780,7 +756,6 @@ func (m *Module) executeDocTool(tc agentAPI.ToolCall) string {
 			return "query is required"
 		}
 		// ★★ 两阶段：**先 Peek（只读），确认落地后才删 L2 副本**。
-		//
 		// 现在：Peek → 逐条回灌 → 该条落进 L1 才 Remove 它。
 		docs := m.st.coldcontextStore.Peek(query, topK)
 		if len(docs) == 0 {
@@ -788,14 +763,11 @@ func (m *Module) executeDocTool(tc agentAPI.ToolCall) string {
 		}
 
 		// ★★ 召回前**先估算**，超预算则按页相似度剔除
-		//
 		// 算法（逐字）：
 		//   召回过程中要先估算召回后的 token，如果整段召回不超预算，则直接召回，
 		//   若超了则对段内每一页算相似度，将最不相似的几个页标记为 inactive，
 		//   直到不超预算
-		//
 		// 为什么要"先估算"而不是"回灌完再裁"：后者意味着先占满窗口、再剔除 —— 但那一步之前，`formatMergedTimeline` 已经按预算把**更早的真实历史**丢掉了。
-		//
 		// 预算取 ContextTokens 减去当前时间线已占用：召回内容与已有事件
 		// 要一起渲染，只看整窗会在"加上原有内容"后才发现爆了。
 		budget := m.recallBudget()
@@ -851,7 +823,6 @@ func (m *Module) executeDocTool(tc agentAPI.ToolCall) string {
 
 			// ★ 每条给出「什么时候 + 谁说的 + 正文开头」，
 			//   让模型**立刻**能判断这笔召回有没有用。
-			//
 			// 旧返回只有「[1] 来自 1 个来源的 1 条对话 (agent) 涉及: ok」——
 			// jieba 词袋，零信息量，模型无法据此判断相关性。
 			b.WriteString(fmt.Sprintf("\n[%d] %s\n", i+1, coldcontextRecallHeadline(d, n)))
@@ -916,7 +887,6 @@ func sortLabel(m model.SortMode) string {
 }
 
 // recallByBlocks 用稠密向量召回块节点，返回格式化文本；不可用/无命中时返回空串。
-//
 // 返回空串让调用方无缝退回符号路 —— 这保证了「向量侧没配好」不会让
 // memory_recall 整体失败（那会让模型完全失去记忆，比召回差得多）。
 func (m *Module) recallByBlocks(query string) string {
@@ -933,16 +903,13 @@ func (m *Module) recallByBlocks(query string) string {
 		return ""
 	}
 	// ★ 走**融合**入口（向量 + 符号），而不是纯向量或仲裁-only
-	//
 	// 三层根因：
-	//
 	// ★ MinScore 传 0 而不是 blockRecallMinScore(0.5)：
 	//   融合分数的**量纲变了** —— 精确串命中是 1.0（布尔置顶），
 	//   而向量加权只有 0.7×余弦。用 0.5 筛会把「精确串命中 1.0」
 	//   留下，却把所有纯向量候选（0.35~0.45）全筛掉 ——
 	//   反而丢掉向量侧的有效召回。筛选改由融合内部按路处理。
 	// ★ 走**带拒答的**入口 RecallBlocksGuarded。
-	//
 	// 拒答为什么必须在召回之前：编造的成因正是「查询符号在库里零出现」
 	// ⇒ 向量却仍给 0.84+ 的高分（grafana/kafka/容灾演练 三类都是）。
 	// 先召回再判断的话，看到的是一堆高分块 ——
@@ -1017,7 +984,6 @@ const (
 )
 
 // currentFingerprint 返回**当前向量空间**的指纹，用于给兜底召回路径做隔离。
-//
 // ★ 为什么需要它
 //
 //	memory_recall 的主路是 recallByBlocks（带向量空间检查），
@@ -1041,18 +1007,12 @@ func (m *Module) currentFingerprint() string {
 }
 
 // restoreDocEvents 把一篇 L2 文档的原始事件**逐条按原时间戳迁回 L1**。
-//
 // 返回回填的事件条数；0 表示这篇文档没有可回填的原始事件（存量文档）。
-//
 // ## 依据
-//
 // ARCHITECTURE「记忆流转」② 冷上下文 Cold Context 的读取分支：
-//
 // L1 与 L2 结构同构，召回是**迁移**：事件连同它持有的块从 L2 换到 L1，
 // 块 ID 与向量全程不变（不重建、不重算）。
-//
 // ## 块为什么要一起回填
-//
 // inactivePages 是本篇要**剔除**（标注不渲染）的页序号。
 // 传 nil 表示整篇完整回灌。剔除是标注而非删除：数据全在，
 // 清空 InactivePages 即可恢复渲染。
@@ -1074,10 +1034,8 @@ func (m *Module) restoreDocEvents(d *model.ColdDoc, inactivePages []int) int {
 			Response:         response,
 			ReasoningContent: reasoning,
 			// ★ 回填事件**不参与记忆计算**，但**照常参与归档**。
-			//
 			// 为什么要标记：它们的内容刚在 L2 里被向量化过一次，
 			// 再算一次会让同一内容在向量空间里被重复加权（自激）。
-			//
 			// ★★ 为什么仍要归档（不能顺手关掉）：Consume 已经把 L2 副本删了，L1 是**唯一副本**。
 			NoMemory:  true,
 			ToolsUsed: append([]string(nil), ev.ToolsUsed...),
@@ -1120,7 +1078,6 @@ func (m *Module) restoreDocEvents(d *model.ColdDoc, inactivePages []int) int {
 }
 
 // coldcontextRecallHeadline 生成一条召回结果的首行：「时间跨度 · 来源 · 事件数 · 媒体数」。
-//
 // 为什么不用 Doc.Summary：那是 jieba 词袋（"来自 N 个来源的 M 条对话 涉及: ok"），
 // 零信息量。模型看到它无法判断这笔召回有没有用 —— 这正是 agent 几乎不用
 // coldcontext_query 的直接原因之一。
@@ -1175,7 +1132,6 @@ func coldcontextRecallHeadline(d *model.ColdDoc, eventCount int) string {
 }
 
 // coldcontextRecallPreview 取少量**真实正文**行，让模型即时判断相关性。
-//
 // 只取前 maxLines 行、每行截短：完整原文已在对话时序里（restoreDocEvents 回填），
 // 这里只是"先给你看一眼是什么"，不是全文。
 func coldcontextRecallPreview(d *model.ColdDoc, eventCount, maxLines int) string {

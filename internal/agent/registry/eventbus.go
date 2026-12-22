@@ -1,21 +1,15 @@
 package registry
 
 // eventbus.go —— **类型注册的 EventBus 入口**。
-//
 // ## 为什么载荷能携带真正的 Go 函数值（方案 B）
-//
 // 内置插件是**线程化**的：与内核同一进程、同一地址空间。它们拿到的是
 // `sdk.SDK` 的方法集，可以把自己的 Go 函数直接放进事件载荷。
 // 跨进程插件（lua / proc）只能送字符串 —— 它们**在结构上**就注册不出类型
 // （Construct 为空即被拒），不需要额外手段去挡。
-//
 // 所以"只对内置插件暴露"不是一句约定，而是两个机制叠加的**结果**：
-//
 //	① security.EventPolicy 允许发布这两条事件（否则内置插件也发不出）
 //	② 订阅侧再查 IsBuiltinPlugin（运行期事实，静态策略表表达不了）
-//
 // ## 为什么订阅侧还要再查一次
-//
 // 若某个外部插件能发同名字符串事件，它会得到一个"Construct 是 nil"的
 // 空注册 —— 那是一次无意义的越界，但**不该被静默接受**：报错能让人看见
 // 有人在试探边界。而更重要的理由：IsBuiltinPlugin 是运行期事实（插件可以
@@ -30,7 +24,6 @@ const (
 )
 
 // EventPayloadKey 是把 Descriptor 塞进事件载荷时用的键。
-//
 // ★ 为什么用固定键而不是把 Descriptor 摊平进载荷：事件载荷的**顶层键**
 //
 //	有数量上限（security.EventPolicy.MaxPayloadKeys），而 Descriptor 的
@@ -39,7 +32,6 @@ const (
 const EventPayloadKey = "descriptor"
 
 // RegisterRequest 是一条注册请求（内置插件构造后放进事件载荷）。
-//
 // ★ 与 Descriptor 分开的理由：需要额外携带**声明者**，以便错误文案
 //
 //	能指出是谁注册的、以及撤销时校验"只能撤自己注册的"。
@@ -51,10 +43,8 @@ type RegisterRequest struct {
 }
 
 // HandleRegisterEvent 处理一条 `agent.type.register` 事件。
-//
 // 返回 (声明者, 中立类型声明, 错误)。声明与错误分两路：调用方要先验
 // 声明者再交给组装器（两件事的责任不同）。
-//
 // ★ 本函数**不组装**：它只做"能不能收"的判定（内置插件 + 载荷形状）。
 //
 //	组装（造实例 / 挂回调）在内核模块 `kernelmod/agenttype` —— registry
@@ -76,7 +66,6 @@ func HandleRegisterEvent(eventType string, payload map[string]interface{}, isBui
 }
 
 // HandleUnregisterEvent 处理一条 `agent.type.unregister` 事件。
-//
 // alive 是该类型**当前存活实例**的 id 列表（由实例管理器给出）。
 // 非空 ⇒ 拒绝并列出 id（撤销会让实例的管理/销毁实现变成悬空调用）。
 func HandleUnregisterEvent(payload map[string]interface{}, alive []string) error {
@@ -88,11 +77,9 @@ func HandleUnregisterEvent(payload map[string]interface{}, alive []string) error
 }
 
 // decodeRegisterPayload 从事件载荷里取出**类型声明**。
-//
 // ★ 载荷里必须是**真正的 Go 值**（不是 map 反序列化来的）：函数值无法从
 // JSON 还原。拿到的若是 map，说明发布方是跨进程插件 —— 明确拒绝并说明原因，
 // 而不是静默当空注册。
-//
 // ★ 这里收的是**中立声明**（`pubsdk.AgentTypeDef`），不是内核的 Descriptor：
 //
 //	插件不认识内核类型，组装（含造实例）由 `kernelmod/agenttype` 做。

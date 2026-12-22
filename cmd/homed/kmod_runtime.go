@@ -19,9 +19,7 @@ import (
 )
 
 // RunKernelModules 装配全部内核模块（必须在 Group 0 串行段之后调用）。
-//
 // ## 为什么"加模块零中央清单"在这里成立
-//
 // 各模块在自己的文件夹里写 `func init() { kernelmod.Register(...) }`，
 // 由 `kernelmod/all` 统一引入编译。本函数只问注册表要模块，
 // **不认识任何具体模块**，也不含任何依赖清单。
@@ -34,24 +32,18 @@ import (
 type kernelAssembleHooks struct {
 	// BeforeRun 在**执行任何模块之前**调用（此时 syncbus 已创建、
 	// 全部设施已 MarkDeclared，但还没有一个就绪）。
-	//
 	// ★★ 为什么需要它（一个真实的设计缺口）：
-	//
 	// 插件调度器若在装配**完成之后**才挂到 syncbus 上，那么它提交插件时
 	// 全部设施早已就绪 ⇒ 每个声明了依赖的插件都"立即拉起"
 	// ⇒ **「声明提前启动」从未真正生效**（永远退化成同步全就绪）。
-	//
 	// 有了本回调，调度器在 **Run 之前**订阅 syncbus ⇒ 内核每完成一层
 	// 都会触发它重新评估 ⇒ 声明了 config 的插件不必等 agent 层。
 	BeforeRun func(bus *kstate.SyncBus) error
 
 	// OnLayerDone 在每层完成后调用（供 main 在 **plugin-host 就绪** 的那一刻
 	// 接上插件拉起动作）。
-	//
 	// ★★ 为什么必须是"每层"而不是"全部完成后"：
-	//
 	// 插件加载需要 **plugin.Registry**，而它是 plugin-host 模块的产物⇒ 插件**不可能**早于 plugin-host 被加载（这是硬约束）。
-	//
 	// ⇒ 声明了早期设施（config/llm）的插件完全没必要等那 35 秒。
 	//   在 plugin-host 就绪那一刻接上拉起动作，它们就能立刻起。
 	OnLayerDone func(idx int, layer []kernelboot.Module)
@@ -64,12 +56,9 @@ func RunKernelModules(ks *kstate.State, hooks kernelAssembleHooks) (*kstate.Sync
 	}
 
 	// ★★ 启动顺序来自**编译期产出的图**。
-	//
 	//	编译期：homed-depgraph 算好分层 → depgraph.bin（含层号）+ digest 注入二进制
 	//	运行期：**读**这份图 ⇒ 不自己算顺序
-	//
 	// 这样"启动顺序"是**编译期制品**，可审计（进 PR diff）、可离线校验。
-	//
 	// 缺失/损坏/漂移策略：
 	//   · dev（EmbeddedGraphHash 为空）：允许无图 ⇒ 回退运行期 Build（便于 go test/go run）
 	//   · 生产（有 hash）：必须有图，且 hash 必须匹配，且层号必须与声明一致
@@ -82,13 +71,10 @@ func RunKernelModules(ks *kstate.State, hooks kernelAssembleHooks) (*kstate.Sync
 	bus := kstate.NewSyncBus()
 
 	// ★★ 先把**全部模块声明的设施**登记为"内核注册过"，**再**调用 BeforeRun。
-	//
 	// 时序很关键：
-	//
 	//	BeforeRun（attach）：插件调度器提交声明 ⇒ 触发**拼错校验**
 	//	                      ⇒ 若此刻 known 为空，**所有声明都被误判为拼错**
 	//	MarkDeclared       ：把各模块的 Provides 登记进 known
-	//
 	// ⇒ 顺序必须是 **MarkDeclared → BeforeRun**。
 	//   （Run 内部也会 MarkDeclared，那是为了"装配中途失败也成立"，
 	//     与本处不冲突 —— MarkDeclared 幂等。）

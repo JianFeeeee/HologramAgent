@@ -1,7 +1,5 @@
 // Package kernelloop 是内核的**运行期事件循环**。
-//
 // ## 定位：**不是模块**
-//
 // 本包不进 `kernelmod` 注册表、不产生 `Provides`/`Requires` 边、不参与分层，
 // 也不在别人的 `Init` 里被构造。它是**装配完成之后**才开始转的运行期核心：
 // 拿同一张 `ks.Require` 设施表取能力，把已经装好的东西推动起来。
@@ -18,7 +16,6 @@
 //	健康心跳（StartHeartbeat）   触碰 <data>/heartbeat，供 guard 判定存活
 //
 // ## 与 agentloop 的边界
-//
 // agentloop（`internal/agent/agent` 里的 Loop 槽位）只管"把到手的输入变成一帧
 // 任务、跑本类型状态机、按契约产出"。它不碰路由、不碰设备、不碰刻度 ——
 // 那些全在本包。两者只通过**通道**与**投递口**交会，因此天然并行。
@@ -37,7 +34,6 @@ import (
 )
 
 // Loop 是运行期事件循环。
-//
 // 零值不可用：必须经 New 构造（内部有队列与注册表）。
 type Loop struct {
 	// events 是投递队列的通道（有界：满了就背压，不丢事件）。
@@ -71,12 +67,10 @@ type dispatchItem struct {
 }
 
 // PeriodicTask 是一个**由类型注册**的定时任务。
-//
 // ★ 参数是 name/interval/fn 而不是 `*agent.Agent`：定时器是内核的，
 // 它不该认识任何 agent 类型。类型模块在自己的装配点把 `a` 闭进 fn 里。
 type PeriodicTask struct {
 	// Owner 是登记这个任务的执行体（agent id 等）。空 = 内核自己的任务。
-	//
 	// ★ 为什么需要它：任务体通常闭包了某个 agent 的实例。
 	Owner    string
 	Name     string
@@ -85,19 +79,16 @@ type PeriodicTask struct {
 }
 
 // InputSink 是"某个 agent 从哪收输入"的登记项（输入路由用）。
-//
 // ★ 它只说一句话：**把这条输入交给这个 agent**。至于那个 agent 之后
 // 怎么处理（排队/抢占/覆盖/丢现场），全是该类型 agentloop 的事。
 type InputSink interface {
 	// Deliver 把一条输入交给该 agent。
-	//
 	// ★ 没有"中断还是排队"这个参数：**那是接收方的语义**。标签在
 	//   `evt.Payload["priority"]`（L1..L4 纯数据），由该类型的投递口自己解释。
 	Deliver(evt any)
 }
 
 // DefaultBacklog 是投递队列的默认容量。
-//
 // 有界是刻意的：无界队列会让"订阅者变慢"悄悄变成"内存涨到 OOM"。
 // 满了就阻塞发布者（背压），与输入队列同一纪律。
 const DefaultBacklog = 1024
@@ -119,10 +110,8 @@ func New(backlog int) *Loop {
 
 // Dispatch 实现 `kernelapi.EventDispatcher`：把一次**已过闸、已脱敏**的
 // 投递排进队列，由本循环的 worker 推动。
-//
 // ★ 为什么这里是阻塞入队而不是丢弃：事件是旁路信号，但"丢一条"会让
 // 状态面与诊断缓慢失真，且没人会发现。队列满时让发布者等 —— 那是可见的背压。
-//
 // ★ 为什么在队列满且已 Stop 时不阻塞：停机路径上必须能返回，否则
 // CloseAll 会卡在一个已经没人消费的队列上。
 func (l *Loop) Dispatch(evt *model.Event, handlers []model.Handler) {
@@ -179,7 +168,6 @@ func (l *Loop) deliver(item dispatchItem) {
 // ───────────────────────── 输入路由 ─────────────────────────
 
 // RegisterInputSink 登记"这个 agent 从哪收输入"（agent 启动时调用）。
-//
 // 重复登记覆盖：同名重建是常规操作（create → destroy → create）。
 func (l *Loop) RegisterInputSink(agentID string, s InputSink) {
 	if l == nil || agentID == "" || s == nil {
@@ -212,10 +200,8 @@ func (l *Loop) Sink(agentID string) (InputSink, bool) {
 }
 
 // RouteInput 把一条输入交给**持有该 inputch 的 agent**。
-//
 // owner 是 inputch 登记表里的归属（空 = 未分配，由根内核处理）。
 // 返回 true 表示已被某个 agent 的投递口接管，调用方不再处理。
-//
 // ★ 路由只做一件事：**按归属转发**。悬空（orphaned）与暂存（stash）的语义
 // 在通道登记表里（`io.ChannelRegistry`），不在这里 —— 本函数不认识它们，
 // 只按调用方给出的 owner 查表。
@@ -294,7 +280,6 @@ func (l *Loop) runPeriodic(t PeriodicTask, stopCh <-chan struct{}) {
 // ───────────────────────── 生命周期 ─────────────────────────
 
 // Start 启动运行期循环：投递 worker + 全部已登记定时任务。
-//
 // ★ 调用点必须是**装配完成之后**（kernelboot 报 MarkKernelComplete 之后）。
 // 它不是装配的一部分：装配期一行都不该因为它改。
 func (l *Loop) Start() {
@@ -324,7 +309,6 @@ func (l *Loop) Stop() {
 }
 
 // waitTimeout 等 WaitGroup 完成，超时就如实记日志并继续。
-//
 // 不能无限等：某个订阅者可能正在做慢 IO。超时后停机继续走 ——
 // 让一条慢 handler 拖住整个进程退出是更坏的结果。
 func waitTimeout(wg *sync.WaitGroup, timeout time.Duration, what string) {
@@ -338,7 +322,6 @@ func waitTimeout(wg *sync.WaitGroup, timeout time.Duration, what string) {
 }
 
 // InstallDispatcher 把本循环的投递 worker 挂到事件总线上。
-//
 // ★ 经 facility 表的**注入点**（`kernelapi.FacEventDispatch`）而不是拿裸总线：
 // 裸总线始终不出安全模块的手（第⑥次裁定）。本函数拿到的是
 // `kernelapi.EventDispatchSink`，只有一个 SetDispatcher 动作。
@@ -360,7 +343,6 @@ var _ kernelapi.EventDispatcher = (*Loop)(nil)
 // ───────────────────────── 输出事件的消费者 ─────────────────────────
 
 // OutputEvent 是"内核输出面"上的一条事件（供常驻消费者看）。
-//
 // ★ 为什么本包要定义它：常驻消费者（如"把 memory_candidate 写进文本记忆"）
 // 是**内核侧协调**的一部分。
 // 它们是运行期起点，不该再散落在装配点里各自起 goroutine。
@@ -378,7 +360,6 @@ type OutputSource interface {
 }
 
 // StopChan 返回循环的停止信号（供"随循环生灭"的常驻消费者共用）。
-//
 // ★ 只读用途：调用方 SELECT 它来退出，不许关闭它 —— 关闭权只在 Stop()。
 func (l *Loop) StopChan() <-chan struct{} {
 	if l == nil {
@@ -388,7 +369,6 @@ func (l *Loop) StopChan() <-chan struct{} {
 }
 
 // StartOutputConsumer 把一个常驻消费者挂到循环里（loop 停止时它一并退出）。
-//
 // ★ 语义：**推动**而不是"另起一个不受管的 goroutine"。消费者随循环生命周期，
 // 停机时统一收口 —— 这正是"装配点不该有运行期起点"的落点。
 func (l *Loop) StartOutputConsumer(name string, src OutputSource, handle func(OutputEvent)) bool {
@@ -426,7 +406,6 @@ func (l *Loop) StartOutputConsumer(name string, src OutputSource, handle func(Ou
 
 // Heartbeat 每 interval 触碰一个文件，供外部守护（guard/systemd）判定
 // 本进程是否存活/卡死。
-//
 // ★ 为什么心跳归事件循环：它是"内核还在转"的信号，不是"某个 agent 还在转"。
 //
 //	一个 agent 卡住不该让整个进程被 guard 杀掉；反过来，内核循环停了
@@ -437,7 +416,6 @@ type Heartbeat struct {
 	// Interval 是触碰间隔（<=0 用 5s 默认）。
 	Interval time.Duration
 	// Write 是每次心跳的写入动作。nil 时用默认实现（截断重写 `t=<unix>`）。
-	//
 	// ★ 为什么可注入：worker 侧还要在同一文件里维护 `cmd=` 行（guard 的控制
 	//   指令），那是部署细节，不该被写死进内核循环。
 	Write func(path string, now time.Time)
@@ -467,7 +445,6 @@ func (l *Loop) StartHeartbeat(hb Heartbeat) bool {
 }
 
 // defaultHeartbeatWrite 截断重写心跳文件（只保留当前一行）。
-//
 // 历史行没有读者：唯一读内容的是 guard 的 consumeHeartbeatCmd，它只关心
 // `cmd=` 行。累加会让文件随时间线性增长，而 mtime 语义不变。
 func defaultHeartbeatWrite(path string, now time.Time) {
@@ -480,7 +457,6 @@ func defaultHeartbeatWrite(path string, now time.Time) {
 }
 
 // UnregisterPeriodicByOwner 注销某个执行体登记的全部定时任务。
-//
 // 该执行体停下时必须调：任务体闭包了它的实例，继续跑就是悬空引用。
 func (l *Loop) UnregisterPeriodicByOwner(owner string) int {
 	if l == nil || owner == "" {
@@ -509,7 +485,6 @@ func (l *Loop) UnregisterPeriodicByOwner(owner string) int {
 }
 
 // taskStopCh 返回某个 owner 的停止通道（按 owner 共享一个）。
-//
 // 为什么按 owner 而不是按任务：一个 agent 的全部定时任务应当同时停 ——
 // 它们通常一起创建、一起销毁。
 func (l *Loop) taskStopCh(t PeriodicTask) <-chan struct{} {
@@ -537,7 +512,6 @@ var (
 )
 
 // SetCurrent 登记本进程正在跑的循环（装配完成后由 startRuntime 调用一次）。
-//
 // ★ 为什么需要全局可达：内核内部的消费方（agent 的输入路由、待投递的
 // 常驻消费者）要在运行期找到"推动者是谁"，但它们不该持有它 ——
 // 那是把运行期结构塞进模块字段（本设计一直在消除的形态）。

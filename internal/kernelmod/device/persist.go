@@ -1,27 +1,18 @@
 package device
 
 // persist.go —— **通道归属落盘**。
-//
 // # 为什么通道表必须落盘
-//
 // 现状：`ChannelRegistry` 有 12 个方法，**零 Save/Load**；`InputChannel.Owner` 只在内存里（`json:"owner"` 只是序列化字段，没人写盘）。
-//
 // # 为什么是 device 负责
-//
 // 通道归属是 device 的 io 通道管理能力的一部分（虚拟 device 的第②部分）。
 // 类型不碰通道接口，所以持久化只能由持有登记表的 device 做。
-//
 // 三家的分工：
-//
 //	plghost  → grants（插件表 + 工具表）
 //	device   → 出入通道表 + Owner
 //	类型     → 自己的 context.json / graph.db
-//
 // # 落盘范式
-//
 // 照抄 `agent/registry/persist.go`（已稳定使用 3 年）：
 // MkdirAll 0700 → MarshalIndent → 写 .tmp → os.Rename 原子提交。
-//
 // ★ 为什么必须走 .tmp + Rename：直接覆写在"写到一半崩了"时留下半截 JSON，
 // 而读侧只能看到"格式错"或更糟——读到**半个通道表**（有的归属丢了、有的还在）。
 // 原子提交保证读到的要么是旧完整版，要么是新完整版。
@@ -61,7 +52,6 @@ type persistedChannel struct {
 func channelsDir(dataDir string) string { return filepath.Join(dataDir, "channels") }
 
 // SaveChannels 把当前通道归属落盘（原子提交）。
-//
 // ★ 何时调：每次通道表操作**之后**（划入/悬空/接回/注销），
 //
 //	并且**先落盘、后通知** —— 否则订阅方拉到的是半成品状态。
@@ -127,10 +117,8 @@ func LoadChannels(dataDir string) ([]persistedChannel, error) {
 }
 
 // RestoreChannels 把落盘的归属写回登记表（启动时一次）。
-//
 // 语义：**只改归属**，不创建通道。通道必须由插件先注册出来 ——
 // 否则会凭空造出一个没人注册的通道（它的 Def / 能力位全空）。
-//
 // 返回 (恢复了, 跳过了)；跳过的是"落盘里有但当前未注册"的通道。
 func RestoreChannels(dataDir string, reg *agentIO.ChannelRegistry) (restored, skipped int) {
 	if dataDir == "" || reg == nil {
@@ -138,7 +126,7 @@ func RestoreChannels(dataDir string, reg *agentIO.ChannelRegistry) (restored, sk
 	}
 	recs, err := LoadChannels(dataDir)
 	if err != nil {
-		log.Printf("[device] %v（跳过通道归属恢复，避免把坏表当成空表）", err)
+		log.Printf("[device] %v (skipping channel ownership restore to avoid treating a corrupt table as empty)", err)
 		return 0, 0
 	}
 	for _, r := range recs {
@@ -166,7 +154,6 @@ func RestoreChannels(dataDir string, reg *agentIO.ChannelRegistry) (restored, sk
 }
 
 // pendingRestore 记录"等 ready 时再恢复"的落盘目录（Init 期设定）。
-//
 // ★ 为什么要等：通道必须由插件先注册出来。
 type pendingRestore struct {
 	dataDir string
@@ -184,7 +171,6 @@ func (d *Device) SetPendingRestore(dataDir string, reg *agentIO.ChannelRegistry)
 }
 
 // RestoreChannelsOnReady 在"插件与通道已全部就位"之后恢复归属（只执行一次）。
-//
 // 由装配侧在 `EventToolsReady` 上调用（与子实例恢复同一处）。
 // 返回 (恢复了, 跳过了)。
 func (d *Device) RestoreChannelsOnReady() (int, int) {

@@ -1,19 +1,13 @@
 package worker
 
 // type.go —— **工作式子类型**的注册项（Descriptor）。
-//
 // ## 为什么它必须是注册项（而不是"父调一个工具就起 goroutine"）
-//
 // 用户反复裁定：父子通信只有两条协议
-//
 //	父 → 子   admin_child(type, action, meta, arg) + admin_child_help + admin_child_list
 //	子 → 父   CallParent(level, kind, text, meta)
-//
 // 现在创建工作式子 = `admin_child(type="worker", action="create", arg={task, ...})`
 // → 本包的 `Construct` → 走内核骨架建实例。
-//
 // ## 工作式子**不是**长期驻留的
-//
 // 它是一次性局部执行体：跑完就退役。所以它不注册长期运行期循环
 // （`RuntimeHooks.Start/Stop` 只做最小接线）。
 
@@ -45,7 +39,6 @@ func workerDescriptor() registry.Descriptor {
 			// ★ 类型固有禁用：
 			//   registry.Instantiate 收口时与父的六档一起交给 device 合并，
 			//   定义侧渲染与执行侧拦截都问 device —— 类型不再自己判。
-			//
 			//   admin_child  子不能再起子（会无限递归）
 			//   plgreload    插件重载是内核级动作，只有父能触发
 			//   output_send__* 结果回父（child_result），子直接对用户说话会与父串台
@@ -108,7 +101,6 @@ func workerDescriptor() registry.Descriptor {
 }
 
 // hostRoot 从 `registry.Host` 取根 agent（实例管理器的宿主）。
-//
 // ★ 与 resident/rtchild 的 `Of(host)` 同一形态：注册表只给 Host 接口，
 //
 //	类型自己断言回实例管理器再取根 agent —— 注册表不认识任何具体类型。

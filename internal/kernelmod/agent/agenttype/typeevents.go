@@ -1,7 +1,6 @@
 package agenttype
 
 // typeevents.go —— 内核订阅「类型注册 / 撤销」事件。
-//
 // eventbus 是内核模块之间的通信通道，与 agent 无关。类型表是内核的，
 // 所以订阅与处理都必须在**内核模块**里，不在任何 agent 类型包。
 
@@ -22,7 +21,6 @@ var (
 )
 
 // SubscribeTypeEvents 订阅类型注册/撤销事件（内核装配期一次，幂等）。
-//
 // aliveOf 给出某类型的存活实例 id（撤销仍有实例的类型必须被拒）。
 // 实例表归内核，所以由内核注进来 —— 本包不持有实例表。
 func SubscribeTypeEvents(ks *kstate.State, aliveOf func(typeName string) []string) func() {
@@ -42,7 +40,7 @@ func SubscribeTypeEvents(ks *kstate.State, aliveOf func(typeName string) []strin
 	assemblerAny, _ := ks.Require(kernelapi.FacAgentTypeHost)
 	assembler, _ := assemblerAny.(*Host)
 	if assembler == nil {
-		log.Printf("[agenttype] type events not subscribed: 组装器未就绪")
+		log.Printf("[agenttype] type events not subscribed: assembler not ready")
 		return func() {}
 	}
 

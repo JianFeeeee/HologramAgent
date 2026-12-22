@@ -173,8 +173,6 @@ export struct PluginDetailPane {
   }
 
   build() {
-    // 单一根节点：与原来作为 @Builder 直接铺在 SubPageLayer 的 Column 里同构，
-    // 保持 alignItems Start，避免文本被默认居中对齐。
     Column() {
     if (this.busy) {
       Row() {

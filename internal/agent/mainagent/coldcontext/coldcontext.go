@@ -29,37 +29,27 @@ import (
 type ChannelCleaner = kernelapi.ChannelCleaner
 
 // ColdDoc — 记忆文档：由上下文提炼而来
-//
 // ## L1/L2 同构
-//
 // 文档的主体是 **Events**（事件列表），与 RelevanceContext 的事件列表同一结构。
 // 区别不在形态，而在是否被直接投喂给模型：L1 进 system prompt 时序，L2 要经召回才进去。
-//
 // Content 只是**渲染视图**（供摘要、人工阅读、SDK 的 ColdDoc.Content 字段），
 // 不是原文载体。原文在 Events 里，正文内联在文本块里。
 
 // ColdEvent 是一条被 L2 持有的**原始事件**，与 L1 的 ContextEvent 同构。
-//
 // ★ 为何正文不在字段里、而在块里
-//
 // 正文（含多媒体正文）内联在块里：文本块的 Text 是正文，媒体块的 Data 是字节。
 // 事件只是块的容器。因此本结构**不重复存一份正文字符串** ——
 // 那会出现「块里的正文」与「字段里的正文」两份真相。
-//
 // 读原文 = 读 Blocks 里文本块的 Text。
 
 // HasEvents 报告该文档是否持有可逐条回填的原始事件。
-//
 // 存量文档（Events 引入之前归档的）没有它 —— 调用方必须据此降级到
 // 「把 Content 塞进一条事件」，而不是假装能回填。
 func HasEvents(d *ColdDoc) bool { return colddoc.HasEvents(d) }
 
 // coldcontextVectorAlgoVersion 是**文档向量算法**的版本标记。
-//
 // 为什么必需：DenseFP 只记录"哪个向量空间（模型）"，不记录"用什么文本算的"。
-//
 // 所以把算法版本编进 DenseFP：算法一变，指纹后缀变，存量自动重算一次。
-//
 // 变更记录：
 //
 //	v1  初版：VectorizeDense(Summary + Content)
@@ -67,16 +57,13 @@ func HasEvents(d *ColdDoc) bool { return colddoc.HasEvents(d) }
 const coldcontextVectorAlgoVersion = "v2"
 
 // Store — 文档记忆存储。
-//
 // 主路径：denseSpace（稠密向量，与媒体共享的统一空间）。
 // Fallback：tfidf（TF-IDF 倒排索引，仅稠密空间不可用时加载）。
-//
 // ★ 关于 fallback 的定位（不要误删）：
 //
 //	它是「稠密空间没加载」时的兜底，**不是**「词袋当语义」的第二套真相。
 //	设计要求（ARCHITECTURE「向量层级：统一多模态空间（主）→ 词嵌入 → TF-IDF（回退）」）
 //	明确保留这条降级链：模型不可用时服务不能整个失去检索能力。
-//
 //	★ 但它**绝不能**是主路径：一旦稠密空间可用，jieba 词袋就不该参与
 type Store struct {
 	dir   string
@@ -184,7 +171,6 @@ func (s *Store) BuildDenseIndex(ds kernelapi.MultimodalSpace) {
 }
 
 // denseFor 计算文档的稠密向量：**事件正文** ⊕ 同事件媒体块的向量。
-//
 // ## 为什么不能用 Summary
 //
 //	来自 1 个来源的 1 条对话 (src0) 涉及: 用户, 提问
@@ -192,13 +178,10 @@ func (s *Store) BuildDenseIndex(ds kernelapi.MultimodalSpace) {
 //
 // 这与设计直接矛盾：ARCHITECTURE 写的是「统一多模态空间（主）」，而
 // Summary 属于主路径的输入，却由最末一级的词法分词产出。
-//
 // ## 媒体怎么办：不需要单独生成摘要
-//
 // 媒体块与文本块**在同一事件内**（ColdDoc.Events[i].Blocks），事件的正文进入
 // 向量即覆盖了它的语义。为媒体单独生成描述正是 CAS 时代「描述式索引」
 // 的错误（描述是模型生成的二手信息），已在 v1.2.0 整体拆除，不重走。
-//
 // 若将来要「按图搜图」，那是视觉路（RecallBlocks 读块自己的向量）的职责，
 // 已有独立通路，与本函数无关。
 func (s *Store) denseFor(doc *ColdDoc) []float64 {
@@ -231,7 +214,6 @@ func (s *Store) denseFor(doc *ColdDoc) []float64 {
 }
 
 // vectorFingerprint 返回「向量空间指纹 + 文档向量算法版本」。
-//
 // 只比空间指纹不够：换算法（同一模型、不同输入文本）时必须触发重算，
 // 否则存量数据永远停留在旧算法的结果上。
 func (s *Store) vectorFingerprint() string {
@@ -242,7 +224,6 @@ func (s *Store) vectorFingerprint() string {
 }
 
 // coldcontextTextForVector 取文档用于向量化的文本：**正文**。
-//
 // 有 Events 时按事件顺序拼原文（来自块里的正文）；无 Events 的存量文档
 // 退回 Content（渲染视图，但仍是原文最接近的载体）。
 // 绝不含 Summary —— 那是 jieba 词袋，会把全库拉向同一方向。
@@ -337,9 +318,7 @@ func (s *Store) ContextToColdContext(source string, entries []ContextEntry, embe
 	}
 
 	// ★★ 原文落位：正文进块，事件列表成为文档主体（L1/L2 同构）
-	//
 	// 现在事件逐条保留，正文各自成为文本块（内联在块的 Text 里）。
-	//
 	// Content 只是渲染视图（见 contentFromEvents），不是原文载体。
 	events := docEventsFromEntries(entries)
 	content := contentFromEvents(events)
@@ -400,13 +379,10 @@ func (s *Store) ContextToColdContext(source string, entries []ContextEntry, embe
 
 // Consume 向量相似度查询并移除文档
 // Peek 检索匹配的文档，**只读不删**。
-//
 // ## ★ 为什么必须有它
-//
 // 「消费式检索」把「取回」和「删除」绑成一个不可分的动作，于是删除这个
 // **不可逆步骤**发生在确认之前。这正是第四个病：回灌失败
 // 就三层都不在了。
-//
 // 现在拆成两阶段：
 //
 //	docs := coldcontextStore.Peek(query, topK)      // ① 只读
@@ -454,10 +430,8 @@ func (s *Store) searchLocked(text string, topK int) []*ColdDoc {
 }
 
 // Consume 检索并**立即删除**匹配的文档。
-//
 // ⚠️ 保留它只为兼容：**新代码必须用 Peek + 确认 + Remove**。
 // 用 Consume 就是「先删后灌」，回灌失败即永久丢数据（见 Peek 的说明）。
-//
 // 现存调用点已全部改为两阶段（coldcontext_query）。本方法留给
 // 尚未迁移的测试与外部工具，且注释里标明它是错的用法。
 func (s *Store) Consume(text string, topK int) []*ColdDoc {
@@ -649,7 +623,6 @@ func (s *Store) Dirty() bool {
 }
 
 // NoteArchiveFailure 记录一次归档失败，返回累计次数。
-//
 // 同时把 dirty 置真，让下一次 flush 把新计数写进文档 JSON。
 func (s *Store) NoteArchiveFailure(id, reason string) int {
 	s.mu.Lock()
@@ -748,7 +721,6 @@ func (s *Store) flushLocked() {
 // ToolResultItem 是一条工具结果。
 
 // ToolCallItem 是一次工具调用的完整记录（含参数与配对键）。
-//
 // 与 internal/agent/agent.ToolCalls 的字段逐字对应。
 // L2 之所以也要存它：回灌（coldcontext_query）要把事件原样插回 L1，
 // 若 L2 缺参数，回灌后「这一页的 call 侧是空的」，页化与配对校验都失效。
@@ -770,7 +742,6 @@ func blocksFromEntries(entries []ContextEntry) []memory.MemoryBlock {
 }
 
 // summarizeEntries 生成文档摘要 —— **纯展示用**，不参与任何向量计算。
-//
 // 现在改为取**首条事件的正文开头**：那是真实内容，可读、可判断。
 // 仍然只是展示视图 —— 原文在 Events 的文本块里，摘要是它的短引用。
 func summarizeEntries(entries []ContextEntry, cleanText func(string) string, toolCleanFn func(name, output string) string, channelCleaner ChannelCleaner) string {
@@ -844,13 +815,11 @@ func simpleHash(s string) string {
 }
 
 // L1 ↔ L2 的块级互转
-//
 // 设计前提：正文（含多媒体正文）内联在块里，事件只是块的容器。
 // 因此归档 = 把事件正文落成文本块 + 保留事件原有的媒体块；
 // 召回 = 从块读回正文，按原时间戳插回 L1。
 
 // entryTextBlockID 由「事件身份 + 正文角色」派生文本块 ID。
-//
 // 为何不能像原句块那样只用内容派生：
 //
 //	SentenceBlockID(sha256(text)) 会让**两句话恰好相同**的正文合并成一个块。
@@ -872,14 +841,12 @@ func entryTextBlockID(evtTS time.Time, source, role, text string) string {
 }
 
 // TextBlockRole 标记文本块在一对事件里的角色。
-//
 // 正文各自一块（不是 Input+Response 合成一块），为的是两段内容能
 // **分别按自己的向量被检索**：用户的提问与模型的回答语义常常不同。
 const (
 	TextBlockRoleInput    = colddoc.RoleInput
 	TextBlockRoleResponse = colddoc.RoleResponse
 	// TextBlockRoleReasoning 标记 llm_round 页里的**思考内容**块。
-	//
 	// 单独一类（而不是并进 response）的理由：回灌时要把它们放回不同字段
 	// （ContextEvent.ReasoningContent vs .Response）。合并后回灌会把思维链
 	// 当成正式回复发给模型。
@@ -887,7 +854,6 @@ const (
 )
 
 // docBlocksForEntry 把一条上下文事件落成「文本块 + 媒体块」的块列表。
-//
 // 顺序约定（回填时按此对称解读）：
 //
 //	Input 文本块（若有）→ Response 文本块（若有）→ 媒体块…
@@ -901,22 +867,18 @@ func docBlocksForEntry(e ContextEntry) []memory.MemoryBlock {
 	}
 
 	// 文本块：正文内联在 Text 里，不带向量。
-	//
 	// 为什么不在这里算向量：L2 的检索向量由 ColdDoc.denseFor 用整篇文档文本算一次，
 	// 单条事件的文本块不参与 L2 召回（它是回填用的载体）。
 	// 这与「向量只算一次」一致 —— 不在迁移路径上重算。
 	// ★★ 段页式身份
-	//
 	// 段 Frame = 一条事件（一次完整任务），用事件时间戳作帧号（不另造自增 id）。
 	// 页 Page  = 一次完整往返：
 	//            · llm_round  —— 用户输入 → 模型输出
 	//            · tool_round —— 工具调用 → 工具结果（靠 CallID 配对）
-	//
 	// 为什么必须带上这些字段（否则 L2 里全是"无页"块）：
 	// 回灌时要把块还原成配对正确的事件；没有页身份就只能靠位置猜，
 	// 而「assistant(tool_calls) 后面必须紧跟配对齐全的 tool 消息」
 	// 是上游硬要求 —— 猜错就是 HTTP 400。
-	//
 	// 帧内页序约定：llm_round 恒为第 1 页，工具轮按 ToolCalls 顺序 2..n+1。
 	// 同一帧的所有页共享同一个 FrameTS（铁律：块不跨帧）。
 	frameTS := now
@@ -950,11 +912,9 @@ func docBlocksForEntry(e ContextEntry) []memory.MemoryBlock {
 		})
 	}
 	// 思考块：与 Response 同属 llm_round 第 1 页，但**单独一块、独立向量**。
-	//
 	// 为何必须落进 coldcontext：
 	// 决策依据、排除掉的选项、"先查 A 再查 B"的因果链常常只在思考里。
 	// 只存 Response ⇒ 召回后只能答出"做了什么"，答不出"为何这么做"。
-	//
 	// 为何不并进上面的 Response 块：回灌时两者要放回**不同字段**
 	// （ContextEvent.ReasoningContent vs .Response）；合并后回灌会把
 	// 思维链当成正式回复发给模型。
@@ -974,7 +934,6 @@ func docBlocksForEntry(e ContextEntry) []memory.MemoryBlock {
 	}
 
 	// 工具轮：每个 toolcall 与它的 result 构成一页。
-	//
 	// call 侧正文 = 参数（JSON 形式）；response 侧正文 = 工具输出。
 	for i := range e.ToolCalls {
 		tc := &e.ToolCalls[i]
@@ -1018,7 +977,6 @@ func docBlocksForEntry(e ContextEntry) []memory.MemoryBlock {
 }
 
 // toolCallPageText 把一次工具调用渲染成页的 call 侧正文。
-//
 // 优先用解析后的参数（结构清晰）；没有则退回原始 JSON。
 // 两者都没有时返回空 —— 调用方据此决定不建 call 块
 // （而不是造一个只有工具名的空块，那会让「页是完整的」变成谎话）。
@@ -1038,7 +996,6 @@ func toolCallPageText(tc *ToolCallItem) string {
 }
 
 // matchToolResult 按配对键找出这次调用的结果。
-//
 // 配对顺序（从强到弱）：
 //  1. CallID 相同 —— 唯一可靠的配对（并行调用必须靠它）
 //  2. 名字相同 —— 存量数据没有 CallID 时的降级
@@ -1065,7 +1022,6 @@ func matchToolResult(results []ToolResultItem, tc *ToolCallItem) (string, bool) 
 }
 
 // entryToolBlockID 派生工具页的块 ID。
-//
 // 与 entryTextBlockID 同构（事件身份 + 页 + 角色 + 正文），
 // 额外掺入页序与 CallID：同一事件里两次并行调用可能正文相同，
 // 若只按正文派生就会**合成一块**，页就少了一半。
@@ -1087,7 +1043,6 @@ func entryToolBlockID(evtTS time.Time, source string, page int, role memory.Bloc
 
 // blocksToEntry 是 docBlocksForEntry 的逆操作：从块列表读回事件的
 // Input / Response 正文与它持有的块。
-//
 // 识别规则：文本块按 ID 前缀里的角色区分（Input 在前、Response 在后），
 // 其余块（媒体/未知来源的文本块）原样作为「事件持有的块」返回。
 func blocksToEntry(ev *ColdEvent) (input, response string, held []memory.MemoryBlock) {
@@ -1096,7 +1051,6 @@ func blocksToEntry(ev *ColdEvent) (input, response string, held []memory.MemoryB
 }
 
 // blocksToEntryWithReasoning 是 blocksToEntry 的完整形态，额外还原思考内容。
-//
 // 为何不直接改 blocksToEntry 的签名：它被 8 个调用点使用，其中只有
 // 回灌（restoreDocEvents）与 L3 蒸馏需要 reasoning。改签名会让 6 个
 // 不需要它的调用点跟着改——那种改动会淹没真正的语义变化。
@@ -1121,7 +1075,6 @@ func blocksToEntryWithReasoning(ev *ColdEvent) (input, response, reasoning strin
 			// ★ 工具页的块**不是**事件的"持有块"，而是 ToolCalls/ToolResults
 			//   的页级表示（P2 派生出来的）。若把它当持有块塞回去，
 			//   回灌后事件会多出一堆无关块，且下次归档再派生一遍 ⇒ 越滚越多。
-			//
 			//   权威数据仍是 ev.ToolCalls / ev.ToolResults，
 			//   这里只是跳过（不重建），避免双份事实源。
 			continue
@@ -1146,7 +1099,6 @@ func docEventsFromEntries(entries []ContextEntry) []ColdEvent {
 	out := make([]ColdEvent, 0, len(entries))
 	for _, e := range entries {
 		// ★ 时间戳先归一化，否则块 ID 与事件时间会失配。
-		//
 		// 成因：docBlocksForEntry 内部的 now 在 e.Timestamp 为零时退化成 time.Now()，
 		// 而 ColdEvent.Timestamp 保持零值 ⇒ 块 ID 是基于“现在”算的，
 		// 回读却拿零值时间重算 ⇒ 哈希不等 ⇒ isEntryTextBlock 永远不认，
@@ -1173,7 +1125,6 @@ func docEventsFromEntries(entries []ContextEntry) []ColdEvent {
 }
 
 // flattenEventBlocks 取事件列表里全部块（去重后的并集），供 ColdDoc.Blocks 使用。
-//
 // 它是视图：真实归属在 Events[i].Blocks 里。之所以仍要扁平化，
 // 是因为向量融合、L3 蒸馏、存量兼容三条路都按「文档持有哪些块」工作。
 func flattenEventBlocks(events []ColdEvent) []memory.MemoryBlock {
@@ -1193,11 +1144,9 @@ func flattenEventBlocks(events []ColdEvent) []memory.MemoryBlock {
 }
 
 // contentFromEvents 用事件正文渲染出 ColdDoc.Content。
-//
 // ★ 这是**视图**，不是原文：它为了让摘要/人工阅读/SDK 的 ColdDoc.Content 有东西可看，
 // 也为了让存量逻辑（依赖 Content 做摘要与 TF-IDF）继续工作。
 // 原文永远以 Events[i].Blocks 里文本块的 Text 为准。
-//
 // 为什么视图里也**不截断**：视图可以比原文简洁，但不该主动丢掉信息——
 // 真正决定给模型看多少的是渲染层（按 token 预算），不是存储层。
 func contentFromEvents(events []ColdEvent) string {
@@ -1217,7 +1166,6 @@ func contentFromEvents(events []ColdEvent) string {
 }
 
 // InOut 从一条 L2 事件读回它的 Input 正文、Response 正文与持有的块。
-//
 // 这是 blocksToEntry 的导出形态：L1（agent/core）需要它来回填 ContextEvent，
 // 而正文住在块里，所以必须由本包解读块的角色与归属。
 func InOut(ev *ColdEvent) (input, response string, held []memory.MemoryBlock) {
@@ -1225,11 +1173,9 @@ func InOut(ev *ColdEvent) (input, response string, held []memory.MemoryBlock) {
 }
 
 // InOutWithReasoning 与 InOut 相同，但额外读回思考内容。
-//
 // 用在哪里：需要把事件**完整还原**成 ContextEvent 的地方（L2 回灌、L3 蒸馏）。
 // 这些地方如果只拿 InOut，回填出的事件就没有 ReasoningContent，
 // 于是再次裁下时思维链就永久丢了。
-//
 // 为何不把 InOut 直接改成多返回值：它被 8 个调用点用，而其中只有 2 处
 // 需要思考内容。让另外 6 处跟着改，只会把"哪些地方真的关心思考"
 // 这个信号淹没在一堆样板修改里。

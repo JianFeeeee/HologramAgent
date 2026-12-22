@@ -1,5 +1,4 @@
 // Package embedding defines the public SPI for dense multimodal embedding providers.
-//
 // The HologramAgent core depends only on this package. Model runtimes, tokenizers,
 // preprocessing, media decoding, and model-specific configuration belong in
 // provider packages registered with Register.
@@ -36,7 +35,6 @@ const (
 )
 
 // Input is the model-neutral request passed to a provider.
-//
 // Data is deliberately opaque to the core. MIME describes the encoding; the
 // selected provider owns decoding, frame sampling, preprocessing, and all
 // other model-specific interpretation. Text is used for textual inputs.

@@ -28,7 +28,6 @@ import json
 import sys
 from pathlib import Path
 
-
 def load(d: str) -> dict:
     p = Path(d) / "results.json"
     if not p.exists():
@@ -39,7 +38,6 @@ def load(d: str) -> dict:
     except (OSError, json.JSONDecodeError) as exc:
         print(f"读 {p} 失败: {exc}", file=sys.stderr)
         sys.exit(2)
-
 
 def fmt(n, suffix: str = "") -> str:
     if n is None:
@@ -54,10 +52,8 @@ def fmt(n, suffix: str = "") -> str:
         return f"{n / 1000:.1f}k{suffix}"
     return f"{n:.0f}{suffix}"
 
-
 def rate(v) -> str:
     return "—" if v is None else f"{v * 100:.1f}%"
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="两个 harness 的标定结果并排对比")
@@ -157,7 +153,6 @@ def main() -> int:
         p.write_text(text + "\n", encoding="utf-8")
         print(f"\n已写: {p}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

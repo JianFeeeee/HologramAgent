@@ -1,7 +1,7 @@
 /**
  * 聊天消息流：列表 + 顶栏遮罩 + 底部淡出遮罩 + 滚动/懒加载。
  *
- * 从 pages/ChatPage.ets 抽出（原来是 ChatBody 里除悬浮输入区之外的三层）。
+ * 从 pages/ChatPage.ets 抽出。
  * 消息数组来自 common/ChatStore.ets：用版本号 K_CHAT_REV 订阅，
  * 版本变化时重取一次快照（数组引用每次都是新的，ForEach 的渲染语义
  * 与拆分前 this.messages = this.messages.slice() 完全一致）。
@@ -43,7 +43,6 @@ export struct ChatStream {
   aboutToAppear(): void {
     this.messages = chatStore.messages();
     // 首帧如果已经有消息（历史加载先于本组件挂载完成），必须自己滚到底。
-    //
     // 为何必须补这一下：@Watch 只在值**变化**时触发，不触发初始值。
     // ChatPage.aboutToAppear 里 loadHistory() 是异步的，若它在 ChatStream
     // 构造之前就完成了，requestScroll 递增的 chatScrollRev 就成了“挂载前
@@ -81,11 +80,7 @@ export struct ChatStream {
 
   private scrollToBottom(): void {
     this.autoScrolling = true;
-    // 多次重试：内容高度是消息数组更新后**若干帧内**才逐步确定的，
-    // 长历史 / Markdown / 思考卡 / 工具卡布局都慢。旧实现只重试到 260ms，
-    // 长历史下那一次仍落在“当时”的底部（用户看到的是加载完停在中间）。
-    // 用递增间隔重试到 ~1s，让后几帧的布局增长也跟得上。
-    //
+    // 多次重试：内容高度是消息数组更新后**若干帧内**才逐步确定的，长历史 / Markdown / 思考卡 / 工具卡布局都慢。
     // scrollRev 变化时旧一轮的定时器不能继续干预新滚动，用世代号作废。
     const gen: number = ++this.scrollGen;
     const delays: number[] = [50, 120, 220, 360, 550, 800];
@@ -218,7 +213,6 @@ export struct ChatStream {
       .height('100%')
 
       // 层1.05：空态 —— 未连接后端时给出明确的“去设置连接”入口。
-      //
       // 为什么必须有：全新安装时聊天页只有一条空列表 + 输入框，用户看不到
       // 任何连后端的入口（入口在设置页的二级页里，很容易找不到）。
       if (this.messages.length === 0 && !this.loading) {

@@ -1,22 +1,16 @@
 package update
 
 // 安装形态与升级能力**探测**。
-//
 // ## 为什么必须有这一层
-//
 // 同一次升级，在不同安装形态下的正确做法完全不同：
-//
 //	deb/rpm  → 文件归包管理器所有。直接替换会让 dpkg/rpm 数据库与实际文件
 //	           不一致：下次 `apt upgrade` 会把改动覆盖回去，或者报
 //	           "本地文件被修改"并拒绝升级。**必须交给包管理器**。
 //	tar      → 没有包管理器，自己替换是正确做法。
 //	container→ 容器文件系统是镜像的一部分，重启即还原。**升级必须重拉镜像**。
-//
 // 在这层存在之前，`Apply` 只有一条路（直接替换二进制），于是在 deb 形态下
 // 它要么因权限失败、要么（以 root 运行时）悄悄把包管理器数据库搞脏。
-//
 // ## 为什么不是"猜路径"
-//
 // 判定标准全部来自**可观测的系统事实**（dpkg 的 info 目录、rpm 数据库、
 // 容器标记文件），而不是"二进制在 /usr/bin 所以大概是 deb"这类推断。
 // 推断错了的后果是选错升级通道 —— 而这类错误在生产上极难反查。
@@ -51,7 +45,6 @@ const (
 	// KindSource 表示从源码直接运行（dev 环境）。
 	KindSource InstallKind = "source"
 	// KindUnknown 表示探测不出来。
-	//
 	// ★ 它的语义是「不知道」，**不是**「没有包管理器所以大概是 tar」。
 	//   调用方拿到 Unknown 必须拒绝自动升级，而不是退回一条猜的路径。
 	KindUnknown InstallKind = "unknown"
@@ -69,7 +62,6 @@ const (
 )
 
 // HasKernel 报告该变体是否包含内核二进制。
-//
 // client 包没有 homed ⇒ 它的「升级」不涉及内核，任何内核 OTA 对它都不适用。
 func (v Variant) HasKernel() bool {
 	return v != VariantClient && v != VariantUnknown
@@ -86,7 +78,6 @@ type Capabilities struct {
 	ServiceUnit string      `json:"service_unit,omitempty"`
 
 	// CanWriteBin 报告当前进程能否**直接替换**二进制。
-	//
 	// ★ 这是"能不能自己动手"的唯一判定标准。为 false 时绝不能尝试替换：
 	//   失败会在替换中途发生（例如 depgraph 已换、homed 没换），
 	//   留下一个不一致的安装。
@@ -111,7 +102,6 @@ const (
 )
 
 // Channel 决定本机该走哪条升级通道。
-//
 // 「能写文件」不等于「该写文件」。dpkg 记录了每个受管文件的校验和，
 // 绕过它替换的后果：
 func (c Capabilities) Channel() UpgradeChannel {
@@ -131,7 +121,6 @@ func (c Capabilities) Channel() UpgradeChannel {
 }
 
 // UpgradeCommand 返回本机**应当执行**的升级命令（给人看的）。
-//
 // 空串表示“没有可建议的命令”（container/source/unknown）。
 func (c Capabilities) UpgradeCommand(target string) string {
 	switch c.Channel() {
@@ -151,11 +140,9 @@ func (c Capabilities) UpgradeCommand(target string) string {
 		return "homed-upgrade -apply   # 本机安装形态允许自替换"
 	case ChannelUnsupported:
 		// ★ tar 但目录不可写（最常见的本机形态）也必须给命令。
-		//
 		// 此时 Channel() 返回 Unsupported（因为不能自替换），但**升级
 		// 本身是可行的** —— 只需提权。返回空串会让用户看到“无法升级”
 		// 却不知道下一步做什么，而实际上一行 sudo 就解决了。
-		//
 		// 判定标准：形态是 tar 且唯一障碍是权限。
 		if c.Kind == KindTar && strings.Contains(c.Reason, "没有写权限") {
 			return "sudo homed-upgrade -apply   # 需要提权：服务以非 root 运行，动不了 " + filepath.Dir(c.BinPath)
@@ -167,11 +154,9 @@ func (c Capabilities) UpgradeCommand(target string) string {
 }
 
 // Detect 探测本机安装形态与能力。
-//
 // binPath 为空时取当前进程的内核二进制路径。**这个兜底只适用于本进程
 // 就是 homed 的情形**（kernelmod 启动路径）；外部工具（homed-upgrade）
 // 必须自己解析并显式传入，否则会把“自己”当成内核。
-//
 // 任何一步探测失败都不会 panic：返回已确定的字段 + Unknown/空值。
 func Detect(binPath, dataDir string) Capabilities {
 	if binPath == "" {
@@ -204,7 +189,6 @@ func Detect(binPath, dataDir string) Capabilities {
 }
 
 // inContainer 判断是否运行在容器里。
-//
 // 用容器运行时留下的标准标记（Docker 的 /.dockerenv、Podman/CRI-O 的
 // /run/.containerenv）。**不用** /proc/1/cgroup 里的 "docker" 字样：
 // systemd-nspawn、WSL2、以及某些嵌套 cgroup 环境会误判。
@@ -218,7 +202,6 @@ func inContainer() bool {
 }
 
 // detectPackageKind 判断二进制是否归包管理器所有，并返回包名。
-//
 // 判定标准是**文件属主记录**，不是路径：
 //   - dpkg 把每个包的文件清单写在 /var/lib/dpkg/info/<pkg>.list
 //   - rpm 有 rpm 命令可查
@@ -232,7 +215,6 @@ func detectPackageKind(binPath string) (InstallKind, string) {
 		return KindRPM, name
 	}
 	// 无包管理器记录：区分“源码编译产物”与“tar 解包安装”。
-	//
 	// ★ 只认 go build 的临时目录形态（/go-build<N>/），**不能用** "/tmp/"。
 	//   那条太宽了：用户把 tar 包解到 /tmp 试装、或 CI 在 /tmp 里跑
 	//   集成测，都会被误判成“源码运行”而拒绝升级。判定标准必须指向
@@ -244,7 +226,6 @@ func detectPackageKind(binPath string) (InstallKind, string) {
 }
 
 // isGoBuildTempPath 判断路径是否是 `go run`/`go test` 的临时产物。
-//
 // 形态：<tmpdir>/go-build<digits>/b001/exe/<name>
 // 只匹配这个结构，不匹配“放在 tmp 下”。
 func isGoBuildTempPath(p string) bool {
@@ -262,7 +243,6 @@ func isGoBuildTempPath(p string) bool {
 }
 
 // dpkgOwner 在 dpkg 数据库里查 binPath 属于哪个包。
-//
 // 直接扫 info 目录里以本仓包名前缀开头的 .list，比 exec dpkg -S 更快
 // 且不依赖 dpkg 可执行文件（容器里常被精简掉）。
 func dpkgOwner(binPath string) string {
@@ -316,7 +296,6 @@ func rpmOwner(binPath string) string {
 }
 
 // detectVariant 从安装布局推断变体。
-//
 // 判定标准用**文件存在性**（包内容），不用包名：包名里的变体后缀
 // 在迁移/改名后未必可靠，而"有没有 GUI / hmapdev / 模型"是事实。
 func detectVariant(binPath string) Variant {
@@ -351,7 +330,6 @@ func detectVariant(binPath string) Variant {
 }
 
 // canReplaceBinary 判定能否直接替换二进制，并给出不可行的原因。
-//
 // 四个条件全部满足才允许：
 //  1. 不是包管理器拥有的文件（否则会破坏数据库一致性）
 //  2. 不在容器里
@@ -379,7 +357,6 @@ func canReplaceBinary(kind InstallKind, binPath string) (bool, string) {
 }
 
 // dirWritable 报告能否在 dir 里创建/改名文件。
-//
 // ★ 必须测**目录**而不是文件：原子替换用的是 rename，它要求的是
 //
 //	目录写权限。文件本身可写但目录不可写时，rename 依然失败。
@@ -400,7 +377,6 @@ func dirExists(p string) bool {
 }
 
 // runQuiet 执行一个只读查询命令，返回 stdout（失败返回 error，由调用方忽略）。
-//
 // 单独抽出来是为了让探测代码不直接依赖 os/exec：探测必须**永不 panic、
 // 永不阻塞**，而 exec 的失败模式（命令不存在、权限、超时）都该收敛在一处。
 func runQuiet(name string, args ...string) (string, error) {
@@ -409,10 +385,8 @@ func runQuiet(name string, args ...string) (string, error) {
 }
 
 // SystemdActive 报告某个 systemd 单元是否正在运行。
-//
 // 用途只有一个：CLI 升级完成后要告诉用户“接下来会发生什么”——
 // 服务在跑就说明必须走热重启通道；没跑就说明下次启动即生效。
-//
 // ★ 不用它做“要不要自替换”的判定标准：那由 Capabilities.CanWriteBin 决定，
 //
 //	两件事没有关系（服务没跑也照样可能没有写权限）。
@@ -425,15 +399,11 @@ func SystemdActive(unit string) bool {
 }
 
 // DataDirFromConfigDB 只读地取 config.db 里的 core.daemon.data_dir。
-//
 // ## 为什么要单独一个入口（而不是让调用方自己开库）
-//
 // data_dir 就在 config.db 里，而 config.db 就在 data_dir 里 —— 这是个
 // 循环依赖，所以“找到一个候选 config.db”永远是猜的。但这不是问题：
 // **猜的是线索，不是结论**。读出来的值是内核自己写下的，不是我们的推测。
-//
 // ## ★ 为什么复用 internal/config 而不是自己 sql.Open
-//
 // 复用 ConfigRegistry 的好处：同一套打开/读取语义、随仓库一起演进，
 // 且它本来就处理“库不存在/表不存在”的情形（返回默认值）。
 func DataDirFromConfigDB(dir string) string {
@@ -447,12 +417,9 @@ func DataDirFromConfigDB(dir string) string {
 }
 
 // ── 内核数据目录的**权威源** ─────────────────────────────────────
-//
 // ## 为什么要有这两个函数
-//
 // pending 标记、备份目录、坏二进制留档全落在 dataDir 下。而"内核实际用的是
 // 哪个 dataDir"只有一个可靠来源：内核启动时的 `-data`（ks.DataDir）。
-//
 // 历史教训：
 //
 //	① 从 exe 路径推导 → /usr/bin/data，而生产是 /var/lib/hologram
@@ -463,7 +430,6 @@ func DataDirFromConfigDB(dir string) string {
 //
 // 所以：**不猜**。内核模块在启动时注入真值，其余调用方读它；
 // 取不到就返回空串，由 Apply 的空值守卫拒绝升级。
-//
 // 「不知道」伪装成「知道」比没有守卫更危险：守卫看起来在守，
 // 实际守了个永远非空的常量。
 var (
@@ -494,11 +460,8 @@ var (
 )
 
 // SetEventBus 由内核适配层在启动时注入事件总线。
-//
 // ## ★ 为什么改成注入，而不是让调用方每次传进来
-//
 // `Apply` 需要发进度/结果事件。
-//
 // 改成内核注入后：
 //
 //	· 插件调用 Apply 不用再碰总线（传 nil 即可）

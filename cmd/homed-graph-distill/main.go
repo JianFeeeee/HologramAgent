@@ -1,5 +1,4 @@
 // Command homed-graph-distill 把存量实体跑字段拆分、落成块节点。
-//
 // 背景
 // MigrateLegacyTextEntities 把 entities 迁成了块（a3e4c1c/09f31e2），但迁移
 // 刻意**不做内容改写** —— 迁出来的块仍是整句：
@@ -14,7 +13,6 @@
 //
 // 本命令做那一步改写：LLM 拆字段 → 「<主语>|<维度>=<值>」块 → 向量。
 // 拆完的块才带得到仲裁（arbitration.go 需要 主语|维度=值 才解析得出）。
-//
 // 安全设计（与 homed-graph-migrate / homed-kb-migrate 同款）
 //  1. **默认只报告**（-apply 才真写）。
 //  2. 写入前自动快照 graph.db。
@@ -58,24 +56,24 @@ func main() {
 	flag.Parse()
 
 	if *dbPath == "" {
-		fmt.Fprintln(os.Stderr, "错误：必须指定 -db <graph.db 路径>")
+		fmt.Fprintln(os.Stderr, "error: -db <graph.db path> is required")
 		os.Exit(2)
 	}
 	if _, err := os.Stat(*dbPath); err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打不开 %s: %v\n", *dbPath, err)
+		fmt.Fprintf(os.Stderr, "error: cannot open %s: %v\n", *dbPath, err)
 		os.Exit(2)
 	}
 
 	db, err := memory.NewGraphDB(*dbPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打开图库失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to open graph db: %v\n", err)
 		os.Exit(1)
 	}
 	defer db.Close()
 
 	entities, err := loadEntities(db, *limit, *minLen)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：读取实体失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to read entities: %v\n", err)
 		os.Exit(1)
 	}
 	if len(entities) == 0 {
@@ -87,14 +85,11 @@ func main() {
 	fmt.Printf("待处理实体 %d 条；现有块 %d（带向量 %d）\n", len(entities), stats.Total, stats.WithVector)
 
 	// ★ 只对**有主语**的实体跑拆分。
-	//
 	// 而 ha-c 的主力句式「第114批…」「值班室分机号 4324」在生产库
 	// **一条都没有**（含「第N批」0 条、含「分机」0 条）。
-	//
 	// 无主语的实体跑 LLM 是纯浪费：Split 里
 	//   if len(subjects) == 0 { continue }
 	// 会把 LLM 已经拆对的字段**全部丢弃**。
-	//
 	// ⇒ 这里先过滤，并在报告里说明跳过了多少 —— 让「没产出」这件事
 	//   变成可解释的数字，而不是又一次「零字段 N 条」的谜。
 	withSubj := make([]legacyEntity, 0, len(entities))
@@ -134,14 +129,14 @@ func main() {
 			"think": "false", "keep_alive": "30m",
 		}})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打开生成 provider 失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to open generation provider: %v\n", err)
 		os.Exit(1)
 	}
 	defer gen.Close()
 
 	adapter, err := buildEmbedder(*embedProvider, *modelDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打开向量 provider 失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to open embedding provider: %v\n", err)
 		os.Exit(1)
 	}
 	defer adapter.Close()
@@ -157,9 +152,7 @@ func main() {
 
 	// ── 干跑：先只统计，不写 ──
 	// ★ 拆一次，落库复用同一份结果。
-	//
 	// 初版在 -apply 分支里又调了一次 ex.Blocks —— 每条记录跑两遍模型。
-	//
 	// 所以 payload 在这里算一次并保留，-apply 直接用它落库。
 	type splitResult struct {
 		payload *distill.BlockPayload
@@ -195,7 +188,6 @@ func main() {
 				i+1, len(entities), truncForLog(e.name, 26), el, eta)
 		}
 		// ★ 前 8 条无条件打印 —— 包括「报错」和「零字段」两种情况。
-		//
 		// 这种「字段名=字段类型、值=整句」的垃圾，被三道闸门全拦掉 ⇒ 零字段。
 		// 那个原始响应就藏在 err 里（split.go 现在会带上），必须打出来。
 		if i < 8 {
@@ -223,7 +215,7 @@ func main() {
 	// ── 快照 ──
 	backup := fmt.Sprintf("%s.bak-distill-%s", *dbPath, time.Now().Format("20060102-150405"))
 	if err := copyFile(*dbPath, backup); err != nil {
-		fmt.Fprintf(os.Stderr, "错误：快照失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: snapshot failed: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("\n已快照：%s\n", backup)
@@ -244,7 +236,7 @@ func main() {
 		// 复用干跑阶段算出的 payload（不再调模型）
 		n, err := distill.WritePayload(context.Background(), db, r.payload, embed)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "  写入失败 %.40s: %v\n", e.name, err)
+			fmt.Fprintf(os.Stderr, "  write failed %.40s: %v\n", e.name, err)
 			writeFailed++
 			continue
 		}
@@ -261,14 +253,13 @@ func main() {
 	fmt.Printf("块总数 %d → %d（带向量 %d）\n", stats.Total, after.Total, after.WithVector)
 
 	// ★ 蒸馏加了新块，中心向量必须跟着重建。
-	//
 	// 中心是「全库带向量块的均值」，块集变了它就过期。
 	// 迁移后建的那份不覆盖新蒸馏的块 —— 而新块恰恰是**拆分块**
 	// （格式 <主语>|<维度>=<值>），它们与整句块分布不同，
 	// 混在一个中心里会把中心拉偏，反而削弱区分度。
 	if *embedProvider != "" {
 		if _, anomalous, err := db.RebuildCentroid(adapter.Fingerprint()); err != nil {
-			fmt.Fprintf(os.Stderr, "警告：重建中心失败（召回将无区分度）: %v\n", err)
+			fmt.Fprintf(os.Stderr, "warning: centroid rebuild failed (recall will lack discrimination): %v\n", err)
 		} else if anomalous {
 			fmt.Println("已重建中心向量（检测到各向异性，已启用双边中心化）")
 		} else {

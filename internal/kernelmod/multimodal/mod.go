@@ -1,5 +1,4 @@
 // Package multimodal 是 multimodal 模块：多模态向量空间。
-//
 // 依赖 config：从配置读"用哪个 provider"。
 package multimodal
 
@@ -69,7 +68,6 @@ func (Module) Init(ks *kstate.State) error {
 	ks.Provide(kernelapi.FacMultimodal, multimodalSpace)
 
 	// 稀疏词嵌入：**永远提供**（这是与稠密空间的关键差别）。
-	//
 	// 稠密空间缺 provider 就禁用（要 0.89GB 模型），而词嵌入是每条记忆路径的
 	// 最小可用能力：图记忆的关键词抽取、文档 TF-IDF 分词、实体语义相似度、
 	// L1 事件裁剪的稀疏余弦 —— 没有它整条链路退化成"什么都不相关"。

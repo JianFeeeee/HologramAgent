@@ -156,7 +156,7 @@ static void test_dup_key(void) {
     g_run++;
     if (v != 2) {
         g_fail++;
-        printf("  [FAIL] dup-key 应后者胜: got %lld want 2\n", v);
+        printf("  [FAIL] dup-key: last value should win: got %lld want 2\n", v);
     }
 }
 
@@ -185,7 +185,7 @@ static void test_malformed_detected(void) {
         g_run++;
         if (done != cases[i].complete) {
             g_fail++;
-            printf("  [FAIL] malformed[%zu] %s: complete=%d 期望 %d\n",
+            printf("  [FAIL] malformed[%zu] %s: complete=%d expected %d\n",
                    i, cases[i].in, done, cases[i].complete);
         }
     }
@@ -301,10 +301,9 @@ static void test_int(void) {
 /* ---------------- 缓冲不足不写越界 ---------------- */
 
 static void test_buf_overflow(void) {
-    /* 缓冲区不足：必须返回 -1，且**绝不写出缓冲之外**。
-     * ASan 在这里把关：越界写会被直接抓住，故这条断言能回归「写到
-     * buf[len] 恰好越界」这类经典错误。允许部分写入（流式 sink 的
-     * 固有性质），调用方拿到 -1 必须丢弃整个结果。 */
+    /*
+     * 缓冲区不足：必须返回 -1，且**绝不写出缓冲之外**。
+     */
     char small[4];
     memset(small, 0x7f, sizeof(small));
     ha_span raw = { "abcdefghijklmnop", 16 };
@@ -394,7 +393,7 @@ static void test_abi(void) {
 }
 
 int main(void) {
-    printf("== ha_json_scan 契约测试 ==\n");
+    printf("== ha_json_scan contract tests ==\n");
     test_abi();
     test_syntax();
     test_members();
@@ -408,7 +407,7 @@ int main(void) {
     test_embedded_nul();
     test_null_defense();
 
-    printf("%s：%d 项断言，%d 失败\n",
+    printf("%s: %d assertions, %d failed\n",
            g_fail == 0 ? "PASS" : "FAIL", g_run, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

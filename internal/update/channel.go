@@ -1,22 +1,16 @@
 package update
 
 // 升级的**执行分派**：同一个"升级"请求，按安装形态走不同通道。
-//
 // ## 为什么需要这一层（这是 update 独立成模块的核心价值）
-//
 // 「升级」不是一件动作，而是一个**按环境分派**的决定：
-//
 //	deb/rpm   → 包管理器执行（文件归 dpkg/rpm 所有，绕过它会破坏数据库）
 //	tar + 可写 → 自替换（本模块直接动手）
 //	tar + 不可写 → 只告知命令（服务以非 root 运行，动不了 /usr/bin）
 //	container → 重拉镜像（容器文件系统随销毁还原）
-//
 // 在这层存在之前，三个调用点（WebUI / agent 工具 / CLI）各自假定
 // "升级 = 替换二进制"，于是 deb 形态下要么 EACCES、要么（root 时）
 // 把 dpkg 数据库搞脏。
-//
 // ## 设计约定
-//
 // 本函数**不重启**、**不弹交互**。它要么完成、要么返回一个带
 // 可执行命令的"需要委托"结果。重启与提示由调用方负责。
 
@@ -40,7 +34,6 @@ type UpgradePlan struct {
 }
 
 // PlanUpgrade 决定这次升级该怎么执行。
-//
 // target 是本地包路径（可选）；包管理器通道下它会作为"直接装这个包"的备选。
 func PlanUpgrade(c Capabilities, target string) UpgradePlan {
 	p := UpgradePlan{Capabilities: c, Channel: c.Channel()}
@@ -123,7 +116,6 @@ var pkgCmdRunner = realRunPkgCmd
 func runPkgCmd(name string, args ...string) error { return pkgCmdRunner(name, args...) }
 
 // realRunPkgCmd 执行包管理器命令，带输出上限与超时。
-//
 // ★ 为什么要超时：dpkg 在等锁（另一个 apt 在跑）时会长时间挂住，
 // 而调用方（WebUI 的 HTTP handler）会因此一直持有连接。
 func realRunPkgCmd(name string, args ...string) error {

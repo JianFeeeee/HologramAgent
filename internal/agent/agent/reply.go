@@ -5,18 +5,14 @@ import (
 )
 
 // reply.go —— **跳过回执**（基座原语）。
-//
 // 队列满 / 背压 / 目标不存在时，基座必须给同步调用方一个明确回执 ——
 // 否则对方永久挂起（这是本仓反复栽过的形态：吞掉一条输入比多处理一条更糟）。
-//
 // ★ 它是基座的：判定"队列满"发生在**基座的调度驱动**里，回执必须与判定同层。
 
 import agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 
 // EmitReply 把一帧的回复交付出去（**基座的出口原语**）。
-//
 // ## 为什么它在基座
-//
 // 两条投递都是"把一段文本交给通道"，与类型无关：
 //
 //	① 输出通道（`EmitOutputTo`）  —— 用户真正看到它的地方
@@ -56,13 +52,10 @@ func (a *Agent) EmitReply(evt *agentIO.InputEvent, text string) {
 }
 
 // emitSkippedReply 给被跳过任务的调用方一个终态。
-//
 // 为什么要单独一条路径而不是复用 emitResponse：跳过意味着“我们没有处理这条输入”，
 // 不应对外发 agent_output 事件（否则 WebUI 聊天记录会凭空多出一条空消息），
 // 但必须写 ResponseCh——否则 cli/clawhub 这类无超时的同步注入会永久挂起。
-//
 // 现在至少留一条带来源与通道的日志，让“这条消息为什么没回”可被追溯。
-//
 // 非阻塞写：ResponseCh 由同步调用方以 cap=1 创建，调用方超时离开后仍可写入。
 func (a *Agent) EmitSkippedReply(evt *agentIO.InputEvent, reason string) {
 	if evt == nil {

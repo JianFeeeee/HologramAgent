@@ -1,7 +1,5 @@
 // Package pluginupdate 实现**插件**的更新闭环：查仓库最新版 → 拉源码 → 现场编译 → 交给调用方安装。
-//
 // ## 三个入口共享这一个实现（架构约束）
-//
 //   - agent 工具 plugin_update（pluginmgr 注册）
 //   - WebAPI（/api/v1/plugins/update）
 //   - CLI 无（插件更新由 agent/WebUI 驱动，没有独立 CLI 命令）
@@ -9,7 +7,6 @@
 // 三处若各写一份「拉取/比较/编译」逻辑，必然漂移 —— 出现"agent 说没有更新、
 // WebUI 却升了级"这类互相矛盾的状态。所以这里只提供**唯一**的两个动作，
 // 入口层只做参数解析与结果呈现。
-//
 // ## 数据流
 //
 //	plugin.json 的 repository 字段（hmapdev 从 plg.json 的 repo 透传）
@@ -18,7 +15,6 @@
 //	  → 调用方用 plugin_install(path, overwrite=true) 安装
 //
 // ## 为什么编译产物不直接装
-//
 // 安装路径（配置保留、运行态停止、版本比对）是 pluginmgr 已有且经过
 // 生产验证的逻辑。这里**只负责到 .hmap 产出为止**，安装由调用方走
 // installFromPath —— 否则要在这里重新实现一遍升级语义，两份必然漂移。
@@ -55,7 +51,6 @@ type UpdateInfo struct {
 }
 
 // RepoFromManifest 读本地 plugin.json 的 repository 字段。
-//
 // 返回空串表示该插件未声明仓库 —— 调用方应把它如实呈现
 // （"该插件未声明仓库"），而不是当作"没有更新"混淆。
 func RepoFromManifest(pluginDir string) string {
@@ -105,7 +100,6 @@ func NameFromManifest(pluginDir string) string {
 var tagSemverRe = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
 
 // Check 从仓库查询最新版本并与本地比较。
-//
 // 版本来源按可靠性排序：
 //  1. GitHub API：仓库最新 release 的 tag（最准确，发版即有）
 //  2. git ls-remote 的 tag 列表（任何 git 托管都可用；无 release 时靠它）
@@ -260,9 +254,7 @@ type UpgradeResult struct {
 }
 
 // Upgrade 拉最新源码并现场编译，返回 .hmap 产物路径。
-//
 // 流程：clone（浅）→ 校验远端 plg.json 的版本确实更新 → hmapdev build。
-//
 // workDir 是工作目录（由调用方给定，插件源码副本落在其下，调试友好且可复用）；
 // hmapdevBin 是 hmapdev 可执行文件路径。
 func Upgrade(repo, workDir, hmapdevBin string) (*UpgradeResult, error) {

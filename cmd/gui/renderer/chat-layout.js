@@ -1,35 +1,17 @@
 // 对话页（chat 视图）的**布局模板**：输入状态 → 返回 HTML 字符串。
-//
 // ## 为什么单独一个模块
-//
-// 它原本是 `renderer/app.js` 里的 `buildChatLayout()`：169 行、几乎全是
-// HTML 字符串拼接，只依赖四样东西（kernel 快照 / chatStage / messages 长度 /
-// 当前连接）和两个辅助（翻译 `__()`、转义 `escHtml()`）。
-//
-// 内联在 app.js 里的后果是**判据只能切源码文本**：
-// `chat-panel-dom.test.mjs` 用正则数 `<div>` 与 `</div>` 的个数来判配平 ——
-// 那是**读源码做断言**（§0 第 5 条禁止），而且极其脆弱：
-// 注释里出现一个 `<div>` 就会误判，模板换成别的写法（如模板字符串）就假红。
-//
 // 抽成模块后判据能直接拿**模板输出**断言：
-//
 //	布局({...}) → 字符串 → 数标签配平 / 断言每个面板都在 / 断言 id 唯一
-//
 // 这才是「面向接口」：判据调函数拿到产出，不读实现。
-//
 // ## 依赖全部变成参数（p）
-//
 //	p.kernel        内核状态快照（用于记忆/知识计数）
 //	p.chatStage     当前阶段徽标文本
 //	p.messages      消息数组（只用 .length，判空态）
 //	p.currentConn   当前连接（决定是否渲染「未配置后端」引导页）
 //	p.t             翻译函数（zh/en）
 //	p.esc           转义函数
-//
 // 这样它零全局依赖 —— 渲染进程与 node 判据都能直接调。
-//
 // ## 加载方式
-//
 // 渲染进程用 `<script src="chat-layout.js">`（无 import），
 // node 判据用 `require`。UMD 同时满足两者（与 renderer/vendor/*.min.js 同形态）。
 (function (root, factory) {
@@ -203,13 +185,11 @@ function buildChatLayout(p) {
     p.t("创建", "Create") +
     "</button>" +
     "</div></div></div>";
-  // ★ 闭合最外层 .chat-layout（2026-11-16 抽取时发现原实现漏了）。
-  //
+  // ★ 闭合最外层 .chat-layout。
   // 原 buildChatLayout 里 `<div class="chat-layout">` 只有开标签、没有对应
   // 的 `</div>`。浏览器会"尽力修复"把它补在末尾，所以**肉眼看不出问题** ——
   // 这正是它一直没被发现的原因。但 `chat-panel-dom.test.mjs` 从
   // `chat-panel active` 处开始切片，把最外层那个 div 跳过了，于是判据是绿的。
-  //
   // 抽成纯模板后一数深度就露出来：无连接/有连接两个分支最终深度都是 1。
   html += "</div>";
   return html;

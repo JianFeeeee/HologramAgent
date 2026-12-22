@@ -1,31 +1,22 @@
 package agent
 
 // deviceface.go —— 基座持有的 **虚拟设备管理器**。
-//
 // # 它不是"取用口"，是**装配件**
-//
 // 每个 agent 实例都由无数次"实例化"产生，而实例化分两步：
-//
 //	① `New(cfg)`        —— 纯数据（身份、父声明、配置读面），不碰任何设施
 //	② `MountSurface(…)` —— 装配点把面挂上来（IO / 阶段 / 闸门 / 登记表 / 插件目录 / LLM）
-//
 // 虚拟设备管理器属于**第 ② 步**：它按本实例的 agentID 裁出来，与这个实例一一对应，
 // 所以由装配点在 `MountSurface` 的同一处挂进 `a.deviceFace` 字段 —— 之后基座
 // **直接读字段**，不再每次去 kstate 现取。
-//
 // # 为什么不提供"每次现取"的方法
-//
 // 现在：装配期挂一次 ⇒ 基座只认一个字段；通知到达时替换该字段，
 // 「通知 → 重拉 → 替换」这条链才成立。
-//
 // # 依赖方向（不变）
-//
 //	device（持有 plghost 虚拟管理器 + IOManager + 工具表 + 执行链）
 //	   │ 暴露 kernelapi.DeviceFace（一个面）
 //	   ↓ 装配点调 VirtualDevice(agentID, isChild, allowedOutputs) 挂到实例
 //	基座
 //	   └ 只认这一个字段
-//
 // 基座不 import `kernelmod/device`：挂载动作里只做**窄契约断言**
 // （`kernelapi.VirtualDeviceDeriver`），断言失败即响亮报错 —— 而不是静默 nil。
 
@@ -39,7 +30,6 @@ import (
 )
 
 // MountDeviceFace 把**本实例视角**的虚拟设备管理器挂到基座（装配期一次）。
-//
 // 由装配点（实例构造收尾）调用，参数是**内核真实事实的持有者**（满足窄契约即可）。
 func (a *Agent) MountDeviceFace(deriver any) error {
 	if a == nil {
@@ -64,7 +54,6 @@ func (a *Agent) MountDeviceFace(deriver any) error {
 }
 
 // DeviceFaceOf 返回本实例的虚拟设备管理器（未装配 ⇒ nil）。
-//
 // 只读字段，不再触 kstate：装配期已挂好，运行期零开销。
 // 变更（插件崩溃/授权变更/通道划转）由 `EventDevicesChanged` 驱动重挂。
 func (a *Agent) DeviceFaceOf() kernelapi.DeviceFace {
@@ -77,13 +66,10 @@ func (a *Agent) DeviceFaceOf() kernelapi.DeviceFace {
 }
 
 // MountDeviceFaceFromKernel 从**内核设施**取派生口并挂到本实例（子实例装配用）。
-//
 // # 为什么需要这个入口
-//
 // 根实例由 `kernelmod/agent` 装配（那里直接拿得到 FacDevice）。而子实例
 // （resident / rtchild / worker / 插件类型）由**父**在构造收尾时挂面，
 // 而类型包**不许碰 kstate**（docs §1.2 判定标准 2）。
-//
 // 所以由父调本方法，基座自己去挂载点取 —— 基座本来就是内核模块，取设施是它的本职。
 // 这不是"从父派生"（已被否定的形态）：子拿到的是**按自己的 agentID 算的视图**，
 // 不是父的面；来源仍是内核唯一事实。
@@ -92,7 +78,6 @@ func (a *Agent) MountDeviceFaceFromKernel() error {
 		return nil
 	}
 	// ### 两种"没有设备面"必须区分开
-	//
 	// ks == nil          ⇒ **独立使用**（单测 / 独立工具 / 裁剪版内核）。
 	ks := kstate.Get()
 	if ks == nil {
@@ -106,14 +91,12 @@ func (a *Agent) MountDeviceFaceFromKernel() error {
 }
 
 // PluginVisible 实现 agentAPI.AgentHandle：某插件对本实例是否可见。
-//
 // ★ 这是**执行面**的同一把尺（渲染面用 `computePluginTools`）：
 //
 //	渲染   DeviceView.computePluginTools → pluginAllowed(归属)
 //	执行   device.dispatch              → h.PluginVisible(归属)
 //
 // 两处必须同源（都问 plghost 的实例插件表），否则会出现"看得见调不了"或"看不见调得了"。
-//
 // ★ 三级回退（每一级的语义都不同，不能合并）：
 //
 //	① 有面        问面（面的插件视图已按本实例裁过）
@@ -130,7 +113,6 @@ func (a *Agent) PluginVisible(plugin string) bool {
 		return df.PluginVisible(plugin)
 	}
 	// ② 无面但有内核：**现场派生**一份按本实例裁的插件视图再问。
-	//
 	// ★ 为什么不"直接问 Registry"：Registry 是进程级（全量），
 	//   问它等于问"这台内核装了啥"，而不是"我这个实例看得见啥"。
 	//   实例裁剪的唯一来源是 `VirtualPlugins(agentID, writable)`。
@@ -142,7 +124,6 @@ func (a *Agent) PluginVisible(plugin string) bool {
 }
 
 // deriveDeviceFaceFromKernel 现场派生本实例的设备面（**不缓存**，只做判定用）。
-//
 // ★ 与 `MountDeviceFaceFromKernel` 的分工：
 //
 //	那个   装配期**挂到字段**（之后所有查询读字段，零开销）
@@ -168,7 +149,6 @@ func (a *Agent) deriveDeviceFaceFromKernel() kernelapi.DeviceFace {
 }
 
 // pluginVisibleVia 在某个插件面上问"这个插件可见吗"。
-//
 // 视图存在但不回答可见性 ⇒ **保守拒绝**（与渲染侧 mergePluginSections 一致）。
 func pluginVisibleVia(pv kernelapi.PluginHost, plugin string) bool {
 	if pv == nil {
@@ -182,7 +162,6 @@ func pluginVisibleVia(pv kernelapi.PluginHost, plugin string) bool {
 }
 
 // remountDeviceFace 按当前事实重新挂一次（通知驱动的"重拉"动作）。
-//
 // 入参是**设施实现**（由订阅方在装配期留住），不是 agentID —— 视图按本实例
 // 身份重算，本函数不需要知道 pa​yload 里的 agent_id。
 func (a *Agent) remountDeviceFace(deriver any) error {
@@ -196,7 +175,6 @@ var (
 )
 
 // pluginToolDefs 返回本实例可见的插件工具声明。
-//
 // ★ 有虚拟面 ⇒ 用面（已按本实例插件表裁过）。
 //
 //	没有面（单测 / 裸实例 / 未装配）⇒ 退回 `ToolRegistry` 全量。
@@ -245,7 +223,6 @@ func (a *Agent) pluginToolDef(name string) *agentIO.ToolDef {
 }
 
 // pluginOwnerOf 取某插件工具的**归属插件名**（经面；不可见 / 无归属 ⇒ 空）。
-//
 // ★ 走面而不是读全量表：面的 `ToolOwnerOf` 先判可见性再报归属。
 //
 //	直接问全量表会把被禁插件的归属答出来 —— 那等于确认"它存在"。
@@ -275,7 +252,6 @@ func (a *Agent) pluginToolParallelSafe(name string) (bool, bool) {
 }
 
 // PluginToolDef / PluginToolParallelSafe 是给**类型包**用的导出包装。
-//
 // 类型不碰 kstate，也不该知道"面"的存在；它们只需要"这个工具在本实例能不能用、
 // 参数 schema 是什么"。两个方法就是那条 read-only 通道。
 func (a *Agent) PluginToolDef(name string) *agentIO.ToolDef { return a.pluginToolDef(name) }
@@ -285,18 +261,13 @@ func (a *Agent) PluginToolParallelSafe(name string) (bool, bool) {
 }
 
 // SubscribeDeviceFace 让本实例开始监听"我的设备面需要重建"（装配期一次）。
-//
 // # 为什么基座要订阅
-//
 // 面是**算定的快照**。底层变了（插件崩溃/卸载/授权变更），
 // 快照就过期。重建的触发只有一条路径：device 按 agentID 分组发的
 // `EventDevicesChanged`。
-//
 // # 为什么必须按 agent_id 过滤
-//
 // 一条底层变化会波及多个实例，device 会给**每个**受影响实例各发一条。
 // 若基座收到就重建，N 个实例会为一条事件各重建 N 次 —— 分组就白做了。
-//
 // 返回 unsubscribe（内核关停时退订）。
 func (a *Agent) SubscribeDeviceFace(bus kernelapi.EventBus) func() {
 	if a == nil || bus == nil {
@@ -317,13 +288,11 @@ func (a *Agent) SubscribeDeviceFace(bus kernelapi.EventBus) func() {
 	})
 
 	// ★ 订阅后**立刻**重算一次。
-	//
 	// 为什么必须有这一步：面是**算定快照**，而"底层变了"的通知只有**订阅之后**
 	// 才收得到。本函数在 `agent.Start` 里调用，而插件（如 cli）注册 inputch
 	// 发生在**插件加载期**、比 `Start` 更早 —— 那一次 `Register` 触发的
 	// `publishChannelsChanged` 只会发给**已经订阅的**实例（`registeredIDs`），
 	// 于是本实例永远收不到"cli 通道出现了"这条通知。
-	//
 	// 等价说法：订阅即"我现在需要最新"，而不是"等下一次变化"。
 	// 这里补的是**订阅前的间隙**，不是消费方记性问题 —— 间隙由装配顺序造成，
 	// 单靠"谁错了谁补"无法覆盖（插件与 agent 的相对顺序不固定）。
@@ -334,9 +303,7 @@ func (a *Agent) SubscribeDeviceFace(bus kernelapi.EventBus) func() {
 }
 
 // VisibleChannels 返回本实例可见的出站设备清单（经面；无面 ⇒ 空）。
-//
 // ★ 导出是因为类型侧也要它（选默认输出通道），而类型不许持有 IO 句柄。
-//
 // ★ 不许退回 `a.IO().ListChannels()`：那份是**全局**设备表，
 //
 //	于是父收窄了子的输出授权、模型照样看见一堆必然被拒的通道。
@@ -381,12 +348,10 @@ func (a *Agent) visibleDevice(name string) agentIO.Device {
 }
 
 // ── 实例本地队列的取用（唯一来源是 `a.io`，**不**经面）──
-//
 // ★ 这五样**不**走设备面，理由见 `device/virtual.go` 的注释：
 //   队列是每实例一份（`NewIOManager()` 各自 inputCh/outputCh），
 //   而面持有的是**共享**登记表与设备表。把队列塞进面会让子读到内核那条队列，
 //   也就是读到父的输入。
-//
 // 所以它们是基座对 `a.io` 的取用 —— 但**类型不许**直接 `a.IO()`：
 // 那会把整份 IOManager（含设备表、通道登记表）交出去。这里只开放五个窄动作。
 
@@ -445,7 +410,6 @@ func (a *Agent) InjectInterrupt(source, channel, text string, opts agentIO.Injec
 }
 
 // ChannelOf 取本实例可见的**入站通道**（经面；不可见 / 无面 ⇒ ok=false）。
-//
 // ★ 不可见时返回 false 而不是"去问全局表"：对看不见的通道报告任何属性，
 //
 //	等于把"它存在、归谁"泄露给不该看见它的实例。

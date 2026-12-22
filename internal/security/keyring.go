@@ -1,7 +1,6 @@
 package security
 
 // 密钥环持久化（E-1）。
-//
 // 主密钥轮换不能只替换 security.key：变量库与 config.db 里已有密文仍由旧钥
 // 加密。keyring 文件保存「当前钥 + 历史只读钥」，权限 0600；进程启动时把
 // 历史钥装入 Store/Codec，读旧密文，写新密文。
@@ -99,7 +98,6 @@ func RotateKeyFile(dataDir string, current, newKey []byte) error {
 }
 
 // appendHistoryKeys 把 history 全部、加上 extra 里不等于 current 的钥，组成解密集合。
-//
 // 与正常路径的区别：正常情况下 `current` 必须是 keyring 的 current；
 // 内嵌升级场景下 keyring current 反而成为"额外钥"，
 // 于是解密集合 = history + keyring.current。

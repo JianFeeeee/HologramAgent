@@ -111,9 +111,7 @@ export function screensueHtmlDocument(content: string): string {
 /**
  * 把 screensue 内容编成可直接交给 Web 组件 `loadData` 的 base64。
  *
- * 为什么必须上 Web（不再用 RichText）：RichText 只认极小标签子集，
- * 对 <style>、CSS 动画、内联 SVG 一律不渲染 —— 实测 agent 推的是完整
- * HTML 文档（含 @keyframes 与 <svg>），RichText 下只能看到源码。用户明确要求引入 webview。
+ * 为什么必须上 Web（不再用 RichText）：RichText 只认极小标签子集，对 <style>、CSS 动画、内联 SVG 一律不渲染 —— 实测 agent 推的是完整HTML 文档（含 @keyframes 与 <svg>），RichText 下只能看到源码。
  *
  * 为什么用 base64 而不是明文 loadData：encoding 非 base64 时按 URL 规则转义，
  * 一个几 KB 的完整文档会撞上长度/转义问题；base64 是整篇加载的推荐方式，

@@ -1,7 +1,6 @@
 package device
 
 // toolexec_single.go —— 单条工具执行的完整链。
-//
 //	① 参数不可用（截断/坏 JSON）→ 不拿残缺参数去调
 //	② 工具授权闸（security）
 //	③④ 路径闸 / 网络闸（按工具**声明**的参数名判）
@@ -65,7 +64,6 @@ func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecSc
 // executeWithBounds 是"真正执行 + 全部边界处理"的那一层。
 func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope, tc agentAPI.ToolCall) (out toolOutcome) {
 	// ⑦ 出向脱敏 / 入向审查：放在 defer 里覆盖全部正常出口。
-	//
 	// ★ 不 catch panic：
 	//   「内置插件永远不崩溃，崩溃就说明没有达到上线标准」。
 	//   旧兜底把 panic 转成 ToolError 返回 —— 那等于"工具崩了，模型看到一条
@@ -115,16 +113,13 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, scope
 // ★ 未命中任何一处 ⇒ 响亮报错并给出可执行指引（不静默成功）。
 func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope, tc agentAPI.ToolCall) toolOutcome {
 	// ① 注册表（谁拥有能力谁登记）。
-	//
 	// ★ 调用方身份同时下传：skillmgr 一类插件要按**发起实例**裁剪内容，
 	//   而它自己看不到别的实例（`h.AgentID()` 是内核本来就有的实例事实）。
 
 	// ★ 内核族工具的 side 门禁**不在这里**：
-	//
 	//   基座登记的工具（`registry` 有 Handle）走基座分支（`RunToolBatch`
 	//   的 ② 层），根本到不了 device 执行链。拦截点是基座**转交前**
 	//   （`toolbatch.go` 的 `toolSideDenied`）—— 那里握着实例身份。
-	//
 	//   放这里等于给一条到不了的路径加判定，看着有闸、实际不生效。
 
 	// ①' 工具授权闸（device 的六档 + 类型固有禁用）：
@@ -142,12 +137,10 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScop
 	if deps.Tools != nil {
 		if tr := deps.Tools.ToolRegistry(); tr != nil {
 			// ★ **实例插件可见性闸**（§7.2 / device 虚拟化）。
-			//
 			// 渲染侧（`computePluginTools`）已经把不可见插件的工具从表里剔掉，
 			// 但模型可以**直接点名**调一个它没见过的工具。没有这道闸，
 			// `deny_plugins:["cli"]` 的实例就变成"看不见、调得了"——
 			// 那是虚拟化最严重的反向形态（授权在渲染面生效、在执行面失效）。
-			//
 			// 同形判定：工具归属的插件必须在本实例的插件表里。
 			// 归属为空（内核自身注册）⇒ 恒可见。
 			owner := tr.ToolPlugin(tc.Name)
@@ -182,7 +175,6 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScop
 			}
 		}
 		// ★ scope 经 args 私有键下传（与 io.bindExecCtx 同款做法）。
-		//
 		//   output_send__<ch> 的执行体在 device（outchan.go），它需要 stages/gate，
 		//   而 IOManager → IOView → 设备 这条链上只有 args 能携带它。
 		//   这里**不做前缀判定**：是否 output_send 由 declDevice.Execute 一处决定，

@@ -1,35 +1,25 @@
 package main
 
 // 心跳里的**控制指令**：worker → guard 的唯一意图通道。
-//
 // ## 为什么走心跳，而不是另开一条通道
-//
 // guard 与 worker 之间已经有一条现成的、每 5s 一次的单向通报（心跳文件）。
 // 用户点"重启/关机"本质就是"我要你在下一次心跳时知道这件事"——
 // 开第二条通道（unix socket / 信号 / 临时文件）只会多一套要防重、防丢、
 // 防竞态的机制，而这条已经存在且有 mtime 存活语义。
-//
 // ## 格式演进（必须向后兼容）
-//
 // 原格式每行 `t=<unix>\n`，**只用来刷 mtime**，内容从没有人读。
 // 现在追加一行指令：
-//
 //	t=<unix>
 //	cmd=restart reason=<理由>
-//
 // ★ 兼容性：老 guard 只 stat mtime、不读内容 ⇒ 追加行完全无害。
 //   新 guard 读不到 cmd 行 ⇒ 行为与改动前逐字一致。
-//
 // ## ★ 指令为何必须**一次性消费**
-//
 // 如果 guard 读到 cmd 就执行、却不清理，那么下一次心跳（或下一次重启后的
 // 第一个心跳）仍看得到同一条 cmd ⇒ 无限重启。
 // ⇒ 消费方（guard）读完立即**原子地**把 cmd 行抹掉。
 // 用 O_TRUNC 重写整个文件（只保留 t= 行）——文件只有一个写者（worker 的
 // ticker）和一个读者（guard），且两者不会同时写（worker 退出后才轮到 guard 读）。
-//
 // ## 为什么关机要 guard 来做，而不是 worker 直接调 systemctl
-//
 // worker 是被守护方。它自己调 `systemctl stop` 等于在父进程眼皮底下自杀，
 // 且 systemd 可能把它判成"异常退出"而先计入一次失败。
 // 更根本的是：**只有 guard 知道这次退出该不该重拉**。让决策集中在一个地方。
@@ -60,7 +50,6 @@ type hbCommand struct {
 }
 
 // parseHeartbeatCmd 解析心跳文件内容，取出指令。
-//
 // 容错：任何畸形行都忽略（心跳文件是"尽力而为"的通道，不该因为
 // 一个坏行就让 guard 崩掉）。
 func parseHeartbeatCmd(content string) hbCommand {
@@ -87,15 +76,12 @@ func parseHeartbeatCmd(content string) hbCommand {
 }
 
 // consumeHeartbeatCmd 读出指令并**立即清除**它（一次性语义）。
-//
 // 清除方式：重写文件为只含当前时间戳的心跳行，这样 mtime 仍是新的
 // （不会让 guard 误判 worker 卡死），而 cmd 行消失。
 func consumeHeartbeatCmd(path string) hbCommand {
 	// ★ 先看大小再决定读不读。
-	//
 	// 修复前：无条件 ReadFile(path) —— 生产上那个文件长到 14.6MB，
 	// 每次 worker 退出都要整读一遍。
-	//
 	// 滚动写入修好后文件只有十几到几十字节，但这里仍保留尺寸守卫：
 	// 老部署上那个巨型文件还在，第一次读完就会被清除，不该为此再读几次。
 	const maxRead = 8 << 10 // 8KB 足够容纳 t= 行 + cmd= 行
@@ -146,7 +132,6 @@ func consumeFrom(path string) hbCommand {
 }
 
 // clearHeartbeatCmd 把心跳文件重写为只含当前时间戳的一行。
-//
 // 原子（写临时文件再 rename）：避免 guard 读到半截内容。
 // 同时把巨型历史文件**一次性收敛**成十几字节 —— 老部署升级后第一次
 // 消费指令就顺带清理掉了。
@@ -164,14 +149,12 @@ func clearHeartbeatCmd(path string) {
 // ---- worker 侧的待发指令队列 ----
 
 // pendingCmd 是"用户点了按钮，但 guard 还没消费"的指令。
-//
 // 用 mutex + 单槽（不是队列）：重启/关机都是**目标态**，连点两下不该
 // 排队两次。后来的请求覆盖前者即可（都指向"要重启"这件事）。
 var (
 	pendingCmdMu sync.Mutex
 	pendingCmd   hbCommand
 	// pendingWritten 标记这条指令是否**已经写进过心跳文件**。
-	//
 	// ★ 为什么需要它（否则指令永远清不掉）：
 	//   guard 与 worker 是**两个进程**。guard 消费后把文件重写成纯 t= 行，
 	//   但 worker 内存里的 pendingCmd 还是满的 ⇒ 下一次 tick 又写回去
@@ -182,7 +165,6 @@ var (
 )
 
 // requestHeartbeatCmd 由一个外部调用（WebUI 经内核接口）投递指令。
-//
 // 立即返回：真正的写入发生在下一次心跳（≤5s）。
 func requestHeartbeatCmd(cmd, reason string) {
 	pendingCmdMu.Lock()
@@ -192,7 +174,6 @@ func requestHeartbeatCmd(cmd, reason string) {
 }
 
 // nextHeartbeatWrite 决定这一次心跳该写什么内容。
-//
 // 消费检测也在这里：若指令写过、而文件里已没有 cmd 行，说明 guard 已消费，
 // 清掉本地 pending，本次回到 append。
 func nextHeartbeatWrite(hbPath string, now int64) string {
@@ -216,7 +197,6 @@ func nextHeartbeatWrite(hbPath string, now int64) string {
 }
 
 // stopOwnUnit 让 systemd 停下来（不再自动拉起）。
-//
 // ★ 为什么必须显式 stop，不能只是 return：
 //
 //	生产 unit 是 `Restart=always`。guard 干净退出后 systemd 会立刻拉起整个

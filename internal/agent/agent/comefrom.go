@@ -2,12 +2,9 @@ package agent
 
 // 工具调用帧的**来源标识**（`comefrom`）：让插件能精确判定
 // "这次工具调用是谁发起的"，而不是只看"输入来自哪个通道"。
-//
 // ## 为什么必须加这个
-//
 // 现象：驻留子 `dev-br-jianf-NextAgent-fix_abs-path` 自报 running 但**零产出**，
 // 那一轮所有工具被权限策略挡下。它自己的处理表原文：
-//
 // 日志实证（同一时段，09:21:25~09:21:40）：
 //
 //	[agent] executing tool: cmd_run (plugin=cmd)
@@ -26,7 +23,6 @@ package agent
 // 关键在于：**用户请求已经过了门**（父按真实身份判定过），驻留子做的是
 // 父自己的内部委派决定。对已经准入的工作再做一次"用户白名单"检查，
 // 既拦掉了合法工作，又不产生任何安全增益（同一次请求，父已判定）。
-//
 // ## 契约（插件侧读法）
 //
 //	comefrom == "user"    该调用代表**用户请求**在系统边界上发起 ⇒ 走用户权限模型
@@ -34,12 +30,10 @@ package agent
 //	                       ⇒ 不套"用户白名单"；是否放行由插件按自身策略决定
 //
 // ## 为什么放 Extra 而不是给 StageContext 加具名字段
-//
 // `Extra` 已有**通用袋**（proc 桥的 `fExtraBag`）能跨进程/跨 stage 往返
 // （见 internal/plugin/proc/shm.go 的注释，那正是为"插件自建键"加的）。
 // 走 Extra 不需要改 SDK 结构体、不需要动 shm 的具名字段表，
 // 且插件侧 `ctx.Extra["comefrom"]` 与既有 `input_source` 读法一致。
-//
 // ★ 一旦某天需要它**强类型**（编译期保证），再提升为具名字段；
 // 现在 Extra 是成本最低且与既有惯例一致的选择。
 const extraKeyComeFrom = "comefrom"
@@ -56,7 +50,6 @@ const (
 )
 
 // stampComeFrom 把来源标识写进帧的 Extra（幂等；不覆盖已有值）。
-//
 // 不覆盖是有意的：更内层（知道更准）的调用点先写了就以它为准；
 // 外层只在"没人标过"时补一个保守值。
 // StampComeFrom 在帧的 Extra 上打来源标识（类型包调用）。
@@ -71,7 +64,6 @@ func StampComeFrom(extra map[string]interface{}, v string) {
 }
 
 // comefromForAgent 由 agent 的层级身份推导来源标识。
-//
 // 规则（就这么简单，不需要更多分支）：
 //
 //	驻留子（有 parentID）⇒ internal   它不是用户请求的边界，是父的委派体
@@ -88,10 +80,8 @@ func (a *Agent) ComefromForAgent() string {
 }
 
 // comeFromFor 由**层级事实**推导来源标签。
-//
 // 子在父的上下文里执行（转投保留原事件来源，但执行者变了），
 // 所以子一律是 internal；根是 user。
-//
 // ★ 参数名是 `parentID` 而不是读某个字段：这是**构造期的数据事实**
 // （"我有没有父"），不是类型身份。类型模块把它作为 Hooks.ComeFrom 的值
 // 传进基座，基座不因此产生任何按类型的判断。

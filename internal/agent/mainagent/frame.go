@@ -1,7 +1,6 @@
 package mainagent
 
 // frame.go —— **主 agent 自己的**任务帧（docs §0.3 铁律）。
-//
 // ★ 它先是 `agenttypes.TaskFrame`（公共值层的一条）。按「agent 间是隔离实例，
 //   任何情况不允许共享」，帧归**用它的那个类型**：
 //   主 agent 的这份在这里，驻留子有它自己的 `resident.ResidentFrame`。
@@ -19,7 +18,6 @@ import (
 )
 
 // TaskFrame 是主 agent 一帧任务的完整现场。
-//
 // 它由主 agent 的状态机（本包 task.go / process.go）唯一持有、读写、挂起/恢复。
 // 基座不认识它（基座只认识 IO 面与工具集面）。
 type TaskFrame struct {
@@ -102,7 +100,6 @@ type TaskFrame struct {
 }
 
 // ToolResultItem / ToolCallItem 是**本类型上下文**（mainagent/ctx）的值类型。
-//
 // ★ 单一声明点在 ctx（mainagent 的子包 ⇒ 同一 agent 内部，不是跨类型共享）。
 type (
 	ToolResultItem = mainctx.ToolResultItem
@@ -130,7 +127,6 @@ const (
 )
 
 // frameEventOf 让调度器从本类型的帧里取输入事件（日志归因用）。
-//
 // ★ 调度器不 import 帧类型：它收一个取面函数（sched.EventOf）。
 func frameEventOf(site sched.Suspended) *agentIO.InputEvent {
 	f, ok := site.(*TaskFrame)
@@ -141,7 +137,6 @@ func frameEventOf(site sched.Suspended) *agentIO.InputEvent {
 }
 
 // Step 是**主 agent 自己**状态机的游标。
-//
 // 具体有哪些 step、怎么转移，是**本类型**的 agentloop 决定的事。
 type Step int
 

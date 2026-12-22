@@ -182,7 +182,6 @@ func (p *Plugin) Stop() error { return nil }
 // ── screensee ──────────────────────────────────────────────────────────────
 
 // psSingleQuote 生成 PowerShell **单引号字符串**的字面量内容。
-//
 // 单引号串里只有单引号本身需要写成两个连续单引号；反斜杠是普通字符，
 // **不能加倍**（PowerShell 的转义字符是反引号而不是反斜杠）。早期代码把
 // Windows 临时路径的反斜杠写成双写，会让截图保存到错误路径。
@@ -191,7 +190,6 @@ func psSingleQuote(s string) string {
 }
 
 // escapeAppleScriptString 转义 AppleScript 双引号字符串字面量。
-//
 // 顺序关键：**先转义反斜杠再转义双引号**。若反过来，刚插入的 `\"` 中的
 // 反斜杠会被再转义一遍变成 `\\"`（反斜杠 + 未转义引号），内容可越出字符串。
 func escapeAppleScriptString(s string) string {

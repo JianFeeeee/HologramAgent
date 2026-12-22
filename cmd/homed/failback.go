@@ -1,11 +1,9 @@
 //go:build linux
 
 // L1 failback 恢复 worker（Linux 专属）：受限 boot 下的安全模式常驻恢复。
-//
 // 轮次预算是 worker 侧权威（guard 在常驻期间只看心跳，不推进轮次）。
 // "继续尝试" 由 webui 写 `recovery/continue.request` 哨兵，本循环检测到即
 // 重置预算再跑；"重启" 复用内核重启通道（`/api/v1/kernel/restart`）。
-//
 // 依赖 DNS/代理网络基线、LLM 配置快照与 reload 等 Linux 语义。
 // 非 Linux 平台不编译，由 guard_windows.go 提供桩。
 package main
@@ -33,7 +31,6 @@ func continueRequestPath(dataDir string) string {
 }
 
 // runFailbackResident 在 failback worker 内**常驻**推进恢复轮次。
-//
 // 它是一个随进程存活的 goroutine：运行期（safemode agent + webui）已启动之后
 // 才被拉起，因此恢复期间 webui 一直可服务（显示蓝屏页）。
 func runFailbackResident(dataDir string, cfgReg *internalConfig.ConfigRegistry, lua *luaVM.VM,
@@ -137,13 +134,11 @@ func runFailbackResident(dataDir string, cfgReg *internalConfig.ConfigRegistry, 
 }
 
 // runFailbackRoundOnce 跑**一轮**确定性恢复梯子，返回结果（不改退出码）。
-//
 // 内容与旧 `runFailbackRecovery` 的梯子部分逐字一致：probe(rescue) →
 // 还原 DNS/proxy → probe → 还原 LLM 配置快照 + ReloadFromConfig → probe。
 func runFailbackRoundOnce(dataDir string, task *recovery.Task, attempt int, timeout time.Duration,
 	cfgReg *internalConfig.ConfigRegistry, providerMgr *agentProvider.ProviderManager,
 	lua *luaVM.VM, baseAPIKey string) *recovery.Result {
-
 	probe := func(ctx context.Context, label string) (bool, error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()

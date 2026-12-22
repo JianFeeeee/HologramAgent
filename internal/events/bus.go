@@ -10,7 +10,6 @@ import (
 
 // EventType / Event / Publisher / Handler 的**声明点**在 kernelapi/model
 // （接口层的共享值模型）。这里做别名：实现包反向依赖值模型，调用点零改动。
-//
 // ★ 为什么必须这样：安全模块注册的代理面要成为
 //
 //	**唯一选择**，而它的契约由 `kernelapi`（叶子包）声明 —— 叶子包不能
@@ -33,41 +32,30 @@ const (
 	EventSkillDetected EventType = "skill_detected"
 
 	// EventToolsReady 在**全部插件加载完成、工具已注册完毕**之后发布一次。
-	//
 	// 语义边界（关键）：它只保证"工具调用可用"，**不保证 agent 正在运行**。
 	// 订阅者若只是执行一段工具调用序列（如 seq 的开机序列），此刻即可开始；
 	// 它们的返回值进队列，等 agent 起来后再处理即可。
-	//
 	// 为什么不是 AgentReady：seq 自动运行**不依赖 agent** —— 它只是一段
 	// 调用序列。把事件绑在 agent.Start() 上会让时机被人为推后，且把
 	// "何时可跑序列"这个内核判断外包给编排层（main），换个入口就漂移。
-	//
 	// 发布点：kernelmod/pluginhost 在 `ks.PluginsReady = true` 处发布
 	// （那里正是"内置插件也已 LoadSkipping 完成"的时刻）。
-	//
 	// payload 约定：
-	//
 	//	plugins:       []string，已加载插件名
 	//	plugin_count:  int
 	EventToolsReady EventType = "tools_ready"
 
 	// EventPluginsChanged 是**插件可见面发生变化**的事件。
-	//
 	// 语义：某实例"能用哪些插件/工具"这张表变了，订阅者应当**重新拉取**自己的
 	// 虚拟插件管理器。**不是**"插件内容变了"——内容变化（重载/升级）也走这里，
 	// 因为对实例而言后果一致：它看到的表要重算。
-	//
 	// 触发者：
-	//
 	//	· admin_child 改授权（SetGrant / ClearGrant）
 	//	· 插件加载 / 卸载 / 重载 / 崩溃重启
 	//	· 插件持久禁用 / 启用、运行态启停
-	//
 	// ★ 为什么不把新表塞进 payload：表是按实例算的，一个事件要服务 N 个实例，
 	//   塞进去就得塞 N 份。事件只说"去拉"，拉什么由各实例自己算。
-	//
 	// payload 约定：
-	//
 	//	agent_id:      string，**受影响**的实例（空 = 全部实例都要重算）
 	//	reason:        string，"grant" | "load" | "unload" | "reload" | "crash"
 	//	                  | "enable" | "disable"
@@ -75,24 +63,18 @@ const (
 	EventPluginsChanged EventType = "plugins_changed"
 
 	// EventDevicesChanged 是"**本实例的设备面需要重建**"的通知。
-	//
 	// 与 `EventPluginsChanged` 的分工：
-	//
 	//	EventPluginsChanged  插件可见面变了（来源：grant / 载入卸载 / 启停）
 	//	EventDevicesChanged  设备面过期了（来源：上面那些 **加上** 通道归属变化）
-	//
 	// 为什么不合并成一个：通道划拨不改"能用哪些插件"，但它确实让算定的
 	// 通道表过期。合成一个会让每次划通道都触发全量插件面重算。
-	//
 	// payload 约定：
-	//
 	//	agent_id:  string，**受影响**的实例（必填 —— 成组发布的意义就在这里）
 	//	reason:    string，"plugins" | "channels" | "grant"
 	//	plugin:    string，引发变化的插件名（可空）
 	EventDevicesChanged EventType = "devices_changed"
 
 	// ── 更新子系统（internal/update）的事件 ──
-	//
 	// 为什么不走"工具返回值 + WebUI 轮询"：
 	// 升级是**长耗时且会重启进程**的动作。轮询在重启瞬间必然断，
 	// 而断线时用户最需要知道"升级到哪一步了/失败了/已回滚"。
@@ -100,11 +82,8 @@ const (
 	// 用它不需要新造一条通知通道。
 
 	// EventUpdateCheck 发布一次「更新检查」结果（内核或插件）。
-	//
 	// 语义：只读检查，不改动任何东西。WebUI 据此刷新版本徽标。
-	//
 	// payload 约定：
-	//
 	//	scope:      "kernel" | "plugin"
 	//	name:       插件名（scope=plugin 时有值；kernel 时为空）
 	//	current:    本地版本
@@ -114,12 +93,9 @@ const (
 	EventUpdateCheck EventType = "update_check"
 
 	// EventUpdateProgress 发布升级过程中的一个步骤。
-	//
 	// 语义：进度通知。升级会让进程消失，所以每一步都必须**先发事件再动作** ——
 	// 顺序反了的话，最后几步的事件永远发不出去（进程已经没了）。
-	//
 	// payload 约定：
-	//
 	//	scope:  "kernel" | "plugin"
 	//	name:   插件名（scope=plugin 时有值）
 	//	step:   "verify" | "backup" | "replace" | "restart" | "verify_version"
@@ -128,18 +104,13 @@ const (
 	EventUpdateProgress EventType = "update_progress"
 
 	// EventUpdateRequest 是**其他插件请求更新**的入口。
-	//
 	// ## 为什么用事件而不是让各插件直接 import internal/update
-	//
 	// 请求方只需说"我要更新"，不必知道怎么拉源码、怎么编译、怎么替换、
 	// 怎么回滚。那些是本子系统的事。用事件解耦后：
-	//
 	//	· 请求方连 import 都不需要（外置插件更不可能 import 内核内部包）
 	//	· 请求与进度都在总线上，WebUI 能显示"谁请求 → 到哪一步 → 结果如何"
 	//	· 多个插件同时请求时天然按到达顺序处理，不会两个 git clone 抢同一工作目录
-	//
 	// payload 约定：
-	//
 	//	scope:  "kernel" | "plugin"
 	//	name:   插件名（scope=plugin 时必填）
 	//	pkg:    本机安装包路径（可选）
@@ -147,9 +118,7 @@ const (
 	EventUpdateRequest EventType = "update_request"
 
 	// EventUpdateResult 发布升级的最终结果（成功或失败，含回滚轨迹）。
-	//
 	// payload 约定：
-	//
 	//	scope:       "kernel" | "plugin"
 	//	name:        插件名（scope=plugin 时有值）
 	//	ok:          bool
@@ -159,21 +128,16 @@ const (
 	EventUpdateResult EventType = "update_result"
 
 	// EventSecurityReady 在**安全防火墙装配完成**后发布一次。
-	//
 	// 语义：此后 Core 与外部模块之间的数据流都经过安全闸门。
 	// 订阅者（状态面 / healthcheck）据此报告"审查是否真的生效"，
 	// 而不是靠读配置猜 —— 配置开了但装配失败是另一回事。
-	//
 	// payload 约定：
-	//
 	//	enabled:    bool，是否真的在审查（配置关闭时 false）
 	//	variables:  int，变量库条数
 	EventSecurityReady EventType = "security_ready"
 
 	// EventDeviceReady 在**设备/工具数据面装配完成**后发布一次。
-	//
 	// payload 约定：
-	//
 	//	tools:   int，模型可见的工具数
 	//	secured: bool，安全审查是否真的在生效
 	EventDeviceReady EventType = "device_ready"
@@ -190,20 +154,15 @@ type Bus struct {
 	subs map[EventType][]Handler
 
 	// dispatch 是**投递驱动者**。
-	//
 	// ⇒ 总线的 API 面（Publish/Subscribe/闸门/订阅表）一律不动；只有「这条事件投给谁、按什么顺序投」这一步交给事件循环来推动。
-	//
 	// 为什么是"驱动者"而不是"异步化 Publish"：
-	//
 	//	· 闸门判定必须发生在**发布时刻**（DeniedError 要能当场返回给调用方），
 	//	  这是既有契约，不能因为换驱动者就变成"发了、没反应"
 	//	· 投递才是有可能耗时的部分（订阅者可能做 IO / 慢解析）
-	//
 	// 所以 dispatch 只在"闸门已放行、载荷已脱敏"之后被调用一次。
 	dispatch Dispatcher
 
 	// guard 是**总线闸门**（可 nil = 不设闸门）。
-	//
 	// ★ 放在总线上而不是适配层：在此之前，策略只存在于
 	// internal/sdk/events.go 那一条路径，而 s.EventBus() 和 s.Subscribe()
 	// 拿的是裸总线 —— 任何插件都能绕过它发任意事件（含伪造内核事件）。
@@ -211,17 +170,14 @@ type Bus struct {
 }
 
 // Dispatcher 是**投递驱动者**的契约（由事件循环实现）。
-//
 // 语义：把一次已过闸、已脱敏的投递"推动"出去。
 // 实现可以是异步队列，也可以是当场同步。
-//
 // ★ 它**不**负责授权与脱敏：那两步已在 publishAs 里完成，传进来的
 // handlers/evt 已经是"可以被看见的东西"。把闸门放进 Dispatcher 会让
 // "被拒"变成投递期才知道，而调用方那时早已返回。
 type Dispatcher = model.Dispatcher
 
 // SetDispatcher 注入投递驱动者（由事件循环在启动时调用一次）。
-//
 // 传 nil 恢复"当场同步投递"。
 func (b *Bus) SetDispatcher(d Dispatcher) {
 	b.mu.Lock()
@@ -243,7 +199,6 @@ func NewBus() *Bus {
 }
 
 // SetGuard 注入闸门（由装配方调用，通常一次）。
-//
 // 传 nil 等于"不设闸门"（开发/test 场景）。
 func (b *Bus) SetGuard(g Guard) {
 	b.mu.Lock()
@@ -259,7 +214,6 @@ func (b *Bus) Guard() Guard {
 }
 
 // Publish 以**内核身份**发布（等价于 PublishAs{Name: ""}）。
-//
 // 保留这个签名是为了不让几十个内核调用点全部改签名：内核模块本来就
 // 是可信主体，它们不需要授权判定。但**载荷脱敏照样执行**。
 func (b *Bus) Publish(evt *Event) {
@@ -267,7 +221,6 @@ func (b *Bus) Publish(evt *Event) {
 }
 
 // PublishAs 以指定身份发布（**插件侧必须用这个**）。
-//
 // 返回 error：被拒时要让调用方知道，而不是静默丢弃。
 func (b *Bus) PublishAs(p Publisher, evt *Event) error {
 	return b.publishAs(p, evt)
@@ -296,7 +249,6 @@ func (b *Bus) publishAs(p Publisher, evt *Event) error {
 	}
 
 	// ③ 入向清洗（投递前，**一次覆盖全部订阅者**）。
-	//
 	// 与出向的差别：出向洗的是「发布者拼进去的东西」，入向洗的是
 	// 「这个载荷在到订阅者手上之前是否还带明文凭据」。两者都做不是重复：
 	// 发布时洗过的载荷中间可能被转发/改写（例如中继模块重新组包），

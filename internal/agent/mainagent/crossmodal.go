@@ -13,7 +13,6 @@ import (
 )
 
 // CrossModalHit 是跨模态检索融合后的一条候选。
-//
 // 统一的检索单元是**记忆块**（文本块与媒体块同构）。文本路命中文档；
 // 视觉路命中媒体块——两者都是块，向量在同一统一空间里可直接比较。
 type CrossModalHit struct {
@@ -63,7 +62,6 @@ func (c CrossModalFusionConfig) minMaxEps() float64 {
 }
 
 // retrieveCrossModal 是跨模态并行检索的统一入口。
-//
 // 策略（两路并行，召回真正最相似的）：
 //  1. 文本路：query 整段文本编码后查文档层（Doc.DenseVec 已融合其块的媒体向量），
 //     命中文档若持有媒体块，直接带上该块。
@@ -110,7 +108,6 @@ func (m *Module) retrieveCrossModal(query string, topK int, cfg CrossModalFusion
 			Fingerprint: m.DenseCall().Fingerprint(),
 			TopK:        per,
 			// ★ ExcludeText 必须传：视觉路要的是**媒体块**。
-			//
 			// 不传的后果：CAS 时代这里查的是
 			// `FROM media`（只含媒体），结构上不可能被文本块挤掉。
 			// 换成全局 RecallBlocks 后，同一个 chineseclip 空间里图像块的
@@ -233,16 +230,13 @@ func fuseCrossModal(textHits, visualHits []CrossModalHit, topK int, cfg CrossMod
 }
 
 // crossModalMarkdown 把融合候选渲染成注入提示词的文本。
-//
 // ## 为什么改
-//
 // 旧输出是这样的：
 //
 //	【跨模态相关记忆】
 //	[1] 来自 4 个来源的 61 条对话 (cold_storage, agentcli...) (来源:context_archived) 相关度:0.78（文本命中）
 //
 // 三个问题，都被生产日志证实：
-//
 //  1. 只有**统计描述**（几个来源几条对话），不是内容 —— 模型无法判断相关性；
 //  2. **没有一个字**说"你可以把这些原文取回来" —— 模型看完只能忽略；
 //  3. 来源写了 `context_archived` 这种内部标记，对模型无意义。
@@ -313,7 +307,6 @@ func (m *Module) CrossModalMarkdown(hits []CrossModalHit) string {
 }
 
 // firstRealSource 取事件里第一个非内部标记的来源。
-//
 // `context_archived` 是内核归档动作的标记，不是"谁说的"，对模型无意义。
 func firstRealSource(events []model.ColdEvent) string {
 	for _, ev := range events {
@@ -328,10 +321,8 @@ func firstRealSource(events []model.ColdEvent) string {
 }
 
 // docHeadlineForPrompt 取文档正文的第一句，作为注入行里的内容提示。
-//
 // 不截断成"摘要"：这里只是一行提示，完整内容在 L2 里、需要时用 coldcontext_query 取。
 // docBodyExcerptForPrompt 取文档里**真实内容**的首段摘录。
-//
 // 顺序：事件正文（块里的文本）→ 工具回执 → 文档 Content。
 // 摘要行（"已回复…"）不在这里出现——它由 docHeadlineForPrompt 负责，
 // 两者互补：一个说"发生了什么"，一个说"内容是什么"。
@@ -385,7 +376,6 @@ func docBodyExcerptForPrompt(d *model.ColdDoc, n int) string {
 }
 
 // toolResultExcerptForPrompt 把工具回执压成一行可读正文。
-//
 // qq_get_message 这类工具返回 JSON（{"content":"因为魔芋爽"}），直接截断会
 // 让模型看到一堆花括号；这里优先取其中的字符串值，取不到才退回原文。
 func toolResultExcerptForPrompt(raw string) string {

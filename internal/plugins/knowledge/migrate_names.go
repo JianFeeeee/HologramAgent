@@ -9,9 +9,7 @@ import (
 )
 
 // 存量目录名迁移。
-//
 // 修复后 normalizeName 要求二者逐字一致，故需要一次性把存量目录改名。
-//
 // 本文件的函数刻意**不依赖 Store 实例**：迁移要在 store 扫盘之前跑，
 // 且必须能在不带任何索引/内存状态的前提下作用于任意知识根。
 
@@ -23,7 +21,6 @@ type MigrationItem struct {
 }
 
 // PlanMigration 扫描知识根，给出规范名迁移清单。**只读，不修改任何文件。**
-//
 // 遍历口径与 scanDir 一致：含 content.md 的目录是条目，否则是分类目录、
 // 继续递归。单个目录不可读时跳过该目录而不是整体失败——一个坏目录
 // 不该让整次迁移计划落空。
@@ -71,7 +68,6 @@ func PlanMigration(root string) ([]MigrationItem, error) {
 }
 
 // migrationConflicts 找出会互相覆盖的目标名（含目标已存在于盘上的情况）。
-//
 // 不改名是最好的选择：一旦"前一条改好了、后一条失败"就成了半迁移状态，
 // 比完全没迁移更难收拾。所以检测到冲突就整批拒绝。
 func migrationConflicts(root string, items []MigrationItem) []string {
@@ -97,7 +93,6 @@ func migrationConflicts(root string, items []MigrationItem) []string {
 }
 
 // ApplyMigration 执行迁移计划，返回成功/失败条数。
-//
 // limit <= 0 表示不限制。执行前会重新做一次冲突检测（计划生成与执行
 // 之间可能有人改过盘上状态），有冲突则一条都不改。
 func ApplyMigration(root string, items []MigrationItem, limit int) (applied, failed int) {

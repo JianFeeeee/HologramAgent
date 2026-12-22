@@ -1,13 +1,9 @@
 // Package configsnapshot 是**配置快照**模块：`cfgReg.ToConfig()` 的产物。
-//
 // ## ★ 关键边：Requires FacSecurity
-//
 // 这不是"约定安全块摆前面"，而是它**消费 security 的解密能力**：
 // `ToConfig()` 读 `core.llm.*.api_key` 的**密文**，密钥没就绪 ⇒ 解不开 ⇒
 // api_key 变空串 ⇒ 全部 provider 401 invalid api key。
-//
 // 写成 `Requires{FacSecurity}` 后，这条边进了 depgraph.bin：
-//
 // ## 与 config 模块的分工
 //
 //	config          打开 config.db（FacCfgReg）+ 定权威目录（FacDataDir）

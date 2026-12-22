@@ -3,29 +3,24 @@
 package provider
 
 // codec_chunkfast_c.go —— parseOpenAICompatibleStreamChunkFull 的 C 快速路径
-//
 // ============================ 契约（务必先读） ============================
 // 本文件是**纯优化**：它必须与 chunkParseGo 对**所有输入**产出完全相同的
 // (StreamChunk, bool)。保证方式不是「小心写」，而是结构上的三条：
-//
 //  1. 任一环节判「不确定」⇒ **整体回退** chunkParseGo。没有任何分支
 //     「尽力猜」或「部分采用」。
 //  2. 每个「C 已判过合法」的子树，都用**与 Go 侧完全相同的 Go 类型**去
 //     unmarshal ⇒ 类型检查语义天然一致，不靠 C 复刻类型规则。
 //  3. 拼装（chunkAssemble）与工具调用归一化（normalizeStreamToolCall）
 //     由两条路径**共用**，结构上无法分叉。
-//
 // 回退触发条件（穷举）：
 //   · 顶层不是「恰好一个」良构对象（含尾部残留，见 ha_sse_root_object）
 //   · 发现**重复键**（§5.1 字段级合并语义，C 不实现）
 //   · content 是对象/数字/字面量（stringifyContent 需 json.Marshal 重新编码，§5.2）
 //   · tool_calls 元素畸形 / 数组元素过多
 //   · 任何子树畸形或缓冲不足
-//
 // content_ascii  Entry 2016ns/20allocs  vs  GoOnly 1325ns/13allocs
 // toolcall       Entry 5854ns/33allocs  vs  GoOnly 3270ns/21allocs
 // usage          Entry 3170ns/24allocs  vs  GoOnly 2832ns/12allocs
-//
 // 根因（已逐项测量，不是猜测）：
 //  1. **每次键查找 205ns + 2 allocs**（out-params 逃逸到堆），
 //     而**裸 cgo 边界就有 168ns**。一次解析需要 5+ 次查找
@@ -33,7 +28,6 @@ package provider
 //     ⇒ 边界成本 ≈ 1µs，恰好吃掉全部收益。
 //  2. 每个字段还各自一次小 Unmarshal + 一次 decBuf 分配。
 //  而 Go 侧是**一次** Unmarshal 遍历建整棵树。
-//
 // ⇒ 本架构是「**用很多次廉价调用换一次昂贵调用**」，在这个尺寸上不划算。
 
 import "encoding/json"
@@ -102,7 +96,6 @@ type chunkChoice struct {
 
 // tokenUsageFromChunkUsage 把上游 usage 归一成 TokenUsage ——
 // **字段映射与缓存规则的唯一落点**。返回 nil 表示上游没报用量。
-//
 // 字段优先级与 llmsproxy 的 recordChatUsage 同序：
 // 两个项目对同一份上游数据必须给同一答案。
 func tokenUsageFromChunkUsage(usage chunkUsage) *TokenUsage {
@@ -112,7 +105,6 @@ func tokenUsageFromChunkUsage(usage chunkUsage) *TokenUsage {
 	}
 	// 缓存归属：优先 OpenAI v2 的 prompt_tokens_details.cached_tokens，
 	// 回退 DeepSeek 遗留的 prompt_cache_hit_tokens。
-	//
 	// ★ PromptTokensDetails 非 nil 即表示「上游报了缓存细节」——
 	// 即使 CachedTokens 为 0 也要置 CacheReported，否则
 	// 「报了但 0 命中」会被当成「没报」，看着成了「无数据」。
@@ -143,7 +135,6 @@ func tokenUsageFromChunkUsage(usage chunkUsage) *TokenUsage {
 
 // chunkAssemble 把已备好的选择与 usage 拼成 StreamChunk。
 // **两条路径共用**它 ⇒ 拼装逻辑不可能分叉。
-//
 // 这也是缓存/推理字段的**唯一**落地点：快速路径（C 导航）与回退路径
 // （encoding/json）都在这里汇合，所以只需在这里提取一次。
 func chunkAssemble(choices []chunkChoice, usage chunkUsage) (StreamChunk, bool) {
@@ -173,7 +164,6 @@ func chunkAssemble(choices []chunkChoice, usage chunkUsage) (StreamChunk, bool) 
 // C 快速路径
 
 // chunkParseFast 尝试 C 快速路径。
-//
 // 返回 (chunk, handled, decided)。handled=false ⇒ 调用方用 chunkParseGo。
 func chunkParseFast(data string) (StreamChunk, bool, bool) {
 	loc := locateChunkBatch(data)

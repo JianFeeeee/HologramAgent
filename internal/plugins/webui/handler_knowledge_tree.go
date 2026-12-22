@@ -9,16 +9,12 @@ import (
 )
 
 // 知识库的**树形只读 API**。供外部 agent、skill、脚本按分类导航知识库。
-//
 // 为何只读：写入面已有 POST /api/v1/knowledge（可带媒体）。而写操作
 // 需要决定"挂到哪个分类、是否带媒体、是否重算稠密向量"，那是内核的事；
 // 让外部 agent 自己拼分类路径反而容易写出越界/重名的条目。读多写少，
 // 且读才是"让别的 agent 用起来"的关键。
-//
 // 鉴权沿用 requireAPI（api_key 或 cookie session），不新增鉴权面。
-//
 // 路由：
-//
 //	GET /api/v1/knowledge/tree                      整棵树
 //	GET /api/v1/knowledge/tree/{category}           某棵子树
 //	    ?depth=N         限制层数（0/省略 = 不限）——分类多时做懒加载
@@ -28,7 +24,6 @@ import (
 //	    ?limit=N         q 时的返回条数，默认 10
 //	GET /api/v1/knowledge/tree/categories           平铺分类列表
 //	GET /api/v1/knowledge/tree/counts               各分类条目数（倒序）
-//
 // 为什么把 categories/counts 也挂在 /tree/ 下：它们是**导航辅助**，
 // 回答"有哪些分类、哪里的内容最多"，与树形视图同源，挂在别处会割裂。
 

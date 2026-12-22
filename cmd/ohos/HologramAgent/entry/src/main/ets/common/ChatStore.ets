@@ -4,10 +4,6 @@
  * 从 pages/ChatPage.ets 抽出：消息数组、分页游标、"哪几条是新消息"、
  * SSE 连接与历史拉取都属于同一个状态机；页面只剩渲染与输入。
  *
- * 为什么数组不进 AppStorage：StatusStore 已经踩过一次 —— 数组同步语义不可靠。
- * 这里沿用同一套做法：数组留在 store 内部，标量走 AppStorage 广播，
- * 另加一个自增版本号 K_CHAT_REV 通知订阅组件"重取一次快照"。
- *
  * 订阅组件的接法（见 components/ChatStream.ets）：
  *   @StorageProp(K_CHAT_REV) @Watch('onRev') private rev: number = 0;
  *   onRev(): void { this.messages = chatStore.messages(); }
@@ -40,11 +36,6 @@ const CHAT_POLL_MS: number = 3000;
 /**
  * 把服务端来的消息并进本地列表，**按 seq 对账**（与 WebUI 的
  * applyServerMessages 同口径）。
- *
- * 为什么不再按“正文内容”去重：那是本次调研确认的缺陷根因。同一个人把
- * 同一句话发两次，或本地乐观消息与服务端回显内容相同时，内容比对会把
- * 其中一条误判成重复而丢弃（“App 发出的消息不显示”就是这个表现）。
- * seq 是服务端分配的唯一序号，才是可靠的定位符。
  *
  * 规则：
  *   - 服务端消息带 seq：本地已有同 seq → 原地更新（工具卡/最终文本是
@@ -404,7 +395,6 @@ class ChatStore implements ChatStreamSink {
         this.msgs = parsed.msgs;
       } else {
         // 与本地未回显的消息按 seq 对账，而不是整表替换。
-        //
         // 为什么：sync_required 触发的 reloadHistory 会与刚发出的 POST 竞争；
         // 若历史快照里还没有这条 user 消息，整表替换会让它凭空消失
         // （“客户端侧发出的消息不显示”）。
@@ -429,7 +419,7 @@ class ChatStore implements ChatStreamSink {
    * 增量轮询：只拉 seq 更大的消息，再补一次尾部探测。
    *
    * 这是 jianf 说的「接口调用方式改变」——后端 /chat/history 早已提供
-   * after=<seq> 游标（commit 9711177），WebUI 前端据此 3s 轮询增量并 patch
+   * after=<seq> 游标，WebUI 前端据此 3s 轮询增量并 patch
    * 视图。鸿蒙端一直只做首屏全量加载，于是**其他端/其他渠道发来的消息
    * 永远进不来**（页面不会加载新的聊天信息）。
    *

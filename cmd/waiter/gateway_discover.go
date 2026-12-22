@@ -54,11 +54,9 @@ func normalizeGateway(addr string) string {
 }
 
 // discoverGateway 向门户询问设备网关的**权威地址**。
-//
 // 为什么需要：设备网关现在位于 devices.<基域名> 的子域反代上，而基域名与
 // 子域标签都是**服务端配置**（webui.base_domain / 插件声明），客户端无从得知。
 // 让服务端回答「网关在哪」是唯一不会漂移的做法。
-//
 // portalURL 是用户配置的门户地址（可能带路径/尾斜杠）；token 是门户 api_key。
 // 任何失败都返回错误，由调用方决定是否回退到自配地址 —— 发现是**增强**而非
 // 必需，老版本 HologramAgent 没有这个端点。

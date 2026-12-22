@@ -31,8 +31,6 @@ export class ConnStore {
       } catch (e) {
         this.connections = [];
       }
-      // 存量数据可能是旧版本存进去的裸域名或带尾斜杠的地址，读出来时一并规范化，
-      // 否则老用户升级后仍然会拼出错误的请求地址。
       for (let i = 0; i < this.connections.length; i++) {
         const c: ConnectionConfig = this.connections[i];
         c.url = normalizeBaseUrl(c.url);

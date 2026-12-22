@@ -11,7 +11,6 @@ import (
 )
 
 // Vectorizer 接口：将文本转为向量
-//
 // 多模态嵌入新增可选的 EmbedImage：支持视觉嵌入的实现者覆写此方法，
 // 不支持的（TF-IDF 等）在默认实现里返回 ErrNotSupported。
 type Vectorizer interface {
@@ -20,11 +19,9 @@ type Vectorizer interface {
 }
 
 // MultimodalEmbedder 是稠密多模态编码器的接口。
-//
 // 与 Vectorizer（稀疏词向量，供 TF-IDF/倒排检索）刻意区分：多模态模型产出的
 // 是共享稠密空间，直接用于媒体块的稠密余弦召回（块自带向量），
 // **不得**塞进文档/知识层的稀疏 vector.Store（会破坏倒排剪枝与 TF-IDF 语义）。
-//
 // 实现不限：可以是内嵌 ONNX，也可以是外部 HTTP 向量服务——
 // 内核只依赖本接口，两条路径共享同一套检索/存储基础设施。Fingerprint 是模型
 // 空间标识（如模型文件指纹），作为 vec_model 持久化用于切换后重算。
@@ -53,11 +50,9 @@ const (
 var ErrNotSupported = fmt.Errorf("vectorizer does not support image embedding")
 
 // ErrModalityUnsupported 表示该模态不在本统一向量空间的原生覆盖范围内。
-//
 // 它与普通错误语义不同：调用方应把它当作「这条媒体本空间永远不会有向量」
 // 而不是「这次失败了、下次重试」。绝不能拿另一个模型的向量顶替——那会把
 // 两套坐标系混进同一空间，检索出来的相似度没有任何意义。
-//
 // 它是公共 provider 契约里那个哨兵值的别名，两者 errors.Is 互通：
 // provider 在自己的包内返回 embedding.ErrUnsupportedModality 即可，
 // 内核侧的判断无需改变。
@@ -257,9 +252,7 @@ func (v *TFIDFVectorizer) Train(docs []string) {
 }
 
 // AddDoc 把一篇新文档计入 DF 统计（增量）。
-//
 // 存在的理由：Train 是全量重训，而知识库的 Add 是逐条发生的。
-//
 // 注意：document 是**文档级去重**的（同一词在同篇里多次出现只记 1 次 df），
 // 与 Train 里那份 seen 表的语义必须一致，否则 IDF 会随写入路径不同而漂移。
 func (v *TFIDFVectorizer) AddDoc(doc string) {
@@ -291,7 +284,6 @@ func (v *TFIDFVectorizer) RemoveDoc(doc string) {
 
 // addDocLocked 是 AddDoc/Train 共用的记账内核。seen 非 nil 时复用调用方的表
 // （Train 的整轮去重），nil 时本函数内使用自己的表。
-//
 // 调用方必须已持写锁。
 func (v *TFIDFVectorizer) addDocLocked(doc string, seen map[string]map[string]bool) {
 	var local map[string]bool

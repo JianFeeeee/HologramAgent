@@ -1,22 +1,16 @@
 package security
 
 // Runtime 是安全模块的**运行时对象**：横在 Core 与全部外部模块之间的边界。
-//
 // 业务模块看到的仍是它们熟悉的公共挂载点（IO / EventBus / 工具分发），
 // 但那些挂载点在装配时被换成了本 Runtime 产出的代理：
-//
 //	Core ──▶ proxy.PrepareOutbound ──▶ 外部
 //	Core ◀── proxy.ScrubInbound  ◀── 外部
-//
 // 因此"劫持"只是架构语义（便于各模块解耦），实现上是**显式代理**：
 // 没有 monkey patch、没有反射替换、没有隐式全局 hook。
-//
 // ## 为什么必须有 Disabled 形态
-//
 // 安全模块可以被配置关掉（`core.security.enabled=false`）。若此时 Runtime
 // 为 nil，每个调用点都得写 `if r != nil`；漏一个就是 panic 或绕过。
 // 装一个 **Disabled Runtime**（所有方法零成本透传）后，调用点只有一条路径。
-//
 // ★ 这不是"降级放行"：用户显式关掉了这项能力，读配置就能看出来。
 //   与"没装配好却假装安全"是两件事。
 
@@ -28,7 +22,6 @@ import (
 )
 
 // Runtime 是安全运行时。
-//
 // 它把安全模块的三块能力合成**一个边界**：
 //
 //	gate    凭据防火墙（明文 ⇄ @{别名}）
@@ -46,35 +39,29 @@ type Runtime struct {
 	// scopes 是插件可声明的轮次作用域（内核持有，deny 优先）。
 	scopes *ScopeRegistry
 	// profiles 是**插件声明的命名限式**（`qq.owner` / `qq.guest` …）。
-	//
 	// ★ 可选：插件不声明任何档位时，一切判定沿用内核默认策略
 	//（全局 policy + 主体策略 + 轮次作用域），行为与之前完全一致。
 	profiles *profileRegistry
 	// active 记录**当前活跃档位**（由 inputch 输入的 SecurityProfile 选择）。
 	active *profileActivator
 	// eventPolicy 是**事件总线授权表**（谁能发/订阅什么事件）。
-	//
 	// ★ 它与凭据闸门无关：`core.security.enabled=false` 关掉的是凭据替换，
 	// 而"插件不许发 raw_input"这类授权始终生效 —— 所以 Disabled Runtime
 	// 同样持有默认策略（见 NewDisabledRuntime）。
 	eventPolicy EventPolicy
 	// principals 是**按主体**的能力策略（插件声明，内核执行）。
-	//
 	// ★ 它替代的正是"插件自己在 stage 里拦工具"那种实现
 	//（QQ 的 beforeToolcall）：插件只声明谁可以调什么，
 	// 判定与拒绝文案由内核统一产出。
 	principals *principalRegistry
 
 	// scopesByAgent 是**每 agent 一个**策略执行视图（见 agentscope.go）。
-	//
 	// ★ 为何需要：每个 agent / 子 agent 一个实例，
 	// 因为轮次档位（sessionProfile）是**该 agent 独有**的状态。
 	// 放在 Runtime 单例上会让并发 agent 互相覆写（主 agent 的 guest
 	// 被驻留子的 owner 盖掉，或反之）。
-	//
 	// 所以切分是「共享注册表 + per-agent 执行视图」。
 	// codec 是配置落盘加密执行者（独立域，与变量库不共用密钥派生）。
-	//
 	// 现在它归 Runtime：config 模块从 ks.Security.Codec() 取，
 	// 与变量库（ks.Security.Store()）同源同生命周期。
 	codec *Codec
@@ -83,7 +70,6 @@ type Runtime struct {
 	scopeMu       sync.Mutex
 
 	// agentIndex 是 **agent 记录表**的只读视图（§3.2.2 五表合一）。
-	//
 	// ★ 为什么安全模块只读它：输出授权、子工具策略、长期档位都成了**同一条
 	//   记录**上的字段。安全模块不再自己维护三张表 ⇒ 清理点只剩一处
 	//   （记录消失），"同名重建继承上一代授权"这类残留从结构上不可能。
@@ -128,7 +114,6 @@ func NewDisabledRuntime() *Runtime {
 
 // 防火墙的产物现在是 `kstate.State.Security`：security 模块产出它，
 // 消费方（agent / plugin-host / llm）各自从注入面取：
-//
 //	AgentConfig.Security          → a.security
 //	plugin.Registry.SetSecurityRuntime
 //	ProviderManager.SetSecretStore（变量库）
@@ -153,7 +138,6 @@ func (r *Runtime) PrepareOutbound(ins Inspection, text string) (string, int) {
 }
 
 // ScrubInbound 处理外部 → Core 的文本（明文换成 @{别名}）。
-//
 // ★ 入向必须扫：入向内容直接进模型上下文（role=tool）。
 //
 //	只在"写记忆"时清洗是最坏组合 —— 记忆侧干净、当轮泄漏、事后查不到。
@@ -173,7 +157,6 @@ func (r *Runtime) FillForExecution(ins Inspection, text string) (string, int) {
 }
 
 // Codec 返回配置落盘加密器（未装配时为 nil）。
-//
 // ★ 与 Store() 的区别：Store 管**凭据别名**（@{sec_xxx}），
 // Codec 管**配置项密文**（enc:v1:...）。两者是独立的密钥域，
 // 同一把主密钥派生出的不同子密钥 —— 域隔离是安全要求。
@@ -243,13 +226,11 @@ func (r *Runtime) DeclareTurnPolicy(opts ScopeOptions) error {
 }
 
 // CheckTool 判定工具是否允许调用（含当前活跃档位）。
-//
 // 组合顺序（**deny 永远优先**，这是安全策略的基本直觉）：
 //
 //	全局 deny → 作用域 deny → 全局 allow（非空则必须命中）→ 作用域 allow
 //
 // ## 与 per-agent 视图的关系
-//
 // 本函数用 `Runtime.active`（**进程级**）上的档位 —— 新代码不要依赖它。
 // 新调用方应走 `Runtime.ForAgent(id, isChild)` 拿 `*AgentScope`：
 // 那里的档位是**该 agent 独有**的，不会与其他 agent 串。
@@ -261,9 +242,7 @@ func (r *Runtime) CheckTool(name string) Decision {
 }
 
 // checkToolWithProfile 是工具判定的**唯一实现**：档位由调用方显式给定。
-//
 // `profileName` 为空 = 不使用档位（零影响）。
-//
 // ★ 为什么档位作参数、而不是读全局 `r.active`：per-agent 视图必须传入**它自己的**档位（session 或 longtime）。
 func (r *Runtime) checkToolWithProfile(p Principal, profileName, name string) Decision {
 	if r == nil {
@@ -363,29 +342,23 @@ func (r *Runtime) Content() ContentPolicy {
 }
 
 // effectiveContent 把作用域里追加的敏感词并进基础策略。
-//
 // ⚠️ 它读的是**进程级 active 档位**（`profilePolicy`）。
 func (r *Runtime) effectiveContent() ContentPolicy {
 	return r.effectiveContentFor("")
 }
 
 // effectiveContentFor 按**指定档位**合并敏感词（per-agent 视图用）。
-//
 // ## 为什么必须拆出来
-//
 // 后果：插件在 session 档里声明的敏感词，永远并不进审查词表。
 func (r *Runtime) effectiveContentFor(profileName string) ContentPolicy {
 	return r.effectiveContentForTool(profileName, "")
 }
 
 // effectiveContentForTool 按**指定档位 + 指定工具**合并敏感词。
-//
 // ## 为什么按工具再加一层
-//
 // 不同工具带回来的外部内容风险不同：web_fetch 拿的是网页正文（间接提示词
 // 注入的主入口），qq_get_message 拿的是聊天记录。插件最清楚自己每个工具的
 // 内容形态。
-//
 // ★ 语义**追加不覆盖**：整轮 SensitiveWords + 该工具追加的词。
 //
 //	当前处置是 B 档（标记+警示），多标一条只是多一句警示，漏标是安全缺口。
@@ -425,17 +398,14 @@ func (r *Runtime) effectiveContentForTool(profileName, toolName string) ContentP
 }
 
 // ScanContent 审查一段文本，返回命中（凭据由 ScrubInbound 另行处理）。
-//
 // 返回值第二项表示"是否必须阻断"（敏感词，或策略要求阻断的注入迹象）。
 func (r *Runtime) ScanContent(ins Inspection, text string) ([]Finding, bool, string) {
 	return r.ScanContentFor(ins, text, "")
 }
 
 // ScanContentFor 按**指定档位**审查内容（per-agent 视图用）。
-//
 // profileName 是**该 agent 当前生效档位**（AgentScope.EffectiveProfile()）。
 // 传空串等价于 ScanContent（读进程级 active，单执行体场景）。
-//
 // 与 CheckTool 的分工对称：
 //
 //	CheckTool(tool)        ← AgentScope 用 EffectiveProfile 判工具
@@ -447,12 +417,9 @@ func (r *Runtime) ScanContentFor(ins Inspection, text, profileName string) ([]Fi
 }
 
 // ScanContentForTool 按档位 + 工具审查内容（工具结果路径用）。
-//
 // toolName 是该结果出自哪个工具：档位可以为它单独追加敏感词。
 // ScanContentForAgent 按**执行体身份**审查内容（工具结果路径的正路）。
-//
 // ## 为什么这是正路
-//
 // 工具结果属于某个执行体，属于某一轮；但**调用方不该把轮次句柄搬过来**：
 //
 //	· 工具执行发生在 LLM 决定之后，插件已不在调用栈上；
@@ -464,7 +431,6 @@ func (r *Runtime) ScanContentFor(ins Inspection, text, profileName string) ([]Fi
 // 所以：security 按 agentID+isChild 取**它自己的** AgentScope，
 // 读 session > longtime 的生效档位（per-agent，天然不串档），
 // 再叠加该工具声明的词表。
-//
 // ★ 与 CheckToolForAgent 同一套身份推断，不引入第二个入口语义。
 func (r *Runtime) ScanContentForAgent(agentID string, isChild bool, ins Inspection, text string) ([]Finding, bool, string) {
 	if r == nil || text == "" {

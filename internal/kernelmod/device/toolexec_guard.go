@@ -1,22 +1,15 @@
 package device
 
 // guard.go —— **声明式边界判定**（路径 / 网络）。
-//
 // ## 为什么按"声明的参数名"判
-//
 // SDK 的 `ToolDef.PathArgs` / `NetworkArgs` 是工具作者显式写下的：
-//
 //	PathArgs:    []string{"path"}        ← 这个参数是文件路径
 //	NetworkArgs: []string{"url"}         ← 这个参数是网络地址
-//
 // 内核照办；**不声明 ⇒ 不判**（存量插件零改动）。
-//
 // ★ 为什么不能"扫描所有像 URL/路径的字符串"：`command` 里可能内嵌 curl、
 //   `text` 里可能贴了个链接 —— 按模式扫描会把"描述一个 URL"误判成
 //   "访问这个 URL"，直接拒掉正常对话（future-plan §1.3 已明确否决）。
-//
 // ## 判定归安全模块
-//
 // 本文件只做两件事：**取声明**、**按声明问安全模块**。
 // 任何"自己判路径/网络"的写法都是绕过闸门。
 
@@ -72,7 +65,6 @@ func guardDeclaredArgs(deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (too
 			return toolOutcome{Text: te.Error(), Raw: te, Denied: true}, true
 		}
 		// 写方向：判定通过后立刻留档 —— 必须在真正写之前。
-		//
 		// 留档是**数据面动作**、与判定同层（安全模块的 `Archive`），基座把它暴露成 `ToolHost.ArchiveBeforeWrite`。
 		if direction == "write" {
 			if _, err := h.ArchiveBeforeWrite(path); err != nil {
@@ -84,9 +76,7 @@ func guardDeclaredArgs(deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (too
 }
 
 // pathDirection 判这次调用是读还是写（决定按 read_roots 还是 write_roots 判）。
-//
 // ★ 判定标准是**工具名前缀**，不是参数内容：`fs_write` / `files_write` /
-//
 // `cmd_*` 里的写命令无从解析（未来由声明的 `WriteArgs` 取代 —— 见 todo）。
 func pathDirection(toolName string) string {
 	switch {
@@ -101,7 +91,6 @@ func pathDirection(toolName string) string {
 }
 
 // resolveToolTimeout 取某工具应使用的超时。
-//
 // 顺序：ToolDef.Timeout（声明）→ defaultToolTimeout，且夹到 maxToolTimeout。
 // 声明值非法（解析失败 / ≤0）时**回退默认并记日志**：写错单位（"130" 少了 s）
 // 是最容易犯的错，默默变成 60s 会让人以为"声明没生效"却查不出原因。

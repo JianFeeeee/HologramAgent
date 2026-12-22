@@ -1,18 +1,12 @@
 package device
 
 // toolexec_batch.go —— 一批工具的执行（并发或串行）。
-//
 // # 参数收敛
-//
 // 所以现在只剩：`(ctx, agentID, isChild, calls)`。
-//
 // # 并发判定标准
-//
 // 全部由**工具声明**决定（`ParallelSafe` / `Serial`），不由调用方喊：
-//
 //	· 全部 ParallelSafe（Serial 优先）
 //	· 不含同通道多次输出（同 `output_send__<通道>` 必须保序）
-//
 // 一条不满足就整批串行 —— 不做"部分并发"：收益不抵其不可预测性。
 
 import (
@@ -58,9 +52,7 @@ func runOne(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope,
 	res.Tool = toolDefOf(deps, tc.Name)
 
 	// ② on_toolcall 阶段：内核执行链在**执行前**跑这个阶段。
-	//
 	// 与 before_toolcall 是两层各管一段（不是重复）：
-	//
 	//	on_toolcall     把「正在执行的工具 + 最终参数」交给注册方**处理**
 	//	                （可设 Response 拦下、可改参数）
 	//	before_toolcall 执行前的最后一道（历史契约，插件用它做审计/改写）

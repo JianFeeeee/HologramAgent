@@ -15,7 +15,6 @@ func getString(m map[string]interface{}, key string) string {
 }
 
 // getBool 从工具参数里取布尔值。
-//
 // 为何不直接 v.(bool)：LLM 的工具参数经 JSON 解码后可能是
 // bool、也可能是字符串（"true"）或数字（1）—— 实际调用里三种都出现过。
 // 只认 bool 会让模型明明传了 true 却走默认值（表现为「参数被无视」，
@@ -54,7 +53,6 @@ func getFloat(m map[string]interface{}, key string) float64 {
 }
 
 // getStringSlice 从工具参数里取字符串数组。
-//
 // 需要单独一个 helper 而不是直接断言 []string：LLM 的参数经 JSON 解码后是
 // []interface{}，直接断言 []string 恒失败——静默拿到 nil，参数像没传一样。
 func getStringSlice(m map[string]interface{}, key string) []string {

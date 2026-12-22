@@ -151,12 +151,10 @@ export async function capScreensee(): Promise<CapResult> {
 }
 
 // ===== camerasue：系统相机抓拍 =====
-//
 // 与桌面/CLI 端的实现路径不同：鸿蒙三方应用不能无界面地直接驱动摄像头
 // （CameraKit 需要预览 surface + CAMERA 权限，且后台采集受限），能拿到
 // “用户正在拍的这一张”的合规路径是系统相机选择器 cameraPicker —— 由系统
 // 相机完成采集，本应用只取回结果文件。语义与桌面端一致：现在给 agent 拍一张。
-//
 // 结果落在应用沙箱（saveUri 指向 filesDir），不写系统媒体库，也就不需要
 // READ_IMAGEVIDEO 这类受限权限。
 const CAMERASUE_MAX_B64: number = 950000;

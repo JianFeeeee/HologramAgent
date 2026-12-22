@@ -6,17 +6,11 @@ adapter.endpoint = "/v1/chat/completions"
 adapter.headers = {}
 
 -- ── 用量归一化（transform_response 与 transform_stream_chunk 共用）──
---
 -- 输出键名对齐 homed 的 agentAPI.TokenUsage（json tag）：
 --   prompt / completion / total / cache_read / cache_miss / cache_reported /
 --   reasoning_tokens
 -- 所以这张表会被 json.Unmarshal 直接吃进 StreamChunk.Usage。
---
 -- ★ 为何必须透传：适配器是**归一化层**，上游给的用量只有它看得见。
---   此前它只搬 prompt/completion/total，缓存命中与推理 token 在归一化时被丢掉
---   —— 而这两个正是「缓存省了多少、思考花了多少」的唯一来源。
---   丢掉之后内核只剩估算，永远答不出真实成本。
---
 -- ★ 两种上游形态都认（llmsproxy 会把各家的都归一成第一种）：
 --   · OpenAI v2：usage.prompt_tokens_details.cached_tokens
 --   · DeepSeek 遗留：usage.prompt_cache_hit_tokens / prompt_cache_miss_tokens
@@ -143,13 +137,9 @@ function adapter.transform_stream_chunk(raw_chunk)
     if delta.reasoning_content then
         unified.reasoning_content = delta.reasoning_content
     end
-    -- ★ 必须处理流式 tool_calls —— 此前只透 content/done，导致 deepseek 源
-    --   在**流式**模式下工具调用全部丢失，模型调不动任何工具且无任何报错。
-    --
     --   为什么难发现：非流式路径（transform_response）是好的，所以端到端
     --   手工测试也过；而内核的 tool call 循环默认走流式。
     --   功能判据（core 包的批内测试）直接构造 Go 结构体，绕过适配器。
-    --
     -- 形态与 openai.lua 一致：OpenAI 兼容流式格式
     -- {function:{name,arguments}, id, type, index} → homed 扁平结构
     -- {id, type, name, raw_arguments, stream_index}。

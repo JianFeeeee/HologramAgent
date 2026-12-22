@@ -75,7 +75,6 @@ export struct SettingsPage {
     this.bgOpacity = s.bgOpacity ?? 0.25;
     this.loadConnections();
     this.loadBackendSettings();
-    // 状态 Tab 已删除，运行状态并入本页：顶部摘要卡 + 二级明细页
     statusStore.init();
     // 阶段轨迹由 SSE 喂入，与状态轮询是两条独立的数据源
     stageTrail.init();
@@ -280,7 +279,6 @@ export struct SettingsPage {
   build() {
     // Navigation 提供真实导航栈：系统侧滑返回 / 三键返回 / 无障碍返回
     // 都会自动 pop 当前 NavDestination，无需自己拦 onBackPress。
-    //
     // 宽屏（>=600vp）改用 Split 模式：navBar（这里的一级入口列表，含底部悬浮导航栏）
     // 常驻左栏，NavDestination（二级页面）渲染在右栏，两栏同时可见。
     Navigation(this.navStack) {

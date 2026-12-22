@@ -1,32 +1,23 @@
 package security
 
 // 主密钥管理（设计文档 T3）。
-//
 // ## 密钥从哪来
-//
 // 优先顺序（第一个可用者胜出）：
-//
 //	1. systemd 凭据文件 $CREDENTIALS_DIRECTORY/homed_security_key
 //	   —— 生产首选：systemd 解密到 tmpfs（只读、不在磁盘、不进 environ）
 //	2. 环境变量 HOMED_SECURITY_KEY（hex 64 字符 / base64）
 //	   —— 兼容手写 systemd / 容器注入
 //	3. <dataDir>/security.key 文件（0600，首次启动自动生成）
 //	   —— 开发机 / 无 systemd 场景
-//
 // ## 为什么把 systemd 凭据放在 env 之前
-//
 // 环境变量对同用户进程**可见**（/proc/<pid>/environ），任何以该用户身份运行的
 // 进程都能读到主密钥 —— 那等于把整层加密打开。systemd 的 LoadCredential 把
 // 内容落到一个 tmpfs 文件（$CREDENTIALS_DIRECTORY，仅本进程可读 0400），
 // 既不在磁盘上留副本，也不出现在 environ 里。
-//
 // 详见 docs/zh/kernel-secret-firewall-design.md E-4。
-//
 // ## 为何不放进 config.db
-//
 // config.db 是 0644 **全局可读**的。密钥进去等于没有加密
 //（设计文档硬约束：凭据绝不进 config.db）。
-//
 // 密钥变了 ⇒ 已落盘的变量全部解不开。
 // 这时**不能静默重建库**（那会看起来"一切正常"而实际所有凭据都丢了）。
 
@@ -53,14 +44,11 @@ const CredentialName = "homed_security_key"
 const KeyFileName = "security.key"
 
 // LoadOrCreateKey 按优先级取主密钥；没有则生成一个并落盘。
-//
 // dataDir 是内核数据目录（config.db 所在目录）。
 func LoadOrCreateKey(dataDir string) ([]byte, string, error) {
 	// ⓪ 内嵌主密钥（构建期 -ldflags 注入）——**最高优先级**。
-	//
 	// 为何最高：内嵌的目的就是「二进制在、密钥就在」，若被 systemd/env/磁盘
 	// 盖过，那它在那些来源缺失时仍需回退，"不丢"就不成立。
-	//
 	// ★ 但它**不删除**其它来源：旧密文仍需旧钥可读，见 AdditionalDecryptKeys。
 	if k, ok := loadEmbeddedKey(dataDir); ok {
 		return k, "embedded (构建期注入，指纹 " + EmbeddedKeyFingerprint() + ")", nil
@@ -138,9 +126,7 @@ func LoadOrCreateKey(dataDir string) ([]byte, string, error) {
 
 // AdditionalDecryptKeys 返回**当前钥之外**、为了能读出已落盘密文而必须装入
 // 解密集合的钥。
-//
 // ## 为何必需（否则内嵌会一次性丢光数据）
-//
 // 一台机器先用磁盘钥 `security.key` 加密过 config.db / 变量库，然后升级到
 // **内嵌了另一把钥**的二进制。此时若只信内嵌钥：
 //
@@ -151,7 +137,6 @@ func LoadOrCreateKey(dataDir string) ([]byte, string, error) {
 // 所以内嵌钥上台时，磁盘钥（以及 keyring history）必须继续参与**解密**，
 // 只是不再负责加密新数据。这正是 E-1 密钥环的同一套思路：
 // 「当前钥负责 Seal；旧钥只参与 Open」。
-//
 // 内嵌钥与磁盘钥相同、或磁盘钥不存在时，返回空（无额外钥）。
 func AdditionalDecryptKeys(dataDir string, current []byte) [][]byte {
 	var out [][]byte

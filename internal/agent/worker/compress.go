@@ -1,9 +1,7 @@
 package worker
 
 // compress.go —— worker 的**上下文折叠**策略（§7.7 补六）。
-//
 // # 为什么 worker 与 rt 的策略不同（不是偷懒的复制）
-//
 //	rt     滑窗整组丢弃   —— 通话现场：最早的话已经说完，丢了不影响下一句
 //	worker 折叠中段       —— 任务执行体：中段是"我已经做过什么"
 
@@ -19,7 +17,6 @@ import (
 const compressNote = "[已折叠 %d 轮工具调用（共 %d 条消息）—— 这些工作已经做完，不必重做]"
 
 // compressWorkerContext 把中段折叠成一条说明，返回新切片（不改入参）。
-//
 // window 是可用 token 预算（<=0 ⇒ 不压，那是"预算未知"的明确定义状态）。
 func compressWorkerContext(msgs []agentAPI.Message, window int) []agentAPI.Message {
 	if window <= 0 || len(msgs) <= 3 {
@@ -106,7 +103,6 @@ func estimateArgs(args map[string]interface{}) int {
 }
 
 // workerFrame 是 worker 交给 OverflowHandler 的**帧**（基座不认识它）。
-//
 // ★ 为什么用帧而不是让基座传消息：帧是**类型内部的数据结构**
 //
 //	。worker 的"历史"就是循环里的那份 msgs，
@@ -117,9 +113,7 @@ type workerFrame struct {
 }
 
 // workerOverflow 是 worker 的超页处置（折叠中段）。
-//
 // ★ 与 rt 的差别：rt 滑窗整组丢弃（通话现场），worker 折叠中段
-//
 // handled=false 是**明确的语义**：折不动（单条自己就超窗）⇒ 让上游如实
 // 报超页，而不是伪造一个"已压缩"的假象。
 func workerOverflow(a *agent.Agent, frame any, req agent.OverflowRequest) (bool, int) {

@@ -13,11 +13,9 @@ import (
 
 // Host 持有**被全部子进程插件共享的统一内存区域**，是共享数据面的
 // 所有权中心（§3.3/§3.4）。
-//
 // 统一区域（§13.1）：单 memfd 包含 SuperBlock + StageContext + EvtRing
 // + Exchange Arena。子进程经 fd 3 mmap 同一 memfd → 同一份物理页，
 // 区域头 SuperBlock 告知各 segment 的偏移与大小。
-//
 // fd 分配：fd 3 = 统一区域，fd 4 = eventfd。
 type Host struct {
 	memfd   *os.File
@@ -28,7 +26,6 @@ type Host struct {
 
 	// arena 是跨进程共享内存分配器（§13.2 重设计），由内核独占管理：
 	// 插件通过 RPC 申请/归还，不做任何分配决策。
-	//
 	// 分配与回收都在内核进程内进行，一把 mu 即可保证安全，
 	// 不存在跨进程分配器那种“共享游标被两个进程各自更新”的竞态。
 	arena *arenaRegion
@@ -55,7 +52,6 @@ type Host struct {
 }
 
 // NewHost 创建共享段（平台层 allocShm + 布局初始化）。
-//
 // 段的**传递机制**按平台分开（shmalloc_*.go），但**布局**完全一致：
 //   - Linux：memfd，经 ExtraFiles 传继承 fd
 //   - macOS：立即 unlink 的临时文件（无 memfd_create），同样走 fd 继承
@@ -68,17 +64,13 @@ func NewHost() (*Host, error) {
 }
 
 // NewHostWithArenaSize 与 NewHost 相同，但按调用方给定的 arena 容量创建段。
-//
 // ## 为什么容量只能在**构造时**决定
-//
 // arena 是统一区域里的一段连续 mmap，而 SharedRef 存的是**绝对偏移**。
 // 要变大就得 remap，而对端进程（每个 plugin.bin）可能正在读同一页 ——
 // munmap + 重新映射会让它 SIGSEGV。跨进程 remap 因此被明确否决
 // （历史上三次实现计划均搁置）。⇒ 容量只影响"启动时开多大"，
 // 改了配置必须重启内核。
-//
 // ## 越界如何处理
-//
 // 太小（低于 arenaMinSize）无法建立分配器；这里**返回明确错误**而不是
 // 静默回落到默认值 —— 配置写错要能看见，否则"我明明配了 32MB"会变成
 // "悄悄仍是 4MB"。调用方（Registry）负责读配置 + clamp。
@@ -87,7 +79,6 @@ func NewHostWithArenaSize(arenaBytes uint32) (*Host, error) {
 		return nil, fmt.Errorf("共享段 arena 容量过小：%d 字节（至少 %d）", arenaBytes, arenaMinSize())
 	}
 	// 统一区域大小：SuperBlock + StageContext + EvtRing + Exchange Arena
-	//
 	// +8 是 arena 基址 8 字节对齐的 padding 余量：arenaOff 向上取整可能
 	// 吃掉最多 4 字节，预留 8 字节保证 arenaCap 不会小于请求容量。
 	unifiedSize := superBlockSize + shmDefaultSize + evtTotalSize + int(arenaBytes) + 8
@@ -158,7 +149,6 @@ func NewHostWithArenaSize(arenaBytes uint32) (*Host, error) {
 }
 
 // shmDefaultSize 是共享 StageContext 段的大小。
-//
 // 取 256KB：StageContext 全字段 JSON 化后典型 < 4KB（工具结果中位 93B，§2.5），
 // append-only 中间垃圾由 stage 结束时 Compact 回收，256KB 给足余量。
 // 全部插件共享一块，总开销恒定，不随插件数增长。
@@ -176,25 +166,20 @@ func (h *Host) Close() error {
 	}
 
 	// ★ 必须在 unmap **之前**退掉事件环订阅。
-	//
 	// 那些订阅的 handler 会 ring.WritePush（写共享内存）。若让它们留在
 	// Bus 上，munmap 之后只要有一条事件经过 Publish，handler 就写已解除
 	// 映射的内存 ⇒ SIGSEGV。注意 Bus.safeCall 的 recover **捕不到**它
 	// （runtime 致命错误不是 panic），所以后果是整个 homed 被杀。
-	//
 	// 顺序要求：StopAll 之后（不再有新订阅进来）、freeShm 之前。
 	if c, ok := h.evtSubscriber.(evtCloser); ok && c != nil {
 		c.Close()
 	}
 
 	// ★ 等正在进行的 stage 收尾。
-	//
 	// 上面的注释只处理了**事件环**一路写者，但漏了 **stage 数据面**：
-	//
 	// 上面的注释只处理了**事件环**一路写者，但漏了 **stage 数据面**：
 	// beginStage 的首进者会在 stageMu 保护下调 Segment.WriteAll（写共享段），
 	// 而这条路径**不在**事件环订阅里，退订阅根本不影响它。
-	//
 	// 锁序：stageMu 是这组锁的最后一级（beginStage 是 coordMu → stageMu，
 	// endStage 不取锁），此处独占获取不会成环。
 	// 注意 StageHost 的 handler 已由 StopAll/上层停过，不会无限持锁。
@@ -220,10 +205,8 @@ func (h *Host) Close() error {
 }
 
 // beginStage 由插件 handler 进入时调用。
-//
 // 首个进入者：获取 stageMu（独占共享段）→ 把内核 StageContext 写入段。
 // 后续进入者：仅递增 inflight。
-//
 // enter() 在 coordMu 内完成，两个原因：
 //  1. 首进者的 WriteAll 未结束前不能让后到者拿到 coord 就去读共享段
 //     （旧码的后到者 enter 立即返回，可能读到写一半的段）。
@@ -277,7 +260,6 @@ func (h *Host) beginStage(sc *pubsdk.StageContext) (*stageCoordinator, error) {
 
 // endStage 由插件 handler 返回时调用。
 // 最后离开者：把共享段结果读回内核 StageContext → 压实 arena → 释放 stageMu。
-//
 // coordMu 必须覆盖「递减 inflight → 判定最后离开者 → 摘除 h.coord」全过程。
 //
 //	A.endStage: leave() → inflight 1→0, last=true，尚未摘除 h.coord
@@ -355,7 +337,6 @@ func (c *stageCoordinator) enter(sc *pubsdk.StageContext, first bool) error {
 }
 
 // leave 登记一个插件离开；返回是否为最后一个离开者。
-//
 // 拆成两段：depart() 只动计数（由 endStage 在 coordMu 内调用，使
 // 「递减 → 判定最后者 → 摘除 h.coord」成为原子操作），finish() 做
 // 共享段回读与压实。本方法保留给单测用。
@@ -394,7 +375,6 @@ func (c *stageCoordinator) finish(sc *pubsdk.StageContext, written bool) error {
 func (h *Host) Arena() *arenaRegion { return h.arena }
 
 // Generation 返回统一区域当前 generation（SharedRef 校验用）。
-//
 // ★ 必须判空：关机/重启时 unified 段会先被拆掉，而此时仍有在途的工具调用（stage handler、cleaner）走到这里 ——直接解引用会 panic（每次 OTA 重启必现两条：`[stage] tool xxx handler panic: invalid memory address`）。
 func (h *Host) Generation() uint64 {
 	if h == nil || h.unified == nil {
@@ -404,19 +384,14 @@ func (h *Host) Generation() uint64 {
 }
 
 // NextOwnerID 分配一个插件专用的槽 owner ID。
-//
 // 从 1 开始（OwnerHost=0 保留给内核），单调递增，不会重复。
 func (h *Host) NextOwnerID() uint32 { return h.nextOwner.Add(1) }
 
 // CompactArena 消除 Arena 的碎片空洞，返回被搬动的块数。
-//
 // ## 何时调用
-//
 // 分配失败（"空间不足"）时先整理再重试一次 —— 这是唯一有意义的触发点：
 // 常态调用不需要付搬块成本，真撞上碎片才付。
-//
 // ## 为什么安全
-//
 // SharedRef 只存分配表下标，搬块只改表项 offset + 换 checkId，句柄不失效；
 // SDK 侧"查表 → 访问"的窗口由块头 checkId 兜住（读到过期 offset 会得到
 // ErrStaleRef 并重查）。内核侧所有读写都在同一把锁内，不会读到搬一半的状态。
@@ -428,7 +403,6 @@ func (h *Host) CompactArena() int {
 }
 
 // ReclaimRefs 强制回收指定的一批扩容块（取消超时时由 Process 调用）。
-//
 // 这些块的 owner 是**插件**，回收决策来自内核——内核此刻是全权的
 // （见 arena.go 文件头的所有权模型）。不回收就是"取消了却瞒下内存"：
 // 插件已静默退出，永远不会归还，且全程无日志。
@@ -448,7 +422,6 @@ func (h *Host) EvtRing() *EvtRing { return h.evtRing }
 func (h *Host) Evtfd() *os.File { return h.evtfd }
 
 // EvtNotifyFd 返回通知句柄的平台无关标识，供 EventRing 写通知。
-//
 // Unix 是真 fd；Windows 是映射到命名 Event 句柄的伪 fd。
 // EvtfdNotify 接受这个值并按平台分派。
 func (h *Host) EvtNotifyFd() int { return h.evtNotifyFd }

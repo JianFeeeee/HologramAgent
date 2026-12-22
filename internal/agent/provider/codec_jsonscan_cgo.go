@@ -3,12 +3,10 @@
 package provider
 
 // codec_jsonscan_cgo.go — ha_json_scan（C）的 cgo 桥接。
-//
 // ============================ 为什么桥接在非测试文件里 ============================
 // Go **不允许在 _test.go 里用 cgo**。
 // 而 C 侧静态链接函数没有对应的 Go 声明就没法调用 ⇒ 桥接必须落在这里，
 // 由 （无自动守护，靠 review）（纯 Go 测试）来验证其语义。
-//
 // 与 codec_cgo.go 同理：本包是 cgo-only（编解码层已完全 C 化），
 // 所以这些桥接函数在 CGO_ENABLED=0 下不存在，而那正是**有意的响亮失败**。
 
@@ -35,7 +33,6 @@ static int go_members_complete(const ha_json_members *m) {
 }
 
 // 严格判定：整串**恰好**是一个 JSON 值（尾部只允许空白）。
-//
 // ★ 全部逻辑留在 C 侧，故意不让 Go 把 ha_json_scan 结构体传进来：
 //   cgo 规则禁止「Go 指针指向的 Go 指针」。把 C 结构体声明成 Go 变量
 //   递给 C 时，若该变量因逃逸分析被堆分配，运行时无法证明它不含
@@ -108,7 +105,6 @@ func cjsMembersInit(m *C.ha_json_members, s string) bool {
 }
 
 // cjsMembersStep 推进一次迭代，只把**键**交回 Go。
-//
 // ★ 为什么只返回键：cgo 规则禁止把「Go 指针指向的 Go 指针」传给 C
 //
 //	（cgo argument has Go pointer to unpinned Go pointer）——若把 key 与
@@ -176,7 +172,6 @@ func unsafeString(p *C.char, n int) string {
 }
 
 // cjsWalkMembers 遍历一个对象字符串，返回 (init 成功, 成员数, 是否正常结束)。
-//
 // 存在的原因：Go 测试文件**不能引用 C 类型**（没有 cgo），
 // 而 ha_json_members 必须在 Go 栈上持有（零分配，见头文件设计约束）。
 // 故由本文件在内部持有并把结果压成三个 Go 值。
@@ -200,9 +195,7 @@ func cjsWalkMembers(s string) (inited bool, count int, complete bool) {
 
 // cjsSkipStrict 复刻 Go json.Unmarshal 的严格性：整个输入必须是**恰好一个**
 // JSON 值，尾部除空白外不得有残留。
-//
 // ★ 为什么测试不能只调 ha_json_skip：skip 的语义是「跳过这里的一个值」，
-//
 // 它成功返回并不能证明「整串就是这一个值」。
 func cjsSkipStrict(s string) bool {
 	p, n := cstr2(s)

@@ -3,40 +3,30 @@
 package provider
 
 // codec_cgo.go —— 编解码层的 C 实现绑定（CGO_ENABLED=1 时参与编译）。
-//
 // ============================ 架构：包内符号链接 ============================
 // C 源是 `ha_codec.c` / `ha_codec.h`，它们是**指向 csrc/ 的符号链接**
 // （`ln -s ../../../csrc/src/ha_codec.c`）：
-//
 //	internal/agent/api/ha_codec.c -> ../../../csrc/src/ha_codec.c
 //	internal/agent/api/ha_codec.h -> ../../../csrc/include/ha_codec.h
-//
 // 权威源只有一份（csrc/），Go 侧看到的是包目录内的链接。
-//
 // ============================ 为什么不用另外两种做法 ============================
-//
 // **不能用 `#include "../../../csrc/src/ha_codec.c"`（包外相对包含）**：★ Go 构建缓存**不跟踪包外被 #include 的 C 文件**。
-//
 // 包内符号链接同时满足两点：文件在包目录内 ⇒ 缓存按内容正确跟踪；
 // 只有一份权威源 ⇒ 无副本漂移，也不需要「同步 C 源」的 make 目标。
-//
 // 现在：Go 侧用 `unsafe.StringData` 把 string 的底层字节**直接**交给 C
 // （传指针 + 长度），C 侧不 malloc、不 strlen、不要求 NUL 结尾。
 // 截断则只回**字节长度**（结果必然是输入前缀），Go 侧 `s[:n]` 完成切片，
 // 全程零分配零拷贝。
-//
 // 边界与安全：
 //   - 不把 Go 指针交给 C 长期持有（C 侧不保存任何指针，纯函数）
 //   - 空串在 Go 侧短路，不把可能的 nil 指针传下去
 //   - cgo 规则允许传「不含 Go 指针的内存」的指针，string 底层字节满足
-//
 // ============================ 为什么不需要额外 build tag ============================
 // 与 onnxruntime（internal/nlp/onnx.go，需运行期 libonnxruntime.so）不同：
 // ha_codec 是**零依赖纯 C99 源码内联编译**，不需要任何外部库或工具链前提。
 // 而 homed 本就强制 cgo（mattn/go-sqlite3 + gojieba），故 C 路径自然生效。
 // 因此只用 `cgo` 约束（**没有 `!cgo` 回退**：CGO_ENABLED=0 下本包构建失败，
 // 这是有意的响亮失败，理由见上），也不引入 hacodec tag。
-//
 // 语义必须与 codec_pure.go 逐值等价，由 （无自动守护，靠 review） 钉死。
 
 /*
@@ -45,7 +35,6 @@ package provider
 #include "ha_codec.h"
 
 // 下面这个常量就是 C 侧宏展开后的值，经由 cgo 暴露给 Go。
-//
 // ★ 声明成 C 函数（而非 const）才能从 Go 侧读到值：
 //   cgo 生成的 `*_Cvar_*` 变量对 Go 而言**不是常量**（会报
 //   "is not constant"），所以 Go 侧拿它做不了编译期断言，
@@ -62,7 +51,6 @@ import "C"
 import "unsafe"
 
 // codecABIVersionExpected 是 C 侧 ha_abi.h 里 HA_CODEC_ABI_VERSION 的 Go 副本。
-//
 // ★ 为什么要手工拄一份而不是让 cgo 直接读宏：
 //
 //	cgo 顶部的 C 代码在 cgo 阶段被**预处理并丢弃**，其中的宏在 Go 侧不可见；
@@ -80,7 +68,6 @@ const (
 )
 
 // codecABIVersionMacroValue 查询 C 侧 HA_CODEC_ABI_VERSION 宏展开后的值。
-//
 // ★ 它的存在是为了堵一个盲区：ABI 版本一致性校验比的是
 //
 //	「Go 常量 vs C 函数返回值」。若有人同时把 Go 常量和 C 函数
@@ -119,7 +106,6 @@ func cstrp(s string) *C.char {
 }
 
 // cstr 返回 s 的底层字节首地址与长度，供 C 侧零拷贝读取。
-//
 // 空串返回 (nil, 0)：调用方不应把 nil 传给会解引用的 C 函数。
 func cstr(s string) (*C.char, C.size_t) {
 	if len(s) == 0 {
@@ -135,7 +121,6 @@ func modelContextWindowC(model string) int {
 }
 
 // estimateTokensC 经 C 实现估算 token 数。
-//
 // ★ 不做按长度分派：**完全 C 化**——compute 一律走 C，纯 Go 实现不再是
 // 生产路径（只作为黄金对照的规格基准）。
 func estimateTokensC(text string) int {
@@ -144,7 +129,6 @@ func estimateTokensC(text string) int {
 }
 
 // truncateByTokensC 经 C 实现按 token 截断。
-//
 // C 侧只返回「应保留的字节数」——截断结果必然是输入的前缀，
 // 故这里直接切片，无需缓冲区、无需 malloc、无需把结果拷回来。
 func truncateByTokensC(s string, maxTokens int) string {

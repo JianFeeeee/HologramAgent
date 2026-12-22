@@ -1,7 +1,6 @@
 package agenttype
 
 // host.go —— 插件类型组装器（**唯一的适配点**）。
-//
 // 中立面（`pubsdk.AgentTypeDef`）↔ 内核实类型（`agent.Agent` / `registry.Descriptor`）
 // 只在这里转换。插件永远看不到内核类型。
 
@@ -22,7 +21,6 @@ type Host struct{}
 func New() *Host { return &Host{} }
 
 // Assemble 把插件声明组装成内核注册项并登记。
-//
 // 返回值 = 拒绝原因（同名已注册 / 声明不完整 / Spec 非法）。
 // **不静默成功**：静默成功会让"插件以为注册了、实际没有"变成查不出的谜。
 func (h *Host) Assemble(plugin string, raw any) error {
@@ -49,7 +47,6 @@ func (h *Host) Assemble(plugin string, raw any) error {
 }
 
 // agentCapOf 把插件声明的**中立能力名**映射成内核能力位。
-//
 // ★ 这是**唯一**的转换点（与 `toDescriptor` 同一纪律）：插件看不到位类型，
 //
 //	内核不认识插件字符串。空声明 = 只要求基础文本能力。
@@ -135,7 +132,6 @@ var (
 )
 
 // Unregister 撤销一个类型（仍有存活实例 ⇒ 拒绝并列出 id）。
-//
 // 存活实例由实例管理器给出（与事件路径一致）。
 func (h *Host) Unregister(typeName string, alive []string) error {
 	return registry.Unregister(typeName, alive)

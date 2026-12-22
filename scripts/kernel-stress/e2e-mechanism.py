@@ -39,13 +39,11 @@ FAILS = []
 LOG = os.environ.get("KSTRESS_LOG", os.path.join(tempfile.gettempdir(), "kernel-stress", "boot-mech.log"))
 DATA = ""
 
-
 def connect(sock):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(180)
     s.connect(sock)
     return s
-
 
 class Cli:
     def __init__(self, sock_path, key=""):
@@ -90,14 +88,12 @@ class Cli:
                     return evs
         return evs
 
-
 def run(sock, text, key="", timeout=180):
     c = Cli(sock, key)
     c.send(text)
     evs = c.events_until_idle(timeout)
     c.s.close()
     return evs
-
 
 def kernel_results(logfile, tool, only_prefix=None):
     """取某工具**最后一次**执行的结果块（含续行）。
@@ -123,7 +119,6 @@ def kernel_results(logfile, tool, only_prefix=None):
             break
         block.append(ln)
     return "\n".join(block)
-
 
 def wait_result(logfile, tool, needle="", timeout=60, baseline=0):
     """轮询等某工具结果里出现 needle。
@@ -154,7 +149,6 @@ def wait_result(logfile, tool, needle="", timeout=60, baseline=0):
         time.sleep(1)
     return last
 
-
 def count_results(logfile, tool):
     try:
         with open(logfile, "r", encoding="utf-8", errors="replace") as f:
@@ -162,14 +156,12 @@ def count_results(logfile, tool):
     except OSError:
         return 0
 
-
 def check(name, cond, detail=""):
     if cond:
         print("  PASS  %s" % name)
     else:
         print("  FAIL  %s   %s" % (name, detail))
         FAILS.append(name)
-
 
 def main():
     if len(sys.argv) < 2:
@@ -182,13 +174,12 @@ def main():
     DATA = sys.argv[4] if len(sys.argv) > 4 else ""
 
     # ── 1. 插件禁用 ⇒ 通道从表里摘除 ──
-    #
-    # 这是 `SyncChannels` 的"多的摘"。不摘的后果（本仓实测过同类）：
+    # 这是 `SyncChannels` 的"多的摘"。不摘的后果：
     # 插件崩了它的 output device 还在表里，模型照样看到 output_send__<ch>
     # 并调用，只能拿到 ErrProcessExited。
     # ★ 用 **remotedevice**（注册出站通道 devicectl）：可禁用（不在自锁守卫里，
-    #   守卫只挡 pluginmgr/webui）。webui/cli 不行 —— 前者禁用被内核拒绝，
-    #   后者是输入主通道（禁了测试客户端失联）。
+    # 守卫只挡 pluginmgr/webui）。webui/cli 不行 —— 前者禁用被内核拒绝，
+    # 后者是输入主通道（禁了测试客户端失联）。
     print("[1/8] 插件禁用 ⇒ 通道从 device 的表里摘除（不留死通道）")
     base = count_results(LOG, "output_list_channels")
     run(sock, "!outch", key)
@@ -205,10 +196,6 @@ def main():
     # ★ 禁用 → SyncChannels 是**异步**的（通知链）。这里轮询到 webui 真的消失
     #   为止（最多 30s），而不是取一次就断言。
     base = count_results(LOG, "output_list_channels")
-    # ★ 判据读**摘除记录**本身，而不是再问一次表：
-    #   同一会话里 `!outch` 第二次起会被 mock 的"已有工具结果"分支吃掉
-    #   （它只在首轮生成工具调用），于是又读到摘除前那条结果 —— 假红。
-    #   「声明没了 ⇒ device 把投影摘掉」这条事实的唯一可靠证据是摘除日志。
     deadline = time.time() + 30
     pruned = ""
     while time.time() < deadline:
@@ -226,7 +213,7 @@ def main():
     check("禁用后 device 收到 channel-release 通知（同步被触发）",
           "channel-release/remotedevice" in pruned,
           "声明摘除没有触发 device 重建")
-    # 只摘了该摘的：表里其余通道还在（整表清空是另一种缺陷）。
+    # 只摘了该摘的：表里其余通道还在。
     check("其它通道仍在（不是整表清空）",
           'output channel "devicectl" removed (declaration gone)' in pruned
           and 'output channel "cli" removed' not in pruned
@@ -258,7 +245,6 @@ def main():
     deadline = time.time() + 60
     denied_text = ""
     while time.time() < deadline:
-        # ★ 只看**子侧**（[resident:）—— 父侧那次 create 是合法的，会污染判据。
         denied_text = kernel_results(LOG, "admin_child", only_prefix="[resident:")
         if "另一侧的内核工具" in denied_text or "not available on this side" in denied_text:
             break
@@ -287,7 +273,6 @@ def main():
         time.sleep(1)
     # ★ 收窄的生效点在**渲染面**：通道不在授权里 ⇒ `output_send__cli` 这个工具
     #   根本不生成 ⇒ 子点名调时得到"工具不存在"。
-    #
     #   （这比"执行面拒绝"更强：模型连工具都看不见，不会浪费一轮往返。）
     denied = any(k in res for k in ("未授权", "not authorized", "不存在",
                                     "does not exist", "not available", "未注册"))
@@ -368,7 +353,6 @@ def main():
         return 1
     print("ALL PASS —— 机制边界在真实内核上均成立")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

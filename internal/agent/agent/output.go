@@ -1,15 +1,11 @@
 package agent
 
 // output.go —— 输出通道的**只读列表**工具。
-//
 // ## 本文件为什么只剩这一个函数
-//
 // `output_send__<通道>` 的**声明与执行全部归 device**（见
 // `internal/kernelmod/device/outchan.go`）：
-//
 //	声明  declDevice.Tools() → ch.Tools → 基座渲染（publictooldefs ②段）
 //	执行  DeviceFace.Execute → dispatch → IOView.ExecuteToolCtx → declDevice.Execute
-//
 // ★ 为什么保留列表：`output_list_channels` 是**诊断面**（模型问"我有哪些通道"），
 //   它读 `VisibleChannels()`（经虚拟设备面、已按实例授权裁），不需要 device
 //   的设备表/阶段/闸门，所以留在基座不构成倒挂。

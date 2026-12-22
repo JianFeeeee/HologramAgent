@@ -1,7 +1,6 @@
 package worker
 
 // args.go —— admin_child 的参数读取（arg 是规范化的 map，不是 ToolCall）。
-//
 // ★ 父子协议里参数全在 `arg` 里（顶层只有 type/action/meta/arg），
 //   所以这里读 map 而不是 ToolCall。与驻留子/rt 各自的 strOf 同一形态。
 

@@ -78,16 +78,13 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	// ---- 设置 ----------------
 	s.Settings().RegisterDef(sdk.ConfigDef{Key: "listen_addr", Default: defaultAddr, Type: "string", DisplayName: "监听地址", Description: "设备网关 HTTP/WS 监听地址（默认 127.0.0.1:9890，仅本机）；填 127.0.0.1:0 让系统分配空闲端口", Category: "remotedevice"})
 	// ---- 反代声明（HologramAgent 自带能力）----
-	//
 	// 设备网关需要被外部访问（设备/客户端要连 WS），但它默认只监听本机
 	// 127.0.0.1:9890。声明后由 webui 的对外端口按 Host 子域反代出去，
 	// **用户不需要额外开端口或配 frp 映射**。
-	//
 	// auth=none 是**刻意的**：调用方是设备与嵌入式客户端，不可能持有浏览器
 	// 门户会话；本服务**自身已有接入令牌**（ws_token / X-API-Key），
 	// 由 requireToken 强制校验。若这里声明 homeagent（默认值），会把设备链路
 	// 全部挡在门户鉴权之外——那正是"认证必须可声明"的原因。
-	//
 	// websocket=true：设备注册/命令下发走 WS 长连接。
 	s.RegisterProxy("gateway", sdk.ProxyDef{
 		Name: "gateway",
@@ -151,7 +148,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	// 摄像头发现异常/传感器报警等场景：设备经 WS op=event 上报，
 	// 插件将其格式化为文本经 SDK InjectText 异步注入 agent（source=device/{id}），
 	// 同时发 EventBus 供 WebUI 展示。
-	//
 	// **注意**：agent 的输出**不会**被自动转回设备 —— 主动转发只有 webui 与 cli 两个
 	// 交互界面（它们把最终回复渲染成对话气泡是本职）。设备要走
 	// `output_send__device-<id>`（agent 主动调用），这才与"输出是 agent 的主动调用"一致。
@@ -203,7 +199,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	p.registerRoutes()
 
 	// 显式 net.Listen + Serve，而非 ListenAndServe：
-	//
 	// 1. 配 `127.0.0.1:0` 时只有 net.Listener 知道真实端口，ListenAndServe 拿不到。
 	// 这不只是测试便利——它是 `:0` 语义能工作的前提（多实例/沙箱需要）。
 	// 现在在 Start 里同步 Listen，把错误交给调用方。
@@ -308,14 +303,11 @@ func (p *Plugin) handleDevicePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ★ payload 必须校验，不能让它静默通过。
-	//
 	// 本端点收的是**已成型的协议帧**（{"op":"cmd",...} 等），不是“device_id + command” 这种便捷参数。
-	//
 	//   客户端发 {"device_id":"gui-JianF","command":"homeagent-clipboardsee"}
 	//     → command 字段被**静默丢弃**，payload 为 nil
 	//     → 设备收到 {"payload":null}，op 为空，直接忽略
 	//     → 而服务端这边 PushJSON 写入 socket 成功，返回 {"status":"ok"}
-	//
 	// 一次「什么也没发生」的操作，报文上是彻底的成功。排查时只能靠设备侧
 	// 日志才发现「命令没到」，极易误判成链路/鉴权/心跳问题（本次就绕了很久）。
 	if req.Payload == nil {
@@ -367,7 +359,6 @@ func (p *Plugin) describeScreen(dataURL string, provider string) (string, error)
 	if err != nil {
 		log.Printf("[remotedevice] screensee visual description failed source=%s err=%v", usedSource, err)
 		// 根因不是「模型不支持图」，而是**那个 key 的 model scope 只有 AUTO**（/etc/llmsproxy/config.yaml 的 keys[homeagent].models = [AUTO]）。
-		//
 		// ⇒ 显式模型名不可用时回 AUTO，比把错误抛给 agent 让它反复重试好。
 		//   注意**不覆盖原错误**：两者都返回，由上层看到完整信息。
 		if isModelNotAllowed(err) {
@@ -414,9 +405,7 @@ func (p *Plugin) Stop() error {
 }
 
 // isModelNotAllowed 判定错误是不是「这个 key 不许用该模型名」。
-//
 // （internal/gateway/chat.go 的 model_not_allowed）
-//
 // 只认这一类：它与「模型不存在」「key 无效」的处理完全不同 ——
 // 前者换个模型名/回 AUTO 就能成，后者要动配置或凭证。
 func isModelNotAllowed(err error) bool {
@@ -430,7 +419,6 @@ func isModelNotAllowed(err error) bool {
 }
 
 // currentModelOf 取某个源当前配置的模型名（只用于错误信息，便于定位）。
-//
 // ★ 拿不到就返回 ""：**诊断信息缺失不该阻断主流程**，
 //
 //	所以这里不返回 error（内层的 fmt 已经带着原始错误文本了）。

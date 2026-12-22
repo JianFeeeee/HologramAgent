@@ -506,10 +506,8 @@ func (d *devicectlDevice) screensee(args map[string]interface{}) (interface{}, e
 	//  ② 自动挑源不可控 —— 生产实证：AUTO 把大图路由到不支持视觉的源，
 	//     模型回「没有收到截图」，而我们无法区分「图没到」与「模型看不了」；
 	//  ③ agent 不知道图存不存在，也就无法决定用 describe 还是 ocr。
-	//
 	// 现在：落盘 + 回元信息，agent 显式调 describe_image(path=…)/ocr_image(path=…)
 	//      —— 需要哪个能力由它自己判断，且 provider 参数可控。
-	//
 	// 落盘失败当**工具失败**上抛（不静默退回内联）：图已经在手上却拿不到路径，
 	// agent 会既没有描述也没有可查证产物，只剩一句「失败」。
 	if auto, _ := args["auto_describe"].(bool); auto && d.seeHandler != nil {
@@ -692,7 +690,6 @@ func (d *devicectlDevice) clipboardsue(args map[string]interface{}) (interface{}
 	// ★ content 参数（判定标准 （无自动守护，靠 review） 钉着它）——
 	//   从**服务端可见的路径**读入剪切板，长文本/代码块不塞得进命令行。
 	//   与 GUI 侧 screensue/speakeruse 的 @<路径> 是同一类问题的同一类解法。
-	//
 	// ★ 这段实现曾因「只提交判定标准没提交代码」被仓库清理冲掉，
 	//   导致判定标准编译不过（undefined: clipboardsueMaxBytes）。
 	//   判定标准与实现在同一个提交里，才不会再次走丢。
@@ -756,12 +753,9 @@ func truncateForPreview(s string, max int) string {
 const clipboardsueMaxBytes = 2 * 1024 * 1024
 
 // logScreenseePayload 把设备回传的截图**元信息**记进服务端日志。
-//
 // ★ 为什么必须记在服务端：
-//
 // GUI 侧那行 `[device-bridge] screensee screen=0 bytes=N` 只打在它自己的控制台。
 // 生产排障时手上只有 homed 的日志 ⇒ 无法回答「设备到底回传了什么」。
-//
 // ★ 只记元信息与**极短指纹**，不记图片本体：
 //
 //	· 日志会按字节膨胀；
@@ -815,7 +809,6 @@ func magicName(b []byte) string {
 }
 
 // jpegSize 从 jpeg 的 SOF 标记解出像素尺寸；不是 jpeg 或解不出返回 0,0。
-//
 // 不引入 image/jpeg 全解码：这里只要尺寸，而截图可能很大，
 // 全解码一次是纯浪费（GUI 已经编码过一次了）。
 func jpegSize(b []byte) (int, int) {
@@ -853,31 +846,23 @@ func jpegSize(b []byte) (int, int) {
 }
 
 // ---- 三个结构化能力工具----
-//
 // # 为什么要把它们从 device_ctl_cmdrun 里拆出来
-//
 // 生产日志实证（10-06 12:46~13:04，agent 连续 9 次试参数）：
-//
 //	13:00:38  stream tool_call device_ctl_cmdrun argument fragments invalid JSON:
 //	          "{\"device_id\": \"gui-JianF\", \"command\": \"homeagent-screensue 0
 //	           <!DOCTYPE html>…<meta charset=\\\"utf-8\\\">…
 //	13:00:38  args unparseable (982 bytes) — surfacing to model instead of calling
-//
 // 一屏 HTML 内联进 command 字符串后：① 引号要穿过两层 JSON 转义；
 // ② 时长与内容共用一个字符串靠空格切分（内容里的空格有歧义）；
 // ③ 长度无上限。三者叠加，工具调用直接变成非法 JSON —— **连执行都没执行**。
-//
 // 而 agent 的应对是反复试参数（"shown on display 0 for 15s/25s/30s/40s/60s/180s"）
 // —— 它在猜格式，不是在做事。
-//
 // ⇒ 正解是给这三个能力**结构化参数**（本仓已有先例：clipboardsue 的 content）。
 //   command 字符串通道仍保留作逃生口，但不再是唯一通路。
 
 // deviceContentArg 解析「内联内容 / 服务端文件路径」二选一。
-//
 // 抽出来的理由：screensue / speakeruse 用法完全同形，两处各写一遍
 // 必然漂移（本项目已多次记录这类同形错误）。
-//
 // 上限 2MB 与 clipboardsue 对齐：这是「服务端读一个文件塞进命令」的量级，
 // 再大就不是「显示/朗读」而是「传输文件」了，该走别的通道。
 const deviceContentMaxBytes = 2 * 1024 * 1024
@@ -912,13 +897,11 @@ func deviceContentArg(inline, pathArg, what string) (string, error) {
 }
 
 // pushHomeagentCapability 下发一条 homeagent-* 能力命令并等回执。
-//
 // ★ 为什么要抽：screensue/camerasue/speakeruse 三个工具都是
 // 「拼 <capability> <args> → PushCmd(homeagent) → AwaitResult → 判 status」。
 // 三处各写一遍的后果不只是重复 —— 超时值、错误文案、pending 语义
 // 会在三次修改中各自漂移，而这类「同一逻辑多份副本」正是本项目
 // 反复吃亏的形态。
-//
 // 返回 (回执, reqID, error)。回执 status=ok 时 error 为 nil。
 func (d *devicectlDevice) pushHomeagentCapability(
 	id, capability string, timeout time.Duration,
@@ -952,7 +935,6 @@ func (d *devicectlDevice) pushHomeagentCapability(
 }
 
 // deviceOnlineCheck 三个结构化工具的公共前置校验。
-//
 // 与 cmdrun 的口径一致（存在 → 在线 → 声明能力），但把错误文案写得更可操作：
 // 说清「是哪台设备、缺哪个能力、caps 里有什么」，而不是一句 "not supported"。
 func (d *devicectlDevice) deviceOnlineCheck(id, tool string) error {
@@ -1071,7 +1053,6 @@ func (d *devicectlDevice) speakeruse(args map[string]interface{}) (interface{}, 
 }
 
 // toIntArg 把 JSON 解出来的数字/字符串统一成 int。
-//
 // 模型的 duration_seconds 有时是 30，有时是 "30"（字符串）——
 // 后者会让类型断言静默失败退回默认值，正是「参数丢了但不报错」这类毛病。
 func toIntArg(v interface{}) int {

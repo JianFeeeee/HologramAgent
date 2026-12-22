@@ -1,30 +1,19 @@
-// 设备桥**心跳 + 断线重连**的行为判据（2026-10-05）。
-//
+// 设备桥**心跳 + 断线重连**的行为判据。
 // ## 要判的是什么
-//
 // 修之前 GUI 侧的设备桥有两个洞，合起来的效果是「一次失联，终身失联」：
-//
 //   1. **不发 ping**。waiter 侧有 pingLoop（internal/devicebridge/client/bridge.go:636，
 //      每 30s 一个 0x9 帧），GUI 侧全文件一次 ping 都没发过。
 //      而 remotedevice 服务端**没有设备侧读超时**（registry.go 里没有
 //      SetReadDeadline）—— 不发心跳就没人能发现设备已死，网关会把一台
 //      半死的设备长期显示为 online。
-//
 //   2. **不重连**。startDeviceBridge 只有两个调用点（启动 / 配置变更），
 //      失败就 console.error 结束。GUI 是最容易被休眠/切网/服务端重启打断的
 //      形态，合盖一次或 WiFi 抖一下，设备桥就再也回不来，
 //      直到用户重启 GUI 或手动改一次配置。
-//
 // ## 为什么用「真实执行」而不是检查文本
-//
 // 判据在 node:vm 沙箱里把 device-bridge 那几个函数**抽出来真的跑**：
 // 用假 socket 驱动「连接成功 → 断线 → 重连 → 再断线」，
 // 数真实的重连次数与心跳帧数，而不是 grep `ping` 出现过几次。
-//
-// ★ 特别要判「连都没连上」那条路：connectDeviceWS 失败时走 reject，
-//   当时 socket 从未 upgraded。如果重连只挂在 socket 的 close 事件上，
-//   这条路**根本不会有第二次排程** —— 这正是容易写错的地方。
-//
 // 运行：node cmd/gui/device-bridge-liveness.test.mjs
 
 import { readFileSync } from "node:fs";
@@ -232,10 +221,6 @@ function runScenario({ connectFailsFirst = 0, label }) {
     .join("\n\n");
 
   // ★ 用 main.js 里**真实的** startDeviceBridge，不在沙箱里重写一份。
-  //   之前我在这里自己写了一个同名的 startDeviceBridge（包 try/catch + 排程），
-  //   结果：把 main.js 里的排程调用删掉，判据依旧全绿 ——
-  //   **测的不是被测代码，而是我的副本**。这正是本仓反复强调的
-  //   「判据必须测真实行为，不能测一份影子实现」。
   const realStart = extractFn("startDeviceBridge");
   const realStop = extractFn("stopDeviceBridge");
 

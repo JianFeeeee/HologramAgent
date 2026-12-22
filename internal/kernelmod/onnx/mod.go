@@ -1,14 +1,10 @@
 // Package onnx 是 onnx-parser 模块：依存句法分析器（失败退回规则引擎）。
-//
 // ## ★ 它为什么是独立模块
-//
 // 它写的是**包级单例** `nlp.defaultParser`（internal/nlp/parser.go:15），
 // 而该单例由**运行期**读取（`nlp.NewExtractor(nil)` 构造时快照它，
 // 由蒸馏路径 `extractKeyTriples` 调用）。
-//
 // 这正是设计 §2.8.2 说的"签名看不到的隐藏依赖"：没有参数传递，
 // 而是**包级变量 + 运行期读**。
-//
 // ⇒ 独立成模块，让 text-memory 能**显式声明**对它的依赖
 // （见 kernelmod/textmem 的说明）。这样"碰巧安全"变成"结构保证"。
 package onnx

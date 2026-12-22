@@ -33,7 +33,6 @@ func parseIntDefault(s string, def int) int {
 }
 
 // maxInlineMediaBytes 是上传媒体内联进 LLM 请求的字节上限。
-//
 // base64 会胀大 4/3，8MB 原图变成 ~11MB 文本；再加上网关的请求体上限与
 // 模型的图像 token 预算，超过这个量级多半会被上游 413 拒掉。
 // 超限时退回按路径处理（模型可用 describe_image 主动看）而不是报错。
@@ -290,7 +289,6 @@ func (h *Handler) handleUploads(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleChatInterrupt 注入用户中断或「停止」。
-//
 // 两种语义分开：- **停止**（message 为空，即停止按钮）：①立即结束当前 LLM 推理（不重试）；②对停止那一刻已排队的 x 条消息，后续依次在 pre-action 阶段短路。
 func (h *Handler) handleChatInterrupt(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

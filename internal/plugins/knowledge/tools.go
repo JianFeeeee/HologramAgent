@@ -1,20 +1,14 @@
 package knowledgeplugin
 
 // tools.go —— 知识库工具由**插件自己注册**。
-//
 // ## 为什么不再是内核的 tooldefs.go 两段 + toolcall.go 的 executeKnowledgeTool
-//
 //	基座 tooldefs.go   两段 knowledge_* 的渲染  → 删（改为插件注册后从注册表渲染）
 //	基座 toolcall.go   executeKnowledgeTool 128 行 → 删
 //	toolroute           `knowledge_` 前缀分支     → 删
-//
 // ## 为什么声明 NoMemory / ParallelSafe 是插件自己的责任
-//
 // 这两个标志的**语义只有工具作者知道**：
-//
 //	NoMemory      检索结果来自知识库本身 ⇒ 再把它喂回向量化就是自激回路
 //	ParallelSafe  只读检索可并发；create/import/delete 是写，必须串行
-//
 // 内核无从推断（它不认识"知识库"），所以声明权归插件 —— 与文件插件声明
 // `PathArgs` 同一纪律。
 
@@ -25,7 +19,6 @@ import (
 )
 
 // RegisterTools 注册 knowledge_* 工具族（插件 Start 时调一次）。
-//
 // 返回注册了多少个（供启动日志）。单个注册失败不掩盖其余 —— 注册表的错误
 // 会原样返回给调用方，由插件决定是否致命。
 func RegisterTools(reg ToolRegistrar, media MediaSource, store *Store) (int, error) {
@@ -251,7 +244,6 @@ func stringSlice(args map[string]interface{}, key string) []string {
 }
 
 // mediaRefsFrom 把块引用（ID 或唯一前缀）解析成知识条目的媒体引用。
-//
 // 与冷上下文写入同一套约定：引用可以是前缀，解析不了的**跳过而不失败**（模型偶尔记错 ID，不该让整次写入失败）。
 func mediaRefsFrom(src MediaSource, refs []string) []KnowledgeMediaRef {
 	if len(refs) == 0 {

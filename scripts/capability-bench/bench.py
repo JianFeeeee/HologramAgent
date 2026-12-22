@@ -53,10 +53,8 @@ FRAME_TOOL_CALL = "tool_call"
 FRAME_REASONING = "reasoning"
 FRAME_CONTENT_DELTA = "content_delta"
 
-
 class BenchError(RuntimeError):
     """驱动层错误（连不上、认证失败、内核没起来）。"""
-
 
 class CliSession:
     """一条 cli.sock 连接。
@@ -102,7 +100,6 @@ class CliSession:
             obj = json.loads(text)
             return obj if isinstance(obj, dict) else {"type": "response", "content": text}
         except json.JSONDecodeError:
-            # 旧版服务器会直接回文本行
             return {"type": FRAME_RESPONSE, "content": text}
 
     # ---- 高层语义 ----
@@ -151,7 +148,6 @@ class CliSession:
         except OSError:
             pass
 
-
 def read_usage(session: CliSession) -> dict:
     """用 /kernel 读内核累计用量。取不到就返回空 dict（不编数字）。"""
     try:
@@ -165,7 +161,6 @@ def read_usage(session: CliSession) -> dict:
         return {}
     usage = status.get("usage")
     return usage if isinstance(usage, dict) else {}
-
 
 def usage_delta(before: dict, after: dict) -> dict:
     """任务前后差分。任何一侧缺数就返回 {}（宁可不报，不编）。"""
@@ -183,11 +178,9 @@ def usage_delta(before: dict, after: dict) -> dict:
         out["cache_hit_rate"] = read / (read + miss)
     return out
 
-
 def fmt_rate(rate: float | None) -> str:
     """把命中率格式化成可读文本。None（无分母）显示「—」而不是 0%。"""
     return "—" if rate is None else f"{rate * 100:.1f}%"
-
 
 def check(task: dict, terminal: dict, frames: list, wall_s: float) -> tuple[bool, str]:
     """按任务自带的 checker 判成功。返回 (是否成功, 说明)。
@@ -227,7 +220,6 @@ def check(task: dict, terminal: dict, frames: list, wall_s: float) -> tuple[bool
         return ok, "正常结束" if ok else f"异常: {terminal.get('error')}"
     return False, f"未知 checker 种类: {kind}"
 
-
 def run_task(session: CliSession, task: dict, default_timeout: float) -> dict:
     """跑一个任务并返回它的完整记录。"""
     try:
@@ -263,7 +255,6 @@ def run_task(session: CliSession, task: dict, default_timeout: float) -> dict:
         "reply": (terminal.get("content") or "")[:2000],
     }
 
-
 def summarize(records: list[dict]) -> dict:
     """汇总。缓存命中率只在**真的有分母**时给（否则 None，不画成 0）。
 
@@ -293,7 +284,6 @@ def summarize(records: list[dict]) -> dict:
         "timed_out": sum(1 for r in records if r.get("timed_out")),
         "usage_available": any(r.get("usage_task") for r in records),
     }
-
 
 def render_markdown(meta: dict, summary: dict, records: list[dict]) -> str:
     """人读的报告。数字缺失时写「—」而不是 0。"""
@@ -364,7 +354,6 @@ def render_markdown(meta: dict, summary: dict, records: list[dict]) -> str:
         ]
     return "\n".join(lines)
 
-
 def self_test() -> int:
     """自检：不连实例，验证本台子的纯逻辑。
 
@@ -387,8 +376,7 @@ def self_test() -> int:
     eq("delta.prompt", d.get("prompt"), 600)
     eq("delta.total", d.get("total"), 660)
     # ❗命中率按**差分**算，不是拿 after 的绝对值：
-    #   Δread = 500-50 = 450，Δmiss = 200-50 = 150 ⇒ 450/600 = 0.75。
-    # （我第一版判据写成 500/700，被自检拓住了。）
+    # Δread = 500-50 = 450，Δmiss = 200-50 = 150 ⇒ 450/600 = 0.75。
     eq("delta.hit_rate", round(d.get("cache_hit_rate", 0), 4), 0.75)
     # 任一侧缺数 ⇒ 空（宁可不报不编）
     eq("delta.empty_before", usage_delta({}, after), {})
@@ -433,7 +421,6 @@ def self_test() -> int:
         return 1
     print("自检通过（usage_delta / check / fmt_rate / summarize）")
     return 0
-
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="HomeAgent 能力标定台（经 cli.sock）")
@@ -533,7 +520,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"报告: {out / 'report.md'}")
     print(f"原始: {out / 'results.json'}")
     return 0 if summary["passed"] == summary["tasks"] else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

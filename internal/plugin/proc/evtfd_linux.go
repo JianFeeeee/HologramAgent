@@ -10,7 +10,6 @@ import (
 )
 
 // evtfdCreate 创建 Linux eventfd（EFD_NONBLOCK | EFD_CLOEXEC）。
-//
 // 语义：64 位无符号计数器，多次 Write(8) 只累加，Read 一次取出合并值。
 // 计数合并满足 §3.6 的设计：1000 个 token 事件只唤醒几次。
 // 走 Go netpoller（实验 1 已验证 200 等待者仅 +1 OS 线程）。
@@ -19,7 +18,6 @@ func evtfdCreate() (int, error) {
 }
 
 // evtfdNotify 写 1 到 eventfd 通知子进程有新事件（post-and-forget）。
-//
 // EFD_NONBLOCK 保证不阻塞（§3.6 约束 B：Bus.Publish 路径上绝不等待）。
 // 计数语义使多事件写入合并成一次唤醒。
 func EvtfdNotify(efd int) {

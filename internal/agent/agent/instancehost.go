@@ -1,14 +1,10 @@
 package agent
 
 // instancehost.go —— 根 agent 实现 `InstanceHost`（§9 C+D ③）。
-//
 // ## 为什么单独一个文件
-//
 // 这六个方法是 `*Agent` 对**实例管理器**的出生面。放在这里是为了让
 // "实例管理器需要父的什么"在一处可数：
-//
 //	OwnerID / DataDir / Children / AgentsRegistry / Logf
-//
 // ★ 这里**没有** `DisposeResident` / `DestroyRTChild`：
 //   那两格是"基座认识两个具体类型的销毁动作"，正是要消灭的形态。
 //   现在销毁一律走 `Descriptor.Admin(action="destroy")` —— 类型自己决定

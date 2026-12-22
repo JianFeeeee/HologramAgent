@@ -754,10 +754,12 @@
         margin: 0 auto;
         width: 100%;
       }
-      /* ★ 卡片不套框：内容直接铺开在页面背景上（用户裁定 2026-12-06）。
-         之前每个页面都套一层玻璃卡，等于“给每个页面加了个框”——
-         现在 .card 只是**分组容器**（留白 + 标题），不画背景/边框/阴影。
-         需要悬浮感的元素（按钮/页签/工具卡/气泡/输入框）自己就是玻璃。 */
+      /*
+       * ★ 卡片不套框：内容直接铺开在页面背景上。
+       * 之前每个页面都套一层玻璃卡，等于“给每个页面加了个框”——
+       * 现在 .card 只是**分组容器**（留白 + 标题），不画背景/边框/阴影。
+       * 需要悬浮感的元素（按钮/页签/工具卡/气泡/输入框）自己就是玻璃。
+       */
       .card {
         position: relative;
         background: transparent;
@@ -2119,9 +2121,9 @@
         flex: 0 0 auto;
         overflow: visible;
         padding: 20px 20px 28px;
-        /* ★ 对话内容**直接铺开在页面背景上**：消息区自身不套任何框
-           （无背景/无边框/无圆角/无阴影），只有每条消息的气泡自身悬浮。
-           之前这里套了一层玻璃面板，内容就被关在“框内部”了。 */
+        /*
+         * ★ 对话内容**直接铺开在页面背景上**：消息区自身不套任何框（无背景/无边框/无圆角/无阴影），只有每条消息的气泡自身悬浮。
+         */
         margin: 0;
         background: transparent;
         border: 0;
@@ -2131,8 +2133,6 @@
         -webkit-backdrop-filter: none;
         display: flex;
         flex-direction: column;
-        /* 消息间距从 6px 拉到 14px：原来每条贴在一起，一屏十几条像一堵墙，
-           分不清哪句是哪句。 */
         gap: 14px;
         min-height: 0;
       }
@@ -2174,9 +2174,9 @@
         object-fit: cover;
         display: block;
       }
-      /* mascot.webp 是**头部方裁**（脸居中），cover 已能把脸填满圆形。
-         原先 scale(1.5) 是给「全身立绘裁圆」补的——现在图本身换了，
-         再放大 1.5 会切掉两侧发绳与呆毛，所以降到 1.25 只做轻微推近。 */
+      /*
+       * mascot.webp 是**头部方裁**（脸居中），cover 已能把脸填满圆形。
+       */
       .msg-assistant .msg-avatar img {
         transform: scale(1.25);
       }
@@ -2354,10 +2354,6 @@
         border-radius: 6px;
       }
 
-      /* ===== 聊天附件（图片/音频）=====
-         这两个类此前**只有类名没有样式**：JS 里写着 class="chat-attachment-img"
-         和 class="att-err"，CSS 里一条都没有。图片靠内联 style 撑着还能看，
-         而失败占位 .att-err 完全没有样式 —— 即使事件接上了也只是一行裸文字。 */
       /* 附件气泡：宽度贴合内容（图片多大就多大，有上限），不强铺满整行，
          这样图片不会被拉进一个宽气泡里、右侧留一大片空白。 */
       .msg-bubble.att-bubble {
@@ -3038,9 +3034,9 @@
         pointer-events: none;
         z-index: 4;
       }
-      /* 选中详情面板：点击节点后的信息反馈。
-         ★ 补它的原因：`starmapSelected` 此前只被赋值、无人读取，
-         点击节点在界面上没有任何信息反馈——“可读性差”的核心成因之一。*/
+      /*
+       * 选中详情面板：点击节点后的信息反馈。
+       */
       #sm-detail {
         position: absolute;
         right: 10px;
@@ -3092,8 +3088,6 @@
       #sm-detail .sm-detail-nb {
         color: var(--text-primary);
       }
-      /* hover 角标：取代原先每节点一张 256x64 CanvasTexture
-         （1151 张贴图 ≈ 72MB 显存）。DOM 文字更清晰且零 GPU 开销。*/
       #sm-label {
         position: absolute;
         left: 10px;
@@ -3316,7 +3310,6 @@
           flex: auto;
           width: 100%;
         }
-        /* ★ 窄屏补强（2026-12-06） */
         /* 表格：不撑破页面，改为横向滚动 */
         table {
           display: block;
@@ -3514,10 +3507,6 @@
       background: linear-gradient(90deg, var(--sakura-400), var(--frost-300));
       transition: width 0.35s var(--ease-out);
     }
-    /* ===== 队列：五个等大表框 =====
-       此前是五行「名字 | 进度条 | 元数据」的扁条：四级中断全为 0 时，
-       四行几乎全是空白，既占高度又难看。改成五个等大的框（与 KPI、阶段管道
-       同一套视觉语言），深度用大字报出来，下面是可见的格槽。 */
     .rt-queues {
       display: grid;
       /* 100px 而不是 150px：两块都要保证「5 个一行」。
@@ -3598,9 +3587,9 @@
     .rt-qcell.rt-qcell-queued {
       border-style: dashed;
     }
-    /* 队列格槽：固定可见的「车位」，占用多少一眼可数。
-       此前是宽度百分比进度条 —— 队列为 0 时宽度为 0，整行只剩文字，
-       看上去就是「这块空着」。 */
+    /*
+     * 队列格槽：固定可见的「车位」，占用多少一眼可数。
+     */
     .rt-slots {
       display: flex;
       align-items: stretch;
@@ -3646,10 +3635,12 @@
     .rt-svg text {
       fill: var(--text-primary);
     }
-    /* 拓扑图的文字全部走类（不用 font-size/fill 属性）：
-       1) 字号统一可读（原来 9–11px 且低对比度，实机很难看清）；
-       2) 颜色交给主题变量，切主题/配色时不用重算 SVG。
-       长名截断由 JS 的 rtClip 负责（SVG 没有 text-overflow）。 */
+    /*
+     * 拓扑图的文字全部走类（不用 font-size/fill 属性）：
+     * 1) 字号统一可读；
+     * 2) 颜色交给主题变量，切主题/配色时不用重算 SVG。
+     * 长名截断由 JS 的 rtClip 负责（SVG 没有 text-overflow）。
+     */
     /* 通道拓扑：squarified treemap（每个 agent = 方块，纯 DOM，主题变量自适应） */
     .tp-treemap {
       position: relative;
@@ -3708,9 +3699,9 @@
       font-size: 13px; font-weight: 600; color: var(--text-primary);
       transition: box-shadow .15s ease, border-color .15s ease, background .15s ease;
     }
-    /* 格内标签：必须被格子裁剪住。原来只写 nowrap+overflow:hidden，
-       但父级 .tp-sq 没 min-width:0 ⇒ flex/grid 子项按内容撑开，
-       文字溢出到格子外（截图里 qq_get_message 撑破灰块）。 */
+    /*
+     * 格内标签：必须被格子裁剪住。
+     */
     .tp-sq { min-width: 0; min-height: 0; }
     .tp-sq-lb {
       display: block;
@@ -4014,11 +4005,10 @@
       background: rgba(var(--accent-rgb), 0.12);
     }
 
-    /* ===== 阶段管道：五个等大表框 =====
-       与中断队列、KPI 同一套视觉语言（等大框 + 大号加粗标题）。
-       此前是「小圆点 + 一条连接线 + 9px 小字」，在总览里几乎读不出
-       「现在走到哪一步」，尺寸也远小于旁边的 KPI 框。
-       现在事件直接落在它所属的框里，不需要靠颜色或图例去猜。 */
+    /*
+     * ===== 阶段管道：五个等大表框 =====与中断队列、KPI 同一套视觉语言（等大框 + 大号加粗标题）。
+     * 现在事件直接落在它所属的框里，不需要靠颜色或图例去猜。
+     */
     .rt-pipe-row {
       display: grid;
       /* 与 .rt-queues 同一套列宽规则：两块的框宽、换行点保持一致 */
@@ -4200,7 +4190,6 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    /* 副行：内核名 + commit。总览只给版本号会分不清是哪个内核、哪次构建。 */
     .ov-sub {
       font-size: 10px;
       color: var(--text-muted);
@@ -4233,8 +4222,9 @@
     .ov-dot.bad {
       background: var(--error);
     }
-    /* 开源许可卡：协议标识 + 协议全文 + 源码仓库。
-       此前只是 KPI 卡底部一行小链接（.ov-foot），在长页面里基本看不见。 */
+    /*
+     * 开源许可卡：协议标识 + 协议全文 + 源码仓库。
+     */
     .ov-legal h2 {
       margin-bottom: 6px;
     }

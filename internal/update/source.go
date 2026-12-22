@@ -1,15 +1,11 @@
 package update
 
 // OTA 的**来源**解析：从 Release 自动更新，或指定本地安装包。
-//
 // ## 为什么把"来源"做成一个显式类型
-//
 // 两种来源的后半段完全一致（解包 → 预检 → 备份 → 替换 → pending），
 // 只有"包从哪来"不同。若在各入口各写一遍 if release { 下载 } else { 用路径 }，
 // 就会重演"三端三份实现慢慢漂移"的老问题。
-//
 // 所以：**来源解析一次，升级流程只有一条**。
-//
 //	Source{Kind: FromRelease}        → 查 GitHub Release → 下载 → 解包
 //	Source{Kind: FromPackage, Path}  → 直接用本地包 → 解包
 //	                  Apply() 同一条路
@@ -29,7 +25,6 @@ const (
 	FromPackage SourceKind = "package"
 
 	// FromRelease 表示"从仓库最新 GitHub Release 自动取包"。
-	//
 	// 适用场景：常规运维升级，不想手工下载。
 	// ★ 拿到的是**最新 Release**，不一定是用户以为的那个版本 ——
 	//   所以 Resolve 会把 release tag 一并回报，让调用方打印出来。
@@ -44,7 +39,6 @@ type Source struct {
 }
 
 // ParseSource 从参数解析来源（CLI/WebAPI 共用，避免各写一套判空逻辑）。
-//
 // 规则：
 //
 //	pkg 非空          → 本地包（**优先**：显式给的路径比"自动取最新"更明确）
@@ -63,7 +57,6 @@ func ParseSource(pkg string, release bool) (Source, error) {
 }
 
 // Resolve 把来源解析成"解包后的根目录"，供 Apply 使用。
-//
 // workDir 是调用方提供的临时目录（由调用方负责清理）。
 // 返回的 rel 仅在 Kind=FromRelease 时非 nil（携带用的是哪个 tag/资产）。
 func (s Source) Resolve(workDir string) (root string, rel *ReleaseInfo, err error) {
@@ -85,7 +78,6 @@ func (s Source) Resolve(workDir string) (root string, rel *ReleaseInfo, err erro
 	case FromRelease:
 		// ★ 先试差分（第 4 项）：只需下载几十 KB 的 delta，用本地旧二进制
 		// 重建新二进制，不用下 88MB 整包。
-		//
 		// 差分是**优化**，不是可用性前提：任何一步不可用就退回整包。
 		preInfo := CheckRelease(currentVersionForDelta())
 		if preInfo.DeltaURL != "" {

@@ -11,15 +11,12 @@ import (
 )
 
 // maxCallDepth 是**嵌套调用的结构上界**，不是配置项。
-//
 // 沿用内核 MaxInterruptFrames 的做法（见 core/scheduler.go:271「是中断栈帧数的
 // 结构上界，不是配置项」）：上界一旦可配，总有人会把它调大到栈溢出。
-//
 // 取 4 与内核的 4 级中断一致。
 const maxCallDepth = 4
 
 // Store 负责序列的持久化：**存 AST，不存文本**。
-//
 // 为什么不存原始文本：执行期若重新解析文本，一次格式改动就会改变已保存
 // 序列的行为；存 AST 则解析只发生在创建时，注释/空白/引号形式在 AST
 // 层面已消失，不引入执行期差异。
@@ -99,7 +96,6 @@ func (s *Store) Save(seq *Sequence) error {
 		return fmt.Errorf("替换序列 %q 失败: %w", seq.Name, err)
 	}
 	// 增量维护调用图：只更新**这一条**的边，不重读全量。
-	//
 	// 不这样做的话，CheckGraph 每次都要从盘重建图，O(n²) 会原样回来
 	s.mu.Lock()
 	if s.graph == nil {
@@ -169,7 +165,6 @@ func (s *Store) List() []string {
 }
 
 // checkName 校验序列名：必须能安全用作文件名。
-//
 // ⚠️ 名字来自模型，且会被拼进路径（Load/Save/Delete 都用）⇒ 必须挡住
 // 路径穿越（`../`）与分隔符，否则 `seq_load` 能读到任意文件。
 func (s *Store) checkName(name string) error {
@@ -202,7 +197,6 @@ func callTargets(seq *Sequence) []string {
 }
 
 // CheckGraph 校验跨序列调用图。
-//
 // 两条检查（都必须在**建序列/保存**时做，而不是等运行）：
 //  1. 每个 `seq_call` 的目标必须存在（不存在会在运行期才发现，浪费一整轮）
 //  2. 不得有环（否则无限嵌套，每层都真的在调工具）
@@ -264,7 +258,6 @@ func (s *Store) CheckGraph() error {
 }
 
 // CheckNew 在**保存前**校验一条新序列：组内/跨序列引用是否存在。
-//
 // 分两步：先查**同序列内**的 seq_call 目标（组名）是否存在，再查
 // **跨序列**目标是否已存在（存盘之后才能查全图，故由 Save 后的
 // CheckGraph 负责）。
@@ -314,7 +307,6 @@ func joinNames(m map[string]bool) string {
 }
 
 // loadGraph 返回调用图，必要时从磁盘重建。
-//
 // 只在**缓存未建立**时重建；之后由 Save 增量维护。
 // 外部直接改文件（删了序列文件、改了内容）会让缓存过期 ——
 // Delete 已显式失效，跨进程改动不属于本 Store 的职责范围。

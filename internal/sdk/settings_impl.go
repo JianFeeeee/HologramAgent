@@ -37,7 +37,6 @@ func (s *settingsImpl) Set(key string, value interface{}) error {
 }
 
 // SetSecret 强制加密写入（不看键名）。
-//
 // 未装配密钥时拒绝写入：插件以为存了密文而实际是明文，是最危险的静默降级。
 func (s *settingsImpl) SetSecret(key string, value interface{}) error {
 	if s.reg == nil {
@@ -158,7 +157,6 @@ func (s *settingsImpl) Defs(prefix string) []*ConfigDef {
 }
 
 // IsSecret 报告某个键是否敏感（E-3：WebUI 屏蔽明文用）。
-//
 // 判定完全委托给 config registry —— 展示与落盘加密必须**同一套判定**，
 // 否则会出现“加密了但界面照旧显示明文”的漏洞。
 func (s *settingsImpl) IsSecret(key string) bool {

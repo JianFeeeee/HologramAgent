@@ -1,24 +1,16 @@
 // Command homed-upgrade 是**内核**升级闭环的 CLI 入口（默认只探测，不写盘）。
-//
 // 实现全部在 internal/update —— 内核侧的 kernel_update 工具走同一套
 // 代码，避免"CLI 能升级、agent 调用却把机器搞坏"这类两份实现的漂移。
-//
 // ## 范围：只面向内核
-//
 // 只处理 homed / depgraph.bin。**不碰插件**——插件有独立的升级通道
 // （pluginmgr），且与内核的兼容性由"自动禁用不兼容插件"兜底。
-//
 // ## 为什么默认只探测
-//
 // 替换二进制不可逆，且内核是这个机器上唯一常驻的关键服务。默认只做
 // 探测与预检、把"会发生什么"完整报出来；`-apply` 才真动手。
-//
 // ## ★ 它**不重启**服务
-//
 // 正确的重启决策在 guard 手里（只有它知道这次退出该不该重拉）。CLI 是
 // 外部管理命令，它的职责到"磁盘上的产物已就绪、pending 已写"为止；
 // 重启由**运行中的内核**经 KernelControlAPI 发起（restartCh → exit 42）。
-//
 // 若服务没在跑，连重启都不需要：下次启动自然加载新二进制并由
 // update 模块确认或回滚。
 package main
@@ -50,7 +42,6 @@ func main() {
 	apply := flag.Bool("apply", false, "真正执行升级（默认只探测+预检）")
 
 	// ★ 发布侧差分生成（不参与升级流程）。
-	//
 	// 为何放在这个 CLI 而不是单开一个命令：它只是把两个文件喂给
 	// internal/update.MakeDeltaForRelease，而那个包已经在这里了。
 	// 多发一个二进制意味着多一条要维护的发布链。
@@ -62,7 +53,7 @@ func main() {
 
 	if *makeDelta {
 		if *deltaOld == "" || *deltaNew == "" {
-			fmt.Fprintln(os.Stderr, "-make-delta 需要 -delta-old <旧homed> 与 -delta-new <新homed>")
+			fmt.Fprintln(os.Stderr, "-make-delta requires -delta-old <old homed> and -delta-new <new homed>")
 			os.Exit(2)
 		}
 		hdr, size, err := update.MakeDeltaForRelease(*deltaOld, *deltaNew, *deltaOut)
@@ -81,21 +72,20 @@ func main() {
 	}
 
 	if *pkgPath == "" && !*release {
-		fmt.Fprintln(os.Stderr, "必须提供 -pkg <安装包.tar.gz> 或 -release")
+		fmt.Fprintln(os.Stderr, "-pkg <archive.tar.gz> or -release is required")
 		os.Exit(2)
 	}
 
 	// ── 0. 探测：安装形态决定后面每一步该怎么做 ──
-	//
 	// 必须在**动任何文件之前**做：deb/rpm 形态下直接替换会破坏包管理器
 	// 数据库。
 	bin := resolveBinPath(*binPath)
 	if bin == "" {
 		// ★ 拒绝，而不是猜。
-		fmt.Fprintln(os.Stderr, "找不到内核二进制。")
-		fmt.Fprintln(os.Stderr, "本工具默认升级**与自己同目录**的 homed；找不到时请显式指定：")
+		fmt.Fprintln(os.Stderr, "kernel binary not found.")
+		fmt.Fprintln(os.Stderr, "This tool upgrades the homed binary in its own directory by default; specify it explicitly when not found:")
 		fmt.Fprintln(os.Stderr, "  homed-upgrade -bin /usr/bin/homed ...")
-		fmt.Fprintln(os.Stderr, "提示：`systemctl show hologramagent -p ExecStart` 里能看到真实路径。")
+		fmt.Fprintln(os.Stderr, "Hint: `systemctl show hologramagent -p ExecStart` shows the real path.")
 		os.Exit(2)
 	}
 	dataDir := resolveDataDir(*dataDirFlag)
@@ -175,7 +165,6 @@ func main() {
 	}
 
 	// ── 5. 插件兼容性预判 ──
-	//
 	// ★ 目录为空时**跳过并明说**，不再打印"无需重编"。
 	reportPluginCompat(*pluginsDir, nv.SDKVersion)
 
@@ -192,7 +181,6 @@ func main() {
 	fmt.Printf("\n新内核已就位：%s → %s\n备份保留在 %s\n", out.From.Version, out.To.Version, out.BackupDir)
 
 	// ── 7. 不再自己重启 ──
-	//
 	// 说清楚接下来会发生什么，而不是替用户拍一个可能破坏 guard 状态的决定。
 	fmt.Printf("\n== 下一步 ==\n")
 	if update.SystemdActive(update.DefaultServiceUnit) {
@@ -208,9 +196,7 @@ func main() {
 }
 
 // resolveBinPath 决定“要升级的那个二进制”在哪。找不到时返回**空串**。
-//
 // ## ★ 为什么不兜底到 os.Executable()
-//
 // 这个兜底是真的会搞坏东西的：
 //
 //	本 CLI 叫 homed-upgrade，与 homed **不同名**。如果同目录没有 homed
@@ -219,7 +205,6 @@ func main() {
 //	homed” —— 一个 1 字节的假包就能把工具本体换成一段 shell 脚本。
 //
 // 静默做错比直接报错危险得多，所以：找不到就返回空，由调用方拒绝。
-//
 // 取值顺序：
 //
 //	① -bin（人工显式给，最可靠）
@@ -241,16 +226,12 @@ func resolveBinPath(explicit string) string {
 }
 
 // resolveDataDir 返回内核**真实**的数据目录（升级标记与备份的落点）。
-//
 // ## ★ 不猜路径，只认两个显式来源
-//
 //  1. `-data <dir>`（人工直接给，最高优先）
 //  2. config.db 里的 `core.daemon.data_dir`
 //
 // 都拿不到就返回**空串**，由调用方拒绝 -apply 并说明怎么修。
-//
 // ## 为什么不再自己开 sqlite
-//
 // 改为复用内核已有的 internal/config.ConfigRegistry：同一个打开逻辑、
 // 同一套 key 语义，不需要 CGO 时也能编（它在无配置时返回默认值）。
 func resolveDataDir(explicit string) string {
@@ -303,9 +284,7 @@ func printCapabilities(c update.Capabilities) {
 }
 
 // reportPluginCompat 报告插件与新内核的兼容性预判。
-//
 // ★ 无数据时**明确说无数据**，不打印"无需重编"。
-//
 // 用户读着这句话点 -apply，升完发现一半插件被自动禁用 —— 这不是"没实现"，
 // 是"实现了但在撒谎"。真实数据在握手时才有（proc/process.go 的 res.SDKVersion），
 // 静态预判拿不到，那就如实说拿不到。

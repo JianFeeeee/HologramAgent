@@ -11,7 +11,6 @@ import (
 
 type ContextEvent struct {
 	// ID 是事件的稳定标识。惰性生成：只有真的要挂媒体块时才赋值。
-	//
 	// 全量生成会让每条事件都多一个字段进 context.json，而绝大多数对话没有媒体。
 	// omitempty 保证存量 context.json 读回来时该字段为空，不影响任何既有行为。
 	ID        string    `json:"id,omitempty"`
@@ -21,21 +20,14 @@ type ContextEvent struct {
 	Response  string    `json:"response,omitempty"`
 
 	// ## 为什么必须存并必须回传
-	//
 	// 生产报：
-	//
 	//	all 2 providers failed, last error: api error 400:
 	//	"The reasoning_content in the thinking mode must be passed back to the API."
-	//
 	// DeepSeek 官方规则（api-docs.deepseek.com/guides/thinking_mode）：
-	//
 	//	后续请求是否要回传 reasoning_content，取决于请求是否带 tools：
 	//	带 tools ⇒ **所有历史轮的 reasoning_content 都要传回**，并会拼进上下文
-	//
 	// 而内核**每一轮都带 tools**（工具定义常驻），所以这条必触发。
-	//
 	// opencode #24722、codex #24500）。
-	//
 	// 语义边界：这是**协议字段**，不是记忆内容 ——
 	//   · 不向量化、不进 L2/L3 蒸馏（思维链不是事实）
 	//   · 只在渲染 provider 消息时回填
@@ -45,32 +37,25 @@ type ContextEvent struct {
 	ToolResults      []ToolResultItem `json:"tool_results,omitempty"`
 
 	// ToolCalls 是本次事件里**每一次**工具调用的完整记录（含参数与配对键）。
-	//
 	// 与 ToolsUsed 的关系：ToolsUsed 是「用过的工具名」的便捷视图（保留是为了
 	// 存量读取与统计），ToolCalls 才是配对与页化所需的事实源。
 	// 两者都由 appendTurnToolCall 同步维护，不手写其中一份。
 	ToolCalls []ToolCallItem `json:"tool_calls,omitempty"`
 
 	// InactivePages 是**本次渲染**中不参与渲染的页序号。
-	//
 	// ★ 它是渲染期状态，不是记忆属性：
-	//
 	// 语义：剔除 = 标注，不是删除。数据仍在（ToolCalls/ToolResults/Blocks），
 	// 只是不渲染成消息。清空本列表即恢复渲染。
-	//
 	// 所以只能整页剔除 —— 剔掉 call 却留下 result 就是造一个必崩的帧。
-	//
 	// 页序约定（与 coldcontext 的 DocEvent 分页一致）：
 	//   1        = llm_round（用户输入 ↔ 模型输出）
 	//   2..n+1   = tool_round（第 i 个 ToolCalls ↔ 配对结果）
 	InactivePages []int `json:"-"`
 
 	// ToolResultStores 是本事件捕获的「超大工具结果」落盘记录。
-	//
 	// ★ 与 Blocks 同一套处置：正文随事件目录持久化，**不维护引用账本**，
 	//   存活期由事件的存活期决定（事件离开 L1 ⇒ 正文目录一并删除）。
 	//   见 toolresult_store.go 的说明。
-	//
 	// 这里只存元信息（工具名、文件名、总字节/行数），正文在
 	// <context.json 同级>/toolresults/<eventID>/tool_N.txt —— 因为
 	// context.json 每 5s 全量重写一次，内联大正文会让每次 flush 都写几 MB。
@@ -78,15 +63,11 @@ type ContextEvent struct {
 
 	// NoMemory 标记这条事件**不参与记忆计算**（不向量化、不提关键词、不蒸馏），
 	// 但**照常参与归档**（离开 L1 时会写回 L2）。
-	//
 	// ★ 与 ToolDef.NoMemory 语义一致：只影响计算层，不影响存储层。
-	//
 	// ★★ 为什么不能顺手把归档也关掉：
-	//
 	//	coldcontext_query 的 Consume 已经**从 L2 删除**了原文。若回填事件在 L1
 	//	被裁掉时又不归档，它就**三层都不在**了 —— 内容被永久丢弃。
 	//	L1 是它最后的落脚点，必须能落回去。
-	//
 	//	所以"回填事件不再归档"是错的。它确实该重新归档（那才是迁移闭环），
 	//	该抑制的只是"重新计算向量/再次进蒸馏"—— 那才是自激的入口。
 	NoMemory bool `json:"no_memory,omitempty"`
@@ -113,7 +94,6 @@ type ColdRecallPlan struct {
 	// Docs 是本次要回灌的文档（按相关度降序）。
 	Docs []*model.ColdDoc
 	// Evict 记录每篇要剔除的页序号（key = 文档 ID）。
-	//
 	// 空 map 表示无需剔除（整批装得下）。
 	Evict map[string][]int
 	// OriginalNeed 是剔除**前**整批估算需要的 token（用于日志对比）。

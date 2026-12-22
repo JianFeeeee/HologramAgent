@@ -23,12 +23,10 @@ func (m *Module) buildMemoryContext(input string, maxTokens int, scenes []string
 	s := m.st.indexer.FormatContext(injected)
 
 	// 图库召回命中的实体若关联着带媒体的句子，把媒体说明一并注入。
-	//
 	// 不做这一步的后果：媒体描述进了 L3，agent 却拿不出来。图库句子里
 	// 写着 [image/png a1b2c3d4e5f6] 这样的短标记，但没有任何东西告诉
 	// 模型那份内容是否还在、能否重新查看——描述永存而 blob 可能已被
 	// 删除，两者状态不同，必须显式告知。
-	//
 	// 注意不能直接用 injected.Relations：BuildContext 刻意把它置为 nil
 	//（自动注入只给实体索引以省 token，细节留给 stablemem_recall）。
 	// 因此这里用命中的实体名再查一次关系，只为拿到 sentence_id。
@@ -40,9 +38,7 @@ func (m *Module) buildMemoryContext(input string, maxTokens int, scenes []string
 	}
 
 	// ★ L2（冷上下文）相似度预填充：**必须在这里做**，不能只在上层 buildSystemPrompt。
-	//
 	// 设计里 prune 与 recall 是一对：工具声明 ContextPolicy=prune + RecallPolicy=auto时，工具输出既触发裁剪也触发预填充（memoryPass → recallTextFor → 本函数）。
-	//
 	// 放进本函数后：输入路用输入文本、工具路用工具正文，两条路都能召回 L2 摘要。
 	if m.st.coldcontextStore != nil {
 		if md := m.CrossModalMarkdown(m.retrieveCrossModal(input, 3, m.st.fusionCfg)); md != "" {
@@ -60,10 +56,8 @@ func (m *Module) buildMemoryContext(input string, maxTokens int, scenes []string
 }
 
 // buildTaskMemoryContext 按本任务声明的召回策略决定是否注入记忆索引。
-//
 // 默认 auto（保持“每条输入都召回”的既有行为）；输入/注入声明
 // recall_policy=none 时返回空串，从而不注入记忆。策略与裁剪（ContextPolicy）正交。
-//
 // query 取**清洗后**的输入（通道 Cleaner 的输出），与裁剪侧同一套语义：
 // 原始输入里的 ANSI/base64/JSON 包装会把相关性打分带偏。清洗为空时回退原文。
 func (m *Module) BuildTaskMemoryContext(f *TaskFrame, input string, maxTokens int) string {
@@ -97,7 +91,6 @@ func evtOf(f *TaskFrame) *agentIO.InputEvent {
 }
 
 // recallTextFor 以 query 触发一次记忆召回，按当前预算截断，返回可注入的文本。
-//
 // 这是“召回”侧的单一入口：与 Prune 共用同一份**清洗后**的 query，
 // 使“取进来”（召回）与“踢出去”（裁剪）落在同一个相关性过程上。
 // trigger 仅用于日志溯源（如 "tool:qq_get_message"）。
@@ -110,7 +103,6 @@ func (m *Module) RecallTextFor(query, trigger string, scenes []string) string {
 }
 
 // recallText 是召回侧的共同实现：query → 记忆索引文本（空串表示无）。
-//
 // 输入侧的 buildTaskMemoryContext 与工具侧的 recallTextFor 都收敛到这里，
 // 使“同一份 query、同一次预算、同一条审计日志”只写一遍。
 func (m *Module) recallText(query, trigger string, maxTokens int, scenes []string) string {
@@ -126,7 +118,6 @@ func (m *Module) recallText(query, trigger string, maxTokens int, scenes []strin
 }
 
 // expandPromptVars 展开自定义提示词（人格卡）里的版本占位符。
-//
 // 未知占位符**原样保留**：写错了要看得见，而不是被静默换成空串。
 func expandPromptVars(s string) string {
 	if !strings.Contains(s, "{{") {
@@ -140,7 +131,6 @@ func expandPromptVars(s string) string {
 }
 
 // appendPromptBlock 把一个「整块」提示词接到已拼好的提示词后面。
-//
 // 空行本身不致命，但会推高 token、也让「提示词到底长什么样」难以肉眼核对。
 // 这里统一 trim 掉块两端空白再拼两个换行。
 func appendPromptBlock(prompt, block string) string {
@@ -155,14 +145,12 @@ func appendPromptBlock(prompt, block string) string {
 }
 
 // buildSystemPrompt 生成发给 LLM 的 system prompt。
-//
 // 为什么要统一：
 //
 //	「把现在内核所有 systemprompt 的相关注入都接入到这个统一的
 //	  systemprompt 管理器上」
 //
 // 现在顺序由 Order 常量决定，内核只是"另一个声明者"。
-//
 // userInput 参数保留：它是部分内核块（如记忆上下文的相关性）的输入，
 // 由调用方在 buildMemoryContext 里使用后传入，渲染层不需要它。
 func (m *Module) BuildSystemPrompt(memContext string, userInput string) string {
@@ -231,11 +219,9 @@ func (m *Module) BuildToolCatalog() string {
 	sb.WriteString("\n\n[Available tool capabilities]\n")
 	sb.WriteString("Grouped per plugin; call get_plugin_tools(\"{plugin}\") for full definitions.\n")
 	// ★ 说明"按需插件"这回事。
-	//
 	// 插件有两种启动形态（SDK autostart.go）：
 	//   常驻（auto_start 缺省/true）—— 工具一开始就在清单里
 	//   按需（auto_start=false）  —— 初始不在清单里，要靠 plugin_start 拉起
-	//
 	// 不说清这件事的后果：模型看到"清单里没有某能力"就断定"没有这个能力"，
 	// 于是绕道去用别的工具硬凑，或者干脆告诉用户做不到。
 	sb.WriteString("**Not listed does not mean unavailable**: some plugins are **on-demand**; " +
@@ -253,10 +239,8 @@ func (m *Module) BuildToolCatalog() string {
 }
 
 // toolDef 构造一个 OpenAI function-call 工具 schema。
-//
 // ★ 形态照 SDK 的 NoMemory：声明是**类型**（不是塞进 required 的字符串），
 // 内核只做一次聚合并缓存，不在查询时重扫工具表。
-//
 // 曾用错的两种做法（都是"把声明做成运行时猜谜"）：
 //  1. 内核里一张 map[string]bool 硬编码名单 —— 声明从工具搬回内核，
 //     工具改名不会跟着变；
@@ -264,7 +248,6 @@ func (m *Module) BuildToolCatalog() string {
 //     编译器不报错，而"少一个工具能并发"正是最难察觉的那类问题。
 //
 // builtinToolTimeouts 是内置工具声明的执行超时（name → 如 "3m"）。
-//
 // 只在 init 阶段（buildToolDefs 首次调用）写入，之后只读 ⇒ 无需加锁的
 // 前提是"写发生在任何并发读之前"。为稳妥起见用 RWMutex：buildToolDefs
 // 可能被多次调用（每轮重建工具表），而 resolveToolTimeout 在工具执行时读。
@@ -294,12 +277,10 @@ type toolDefOptions struct {
 
 	// noMemory 声明该工具的**输出**不参与记忆计算（向量化/关键词/蒸馏），
 	// 原文仍留在上下文可读。语义与 ToolDef.NoMemory 一致。
-	//
 	// ★ 注意：coldcontext_query 的 noMemory **不写在这里**，而是由 init() 里的
 	//   显式名单登记。原因：工具表是按需构造的（受 `if m.st.coldcontextStore != nil`
 	//   之类条件控制），而 textForVector 可能在构造之前被调用 ——
 	//   靠构造时登记会让声明"时有时无"。声明是静态事实，init 期定死。
-	//
 	//   本字段保留给"确实想跟着工具构造走"的场景（工具不存在就不需要
 	//   抑制它的输出），与 init 名单二选一即可。
 	noMemory bool
@@ -331,7 +312,6 @@ func toolDefWith(name, description string, properties map[string]interface{}, re
 	// ★ 内置工具不走 StageHost.RegisterTool（它们由 executeToolCallInner
 	// 的 switch 分派），所以 Timeout 声明若只留在结构体上就没人读得到。
 	// 这里顺手登记进包级表，供 resolveToolTimeout 查询。
-	//
 	// 为什么不在 ToSchema 里带上 timeout：那份 map 是**发给模型的**
 	// function schema。把内核的执行参数混进去，模型会以为需要自己传
 	// timeout 参数，反而制造新的误解。
@@ -339,7 +319,6 @@ func toolDefWith(name, description string, properties map[string]interface{}, re
 		registerBuiltinToolTimeout(name, opts.timeout)
 	}
 	// 声明项也要落在**包级聚合表**上，供 textForVector 查询。
-	//
 	// ⚠️ 不在 declare*Tool 里做、而在这里做，是因为有先例的教训：
 	//   让 toolDefWith 自己登记 parallel 曾导致"聚合表是空的"——
 	//   那些工具都在 `if m.st.knowledge != nil` 之类的条件分支里。
@@ -353,10 +332,8 @@ func toolDefWith(name, description string, properties map[string]interface{}, re
 }
 
 // init 登记**全部**声明为可并发的内置工具。
-//
 // 集中在这里而不是散落在各调用点，是为了可审计：一屏能看全"哪些内置工具
 // 允许并发"，新增/改名时漏改会立刻被下面那条判定标准抓到。
-//
 // ⚠️ 这份名单是**已核实无共享写**的结论，不是分类标签。
 // 任何内置工具只要引入写操作，就必须从这里移除。
 // 相关行为 双向核对：名单里的必须真声明了，
@@ -378,13 +355,11 @@ func init() {
 	}
 
 	// 输出不进记忆计算的内置工具。
-	//
 	// ★ 必须在这里显式登记，不能只靠 toolDefWith 构造时登记：
 	//   工具表是**按需构造**的（buildToolDefs 每轮重建，且受
 	//   `if m.st.coldcontextStore != nil` 之类的条件分支控制），而 textForVector
 	//   在工具被构造之前也可能被调用 ⇒ 声明会"时有时无"。
 	//   声明是静态事实，就该在 init 期定死（与上面 parallel 同一理由）。
-	//
 	// 目前只有 coldcontext_query：它的返回值含被召回事件的正文片段，
 	// 而那些正文已在记忆体系里 —— 再参与向量化/蒸馏就是重复注入。
 	for _, name := range []string{
@@ -395,7 +370,6 @@ func init() {
 }
 
 // toolDefsFace 是本类型注册给基座的**工具清单只读面**。
-//
 // ★ 把"渲染结果"（map 形态，发给 LLM）转成"工具定义"（api 形态，给 device 读）：
 //
 //	两者的字段集不同，但**同一份来源**（BuildToolDefs），不会漂移。
@@ -459,7 +433,6 @@ func (m *Module) buildToolDefs() []interface{} {
 
 	// ★ **公有面由基座给**：
 	//   「基座给类型提供的是直接过滤后的清单，类型需要自己再按 deny 等过滤」。
-	//
 	// 公有 = 内核族声明 + IO 设备工具 + 插件工具（stageHost 登记簿）+
 	//        registry 表（按侧别渲染）。这四处**不再由本类型各取一遍** ——
 	// 各取一遍的后果是四个类型看得到的公有面互不相同（resident 只有
@@ -468,12 +441,9 @@ func (m *Module) buildToolDefs() []interface{} {
 
 	// ★ **槽内工具不在这里渲染**（基座在 `PublicToolDefs()` 的 registry 段里
 	//   已经把它们渲染了 —— 槽工具与插件工具登记在**同一张表**）。
-	//
 	// 教训：曾在这里按 `ToolsFor(SideAny)` 再拼一遍，
 	// 于是每个工具名在发出的请求里出现两次 ⇒ 上游硬拒整轮请求：
-	//
 	//	Tool names must be unique.
-	//
 	// 现场：新内核连「你好」都答不出来，而旧内核正常。
 
 	// ★ 记忆族：**声明在本类型**。
@@ -482,7 +452,6 @@ func (m *Module) buildToolDefs() []interface{} {
 	}
 
 	// 超长工具结果的按范围回读工具。
-	//
 	// ★ 只在**真的存在**落盘结果时才暴露：
 	//   · 绝大多数会话没有超长结果，无条件暴露等于每轮多付一份 schema 开销
 	//   · 没有句柄时这个工具对模型毫无用处，给了只会诱导它乱猜 event_id。
@@ -586,32 +555,25 @@ func (m *Module) buildToolDefs() []interface{} {
 	}
 
 	// ★★ **注册表驱动的工具**。
-	//
 	// 这里不再写任何 `if isChild` + 工具名字面量：
 	// 每条工具的 schema/侧别/归属/执行体都在 registry 里登记过，
 	// 基座只按"我的侧别"取表渲染。
-	//
 	// 于是加一类子 agent、或换一组管理动作，**不需要回来改这里**。
-	//
 	// ★ 通道类工具（output_list_channels / input_channels）也在注册表里（`DeclaredOnly` + `OutputGate` 标记）—— **不再**由`agent.OutputToolDefs()` 二次渲染。
 	// （`Tool names must be unique`）。
-	//
 	// 留在这里的是**待退场**的部分：下面这一大块 pendingMedia 只服务于那三个工具的工具面。
-	//
 	// ⇒ describe_image / transcribe_audio / ocr_image 现在由插件注册，
 	//   不再出现在这里。pendingMedia 的清理在本次一并处理。
 
 	// ★ **不再过滤**：
 	//   「基座给类型提供的是直接过滤后的清单」—— 类型拿到就是最终的，
 	//   不对它再判一次 allow/deny（那已经是基座在 `PublicToolDefs()` 里做的）。
-	//
 	// 私有族天然只属于本类型（数据与执行体都在本包），父的 allow/deny 是
 	// 对"这个 agent 可见的公具面"的收窄，不改变"类型自己有什么"。
 	return tools
 }
 
 // builtinDefRegistry 汇总内置工具的声明项。
-//
 // 形态照 StageHost.NoMemoryToolNames：**一次聚合**，查询不再遍历工具表。
 // 之前 builtinToolParallelSafe 每次 toolParallelSafe 调用都重跑一遍
 // BuildToolDefs()，等于 O(工具数) 的重复劳动 —— 声明是静态的，没有理由每次重算。
@@ -624,10 +586,8 @@ type builtinDefRegistry struct {
 var builtinDefs = &builtinDefRegistry{byName: map[string]sdk.BuiltinToolDef{}}
 
 // declareParallelTool 在**工具定义处**登记"可并发"声明。
-//
 // 由每个 toolDefWith(..., parallelOpts()) 调用点在 init 里调用 ——
 // 不依赖运行时路径。
-//
 // 与 declareParallelTool 同构：声明是静态的，在 init 期聚合一次，
 // 运行期只查表。落在工具自己的结构体上，内核里不出现任何工具名硬编码。
 func declareNoMemoryTool(name string) {
@@ -669,7 +629,6 @@ func concurrencySafeOf(name string) bool {
 }
 
 // schemaOfTool 把注册表的 Properties/Required 还原成 JSON Schema 形状。
-//
 // ★ 形状必须与 IO / stageHost 工具一致（`{"type":"object","properties":…,
 //
 //	"required":…}`）：模型侧看到的 schema 只有一种形状，不能因来源不同而分叉。

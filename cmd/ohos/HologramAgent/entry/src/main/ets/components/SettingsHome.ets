@@ -73,8 +73,6 @@ export struct SettingsHome {
 
       PageTopBar({ title: '设置' })
 
-      // 一级悬浮区：仅在保存进行中显示一个转圈；
-      // 已保存/未保存的常驻徽标按用户要求去掉（保存本来就是即时的，不需要状态吊牌）
       NavFloatOverlay({ tab: 3 }) {
         NavFloatRow() {
           if (this.savingCount > 0) {

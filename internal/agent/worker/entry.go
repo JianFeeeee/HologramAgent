@@ -1,16 +1,12 @@
 package worker
 
 // entry.go —— 工作式子实例的**骨架登记项**（`child.Entry` 实现）。
-//
 // ## 为什么必须补这一层
-//
 // 后果：
-//
 //	· `RegistryToolDefs()` 按父的侧别取表（SideParent）⇒ 子侧工具漏给它
 //	· `RunToolBatch` 用父的 Host 跑工具 ⇒ 安全闸按父身份判
 //	· `InjectSelfChannel` 注入父的队列 ⇒ 完成通知串到自己身上
 //	· `admin_child_list` 看不到它 / `StopAll` 收不掉它
-//
 // 现在与 resident 同构：`agent.New` 造**自己的**实例 + `Children().Add` 登记。
 
 import (
@@ -21,7 +17,6 @@ import (
 )
 
 // workerEntry 是一个工作式子实例。
-//
 // 形态照 `resident/resident.go` 的 `residentChild`：嵌入 `*child.Child`
 // 承载公共部分（ID / Ctx / IO / 状态），载体 agent 自己持有。
 type workerEntry struct {
@@ -66,7 +61,6 @@ func (e *workerEntry) Disposition() string { return "" }
 func (e *workerEntry) OffloadOwned() bool { return false }
 
 // Dispose 按本类型语义收尾。
-//
 // ★ worker 没有图记忆/临时库句柄（它只用自己的上下文），
 //
 //	所以这里**只**做骨架要求的公共收尾：停载体 + 标记停止。

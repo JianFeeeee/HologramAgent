@@ -6,11 +6,9 @@ adapter.endpoint = "/v1/models"
 adapter.headers = {}
 
 -- ── 用量归一化（transform_response 与 transform_stream_chunk 共用）──
---
 -- 输出键名对齐 homed 的 agentAPI.TokenUsage（json tag）：
 --   prompt / completion / total / cache_read / cache_reported 等，
 -- 所以这张表会被 json.Unmarshal 直接吃进 StreamChunk.Usage。
---
 -- ★ 为何必须透传：适配器是**归一化层**，上游给的用量只有它看得见。
 --   不透传则内核只剩估算，永远答不出真实成本与缓存命中。
 local function usage_to_unified(u)

@@ -1,7 +1,5 @@
 // Package main 是**主 agent 类型模块**。
-//
 // ## 本包做什么
-//
 // 它**组合**（而非继承）通用 agent.Agent：`New` 造基座，然后**注册主 agent自己的**
 // 那套回调（上下文策略 / loop / toolcall / stage），最后登记到类型注册表。
 //
@@ -10,7 +8,6 @@
 //	base.Validate()                     ← 缺槽位就是装配错误
 //
 // ## 为什么它是独立包
-//
 // 装配点（`kernelmod/agent`）只需要 `agent.Instantiate("main", cfg)`，
 // 于是"主 agent 怎么装"完全在这一个包里 —— 加/换主 agent 的实现不用改装配点，
 // 也不用改基座。与驻留子 / rtchild / worker 走**同一张表、同一个调用**。
@@ -30,7 +27,6 @@ const TypeName = agent.TypeNameMain
 func init() {
 	// ★ 登记进**唯一那张类型表**（`registry.Descriptor`），与 resident / rt /
 	//   worker / 插件类型完全同构（docs §7.1「一张表管五件事」）。
-	//
 	// 主 agent 不是特例：内核按 `core.agent.main_type` 选中谁，就用同一套
 	// `Construct` 造它、把默认通道划给它。
 	if err := registry.Register(mainDescriptor()); err != nil {
@@ -40,9 +36,7 @@ func init() {
 }
 
 // mainDescriptor 返回主 agent 的类型项。
-//
 // ★ `Construct` 是**唯一**造主 agent 实例的路径（与 admin_child 创建子
-//
 // agent 同一条路）。
 func mainDescriptor() registry.Descriptor {
 	return registry.Descriptor{
@@ -145,9 +139,7 @@ func New(cfg agent.AgentConfig) (*agent.Agent, error) {
 const ComeFrom = "user"
 
 // InitRuntime 是主 agent 的类型初始化（由 RuntimeHooks.Initialize 触发）。
-//
 // ## 为什么这里才是主 agent 的装配位置
-//
 // 「内核持有基座、类型模块注册回调」⇒ 基座 `agent.Agent.New` 只做**通用**构造
 // （字段、槽位、安全闸、IO 路由器）。**主 agent 专属的那些**在这里：
 //
@@ -167,9 +159,7 @@ func InitRuntime(a *agent.Agent) error {
 	mm := Wrap(a)
 
 	// ── 槽位 5：上下文管理（主 agent = **策略裁剪型**，本包实现）──
-	//
 	// ★ 装在这里而不是 `New`：四个内置类型统一在`Initialize` 里装上下文钩子。
-	//
 	// overflow 的三件（阈值 1.25、恢复预算 2、"frame/水页"判定、剔除顺序、
 	// 记账）全是**主 agent 自己的上下文哲学**。驻留子整窗不裁、rt 滑窗、
 	// worker 折叠中段，它们一条都用不上。
@@ -187,7 +177,6 @@ func InitRuntime(a *agent.Agent) error {
 	a.SetHooks(h)
 	cfg := a.Config()
 	// ★ 内核侧实例管理器（管理本内核下全部子 agent）。
-	//
 	// 装在这里而不是在 `New` 里：它是**主 agent 作为内核宿主**时才需要的东西（子 agent 自己不是任何实例的宿主）。
 	mm.OpenContext()
 	// ★ 顺序要紧：调度循环一起来就读 m.sched（`pumpInbox` 先用 `HasRoom`）。

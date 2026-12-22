@@ -1,32 +1,22 @@
 package skillmgr
 
 // SKILL.md 的章节切分。
-//
 // ## 为什么需要
-//
 // 模型为了查一次「怎么开 PR」（§14，约 30 行）要把 hmap 插件开发纪律
 // （§32–§41，320 行）和红牌（11 行）一起读进上下文 —— 三块互不相关
 // 的内容被强绑在一份文档里。一次误读就是一万 token。
-//
 // 拆 skill（一个插件声明多个）能解决"跨文档绑定"，但解决不了
 // "单文档内部按需读"。本文件补的就是后者。
-//
 // ## 为什么不能按 `#` 硬切
-//
 // SKILL.md 正文里有大量 **shell 注释**，形如：
-//
 //	```bash
 //	# 期望 200；401/403 = 凭据无效
 //	curl -s ...
 //	```
-//
 // 这些 `#` 在代码块内，不是标题。硬切会把一条 curl 示例拆成两半，
 // 模型拿到的是一段无法执行的碎片 —— 比不给还糟。
-//
 // 所以切分必须**感知围栏代码块**（``` 与 ~~~，允许信息串如 ```bash）。
-//
 // ## 为什么用行号区间而不是复制字符串
-//
 // 返回的是 [start, end] 行区间，由调用方从原文切片。这样：
 //   - 章节内容的唯一事实来源仍是文件本身（不会出现两份漂移）
 //   - 目录（TOC）与正文用同一套边界计算，不会对不上
@@ -45,10 +35,8 @@ type skillSection struct {
 }
 
 // parseSections 按层级切分 SKILL.md 正文。
-//
 // 只切**围栏代码块之外**的 ATX 标题（`#` 开头）。frontmatter 里的
 // 内容不参与切分（它是 YAML，`#` 是注释，不是标题）。
-//
 // 返回的区间覆盖整个文档：第一个标题之前的正文归入一个合成章节
 // （Title 为空），这样"全文 = 所有章节拼接"成立，调用方不会漏内容。
 func parseSections(content string) []skillSection {
@@ -122,7 +110,6 @@ func parseSections(content string) []skillSection {
 }
 
 // atxHeading 判断一行是否是 ATX 标题（# 到 ######，后接空格或行尾）。
-//
 // 与 CommonMark 对齐：`#foo` 不是标题（缺空格）；`#` 单独成行是空标题。
 // 这条规则正是把 shell 注释 `#期望 200`（无空格）与真标题区分开的依据 ——
 // 不过代码块内的行已经在 parseSections 里被排除了，这里是第二道闸。
@@ -150,7 +137,6 @@ func atxHeading(line string) (level int, title string, ok bool) {
 }
 
 // renderTOC 把章节列表渲染成目录（供 skill_info 不传 section 时返回）。
-//
 // 只列 Level <= maxLevel 的章节，避免把 #### 这类细节全铺出来。
 // 顶层标题带行数，让模型能判断"读它值不值" —— 这是它在
 // "一次读一万 token" 和 "先读目录再决定" 之间做选择的唯一依据。
@@ -170,7 +156,6 @@ func renderTOC(sections []skillSection, maxLevel int) string {
 }
 
 // 长文档判定与目录预览行的取值。
-//
 // 依据：生产上 26 个随包 skill 的行数分布，绝大多数在 20–250 行之间，其中 <=200 行的占了大部分。
 const (
 	shortSkillLines = 200 // <= 此行数直接返回全文
@@ -178,7 +163,6 @@ const (
 )
 
 // resolveSection 在章节列表里按标题匹配，返回正文行区间。
-//
 // 匹配顺序（越靠前越优先，保证 "Setup" 不会误中 "Setup 细节"）：
 //
 //	① 标题完全相同（忽略大小写与首尾空白）
@@ -222,7 +206,6 @@ func resolveSection(raw string, sections []skillSection, want string) (start, en
 	root := sections[best]
 
 	// ★ 关键：返回**整棵子树**，而不只是标题直到下一个同级标题。
-	//
 	// 例：`## Setup` 下面有 §11–§16 六个 `###` 子节。若只切到下一个
 	// 同级标题，遇到 `## Usage` 才停 —— 那没问题；但如果模型点名的是
 	// `### 14. 常见操作`，下一个标题就是 `### 15.`，只返回 §14 本身，

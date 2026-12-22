@@ -1,14 +1,10 @@
 package agent
 
 // Agent 侧的 **device 数据面适配层**。
-//
 // ## 为什么适配层在 agent 基座而不是让 device 直接操作 Agent
-//
 // 工具执行必须**始终**经过 Agent 的完整执行链：
-//
 //	参数 schema 校验 → 工具授权闸 / 设备授权闸 → 超时与取消
 //	→ panic 恢复 → 明文脱敏（出向 + 入向）→ ToolResult 成败判定
-//
 // 这些是**执行安全**，与敏感信息安全（security 模块）是两件事，
 // 都不能被对方顶替（分层规则见 docs/zh/kernel-modularization-design.md）。
 // 所以 device 只拿到窄接口（`agentAPI.AgentHandle`），拿不到 Agent 内部
@@ -19,7 +15,6 @@ import (
 )
 
 // ToolDefinitions 返回当前可见的工具定义（内核设施与执行链读它）。
-//
 // ★ 渲染归类型：基座只调类型注册的只读面（`AgentConfig.ToolDefs`）。
 //
 //	两处各写一份必然漂移 —— 历史上出现过"模型看得到但插件查不到"。
@@ -31,7 +26,6 @@ func (a *Agent) ToolDefinitions() []agentAPI.ToolDefinition {
 }
 
 // ExecuteTool 走完整执行链执行一次工具调用。
-//
 // 通道用内置标记：工具执行本身不产出"用户可见输出"，
 // 而记忆写入等场景需要一个稳定的来源标识（见 defaultChannelForBuiltin）。
 func (a *Agent) ExecuteTool(name string, args map[string]interface{}) (string, error) {

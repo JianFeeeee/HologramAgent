@@ -18,7 +18,6 @@ export const DEFAULT_WS_PORT: number = 9890;
 export const CHAT_PAGE_SIZE: number = 40;
 
 // ===== AppStorage 跨页面信号键 =====
-//
 // 未连接后端时的“入口可达性”靠这三个键串起来：聊天空态按钮 → 切主 Tab →
 // 设置页打开连接二级页。不用组件回调是因为按钮与目标分属不同的 Swiper 子页，
 // 中间还隔着 Index，逐层传回调会把两个无关页面耦在一起。
@@ -285,18 +284,14 @@ export const RADIUS_PILL: number = 999;
 export const COLOR_CONN_OFFLINE: string = '#77809A';
 export const COLOR_DOT_GRAY: string = '#475569';
 
-// =====================================================================
 // Global reactive theme store.
-//
 // AppStorage keys:
 //   "themeIsDark"   boolean — current resolved dark/light state
 //   "themeMode"     string  — 'system' | 'dark' | 'light'
-//
 // Pages read via @StorageProp("themeIsDark") and pick colors from
 // tp() so the whole tree re-renders when the mode flips.
 // EntryAbility seeds both on launch and updates "themeIsDark" on
 // onConfigurationUpdate (system dark-mode change).
-// =====================================================================
 
 const KEY_THEME_IS_DARK: string = 'themeIsDark';
 const KEY_SYSTEM_IS_DARK: string = 'systemIsDark';

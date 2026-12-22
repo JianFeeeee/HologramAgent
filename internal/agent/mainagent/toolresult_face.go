@@ -1,12 +1,9 @@
 package mainagent
 
 // toolresult_face.go —— 超长工具结果的**基座侧**入口（纯逻辑在 ctxmgr）。
-//
 // ## 分工（判定标准 §8 第 3 条）
-//
 // 落盘 / 回读的**纯逻辑**（预览文案、句柄登记、区间拼接）住在 `ctxmgr`
 // （不认识 agent.Agent），基座只做三件：拿句柄、拿事件 ID、转发。
-//
 // 这样 `ctxmgr` 不必 import 基座（否则成环），而基座也不必自己实现一遍。
 
 import (
@@ -27,7 +24,6 @@ func (m *Module) storeToolResult(evtID, tool, text string) (*mainctx.ToolResultS
 }
 
 // offloadToolResult 把超长结果落盘，返回替换后的预览文本。
-//
 // 返回 ok=false 时调用方保持原内容不变（落盘失败不能吞掉结果 ——
 // 宁可撞窗口也不能让模型看不到任何东西）。
 func (m *Module) offloadToolResult(f *TaskFrame, tool, content string) (string, bool) {
@@ -46,7 +42,7 @@ func (m *Module) offloadToolResult(f *TaskFrame, tool, content string) (string, 
 	}
 	st, err := m.storeToolResult(evtID, tool, content)
 	if err != nil {
-		m.a.Logf("toolresult offload failed (tool=%s): %v — 保持原内容", tool, err)
+		m.a.Logf("toolresult offload failed (tool=%s): %v — keeping original content", tool, err)
 		return "", false
 	}
 	m.ctx.ClaimPendingToolResultsLocked(nil)

@@ -11,14 +11,10 @@ import (
 )
 
 // 块节点的向量召回。
-//
 // 为什么需要它：entities 是旧形态且正在退场，而 memory_blocks 才是带vector+fingerprint 的节点载体（46f833c 引入）。
-//
 // 本文件补的就是这条缺失的路径：query 向量 → 块向量 → 按余弦排序。
-//
 // 与 vector.Store 的分工：Store 是内存倒排索引（L0/L1 用），块向量存在
 // SQLite（graph.db），生命周期与图一致、可跨进程重启、可被备份脚本覆盖。
-//
 // 全表扫描的代价（**已量化，不是估算**）：生产库迁移后约 1277 块 × 2048 维= 21 MB 读入 + 2.6M 次乘加，每次 memory_recall 一次。
 
 // BlockHit 是一条块召回的候选及相似度。
@@ -26,7 +22,6 @@ import (
 // BlockRecallQuery 描述一次块召回请求。
 
 // RecallBlocks 按向量相似度召回块节点。
-//
 // 返回的 hit 已按 Score 降序。
 func (g *GraphDB) RecallBlocks(q BlockRecallQuery) ([]BlockHit, error) {
 	if len(q.Vector) == 0 {
@@ -131,11 +126,9 @@ func (g *GraphDB) RecallBlocks(q BlockRecallQuery) ([]BlockHit, error) {
 	}
 
 	// ★ 记录召回时间。
-	//
 	// 为什么必须记：回收判定看的是"这块记忆还有没有用"，而"被召回"
 	// 是有用的**唯一实证信号** —— 创建时间只说明它什么时候写进来。
 	// 不记的话，所有块看起来都"很久没用过"，回收就等于按入库时间瞎删。
-	//
 	// 为什么在解锁后做：本函数持 RLock，写库会撞锁（SQLite 单写）。
 	// 所以先把命中的 ID 复制出来，defer 到 RUnlock 之后再批量更新。
 	// 失败只记日志：召回本身已经成功，不能因为"记不上时间"就报错。
@@ -150,10 +143,8 @@ func (g *GraphDB) RecallBlocks(q BlockRecallQuery) ([]BlockHit, error) {
 }
 
 // markRecalled 批量刷新 last_recalled_at。
-//
 // 单条 UPDATE ... IN (...) 而不是逐条：召回 topK=10~50，
 // 逐条就是 10~50 次独立写事务，在 SQLite 上会明显拖慢每轮对话。
-//
 // 失败只记日志：这是"统计信号"，不是正确性数据 ——
 // 记不上时间最多让回收判定标准偏保守（少删），绝不会删错。
 func (g *GraphDB) markRecalled(ids []string) {
@@ -176,14 +167,11 @@ func (g *GraphDB) markRecalled(ids []string) {
 
 // RecallBlocksWithArbitration 与 RecallBlocks 相同，但额外返回仲裁详情
 // （被取代的块、结论状态）。
-//
 // 分成两个入口的原因：调用方大多只关心「该给模型看什么」，仲裁详情是
 // 调试与跑分用的。把它塞进返回签名会让 90% 的调用点多做无用功。
 func (g *GraphDB) RecallBlocksWithArbitration(q BlockRecallQuery) ([]BlockHit, ArbitrationResult, error) {
 	// ★ 仲裁前必须拿到**未截断**的全量候选。
-	//
 	// 所以顺序是：全量打分（TopK 放大）→ 仲裁 → 按调用方的 TopK 截断。
-	//
 	// 为什么 RecallBlocks 本身不仲裁：它是通用召回接口，
 	// 返回顺序按余弦相似度是它的**既有契约**（有测试钉着）。
 	// 仲裁改变的是「给模型看哪些、按什么顺序看」，属于上层策略 ——
@@ -203,7 +191,6 @@ func (g *GraphDB) RecallBlocksWithArbitration(q BlockRecallQuery) ([]BlockHit, A
 }
 
 // largeTopK 是仲裁前的候选上限。
-//
 // ★ 为什么要有上限而不是真·全量：仲裁是 O(n²)，候选数若等于库里全部
 // 带向量的块，比较次数会到亿级。
 // 这个值远大于正常 TopK（默认 10 / 生产 5~20），实际效果是「足够全」，

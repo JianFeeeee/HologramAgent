@@ -17,7 +17,6 @@ import (
 )
 
 // 对话面：聊天消息模型与内存历史、SSE 事件订阅、对话与历史接口。
-//
 // 持久化在 history.go（独立文件，位置由插件设置 history_file 决定）。
 
 type ChatMsg struct {
@@ -29,7 +28,6 @@ type ChatMsg struct {
 	Time             string         `json:"time"`
 	// Seq 是服务端分配的**单调递增**序号，作为增量查询游标
 	// （GET /chat/history?after=<seq>）与前端列表的稳定 key。
-	//
 	// 为什么不能用下标：chatHistory 有上限（maxChatHistory=200），超出从头丢，
 	// 下标会整体前移 —— 拿它当游标要么重复要么漏消息。seq 只增不减，且随
 	// 记录一起落盘，重启后编号不重置。
@@ -38,11 +36,9 @@ type ChatMsg struct {
 	// image 前端内联展示，file 渲染下载卡片。nil 表示纯文本消息。
 	Attachment *Attachment `json:"attachment,omitempty"`
 	// AgentID / AgentType / IsChild 标明**这条消息属于哪个 agent**。
-	//
 	// 同一内核里主 agent 与子 agent 并发跑，各自的文本与 toolcall 是
 	// **不同的现场**。不带这三个字段，历史只能把所有 agent 的输出混成一条流 ——
 	// 看起来像一个 agent 在同时干两件事，且无从知道"这句话是谁说的"。
-	//
 	// 值由基座填（`StageContext.AgentID/AgentType/IsChild`），webui 只转发。
 	// 前端据此支持「统一显示」（默认，带 agent 标注）与「按 agent 视图」。
 	AgentID   string `json:"agent_id,omitempty"`
@@ -50,7 +46,6 @@ type ChatMsg struct {
 	IsChild   bool   `json:"is_child,omitempty"`
 
 	// Blocks 是**按时序**的内容块序列：正文段与工具调用交替出现。
-	//
 	// 兼容：旧记录没有 Blocks（空），前端回退到 rc+tcs+content 的老渲染。
 	Blocks []ChatBlock `json:"blocks,omitempty"`
 }
@@ -74,7 +69,6 @@ type Attachment struct {
 
 type ChatToolCall struct {
 	// CallID 是这次工具调用的**唯一标识**（LLM 给的 id）。
-	//
 	// ★ 为何必须有：on_toolcall（执行前）先追加一条卡，after_toolcall（执行后）
 	//   要把结果回填到**同一条**。没它只能按名字找，而同一个工具一轮里可能调
 	//   多次（admin_child_help 调两次），按名字回填会串到前一条上。
@@ -165,9 +159,7 @@ func (h *Handler) subscribeChatEvents() {
 		return
 	}
 	// ★ 全通道对话历史改由 **on_input 阶段钩子**捕获（docs §9.2 第 1 行）。
-	//
 	// 现在走 stage ——所有通道的输入都会经过 on_input（无论哪个 agent 接手）。
-	//
 	// payload 形状沿用原事件的键（content / source / upload_*），
 	// 下面的解析逻辑一行不改。
 	h.sdk.RegisterStage(sdk.StageOnInput, func(ctx *sdk.StageContext) error {
@@ -222,7 +214,6 @@ func (h *Handler) subscribeChatEvents() {
 		return nil
 	})
 	// ★ 工具调用改走 **on_toolcall 阶段**：内核执行链握着"正在执行哪个工具 + 参数"时触发它。
-	//
 	//   走 stage 的好处与 on_input 同：这里拿到的是执行现场（工具名、参数），
 	//   而且只对**经过本 agent 的**工具生效（不需要自己按 channel 过滤）。
 	h.sdk.RegisterStage(sdk.StageOnToolcall, func(ctx *sdk.StageContext) error {
@@ -309,7 +300,6 @@ func (h *Handler) subscribeChatEvents() {
 		h.chatMu.Lock()
 		// ★ 按 call_id 在**最近的历史消息里全局查找**回填，不依赖"进行中的
 		//   assistant 消息"。
-		//
 		//   为何不能只用 pendingAssistantLockedFor：正文（output 阶段）一旦
 		//   回填 msg.Content，就 setPendingIdxAt("",-1) 把进行中槽清空；而
 		//   admin_child 这类工具**耗时长**（要创建子 agent），其 after_toolcall
@@ -379,7 +369,6 @@ func (h *Handler) subscribeChatEvents() {
 		h.persistChatLocked()
 		h.chatMu.Unlock()
 	})
-
 }
 
 // pendingAssistantLocked 返回 chatHistory 中当前进行中的 assistant 消息（主/默认槽，已持 chatMu）。
@@ -570,7 +559,6 @@ func (h *Handler) addChatMsg(msg ChatMsg) {
 }
 
 // handleChatHistory 返回对话历史，支持分段懒加载。
-//
 // 响应额外返回 total / offset / has_more，供前端判断是否继续向上加载。
 // 注意：不对 tool_calls / reasoning_content 做任何裁剪——工具调用详情是排查与
 // 上下文还原的关键信息，必须完整下发；瘦身只通过分页控制条数。
@@ -598,7 +586,6 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// after：**增量游标**。只返回 seq > after 的消息，按 seq 升序。
-	//
 	// 这是给「轮询查询数据再更新视图」用的：客户端存下 last_seq，下次带回来，
 	// 只拿新增/变化的部分去 patch 视图，不做整块重建（重建的闪烁消不掉）。
 	// 与 before（向上翻页）互斥，after 优先。
@@ -911,22 +898,18 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// scheduler：输入调度器的状态变更（抢占 / 挂起 / 恢复）。
-	//
 	// 为何必须转发：内核里 suspend/resume 只发事件（见 core/scheduler.go 的
 	// executeNewTask/resumeTask），而 `scheduler` 曾既不在本列表里、也没有任何
 	// 订阅方—— 事件发出来就掉地上。后果是「我的任务被谁打断了」对内对外都
 	// 不可见，排查时只能按时序猜。这里补上对外那一半。
-	//
 	// （无自动守护，靠 review）。
 	// （两份清单必须互为子集）。
 	subTypes := []string{"agent_output", "reasoning", "stage", "terminal_output", "scheduler", "system",
 		// update_check / update_progress / update_result：更新子系统的三个事件。
-		//
 		// ★ 为什么必须进 SSE：升级是**长耗时且会让进程消失**的动作。
 		//   WebUI 若只能轮询 /kernel/update，重启瞬间必然断线 —— 而断线那一刻
 		//   用户最需要知道"升到哪一步/失败了/已回滚"。事件是唯一能穿越重启的
 		//   通知通道（SSE 客户端会按 Last-Event-ID 重连补发）。
-		//
 		// 三者都进 sseEventRing（不只是实时推送）：断线重连要能补到最终结论
 		// （update_result），否则用户重连后只看到"开始升级"而没有结局。
 		"update_check", "update_progress", "update_result"}
@@ -956,7 +939,6 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 
 	// channel_input：把「哪条输入通道刚进来一条消息、由哪个 agent 接手」单独推一条
 	// **轻量**事件，供总览页拓扑画「光点进入 agent」的动画。
-	//
 	// 为什么不直接把 raw_input 放进 subTypes：那条事件的 payload 带整条输入正文
 	// （用户消息，可能几 KB），而拓扑只需要 `source`（通道名）与发出者的 agent id。
 	// 全量转发会让每次用户说话都在 SSE 上多背一份正文。
@@ -987,10 +969,8 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // recordFinalReply 把 agent 的**最终文本回复**写进聊天历史（after_output 阶段）。
-//
 // 背景：agent 普通回复只经 LLM 流式增量到前端，后端没有落库路径 ——
 // 刷新/重连后回复全丢。本函数在 after_output 落库 ctx.FinalText。
-//
 // 去重：若该 agent 最近一条 assistant 消息已有非空 Content（说明已由
 // output_send__webui / 其他路径写过），则不重复写；否则写入（含 text 块）。
 func (h *Handler) recordFinalReply(ctx *sdk.StageContext) {
@@ -1030,10 +1010,8 @@ func (h *Handler) recordFinalReply(ctx *sdk.StageContext) {
 }
 
 // recordChannelOutput 把**输出通道的一次完整输出**写进聊天历史。
-//
 // ★ 由输出通道 handler 直接调用（docs §9.2）：通道调用本身就是载体，
 // 不需要"通道发事件 → 自己再订阅回来"两圈。
-//
 // payload 形状与原事件的 payload **逐字一致**（content / channel / kind /
 // output_type / url / size），所以下面的判定逻辑与迁移前相同。
 func (h *Handler) RecordChannelOutput(payload map[string]interface{}) {

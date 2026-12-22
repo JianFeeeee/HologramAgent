@@ -40,7 +40,7 @@ static void check_trunc_prefix(const char *what, const char *text, size_t len,
         return;
     }
     if (got > len) {
-        printf("  [FAIL] %s: 返回值 %zu 超出输入长度 %zu\n", what, got, len);
+        printf("  [FAIL] %s: return value %zu exceeds input length %zu\n", what, got, len);
         g_fail++;
         return;
     }
@@ -58,7 +58,7 @@ static void check_trunc_bytes(const char *what, const char *text, size_t len,
         return;
     }
     if (got > 0 && memcmp(text, want, got) != 0) {
-        printf("  [FAIL] %s: 字节内容不匹配\n", what);
+        printf("  [FAIL] %s: byte content mismatch\n", what);
         g_fail++;
         return;
     }
@@ -126,10 +126,12 @@ static void test_estimate_tokens(void) {
     check_int("empty", ha_codec_estimate_tokens(LIT("")), 0);
     check_int("NULL", ha_codec_estimate_tokens(NULL, 0), 0);
     check_int("zero len", ha_codec_estimate_tokens("abc", 0), 0);
-    /* 公式（2026-09-30 实测校准）：min(字节数, 2×rune数)。
+    /*
+     * 公式：min(字节数, 2×rune数)。
      * - ASCII：字节数更小 ⇒ 按字节计（3 字节 → 3，而非旧公式的 6）；
      * - CJK：2×rune 更小 ⇒ 按旧公式（"你好" 6 字节 vs 4 → 取 4）；
-     * - emoji：两者相等。 */
+     * - emoji：两者相等。
+     */
     check_int("ascii abc", ha_codec_estimate_tokens(LIT("abc")), 3);
     check_int("chinese 2 chars", ha_codec_estimate_tokens(LIT("你好")), 4);
     check_int("mixed a你", ha_codec_estimate_tokens(LIT("a你")), 4);
@@ -203,10 +205,10 @@ static void test_truncate(void) {
 }
 
 int main(void) {
-    printf("=== ha_codec 契约测试 ===\n\n");
+    printf("=== ha_codec contract tests ===\n\n");
     test_context_window();
     test_estimate_tokens();
     test_truncate();
-    printf("\n=== 结果: %d passed, %d failed ===\n", g_pass, g_fail);
+    printf("\n=== result: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

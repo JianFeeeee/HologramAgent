@@ -1,5 +1,4 @@
 // Package agentreg 是 **agent 记录表**的实现（唯一事实来源，见 §3.2.2）。
-//
 // ## 它替换掉的是四张表
 //
 //	security/outputs.go      outputsByAgent   输出通道白名单
@@ -8,7 +7,6 @@
 //	agent/child/registry.go  存活实例登记      （保留：它管的是**对象**，不是事实）
 //
 // ## 为什么实现住在 internal/agent 而不是内核模块里
-//
 // 它只依赖 `kernelapi` + `kernelapi/model`（纯数据与只读接口），
 // 不知道 agent 类型、不知道 eventloop —— 所以它可以被**任何**模块装配，
 // 包括在 security 之前（security 只读 `AgentIndex`）。
@@ -101,7 +99,6 @@ func (s *Store) Remove(id string) {
 
 // Present 报告某 agent 是否有记录。
 // ParentOf 返回某 agent 的父（`AgentRecord.ParentID`；根实例 ⇒ ok=false）。
-//
 // ★ 它是"谁是子"这个事实的**唯一来源**：通道划分、
 //
 //	子实例管辖范围、上行通路归属全部问它，不让调用方声明。

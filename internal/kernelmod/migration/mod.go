@@ -1,25 +1,20 @@
 // Package migration 提供**数据目录迁移**的内核能力（伪关机 → 迁移 → 唤醒）。
-//
 // ## 它提供什么
-//
 // 两个工具（暴露给模型/WebUI）：
 //
 //	migrate_data_preflight  → 只读体检：报告能不能迁、要迁多少、有哪些风险
 //	migrate_data_plan       → 生成可执行迁移脚本（伪关机窗口由脚本自己 stop 覆盖）
 //
 // ## ★ 为什么不提供"一键迁移"工具
-//
 // 迁移是**破坏性且不可逆**的（21G 数据 + 12 处 DB 改写 + 46 个文件改写），
 // 而且内核跑在 systemd 沙箱里（ProtectSystem/ProtectHome）**本来就写不了
 // /etc/systemd**，更没法把 /home/newqqagent 搬到别的挂载点（跨目录 rename 会失败，
 // 必须 rsync 全量）。
-//
 // ⇒ 内核的职责是：**体检 + 生成正确的脚本 + 提供伪关机/唤醒能力**；
 //
 //	真正的搬数据由运维执行脚本。这样每一步都可审查、可回滚。
 //
 // ## 依赖声明
-//
 // Requires 里**故意不含** plugin-host：本模块只读 fs + 读 config，
 // 伪关机能力（PluginQuiescer）由调用方在需要时注入，不硬依赖。
 package migration
@@ -131,9 +126,7 @@ func Preflight(dataDir, target string) (*MigrateReport, error) {
 	sort.Slice(rep.Dirs, func(i, j int) bool { return rep.Dirs[i].Bytes > rep.Dirs[j].Bytes })
 
 	// ① 挂载点：agentfs 是 overlay（lower/upper/work），不卸就搬空壳。
-	//
 	// ★ 风险说明**无条件**报出，只有"要不要 umount"取决于实际挂载状态。
-	//
 	// 为什么分开：如果只在挂载时才提风险，那"现在没挂、迁移脚本跑起来时
 	// 服务又把它挂上了"这种时序就完全没提示 —— 而 agentfs 恰恰是内核
 	// 启动时才挂的。运维在**停机状态**做体检会看不到这条警示，

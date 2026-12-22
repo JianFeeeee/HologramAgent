@@ -1,14 +1,10 @@
 package agent
 
 // memoryops_face.go —— 基座对记忆**纯函数能力**的转发。
-//
 // ## 归属
-//
 // 「内核提供的是存算子，是纯计算能力，通过基座暴露给类型，任何类型都可以使用」。
-//
 // 所以这些方法**直接转调 `kernelapi/semantic`**（内核纯计算包），不再经
 // `AgentConfig.MemoryOps` 注入：
-//
 //  1. 注入会逼出"谁 Provide / 什么时候 Mount"的装配顺序问题 —— 而
 //     `Instantiate`（类型 Initialize）早于装配点的 `MountSemantic`，主 agent
 //     在 Initialize 期读到的 memOps 恒为 nil。

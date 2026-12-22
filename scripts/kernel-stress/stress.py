@@ -17,7 +17,6 @@ errs = []
 lat = []
 peak = {"queue": 0, "pending": 0, "stack": 0}
 
-
 def connect():
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(60)
@@ -27,7 +26,6 @@ def connect():
     while b"\n" not in buf:
         buf += s.recv(65536)
     return s
-
 
 def chat(s, text):
     """发一条输入并等到终止帧（response/error）。"""
@@ -48,7 +46,6 @@ def chat(s, text):
                 continue
             if obj.get("type") in ("response", "error"):
                 return obj
-
 
 def worker(idx, n):
     global sent, done
@@ -74,7 +71,6 @@ def worker(idx, n):
                 lat.append(dt)
     s.close()
 
-
 def interrupter(idx, n, gap):
     for i in range(n):
         try:
@@ -86,7 +82,6 @@ def interrupter(idx, n, gap):
             with lock:
                 errs.append("intr: %r" % e)
             return
-
 
 def sampler(stop, dur):
     while not stop.is_set():
@@ -107,7 +102,6 @@ def sampler(stop, dur):
             time.sleep(0.05)
         time.sleep(0.1)
 
-
 def kstat():
     s = connect()
     s.sendall(b"/kernel\n")
@@ -115,7 +109,6 @@ def kstat():
     while b"\n" not in buf:
         buf += s.recv(65536)
     return json.loads(json.loads(buf.split(b"\n")[0].decode())["content"])
-
 
 t0 = time.time()
 stop = threading.Event()

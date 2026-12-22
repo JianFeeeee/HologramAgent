@@ -1,30 +1,21 @@
 package resident
 
 // 驻留子的**存活登记表**持久化。
-//
 // ## 本文件负责 ①：登记表
-//
 // 只存「有哪些驻留子 + 重建它们所需的全部参数」（`agenttypes.ResidentOptions`），
 // 不存运行态（轮次、处理表、contextfull 标记）—— 那些属于子自己的
 // context.json / graph.db，由它们各自的持久化负责。
-//
 //	<data>/residents/registry.json
-//
 // ## 为什么存**创建参数**而不是"当前状态"
-//
 // 重建 = 用同样的参数再调一次 SpawnResident。参数是创建那一刻父的决定
 // （任务提示词、划入的 inputch、授权范围、工具白名单），那才是需要跨重启
 // 保住的东西。运行态可以重算，父的决定不能重算。
-//
 // 现在创建参数落在 `registry` 的实例表（`<data>/agents/instances.json`），
 // 由 agent.InstanceManager 统一负责（软重启与进程重启共用同一份快照）。
 // 本文件退化为**桥接**：把驻留子的创建参数转成实例表的 arg 形态，
 // 并保留它独有的两项磁盘治理（孤儿目录归档 + 旧登记表迁移）。
-//
 // 这样新增一种可持久化的子 agent 类型**不必再写一遍持久化**。
-//
 // ## 排除项
-//
 // `OffloadOwned`（内核为转投而拉的临时分诊助手）**不写进登记表**：
 // 它是内核内部的负载调度产物，不是父的决定。重启后负载会自己重新触发
 // `ensureOffloadResident`，把上一代的临时助手恢复出来只会留下没人用的孤儿。
@@ -123,7 +114,6 @@ func saveResidentRecords(dataDir string, recs []residentRecord) {
 }
 
 // persistResidents 把**当前**登记表写回磁盘。
-//
 // 何时调用：创建成功后、销毁/回收成功后。不放在轮次循环里 ——
 // 登记表的变动是低频事件（创建/销毁），而每轮写一次是白耗 IO。
 func (m *M) PersistResidents() {
@@ -159,7 +149,6 @@ func (m *M) PersistResidents() {
 }
 
 // toAdminArg 把驻留子的**创建参数**转成 admin_child 的 arg 形态。
-//
 // ★ 单一转换点是刻意的：软重启、进程重启恢复、持久化落盘三条路都走它，
 //
 //	于是"参数在三条路上不一致"这种漂移不可能发生。
@@ -191,9 +180,7 @@ func (rc *residentChild) toAdminArg() map[string]interface{} {
 }
 
 // RestoreResidents 按登记表重建驻留子（进程启动时调用一次）。
-//
 // 返回成功重建的数量。
-//
 // ★ 为什么由调用方显式调、而不塞进 Agent.Start()：
 // 重建要在插件就绪之后（inputch 得先存在）。Agent.Start() 的时机由
 // bootstrap 决定，本函数跟着同一个时机即可 —— 但**不能**自动跑，
@@ -209,7 +196,6 @@ func (m *M) RestoreResidents() int {
 }
 
 // ★ 为什么保留这段：线上已有部署的 <data>/residents/registry.json 里存着
-//
 // 用户的驻留子定义。
 func migrateLegacyResidentRegistry(dataDir string, im *agent.InstanceManager) {
 	if dataDir == "" || im == nil {
@@ -237,19 +223,17 @@ func migrateLegacyResidentRegistry(dataDir string, im *agent.InstanceManager) {
 		})
 	}
 	if err := os.Remove(residentRegistryPath(dataDir)); err != nil && !os.IsNotExist(err) {
-		log.Printf("[resident] 迁移旧登记表后删除失败: %v", err)
+		log.Printf("[resident] failed to remove old registry after migration: %v", err)
 		return
 	}
-	log.Printf("[resident] 已把 %d 条旧登记表迁入实例表 instances.json", len(recs))
+	log.Printf("[resident] migrated %d entries from old registry into instances.json", len(recs))
 }
 
 // ## 为什么需要
-//
 // 生产 `<data>/residents/` 里有 3 个历史残留目录（10-16 与 11-04 建的），
 // 它们的进程早就不在、登记表里也没有它们 —— 是崩溃/被杀留下的孤儿。
 // 若让 RestoreResidents 按目录去发现子，这 3 个会被当成"该恢复的驻留子"
 // 复活出来，而父根本不知道它们是谁、该干什么。
-//
 // 所以：**不按目录发现**（只认登记表），并把这类孤儿归档到 `_legacy/`
 // 让人能看见与清理，而不是静默留在原地冒充"某个子的记忆"。
 func (m *M) QuarantineLegacyResidentDirs() int {

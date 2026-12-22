@@ -1,10 +1,5 @@
 /**
  * 设备页的四个二级页面内容：本机设备 / 设备能力 / 设备通道 / 接入的设备。
- *
- * 从 pages/DevicePage.ets 抽出（原来是 LocalDeviceContent / CapsContent /
- * GatewayContent / OnlineDevicesContent 四个 @Builder + KvRow）。
- * 每个面板自带 SubPageLayer 外壳（标题、所属 Tab、返回、刷新），
- * 页面只保留路由分发 —— 与 SettingsPage 拆出的三个 Pane 同一套做法。
  */
 
 import { DeviceInfo } from '../model/Model';

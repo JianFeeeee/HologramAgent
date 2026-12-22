@@ -23,7 +23,6 @@ type Plugin interface {
 }
 
 // ── 子 agent 类型注册（内置插件专用）──
-//
 // ★ 全部转发到公开 SDK 的中立契约：内置插件只需要认识 `sdk.AgentTypeDef`
 //
 //	这一套**抽象接口**（回调 + 声明），不认识内核的 `*agent.Agent`。
@@ -84,7 +83,6 @@ type ToolError = pubsdk.ToolError
 type ToolDef = pubsdk.ToolDef
 
 // PromptSection 是插件声明式系统提示词段（见 pubsdk.SystemPromptAPI）。
-//
 // 与 ToolDef / Stage 同型：用别名 re-export，避免每个内置插件都去 import
 // 对外的 SDK 包（它们已经 import 本包了）。
 type PromptSection = pubsdk.PromptSection
@@ -136,7 +134,6 @@ type DisabledPluginInfo struct {
 	DisabledAt string `json:"disabled_at"`
 	DisabledBy string `json:"disabled_by"`
 	// Reason 是禁用原因（可空）。
-	//
 	// 人工禁用通常为空；**内核自动禁用**必须填（如与内核版本不兼容），
 	// 让用户在界面上直接看到"为什么没了"，而不是去翻日志。
 	Reason string `json:"reason,omitempty"`
@@ -149,7 +146,6 @@ type PluginMeta struct {
 }
 
 // PluginRuntimeInfo 是插件的**运行期**状态，与 plugin.json 里的静态元数据相对。
-//
 // 为何需要：子进程插件的进程可能已经死了而注册表里还有条目（或反过来，崩溃摘除后注册表已无条目但目录还在）。
 type PluginRuntimeInfo struct {
 	Name string `json:"name"`
@@ -170,7 +166,6 @@ type PluginRuntimeInfo struct {
 	// AutoRestart 表示崩溃后内核是否会自动拉起。
 	AutoRestart bool `json:"auto_restart"`
 	// AutoStart 声明该插件是否随内核启动（plugin.json 的 auto_start，缺省 true）。
-	//
 	// 为什么必须暴露：`Loaded=false` 有三种完全不同的含义，只看 loaded 无法区分：
 	//   · auto_start=false 且未运行 → **按需插件正常待命**
 	//   · auto_start=true  且未运行 → 启动失败/被运行态 stop（需要关注）
@@ -185,13 +180,10 @@ type PluginRuntimeInfo struct {
 }
 
 // SourceVisibility 是插件向内核**提问**的唯一窄口（§7.2）。
-//
 // # 为什么插件需要它
-//
 // 插件自己的内容常常混着多个来源插件：skillmgr 的索引里每条 skill 都可能
 // 属于 cli / seq / 任意插件。而"某插件在这个实例下可见吗"是**内核事实**
 // （plghost 的实例插件表）—— 插件既看不到别的实例，也无权代内核判。
-//
 // 所以只开两个询问口：
 //
 //	PluginsAt(agentID)                  这个实例看得见哪些插件
@@ -205,7 +197,6 @@ type SourceVisibility interface {
 }
 
 // PluginManagerDeriver 是**装配侧**的派生口（plghost 实现，注入给 SDK）。
-//
 // ★ 与 SourceVisibility 的区别：这个是"造能力的那个对象"，那个是"插件
 //
 //	手里拿到的询问口"。分成两个接口是因为实现方（*plugin.Registry）
@@ -249,7 +240,6 @@ type PluginSDK struct {
 	*pubsdk.PluginSDK
 
 	// name 是本插件的名字（同时是事件发布者身份）。
-	//
 	// ★ 为何必须存下来：总线闸门要判断“这个插件能不能发这个事件”，
 	// 而之前三条路径（Publish / Subscribe / EventBus）都不带身份 ——
 	// 不带身份会被当成内核内部而一律放行，等于给所有插件开了伪造后门。
@@ -286,7 +276,6 @@ type PluginSDK struct {
 func (s *PluginSDK) PluginMgr() PluginManager { return s.pluginMgr }
 
 // PluginsAt 返回某实例可见的插件名（nil sourceVis ⇒ 不裁剪，存量行为）。
-//
 // ★ 空 agentID 同样不裁剪：那是"非实例路径"（内部直调 / 单测），
 //
 //	与 `internal/sdk/caller.go` 里 `CallerAgent` 的空串语义一致。
@@ -301,7 +290,6 @@ func (s *PluginSDK) PluginsAt(agentID string) []string {
 }
 
 // PluginMgrFor 返回某实例的插件管理面（写操作过门禁）。
-//
 // ★ 与 PluginMgr() 的分工：
 //
 //	PluginMgr()              进程级：这个内核装了什么（只读）
@@ -314,7 +302,6 @@ func (s *PluginSDK) PluginMgrFor(agentID string, writable bool) PluginManager {
 }
 
 // PluginVisibleAt 回答"某插件在某实例下可见吗"（空身份 / 未装配 ⇒ true）。
-//
 // 这是插件**唯一**该用的判定入口：它把问题转给内核，插件不自己算。
 func (s *PluginSDK) PluginVisibleAt(agentID, plugin string) bool {
 	if s == nil || s.sourceVis == nil || agentID == "" || plugin == "" {
@@ -333,13 +320,11 @@ func (s *PluginSDK) PluginVisibleAt(agentID, plugin string) bool {
 func (s *PluginSDK) Settings() SettingsAPI { return s.settings }
 
 // Events 返回**受限**事件总线（可 nil：未接总线时）。
-//
 // 与直接拿 *events.Bus 的区别：只能发布白名单类型或自己的命名空间
 // （`plugin.<name>.*`），载荷出向经 security 过闸，订阅只开只读事件。
 func (s *PluginSDK) Events() pubsdk.EventsAPI { return s.events }
 
 // Knowledge 返回知识库能力。
-//
 // ★ 知识库是**内部插件**，内核不持有它的句柄。
 //
 //	provider 由插件在 Start 时发布（见 internal/sdk/knowledge_provider.go）；
@@ -360,7 +345,6 @@ func (s *PluginSDK) LLM() LLMAPI { return s.llm }
 
 // promptSectionAdapter 把内核的 promptsec.Registry 适配成公共 SDK 的
 // SystemPromptAPI。
-//
 // ★ 为什么需要适配层：SDK 是对外契约（外部插件照它编译），不能 import
 // 内核内部包；而 Registry 要能被内核其它部分直接读。两边共享的只有
 // "段"这个数据形状。
@@ -441,7 +425,6 @@ func (a ioAdapter) InjectTextNoMemory(source, channel, text string) {
 }
 
 // InjectInputMedia 注入带媒体内容块的输入。
-//
 // blocks 放在 payload 的 media_blocks 里，由 eventloop 取出转进
 // stageCtx.Extra——与用户直接发图走的是同一条通道，因此自动获得
 // CAS 落盘与媒体记忆绑定。与 SetToolBlocks 的区别：后者只能在工具
@@ -488,7 +471,6 @@ func (a ioAdapter) InjectInterruptMediaOpts(source, channel, text string, blocks
 }
 
 // ContentBlock / ImageURL / AudioURL 是多模态内容块在插件边界上的类型。
-//
 // 别名到公共 SDK 而非另建一套：内置插件（webui/multimodal 等）与外部插件必须
 // 用同一套结构，否则 resolveInput 的类型分支要认第三种类型，而漏认的后果是
 // 媒体被静默丢弃。
@@ -503,18 +485,15 @@ type SDKConfig struct {
 	// sdk 不需要裸总线：它只需要 PublishAs / SubscribeAs 两个动作。
 	EventBus kernelapi.EventBus
 	// SecurityRuntime 是安全运行时（插件事件闸门 + 档位声明需要它）。
-	//
 	// ★ 注入而不是让 sdk 读 security.RuntimeGlobal() 包级单例：
 	// 单例绕开了内核统一挂载点（kstate.State.Security），且 sdk 不能
 	// import kstate（kstate 依赖 sdk，会成环）。
 	SecurityRuntime *security.Runtime
 	// PromptSections 是插件声明式系统提示词段的注册表（内核级共享）。
-	//
 	// sdk 不能 import kstate（kstate 依赖 plugin → 依赖 sdk，成环），
 	// 所以由 plugin.Registry 从 ks.PromptSections 取出来传进来。
 	PromptSections *promptsec.Registry
 	// Multimodal 是统一多模态向量空间（memory 与 knowledge 共用同一份）。
-	//
 	// ★ 为什么经 SDK 给：向量空间是**共享基础设施**，插件要用它不该知道
 	//   内核怎么装配（onnx 模块 / 配置键 / 关闭时机都在内核侧）。
 	Multimodal kernelapi.MultimodalSpace
@@ -523,14 +502,12 @@ type SDKConfig struct {
 	Settings   SettingsAPI
 	Secrets    pubsdk.SecretsAPI
 	// Security 是**策略声明面**（插件声明安全档位；判定由内核执行）。
-	//
 	// ★ 只声明、不判定：本接口没有 CheckTool 之类的方法 —— 那属于内核。
 	Security pubsdk.SecurityAPI
 	RawFiles pubsdk.RawFilesAPI
 	RegTool  ToolRegistrar
 	RegStage StageRegistrar
 	// RegAgentType / RegAgentTypeUnreg 是**子 agent 类型注册面**（内置插件专用）。
-	//
 	// 装配侧注入；nil ⇒ 插件的 AgentTypes().Register 响亮失败
 	// （外部插件结构上无法注册类型：载荷要携带 Go 函数值）。
 	RegAgentType      AgentTypeRegistrar
@@ -580,8 +557,8 @@ func New(name string, cfg SDKConfig) *PluginSDK {
 	// （外部插件的 RegisterProxy 没有回调可落，声明会静默消失）。
 	// 这里也注入一份，使**任何**走到本 SDK 实例却无处落地的声明都留痕。
 	base.SetProxyRegistrarMissing(func(svc string, d pubsdk.ProxyDef) {
-		log.Printf("[sdk] %s 的 RegisterProxy(%q) 未生效：当前无注册回调。"+
-			"外部插件请在 plugin.json 的 proxies 里声明（host=%q target=%q）",
+		log.Printf("[sdk] %s: RegisterProxy(%q) did not take effect: no registrar callback registered. "+
+			"External plugins must declare proxies in plugin.json (host=%q target=%q)",
 			name, svc, d.Host, d.Target)
 	})
 	if cfg.IOManager != nil {
@@ -729,7 +706,6 @@ func (s *PluginSDK) ListChannels() []agentIO.ChannelInfo {
 }
 
 // Publish 以**本插件身份**发布事件。
-//
 // ★ 必须带身份（pluginName）：总线的闸门要判断“这个插件能不能发这个
 // 事件”。不带身份会被当成内核内部而一律放行 —— 那等于给所有插件
 // 开了伪造系统事件的后门。
@@ -744,9 +720,7 @@ func (s *PluginSDK) Publish(evt *events.Event) {
 }
 
 // EventBus 返回内核事件总线（nil 表示该部署未接总线）。
-//
 // ## ★ 为什么它仍然返回裸总线（但不再是一个漏洞）
-//
 // 有些能力要**把总线本身传下去**（例如升级闭环在替换二进制期间持续
 // 发进度事件）。但裸总线本身不再能绕过策略：
 //
@@ -781,12 +755,10 @@ func (h BusHandle) Subscribe(eventType events.EventType, handler events.Handler)
 }
 
 // EventBus 返回**带本插件身份**的总线视图。
-//
 // 拿到它也不能绕过闸门：Publish/Subscribe 都会带上插件名去过策略。
 func (s *PluginSDK) EventBus() BusHandle { return BusHandle{bus: s.eventBus, name: s.name} }
 
 // Subscribe 以**本插件身份**订阅事件。
-//
 // 现在走 SubscribeAs，被拒时会记日志（不能用 error：旧调用点习惯只拿一个 unsub 函数，改签名会波及几十处）。
 func (s *PluginSDK) Subscribe(eventType events.EventType, handler events.Handler) func() {
 	if s.eventBus == nil {

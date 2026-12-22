@@ -1,10 +1,8 @@
 // Package chineseclip 提供 Chinese-CLIP ViT-B/16 的 text+image 向量空间 provider。
-//
 // 代价（明确记录）：CLIP 是双塔对比学习，text↔image 是强项，但纯文本语义
 // （text↔text）明显弱于 MLLM 型嵌入器。文本检索仍由既有词向量/TF-IDF 路径兜底，
 // 本空间主要用于跨模态召回与相关性裁剪。需要视频或更强文本语义时应切回
 // providers/qwen3vl（内存允许时）。
-//
 // 模态范围：仅 text 与 image。audio / video 返回 embedding.ErrUnsupportedModality，
 // 绝不用别的模型向量冒充。
 package chineseclip
@@ -183,16 +181,11 @@ func stripAccents(text string) string {
 }
 
 // splitOnPunctuation 与 HF _run_split_on_punc 一致：标点自成一段。
-//
 // 注意 ASCII 段必须显式列出：'$' '+' '=' '^' '`' '|' '~' 属于 Sc/Sm/Sk，
 // 不是 Unicode P*，但它们也是标点（HF 用的是 ASCII 码点区间）。
-//
 // ★ 性能改动：把「累积 rune slice + 每次 string(cur)」换成
-//
 // 一趟扫描，段以**字节区间**表示，最后一次 substring。
-//
 // 会把每个非法字节归一成 U+FFFD（`�`，3 字节）；而纯字节切片会**原样保留坏字节**。
-//
 // ⇒ 正确做法：**逐 rune 扫描**（utf8.DecodeRuneInString 对非法序列返回
 func splitOnPunctuation(text string) []string {
 	var out []string
@@ -229,7 +222,6 @@ func splitOnPunctuation(text string) []string {
 }
 
 // wordpiece 贪心最长匹配；整词任一段无法匹配则该词整体退化为 [UNK]。
-//
 // ★ 先定字节边界，再取一次 substring（而非每个候选都 string(runes[a:b])）：
 func (t *Tokenizer) wordpiece(token string) []string {
 	// 先建立 rune 边界表（单次分配，比每轮 substring 便宜得多）
@@ -270,7 +262,6 @@ func (t *Tokenizer) wordpiece(token string) []string {
 }
 
 // runeBounds 返回 token 的 rune 边界字节偏移（长度 = rune 数 + 1）。
-//
 // 单次分配存边界，避免 wordpiece 内层循环反复切分字符串。
 func runeBounds(s string) []int {
 	b := make([]int, 0, utf8.RuneCountInString(s)+1)

@@ -9,7 +9,6 @@ import (
 )
 
 // memoryStatusOf 读图库统计（句柄给了才有一段）。
-//
 // `*memory.Indexer` 内部持图库；基座只认 `kernelapi.MemoryIndexer`，
 // 所以这里做一次本地类型断言（不为它加接口）。
 func memoryStatusOf(indexer kernelapi.MemoryIndexer) sdk.MemoryStatus {

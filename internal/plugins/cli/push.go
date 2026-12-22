@@ -8,17 +8,12 @@ import (
 )
 
 // push.go —— 输出通道与 stage 处理器把内容**直接**送到当前客户端连接。
-//
 // ## 为什么没有总线
-//
 // 三条推送源全是**本插件自己的闭包**：
-//
 //	on_llm_call 阶段  基座在 LLM 流上逐 chunk 推送（流式的唯一载体）
 //	stage handler      agent 跑 RunStage → 本插件的回调
-//
 // 它们与"当前有哪些连接在对话"住在同一个 Plugin 实例里。中间加发布/订阅
 // 只是把同步调用改成异步消息 —— 凭空多出订阅者表、事件类型、重放语义。
-//
 // ★ 与内核事件总线的界限（docs §9.4）：总线是**内核模块之间**的通道。
 //   终端帧、进度提示都是插件侧状态，不进总线。
 
@@ -41,7 +36,6 @@ func (p *Plugin) trackConn(w *connWriter) func() {
 }
 
 // broadcast 把一帧写给**当前所有**正在对话的连接。
-//
 // ★ 这是插件的**扇出**，不是发布/订阅：没有事件类型订阅、没有订阅者身份、
 // 也没有跨进程。要在将来按连接过滤（例如只推给某一路），在这里加参数即可。
 func (p *Plugin) broadcast(frame map[string]interface{}) {
@@ -60,7 +54,6 @@ func (p *Plugin) broadcast(frame map[string]interface{}) {
 }
 
 // stagePusher 返回一个"推一条固定阶段"的 stage 处理器。
-//
 // ★ 为什么 cli 要自己注册 stage：容器型客户端（如 webui）用 SSE 看进度，
 // 而 cli 是**唯一**看不到阶段进展的客户端 —— agent 跑长任务时终端长时间
 // 静默，用户分不清"在干活"还是"卡住了"。这条通知属于 cli 自己的表现层，
@@ -73,7 +66,6 @@ func (p *Plugin) stagePusher(phase, tool string) func(*sdk.StageContext) error {
 }
 
 // stageOnLLMCall 消费**流式增量**（基座在 on_llm_call 上逐 chunk 推送）。
-//
 // 契约（见 sdk.StageContext 注释）：
 //
 //	Extra["streaming"] = true   增量帧：LLMText 是**当前累计正文**
@@ -131,7 +123,6 @@ func (p *Plugin) stageOnLLMCall() func(*sdk.StageContext) error {
 }
 
 // broadcastDelta 把一段增量推给机器客户端（socket JSON 行协议）。
-//
 // 带 agent 标识：主 agent 与子 agent 并发跑时，客户端要能分开显示各自的流。
 func (p *Plugin) broadcastDelta(frameType, text string, ctx *sdk.StageContext) {
 	frame := map[string]interface{}{"type": frameType, "content": text}
@@ -140,7 +131,6 @@ func (p *Plugin) broadcastDelta(frameType, text string, ctx *sdk.StageContext) {
 }
 
 // stageOnToolcall 推"正在执行哪个工具"（内核执行链触发，带工具名与参数）。
-//
 // ★ 与 before_toolcall 的分工：那个是**执行前**的钩子（可拦下）；
 //
 //	on_toolcall 是内核执行链握着工具时的**执行事实**推送 —— 参数已经是
@@ -165,7 +155,6 @@ func (p *Plugin) stageOnToolcall() func(*sdk.StageContext) error {
 }
 
 // stageToolAfterPusher 推"工具执行完毕"（带结果摘要）。
-//
 // 与 before 成对：终端用户要看到"这个工具跑完了"这一行，否则长任务里
 // 只有开始没有结束。
 func (p *Plugin) stageToolAfterPusher() func(*sdk.StageContext) error {
@@ -202,11 +191,9 @@ func (p *Plugin) stageToolPusher() func(*sdk.StageContext) error {
 }
 
 // addAgentIdentity 把**这次阶段属于哪个 agent** 附进帧。
-//
 // 同一内核里主 agent 与子 agent 并发跑，二者各自的文本与 toolcall 是
 // **不同的现场**。不带身份，终端只能把它们混成一条流 —— 看起来像是同一个
 // agent 在同时干两件事，排查时也无从知道"这个工具是谁调的"。
-//
 // 字段由基座填（`StageContext.AgentID/AgentType/IsChild`，见
 // `agent.stampStageIdentity`），插件只转发，不自己推断。
 func addAgentIdentity(frame map[string]interface{}, ctx *sdk.StageContext) {

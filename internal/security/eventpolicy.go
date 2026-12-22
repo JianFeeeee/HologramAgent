@@ -1,22 +1,16 @@
 package security
 
 // 事件总线策略：**谁能发/订阅什么事件**。
-//
 // ## 为什么它属于 security 模块
-//
 // 事件的边界不是"总线的一个参数"，而是**授权**：一个插件能发 skill_detected
 // 就等于能驱动 skillmgr 接管；能发 update_request 就等于能触发内核升级流程。
 // 这类判断和工具黑白名单是同一类东西，理应放在同一处（security），而不是
 // 散在 SDK 实现里 —— 否则策略会出现两份真相，且换实现就换口径。
-//
 // 分工：
-//
 //	internal/security        策略（本文件）+ 载荷过闸（PrepareOutbound/ScrubInbound）
 //	internal/sdk             总线适配：查策略 → 发/订 → 过闸
 //	sdk（公开）              只给接口与事件名，不给策略
-//
 // ## 为什么"关闭 security"不影响本策略
-//
 // `core.security.enabled=false` 关掉的是**凭据替换**（需要主密钥），
 // 而"插件不许发 raw_input"这类授权与密钥无关。所以 EventPolicy 挂在
 // Runtime 上，Disabled Runtime 同样持有默认策略 —— 关安全不等于开权限。
@@ -26,7 +20,6 @@ import "strings"
 // EventPolicy 是事件总线的授权策略。
 type EventPolicy struct {
 	// Publishable 是插件可发布的事件类型白名单。
-	//
 	// ★ 加一项前先问：这个事件会不会让插件**间接驱动内核行为**？
 	// 会的话就不能加——事件是通知，不是未授权的执行入口。
 	Publishable []string
@@ -34,13 +27,10 @@ type EventPolicy struct {
 	Subscribable []string
 
 	// PublisherAllow 是「事件类型 → 允许发布的主体名」的**白名单子集**。
-	//
 	// ## 为何需要它
-	//
 	// Publishable 是扁平的：进去一项就意味着**任何插件**都能发。
 	// 对 skill_detected 那种“职责链交接”无伤大雅，但对
 	// update_request 不成立 —— 它能触发内核升级（替换二进制 + 重启）。
-	//
 	// 而实际上只有极少几个内置插件有资格：webui（有登录鉴权）、
 	// pluginmgr（插件升级通道）、cli（本地终端）。把这种能力发给每个
 	// 内置插件，等于整个攻击面 = 全部内置插件。
@@ -51,7 +41,6 @@ type EventPolicy struct {
 }
 
 // 子 agent 类型的动态注册/撤销事件名。
-//
 // ★ 定在 security 包（与 EventUpdateRequest 同理）：它们是**授权语义**的
 //
 //	一部分，读策略时不必跳包。公开 SDK 里有逐字一致的一份（CI 门禁守一致性）。
@@ -63,7 +52,6 @@ const (
 )
 
 // EventUpdateRequest 是内核升级请求的事件名。
-//
 // 定义在这里（而不是 import events 包）是为了让策略表自包含：
 // 这个常量是本文件的授权语义的一部分，读策略时不必再跳一个包。
 const EventUpdateRequest = "update_request"
@@ -77,25 +65,19 @@ func DefaultEventPolicy() EventPolicy {
 			"skill_detected",
 
 			// ★ update_request：**有资格请求内核升级**。
-			//
 			// 现在改为**按主体授权**：事件在白名单里，但只有
 			// PublisherAllow 列出的主体能发。意图不变（不是谁都能发），
 			// 而合法调用方终于能工作。
 			EventUpdateRequest,
 
 			// ── 子 agent 类型的动态注册/撤销──
-			//
 			// ## 为什么在 Publishable 里而不是 PublisherAllow 里
-			//
 			// 真正的边界**不是主体名**，而是「你是不是内置插件（线程化、同地址
 			// 空间）」。因为注册载荷携带的是**真正的 Go 函数值**（Construct /
 			// Admin / Help）—— 跨进程插件（lua/proc）在结构上就送不进函数值。
-			//
 			// 这是一个**静态策略表表达不了**的判定标准（它是运行期事实），所以：
-			//
 			//	本表：允许发布（不靠主体名收窄）
 			//	订阅侧（agent 类型注册表）：再查一次 IsBuiltinPlugin
-			//
 			// 两道闸串联。缺了下游那道，外部插件可以发一个只有字符串的载荷 ——
 			// 它注册不出类型（Construct 为空即被拒），但仍是一次无意义的越界；
 			// 缺了本表，内置插件连发都发不出去。
@@ -103,7 +85,6 @@ func DefaultEventPolicy() EventPolicy {
 			EventTypeUnregister,
 
 			// ── 内置插件的输出类事件（均**按主体授权**，见 PublisherAllow）──
-			//
 			// 这三个是“官方通道出口”在发，不是普通插件。把它们列在这里
 			// 是为了让闸门能给出统一的拒绝语义（“不在白名单”），
 			// 而真正的边界在 PublisherAllow。
@@ -122,14 +103,11 @@ func DefaultEventPolicy() EventPolicy {
 			},
 
 			// ── 内置插件的发布面──
-			//
 			// ## 为何这些事件**不能**进扁平 Publishable
-			//
 			// agent_output / stage / terminal_output 是**内核向外的输出面**。
 			// 任何插件能发它们，就等于能伪造 agent 说的话、伪造阶段进度、
 			// 冒充终端输出。那是最直接的欺骗路径（不是理论风险：
 			// WebUI 与 CLI 都直接渲染这些事件）。
-			//
 			// 而这三个内置插件确实需要发：它们就是那几个通道的**承载者**。
 			// 所以按主体开：事件在 Publishable 里，但只有下列主体能发。
 			"agent_output": {
@@ -155,14 +133,10 @@ func DefaultEventPolicy() EventPolicy {
 			"device_ready",
 
 			// ── 只读的观测面──
-			//
 			// ## 为何必须开
-			//
 			// 闸门一旦生效，**所有**订阅都要过策略。
 			// 而内置插件（webui / cli）订阅了 agent_output / tool_call / stage 等十余种事件来驱动界面。
-			//
 			// ## 为何订阅它们不构成提权
-			//
 			// 这些都是**只读观测**事件：订阅只让你看见，不让你改变任何状态。
 			// 真正需要收紧的是**发布**（见 Publishable 的按主体授权）。
 			// 订阅侧收紧只保留真正敏感的两项：raw_input（用户原文，含隐私）
@@ -178,7 +152,6 @@ func DefaultEventPolicy() EventPolicy {
 			"scheduler",
 
 			// update_check / update_progress / update_result：升级的三个通知事件。
-			//
 			// ★ 它们必须**可订阅**：升级是长耗时且会让进程消失的动作，
 			//   WebUI 靠这些事件才能在断线重连后补到"升到哪步 / 失败 / 已回滚"。
 			//   它们只是通知（不改内核状态），订阅它们不构成提权。
@@ -188,17 +161,14 @@ func DefaultEventPolicy() EventPolicy {
 
 			// ★ raw_input **必须**可订阅：WebUI 与 CLI 靠它把用户输入渲染
 			// 到对话界面。若不开，用户发的消息在界面上就不显示了。
-			//
 			// 它与 agent_output 一样是**通道出口的必需品**，而不是提权：
 			// 能订阅 raw_input 的插件本来就能通过 outputch 交互。
 			// 真正的隐私边界在 security 的凭据闸门与内容审查，不在这里。
 			"raw_input",
 
 			// ── 内部职责链事件──
-			//
 			// 它们都是**内置插件之间的协作通道**，不是对外 API。
 			// 错在把它们当成“对外只读事件”而拒了内部消费方。
-			//
 			// 为何这不会放宽安全：
 			//   · skill_detected 的**发布**仍需授权（见 Publishable）
 			//   · update_request 的**发布**已按主体收窄（webui/pluginmgr/cli）
@@ -211,7 +181,6 @@ func DefaultEventPolicy() EventPolicy {
 }
 
 // pluginNamespacePrefix 返回某个插件**自己的**事件命名空间前缀。
-//
 // 插件的私有事件必须在这个前缀下（`plugin.<name>.<后缀>`），
 // 这样"两个插件协作"不需要新增白名单，也不可能冒用别人的名字。
 func pluginNamespacePrefix(plugin string) string {
@@ -231,7 +200,6 @@ func (p EventPolicy) CheckEventPublish(plugin, eventType string) Decision {
 			continue
 		}
 		// ★ 按主体收窄：事件同时登记了 PublisherAllow 时，**只允许名单内主体**。
-		//
 		// 为何不能简单把它加进 Publishable：平表语义是“任何插件都能发”。
 		// update_request 能触发内核升级（替换二进制 + 重启），不应下放到
 		// 每个内置插件。而反过来“完全禁止”也不行 —— 那样合法的调用方
@@ -301,7 +269,6 @@ func (r *Runtime) SetEventPolicy(p EventPolicy) {
 
 // CheckEventPublish / CheckEventSubscribe / CheckEventPayloadSize 是内核侧
 // （internal/sdk 的事件适配层）唯一该调的入口。
-//
 // nil Runtime 时退回默认策略 —— **失败方向是收紧**（默认表就是最小集合），
 // 不是放行。
 func (r *Runtime) CheckEventPublish(plugin, eventType string) Decision {

@@ -56,7 +56,6 @@ type Plugin struct {
 	termUnsubs []func()
 
 	// activeMu / active 是**当前正在对话的客户端连接**（插件自己的状态）。
-	//
 	// ★ 为什么不是事件总线：
 	// 流式增量与阶段进度是 **agent 的状态**，不是内核事实。这两类信息的
 	// 生产者（输出通道 handler / stage handler）都是**本插件自己的闭包**，
@@ -98,9 +97,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	})
 
 	// ★ 阶段进度：cli **自己注册 stage 处理器**直接推（docs §9.1）。
-	//
 	// 现在每个插件在自己的stage handler 里决定要不要通知客户端 —— 那本就是插件自己的事。
-	//
 	// 过滤 _consolidation_：内部记忆整理不属于用户这一轮对话。
 	s.RegisterStage(sdk.StageOnInput, p.stagePusher("on_input", ""))
 	s.RegisterStage(sdk.StagePreAction, p.stagePusher("pre_action", ""))
@@ -111,7 +108,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	s.RegisterStage(sdk.StageBeforeOutput, p.stagePusher("before_output", ""))
 	s.RegisterStage(sdk.StageAfterOutput, p.stagePusher("after_output", ""))
 	// ★ 流式增量的**唯一载体**。
-	//
 	// 而 LLM 调用归基座（StreamLLM/CompleteLLM 是唯二入口），所以"模型逐
 	// token 产出了什么"只有那条链在第一现场掌握；基座在 on_llm_call 上逐
 	// chunk 推送，携带 agent 标识。
@@ -245,11 +241,9 @@ func (p *Plugin) handleChat(w *connWriter, line string, s *sdk.PluginSDK) {
 	})
 
 	// system：内核级状态事件（目前唯一发布者是 plugin_crashed）。
-	//
 	// ★ 为何要补：该事件一直在发（dynamic_proc.go:175），
 	//   注释还写着「webui/诊断插件可订阅」，但 CLI 完全接不到 —— 插件崩溃
 	//   对终端用户不可见，只能去翻 journal。
-	//
 	// ★ 不过滤 channel：system 是**内核级**事件，不由某条输入通道产生，
 	//   所以没有 channel 字段可比（这是它与其他事件的区别）。
 	unsubSystem := s.Subscribe(sdk.EventSystem, func(evt *sdk.Event) {
@@ -279,7 +273,6 @@ func (p *Plugin) handleChat(w *connWriter, line string, s *sdk.PluginSDK) {
 }
 
 // chatResponseFrame 把内核的同步回执转成 chat 的 response 帧。
-//
 // 透传字段：
 //   - content：回复正文；
 //   - reasoning_content：思考内容（非空才带，不给普通回复挂空字段）；
@@ -897,7 +890,6 @@ func (p *Plugin) cmdAdapters(conn net.Conn, parts []string, s *sdk.PluginSDK) {
 // ======== /persona ========
 
 // cmdPersona 与 WebUI 的 GET/POST /api/v1/persona 同口径。
-//
 // 人格的读写落在 core.agent.personal_prompt / core.internal.persona_initialized
 // 两个配置键上，而插件 SDK 的 Settings() 恰好满足 internal/config.PersonaKV
 // （GetCore/SetCore）—— WebUI 也是直接把 settings 传进去的，所以内部插件同样能做。
@@ -943,7 +935,6 @@ func (p *Plugin) cmdPersona(conn net.Conn, parts []string, s *sdk.PluginSDK) {
 // ======== /runtime ========
 
 // cmdRuntime 与 WebUI 的 GET /api/v1/runtime 同口径。
-//
 // 数据来自 SDK 已经对内部插件开放的 KernelStatus（s.Status().GetKernelStatus()），
 // 不是 WebUI 专属：Scheduler / Residents / Channels / InputChannels 都在里面。
 // 之前 CLI 没接这一条，是漏接，不是没开放。
@@ -1038,7 +1029,6 @@ func (p *Plugin) cmdCmdHistory(conn net.Conn, s *sdk.PluginSDK) {
 }
 
 // cmdTerminal 通过 ToolAPI.ExecuteTool 调 agentcli 的终端工具。
-//
 // 终端本体属于 agentcli 插件（terminal_create/write/read/close），SDK 的
 // ToolAPI.ExecuteTool 已允许跨插件调用工具，所以 CLI 不必新增接口就能开/写/读/关。
 func (p *Plugin) cmdTerminal(conn net.Conn, parts []string, s *sdk.PluginSDK) {
@@ -1132,7 +1122,6 @@ func (p *Plugin) Stop() error {
 }
 
 // sectionRaw 取一个已注册状态段的原始 JSON（未注册 ⇒ nil）。
-//
 // ★ 消费方按 key 取、自己解码：状态面的结构由**持有者**定义，
 // 基座不承诺字段名（它连"有哪些段"都不知道）。
 func sectionRaw(ks *sdk.KernelStatus, key string) json.RawMessage {

@@ -1,22 +1,16 @@
 package mainagent
 
 // tools_register.go —— 把**工具**登记到 registry。
-//
 // 答：接口够用。之前只把「子 agent 类型」注册掉了，工具表/schema/归属/分派
 // 仍然是手抄字面量 —— 加一类子 agent 要回来改四处。现在**谁拥有那个能力，
 // 谁就注册那个工具**：
-//
 //	工具名 + schema + 侧别 + 归属 + 执行体   全在这一张表里
-//
 // 于是下面这些地方不再有 `rt` / `resident_agents` 的字面量：
-//
 //	tooldefs.go        用 registry.ToolDefsForSide(side) 渲染
 //	toolcall.go        用 registry.DispatchTool(...) 分派
 //	toolroute/dispatch 用 registry.DispatchTool(...) 分派
 //	plugins.go         用 registry.ToolOwner(name) 查归属
-//
 // ## 为什么用 init()
-//
 // 与类型注册同一纪律：装配期一次、失败即计划错误。工具表是**静态事实**，
 // 在 init 期定死才不会出现"某轮工具表里有时有、有时没有"（本仓栽过）。
 
@@ -27,7 +21,6 @@ import (
 
 func init() {
 	// ── 通道类工具（`OutputGate` 标记）──
-
 }
 
 // registerTool 是 registerTool 的简写包装（失败即装配错误）。
@@ -42,7 +35,6 @@ func registerTool(name, desc string, side registry.Side, props map[string]interf
 }
 
 // hostAgent 从工具上下文取出 *Agent。
-//
 // ★ 注册者用闭包捕获 a 也可以，但那样注册必须在每个实例上重做一次，
 //
 //	而工具表是**包级静态表**。所以执行体在调用时才从上下文取宿主。
@@ -53,7 +45,6 @@ func hostAgent(c registry.ToolCtx) *agent.Agent {
 }
 
 // toolPluginOf 是 registry 归属的兜底实现（供 plugins.go 用）。
-//
 // 空归属 ⇒ 调用方继续走自己的前缀规则。
 func toolPluginOf(name string) string {
 	return registry.ToolOwner(name)

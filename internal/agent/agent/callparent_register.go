@@ -1,34 +1,25 @@
 package agent
 
 // callparent_register.go —— `callparent` 系列工具**在基座登记**（子 → 父上行）。
-//
 // # 契约（与 admin_child 同时定的，docs §5「父子交互：只有两条协议」）
-//
 //	父 → 子   admin_child(type, action, meta, arg)      ← childadmin_register.go
 //	子 → 父   CallParent(level, kind, text, meta)       ← 本文件
-//
 // # 为什么拆成多个语义化工具，而不是一个 `callparent`
-//
 // `CallParent(level, kind, …)` 的 level/kind 是**内核语义**（决定父侧怎么分流、
 // 用什么优先级注入）。让模型填这两个字段有两个问题：
-//
 //	① 模型要为"内核内部的分类"做决定，而它没有任何依据（它不知道 L1/L3
 //	   在父那边意味着什么）
 //	② 填错不会报错 —— 一条本该 L3 打断的提问写成 L1 就沉在队列里，
 //	   子以为问了、父根本没被唤起（本仓最怕的"失败伪装成成功"）
-//
 // 所以每个工具**固定** level+kind，模型只写正文。这与 `output_send__*` 同一
 // 形态：通道能力由内核定，模型只说发什么。
-//
 // # 哪些**不**注册成工具（刻意）
-//
 //	contextfull  上下文撞窗 —— 由**内核**在撞窗时自动上报（resident 的
 //	             handleChildContextFull / rt 的 rtRunOnce）。它是上下文处理的
 //	             一环，不是模型可决定的动作：模型既不知道还剩多少窗口，
 //	             也不该能"假装撞窗"去诱发父的回收。
 //	handover     回收时的上下文交接 —— 由**内核**在 CloseRTChild 时发。
 //	             子说"把我交出去"没有意义（它已经要被停了）。
-//
 // 这两条留在内核自发路径里（`CallParent` 的三个内部调用点不动）。
 
 import (
@@ -56,7 +47,6 @@ func registerCallParentTools() {
 			Name:        t.name,
 			Description: t.desc,
 			// ★ SideChild：只有子 agent 看得到。
-			//
 			//   父没有上级，给它一个"向父上报"的工具会让模型困惑
 			//   （它可能试着调它、然后拿到"你没有上级"）。这与
 			//   `admin_child` 的 SideParent 是对称的：两侧各有一套，
@@ -87,7 +77,6 @@ func registerCallParentTools() {
 }
 
 // callParentTools 返回**全部上行工具**的唯一清单。
-//
 // ★ 只列模型可决定的两种。`contextfull` / `handover` 不在其中 —— 见文件头。
 func callParentTools() []callParentTool {
 	return []callParentTool{

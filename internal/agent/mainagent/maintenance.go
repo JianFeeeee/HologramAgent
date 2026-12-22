@@ -1,12 +1,9 @@
 package mainagent
 
 // maintenance.go —— 主 agent 的**后台维护任务注册**。
-//
 // ## 为什么不再是 `RegisterMaintenanceTasks` 一个批量入口
-//
 // 「凡是"基座里写死一批 N 个条目、每个条目代表某种能力/任务"的形态，
 //   都要改成**类型注册、基座按需取**」。
-//
 // 现在：每个任务**独立注册**（`RegisterPeriodic`），注册权属于类型。
 
 import (
@@ -14,7 +11,6 @@ import (
 )
 
 // registerMaintenance 逐个注册主 agent的后台任务（每个任务一条 statement）。
-//
 // ★ 为什么逐个写而不是循环：循环需要一个"任务清单"，而清单就是
 //
 //	"基座写死一批"的形态本身。逐个注册让"这个类型声明了哪些任务"

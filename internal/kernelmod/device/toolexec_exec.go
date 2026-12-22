@@ -1,19 +1,14 @@
 package device
 
 // toolexec_exec.go —— 工具执行设施的**实现载体**。
-//
 // # 它持有设施，不持有宿主
-//
 // 现在：需要的设施在装配期注入，执行时只收「我是谁」（agentID）。
-//
 //	security   → 工具授权 / 路径 / 网络 / 产出物审查
 //	stageHost  → 工具阶段（on_toolcall / before / after）
 //	toolReg    → 插件工具表（含 ParallelSafe 声明）
 //	（设备工具不在这里注入：由调用方传实例视图，见 Execute 的 view 参数）
 //	tracker    → 写前归档
-//
 // # per-agent 状态仍然没有
-//
 // Executor 服务全部实例：任何 per-agent 字段都会让"主 agent 的设置泄漏给子"
 // 。取消登记按 agentID 分桶，见 cancel.go。
 
@@ -32,7 +27,6 @@ type Executor struct {
 }
 
 // ExecDeps 是执行链需要的内核设施（装配期注入）。
-//
 // ★ 没有 IO：设备工具走**调用方传入的实例视图**（`Execute` 的 view 参数），
 // 执行链不持有全局设备表 —— 那正是"渲染面裁了、执行面没裁"的来源。
 type ExecDeps struct {
@@ -41,7 +35,6 @@ type ExecDeps struct {
 }
 
 // AgentHandle 是**实例句柄**——直接别名到叶子契约，不另立一份。
-//
 // ★ 为什么别名到 `internal/agent/api`：两个同形接口会让 `*Agent` 实现
 //
 //	其中一个、不实现另一个，装配期表现为"值类型不匹配"的难查错误。
@@ -50,7 +43,6 @@ type ExecDeps struct {
 type AgentHandle = agentAPI.AgentHandle
 
 // ExecScope 是**实例作用域**：执行一条工具时需要的实例事实。
-//
 // ★ 为什么不塞进 ExecDeps：ExecDeps 是进程级设施（装配期注入一次），
 //
 //	Stages 却是**每实例一份**的过滤视图（按 agentID 裁插件表），Gate 也按
@@ -90,11 +82,8 @@ func (s ExecScope) gateStore() kernelapi.SecretStore {
 }
 
 // Execute 执行一批工具调用，返回与入参**同序**的结果。
-//
 // scope 是**调用方实例的作用域**（由 `DeviceView.Execute` 传自己的 v.io/v.stages/v.gate）。
-//
 // ★ 为什么 scope 由调用方给、而不是执行链自己派生：
-//
 // 面即边界。
 func (x *Executor) Execute(ctx context.Context, h AgentHandle,
 	scope ExecScope, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
@@ -117,7 +106,6 @@ func failAll(calls []agentAPI.ToolCall, msg string) []agentAPI.BatchResult {
 }
 
 // NewExecutor 构造执行器（**装配与判定标准共用**）。
-//
 // 三个参数就是执行链需要的全部设施 —— 没有"宿主"，因为它不再是执行链的
 // 依赖（见本文件头的说明）。生产装配由 `Module.Init` 从 kstate 取这三个；
 // 判定标准自己当装配侧时直接传受控实现。

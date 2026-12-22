@@ -7,7 +7,6 @@ import (
 )
 
 // EffectiveProtectedCount 返回本帧现场要保护的条数。
-//
 // 规则：配置给上限，但**不得超过预算能容纳的条数**。
 //
 //	budgetCap = ContextTokens 预算 / 单条平均 token

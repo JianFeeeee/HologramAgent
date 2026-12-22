@@ -8,7 +8,7 @@
  * 子组件无需再各自维护 @State pressed + scale + animation + onTouch 四件套。
  *
  * 特有动画（多态扩展）：留在各组件内部。例如聊天输入框向上弹出
- * （ChatPage 的 inputMultiLine 上移 + Curve.Friction 展开）、加号菜单浮起、
+ * 、加号菜单浮起、
  * 折叠面板展开、toast 进出场——这些是"某个组件专属"的动效，
  * 不应塞进父组件，由各组件按需声明。
  *
@@ -27,7 +27,6 @@
  * 用法：
  *   MotionBase({ pressEnabled: true }) {
  *     // 实际内容；外层 onClick 由调用组件自己绑在内容上
- *   }
  *
  * 注意：包装节点默认 width('100%')。像聊天气泡里的附件卡那样需要
  * 「内容自适应宽度」的组件传 fillWidth: false，否则会被撑满整行。

@@ -25,7 +25,6 @@ func init() {
 }
 
 // Embedder 是 Chinese-CLIP ViT-B/16 的进程内 provider。
-//
 // 并发：ONNX Runtime 的会话不保证多次 Run 可并发，故运行时用 runMu 串行化；
 // 创建/销毁会话用 mu 保护。SPI 要求实现可安全并发调用，这里由我们自己保证。
 type Embedder struct {
@@ -46,7 +45,6 @@ type Embedder struct {
 // findModelDir 解析产物目录：配置值缺失/不存在时按候选链回退，
 // 都不命中时返回空串与**可执行**的指引（错误信息要能直接照着做，
 // 而不是一句「读取失败」让用户自己去猜模型从哪来）。
-//
 // 背景教训：全新数据目录启动时模型缺失，
 // 内核只打一行 warning 就静默禁用稠密检索，照常服务 —— 用户不知道
 // 自己少了什么，跑分台跑了 50 分钟残废配置才发现。
@@ -213,7 +211,6 @@ func (e *Embedder) embedImage(data []byte) ([]float64, error) {
 }
 
 // normalizeOutput 取出 [batch, dim] 输出并做 L2 归一化。
-//
 // 官方 Chinese-CLIP 的检索用法就是余弦相似度（归一化后点积），
 // 归档前统一归一化可以避免下游反复判断。
 func normalizeOutput(value ort.Value, batch, dim int, name string) ([]float64, error) {
@@ -247,7 +244,6 @@ func normalizeOutput(value ort.Value, batch, dim int, name string) ([]float64, e
 }
 
 // Info 只声明本 provider 能通过公共契约提供的模态。
-//
 // 契约要求 provider 自行解码 Data；这里没有视频/音频解码器，列进来只会让核心
 // 据以创建输入、然后在运行时全部失败。audio/video 必须返回 ErrUnsupportedModality。
 func (e *Embedder) Info() embedding.Info {

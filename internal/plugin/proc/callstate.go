@@ -6,12 +6,9 @@ import (
 )
 
 // 单次跨进程调用的**状态机**（SDK / 传输层内部逻辑，插件作者看不到）。
-//
 // ## 为什么需要显式状态而不是一个 map + delete
-//
 // 那条路径能跑，但它是**副作用式的正确**：正确性依赖"恰好没人再读这个
 // 通道"，而不是依赖某个明确规则。真实后果有三个：
-//
 // ## 状态迁移
 //
 //	pending ──应答到达────────→ done
@@ -20,7 +17,6 @@ import (
 //
 // 关键规则：**状态只前进一步，且不可回退**。cancelled 之后再收到的应答
 // 不会把状态改回 done（"完成"），只是把"结果到了"这件事记下来。
-//
 // 所有迁移都是 CAS，因此并发（应答与取消赛跑）时谁先到谁赢，且只有一方
 // 会得到迁移成功的返回值——这正是"该由谁负责收尾"的判定标准。
 type callState int32
@@ -31,7 +27,6 @@ const (
 	// callDone 已收到应答（或确定的失败），结果已交回调用方。
 	callDone
 	// callCanceled 调用方已放弃（超时/取消/抢占）。
-	//
 	// 与 callFailed 分开：取消是**主动**的（我方不再要结果），
 	// 进程退出是**被动**的（对端没了）。上层的处置不同——取消不该报警，
 	// 进程退出该触发插件健康计数。
@@ -55,7 +50,6 @@ func (s callState) String() string {
 }
 
 // call 是一次跨进程调用的**全部状态**。
-//
 // 所有与该调用相关的状态都放在这里，而不是散落到几张平行 map：
 //
 //	state  —— 生命周期（pending/done/canceled/failed）
@@ -77,7 +71,6 @@ type call struct {
 }
 
 // trackBlock 记下一块属于本次调用的扩容块。
-//
 // 为什么要记：插件为大结果申请扩容块后，若调用被取消，插件会静默退出
 // （正确行为），内核**从未见过**那个 ResultRef —— 块就永远还不回来了，
 // 且全程没有任何日志。记在这里，取消超时时内核才能自己把账清了。
@@ -109,10 +102,8 @@ func newCall(id uint64, kind string) *call {
 }
 
 // legalTransition 是**全局唯一**的合法迁移表。
-//
 // 为什么要有它，而不是让每个调用方自己挑 from/to：transitionTo 是 CAS，它只校验"当前值是 from"，**不校验 to 是否合适**。
 // 于是 `transitionTo(callDone, callFailed)` 这种明显非法的调用会静默成功，把终态改回去——状态机的单向性就白写了。
-//
 // 现在把"能不能迁移"集中在一处判定：新增迁移必须在这里登记，
 // 写错的 from/to 组合会直接被拒（并留下日志线索）。
 var legalTransition = map[callState][]callState{
@@ -133,7 +124,6 @@ func canTransition(from, to callState) bool {
 
 // transitionTo 尝试把状态从 from 迁移到 to（CAS）。
 // 返回 true 表示**本次调用**赢得了这次迁移，负责后续动作。
-//
 // 非法组合（不在 legalTransition 里）一律返回 false 且状态不变——
 // 让错误尽早暴露成"迁移没发生"，而不是悄悄把终态改回去。
 func (c *call) transitionTo(from, to callState) bool {

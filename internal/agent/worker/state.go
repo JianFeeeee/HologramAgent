@@ -1,7 +1,6 @@
 package worker
 
 // state.go —— 工作式子的**任务表**（本包自己的状态，不是基座字段）。
-//
 // §6.2 #4：类型状态归类型。
 
 import (
@@ -61,7 +60,6 @@ func (s *State) Finish(id, result string) {
 }
 
 // MarkDelivered 记一次"结果已交付"，返回本次是否是第一次交付。
-//
 // ★ 幂等语义：重复查询不是失败，要明确告诉模型"结果已给过"，
 // 否则它会认定任务未完成而无限重试。
 func (s *State) MarkDelivered(id string) (first bool, result string, ok bool) {
@@ -122,7 +120,6 @@ type errNoTask string
 func (e errNoTask) Error() string { return "worker: 任务 " + string(e) + " 不存在" }
 
 // ChildTaskState 是一个工作式子任务的**当前状态**（本包自己的类型）。
-//
 // 因此归本包，各持一份。
 type ChildTaskState struct {
 	// Running 为 true 表示任务在跑。
@@ -130,7 +127,6 @@ type ChildTaskState struct {
 	// Result 是终态结果文本（Running=false 时有效）。
 	Result string `json:"result,omitempty"`
 	// Delivered 标记结果是否已交付过（用于幂等应答）。
-	//
 	// 为什么不能"读到即删"：完成通知会写进持久上下文，
 	// 模型之后还会再查；读一次就删会让第二次查询返回"不存在"，
 	// 那是永远不会成功的可操作信号，模型只能一遍遍重试。

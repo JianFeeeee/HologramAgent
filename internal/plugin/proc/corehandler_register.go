@@ -8,7 +8,6 @@ import (
 )
 
 // handleRegister 处理注册面：工具 / stage / 输出通道 / 插件 API / 入站通道。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleRegister(method string, params json.RawMessage) (interface{}, error) {
@@ -72,7 +71,6 @@ func (h *coreHandler) handleRegister(method string, params json.RawMessage) (int
 		}
 		h.sdk.RegisterProxy(p.Name, p.Def)
 		return nil, nil
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，

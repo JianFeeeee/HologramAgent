@@ -1,14 +1,10 @@
 package api
 
 // Device 数据面的**公共契约**（低层包，避免 import 环）。
-//
 // ## 为什么这些类型必须住在这里
-//
 // 依赖图上有两个方向的需求：
-//
 //	internal/kernelmod/device → kernelboot → internal/agent/agent
 //	internal/agent/agent       → 需要 shared 的工具定义投影类型
-//
 // 如果类型定义在 kernelmod/device，agent/core 就得 import 它 ⇒ **循环**。
 // 所以投影类型下沉到 agent/api（core 早已依赖它，而它不依赖任何内核模块）。
 

@@ -8,7 +8,6 @@ import (
 )
 
 // 图记忆「噪音实体」判定与清理
-//
 // 为什么需要这一层：doc→graph 蒸馏在 1cb3e87 从「CutExact 滑窗词链」换成
 // NLP 依存提取器后，落库闸门只剩 validEntityName（长度 2–50、含字母/汉字）。
 // validEntityName 挡的是「不像名字的字符串」，不挡「像名字的常用词」——
@@ -16,7 +15,6 @@ import (
 // mention_count 冲到几百，度数却只有 1~2：它们占着热实体位、挤满召回预算，
 // 却不带任何结构。CutExact（去停用词 + validEntityName + 去重）本可以做这层
 // 过滤，但它当年只挂在 doc→graph 上，换提取器时被整条摘掉，如今只剩测试调用。
-//
 // 这里把判定收敛到一处，供三个地方共用：
 //   - 自动填充路：coldDocToTriples（冷文档归档）、extractKeyTriples（对话蒸馏）
 //   - 历史数据清理：GraphDB.PurgeNoise（老库里的存量垃圾）
@@ -35,7 +33,6 @@ const (
 const archivedContextSource = "context_archived"
 
 // IsNoiseEntity 判定一个实体名是否属于「不该进图记忆的噪音」。
-//
 // 判定刻意保守，只覆盖三类**客观**噪音，不做「这个词有没有信息量」的价值判断：
 //  1. 停用词表命中的常用词（代词/助词/连词/介词/泛化名词/英文虚词）
 //  2. 归档上下文内部标记（context_archived）
@@ -59,9 +56,7 @@ func FilterNoiseTriples(triples []Triple) []Triple {
 			continue
 		}
 		// ★ 第二道闸：与落库闸门**同构**的判定。
-		//
 		// ## 为什么这里需要它
-		//
 		// 收在抽取端 ⇒ triples 里只剩真正能落库的，判定标准一眼可读。
 		if !IsValidEntityName(t.Subject) || !IsValidEntityName(t.Object) {
 			continue
@@ -72,16 +67,11 @@ func FilterNoiseTriples(triples []Triple) []Triple {
 }
 
 // IsValidEntityName 是落库闸门 validEntityName 的导出形态。
-//
 // ## 为什么必须导出
-//
 // 抽取端（FilterNoiseTriples）需要「与落库端同口径」的判定：口径不一致时，
 // 抽取端放行、落库端拒绝，两者中间那段就是清不掉的垃圾日志与分不清的判定标准。
-//
 // ## 为什么不在 IsNoiseEntity 里加这条
-//
 // IsNoiseEntity 有两个消费者，语义**相反**：- FilterNoiseTriples（抽取端预防）—— 收紧是安全的、想要的- GraphDB.PurgeNoise（历史清理，按文本反查块 ID 并**删除**）—— 收紧会**静默扩大删除范围**。
-//
 // ⇒ 两条判定线分开：IsNoiseEntity 管「像不像噪音词」（保守），
 //
 //	IsValidEntityName 管「能不能落库」（与 graph 层同一实现）。
@@ -96,10 +86,8 @@ func (g *GraphDB) NoiseEntities() ([]Entity, error) {
 
 func (g *GraphDB) noiseEntitiesLocked() ([]Entity, error) {
 	// ★★★ 改扫 memory_blocks
-	//
 	// 这比「删不掉」更糟：用户点清理，报告显示「已清理 0 个噪音」，
 	// 看起来是**成功**的。
-	//
 	// ★ ID 口径：Entity.ID 是 int64，块 ID 是字符串。
 	// 这里用**行号**（ROW_NUMBER 不便，改用 OFFSET 累计的序号）占位，因为 PurgeNoise 真正用来删的是块 ID，不是这个数字。
 	rows, err := g.db.Query(
@@ -144,7 +132,6 @@ func (g *GraphDB) noiseEntitiesLocked() ([]Entity, error) {
 }
 
 // PurgeNoise 清理库中已存在的噪音实体及其关系，返回删除的实体数与关系数。
-//
 // dryRun 为 true 时只统计、不写库——清理生产库前先看清楚要动什么。
 // 关系按「任一端是噪音实体」删除；删完实体后顺带清理失去引用的孤儿句子
 // （复用 cleanupOrphanedSentencesLocked，不在这里重写一遍判定）。
@@ -180,11 +167,9 @@ func (g *GraphDB) PurgeNoise(dryRun bool) (int, int, error) {
 			len(junk))
 	}
 	// ★ ph 必须按 **ids** 的长度生成，不能用 len(junk)。
-	//
 	//   junk 是「噪音实体」数，ids 是它们反查到的**块 ID** 数。
 	//   两者只在「一个噪音文本对应一个块」时相等 ——
 	//   而迁移期的历史数据里同文本块可以重复（blk_ent_a / blk_ent_b）。
-	//
 	//   ★ 用 len(junk) 会让占位符与参数个数不符，
 	//     SQLite 直接报错（好）；
 	//   ★ 更坏的是个数**恰好相同但内容不同** ——
@@ -217,17 +202,12 @@ func (g *GraphDB) PurgeNoise(dryRun bool) (int, int, error) {
 	defer tx.Rollback()
 
 	// ★★★ 改删边而不是旧表
-	//
 	// 这正是「写入成功但静默失效」的另一种形态：
 	// 用户点了「清理噪音」，界面说成功，记忆一条没少。
-	//
 	// ★ 只删**关系边**，不删结构边（contains）：
 	//   结构边连的是原句块与媒体块，删了会让块体系出现悬空端点。
-	//
 	// ★★ 块本身要删
-	//
 	//   判定标准「清理后仍有噪音实体」当场抓住了这一点。
-	//
 	//   只删**文本块**（这些是噪音实体）：媒体块、原句块不在 junk 里。
 	if _, err := tx.Exec(
 		`DELETE FROM memory_block_edges
@@ -256,7 +236,6 @@ func (g *GraphDB) PurgeNoise(dryRun bool) (int, int, error) {
 }
 
 // OrphanEntities 列出「没有任何关系的孤立实体」，按 mention_count 降序。
-//
 // 孤立实体在图里只剩一个名字：关系召回永远够不到它，唯一的副作用是
 // 混进实体名向量索引、被自动注入当成相关实体。它们出现的典型路径是
 // 噪音实体被清理后留下的另一端（边没了，节点还在），或提取器把关系写重了。
@@ -268,12 +247,10 @@ func (g *GraphDB) OrphanEntities() ([]Entity, error) {
 
 func (g *GraphDB) orphanEntitiesLocked() ([]Entity, error) {
 	// ★★★ 改扫 **memory_blocks**
-	//
 	//	① 扫描结果是迁移时的快照，永远不变
 	//	② 新建的块（真正可能孤立的那批）根本不在其中
 	//	③ 而它还在排除 source_kind='entity' 的边 ——
 	//	   那种 kind 在块化之后已经不产生了
-	//
 	// ★ 块侧的口径：
 	//   · 没有任何**关系边**指向它  → 孤立
 	//   · 与媒体块/原句块有 contains 结构边 → 不算孤立
@@ -326,7 +303,6 @@ func (g *GraphDB) orphanEntitiesLocked() ([]Entity, error) {
 }
 
 // PurgeOrphans 删除没有任何关系的孤立实体，返回删除数。
-//
 // dryRun 为 true 时只统计。与 PurgeNoise 分开：噪音是「这个名字本身不该在」，
 // 孤立是「这个名字虽然可能合理，但它已经不在图里了」——两件事，别混在一个开关里。
 func (g *GraphDB) PurgeOrphans(dryRun bool) (int, error) {
@@ -342,7 +318,6 @@ func (g *GraphDB) PurgeOrphans(dryRun bool) (int, error) {
 	}
 
 	// ★★ 删的是**块**，不是旧表行
-	//
 	// orphanEntitiesLocked 已改扫 memory_blocks —— 它返回的 Entity.ID
 	// 是「本次查询内的序号」，BlockKey 才是真实块 ID。
 	ids := make([]interface{}, 0, len(orphans))

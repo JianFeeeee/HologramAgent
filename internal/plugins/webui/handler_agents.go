@@ -79,7 +79,6 @@ func (h *Handler) handleKernel(w http.ResponseWriter, r *http.Request) {
 }
 
 // 人格设定：配置项键，以及「首启向导已经问过」的一次性标记。
-//
 // 现在人格是配置项（默认模板不含任何版本号），首启问一次，之后不再打扰。
 // handlePersona 是首启人格向导的后端（与内核 persona_set 工具共用 internal/config 的实现）。
 //
@@ -90,7 +89,6 @@ func (h *Handler) handleKernel(w http.ResponseWriter, r *http.Request) {
 // 生效时机：人格在 homed 启动时载入（以【人格设定】块拼进系统提示词），
 // 所以**自定义内容需重启生效**；选「默认」或「稍后」（保持当前默认）无需重启。
 // 不回答就是「稍后」：保留默认并打标记，不阻塞任何流程。
-//
 // 跨通道：这里只是 WebUI 侧的入口；任何通道的消息到来时，内核都会检查同一枚标记，
 // 未确认则在提示词里要求模型主动询问（见 internal/agent/agent 的首启门禁）。
 func (h *Handler) handlePersona(w http.ResponseWriter, r *http.Request) {
@@ -252,12 +250,10 @@ func (h *Handler) handleRollback(w http.ResponseWriter, r *http.Request, agentID
 }
 
 // handleAgentAction 处理 start/stop/restart。
-//
 // ★ restart 是**热更新入口**：
 // 换掉 /usr/local/bin/homed 之后调它，worker 会以退出码 42 优雅退出，
 // guard 随即用**新二进制**重新拉起 —— 不必 systemctl restart，
 // 也不打断 guard（双进程架构的父进程）。
-//
 // stop/start 仍返回 501：它们的语义在「单 worker + guard 自动拉起」
 // 架构下没有独立意义（stop 之后 guard 立刻会把它拉回来）。
 func (h *Handler) handleAgentAction(w http.ResponseWriter, r *http.Request, agentID types.AgentID, action string) {
@@ -288,7 +284,6 @@ func (h *Handler) handleAgentAction(w http.ResponseWriter, r *http.Request, agen
 
 // handleRuntime 返回**只含运行态**的小快照：调度器（排队/四级中断队列/中断栈）、
 // 驻留子 agent、通道拓扑。
-//
 // 为什么不复用 /api/v1/kernel：那份是 30KB 级的全量状态（工具、插件、记忆、LLM…），
 // 拿它做秒级刷新既费带宽也费端上算力。运行态要能「实时看」，所以单开一条
 // 只读通道，字段直接来自内核暴露的 KernelStatus（internal/sdk），

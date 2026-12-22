@@ -1,5 +1,4 @@
 // Package lua 是 lua 模块：Lua VM（LLM 协议适配）。
-//
 // 依赖 config：`initLuaVM(cfg)` 读 cfg.Daemon.DataDir（adapter 目录）。
 package lua
 
@@ -26,7 +25,6 @@ func (Module) Init(ks *kstate.State) error {
 	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
 	luaVM := luapkg.NewVM(filepath.Join(cfg.Daemon.DataDir, "adapters"))
 	// 适配器同步策略（core.lua.adapter_sync，默认 off）。
-	//
 	// 读不到就保持零值 = off（保守）：忘记注入时宁可「不动用户文件」，
 	// 也不能默默把用户的 adapters/ 全量覆盖一遍。
 	if ks.CfgReg != nil {

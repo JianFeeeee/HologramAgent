@@ -28,10 +28,6 @@ export struct ConnectionsPane {
   @State addFormVisible: boolean = false;
   /**
    * 表单当前在编辑哪条连接：空串表示新建。
-   *
-   * 之前只有"添加"入口，ConnStore.updateConnection 写好了却没有任何调用者，
-   * 于是地址填错的连接只能删掉重建（API Key 也得重敲）。同一套表单
-   * 靠这个 id 区分保存走 add 还是 update。
    */
   @State editingId: string = '';
   @State editUrl: string = '';

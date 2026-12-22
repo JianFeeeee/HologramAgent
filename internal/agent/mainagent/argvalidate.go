@@ -12,12 +12,10 @@ import (
 )
 
 // 阶段 1c：按 ToolDef.Parameters 预校验。
-//
 // 存在的理由：`required` 在仓内被声明了 69 处，却**没有任何消费方**
 // （内核从不读它）。校验散落在每个工具内部手写成中文字符串
 // （"path is required"），要等工具**真被调用**才暴露——而模型看到这类
 // 与真因无关的报错只会原样重试。
-//
 // ⚠️ 第一要务是**不误伤**。工具内部的 getter 是宽松解析的
 // （见 utils.go：`GetBool` 注释写明"实际调用里 bool/string/float 三种都出现过"，
 //
@@ -92,7 +90,6 @@ func propType(prop interface{}) string {
 }
 
 // isBlankArg 报告一个**已提供**的值是否为空（只有空字符串算）。
-//
 // nil 不在此判定：显式 null 是模型有意传的零值，工具侧按零值处理
 // （GetString→""、GetBool→false、map 取键→nil），把它当缺失会误伤。
 // 真正的「没传」由 required 检查里的**键存在性**判定，不靠值。
@@ -119,7 +116,6 @@ func requiredHint(name string, prop interface{}) string {
 }
 
 // checkArgType 校验单个值的类型，**只拦真正无法解析的形态**。
-//
 // 放行清单：
 //
 //	· boolean：true/false、"true"/"false"/"1"/"0"/"yes"/"no"、0/1
@@ -223,7 +219,6 @@ func checkArgType(v interface{}, want string) *sdk.ToolError {
 }
 
 // validateArgsAgainstSchema 按工具声明的 schema 校验参数。
-//
 // 两条来源都要查：插件工具走 ToolRegistry，设备/通道工具走 IOManager
 // （cmd_run / files_write 都属后者——只查前者会让它们完全绕过校验）。
 // **查不到 schema 就放行**：没有声明不等于参数非法。
@@ -246,13 +241,10 @@ func (m *Module) validateArgsAgainstSchema(tc agentAPI.ToolCall) *sdk.ToolError 
 }
 
 // toolParallelSafe 报告工具是否可被**并发执行**。
-//
 // 两条来源都要查（与 validateArgsAgainstSchema 同理）：插件工具走 StageHost，
 // 设备/通道工具走 IOManager。查不到 ⇒ 保守返回 false（不可并发）。
-//
 // 为什么保守：新语义下并发会改变工具的行为前提，让存量插件意外并发
 // 比慢一点危险得多——判不出就该按串行走。
-//
 // ★ Serial 优先于 ParallelSafe：工具显式声明"必须串行"时，
 // 即使同时写了 ParallelSafe:true 也不并发。
 // 没有这条，"显式声明必须串行"就只是一个没被读取的死字段 ——
@@ -280,11 +272,9 @@ func (m *Module) ToolParallelSafe(name string) bool {
 }
 
 // builtinToolParallelSafe 从**内置工具定义**里读并发声明。
-//
 // 声明存在 sdk.BuiltinToolDef 的 ParallelSafe 字段上（与 NoMemory 同构），
 // 由 toolDefWith 在**工具定义处**登记进 builtinDefs 聚合表。
 // 这里只查表，不重扫工具定义 —— 声明是静态的，没有理由每次调用都重算。
-//
 // 走过的弯路（都留在注释里，因为每一种都"看起来能工作"）：
 //  1. 内核里一张 map[string]bool 硬编码名单：声明从工具搬回内核，
 //     工具改名/新增不会跟着变，要靠 grep 源码的判定标准才能发现漂移；
@@ -296,7 +286,6 @@ func (m *Module) builtinToolParallelSafe(name string) bool {
 }
 
 // batchRunnable 并发执行本批工具。
-//
 // 何时并发（三条全满足）：
 //  1. 批内 >1 个工具
 //  2. **全部**工具都声明 ParallelSafe —— 一个不声明就整批降级，

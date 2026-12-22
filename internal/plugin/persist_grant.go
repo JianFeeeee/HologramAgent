@@ -1,23 +1,15 @@
 package plugin
 
 // persist_grant.go —— **授权声明落盘**。
-//
 // # 为什么 Grant 必须落盘
-//
 // 而现状：`SetGrant` 只写内存 map，`ClearGrant` 只删内存。
-//
 // 这与 `AgentRecord.Arg` 是**两条**事实：
-//
 //	AgentRecord.Arg  父的创建参数（含授权的原始写法）
 //	Registry.grants  **算好的授权表**（运行期可二次修改，改完就与 Arg 不同）
-//
 // 两者都必须存：Arg 用于重建实例，grants 用于重建"它现在能用什么"。
-//
 // # 落盘格式
-//
 // `<data>/plugins/grants.json`，与 `agents/instances.json`、
 // `channels/registry.json` 平级 —— 三张表各归其主，互不干扰。
-//
 // 原子提交（.tmp + Rename），与另两处同一范式。
 
 import (
@@ -43,7 +35,6 @@ type persistedGrants struct {
 }
 
 // persistedGrant 是**一条**实例授权（Grant 的字段全部落盘）。
-//
 // ★ 为什么不用 Grant 直接序列化：Grant 是运行期结构，将来可能加
 //
 //	与落盘无关的派生字段。显式映射让"落盘契约"独立于"内存结构"。
@@ -60,7 +51,6 @@ type persistedGrant struct {
 func grantsDir(dataDir string) string { return filepath.Join(dataDir, "plugins") }
 
 // saveGrants 把当前全部授权落盘（原子提交）。dataDir 空 ⇒ 不落盘（单测路径）。
-//
 // ★ 必须在**持锁之外**调用：写盘是毫秒级，持 r.mu 会让插件加载/工具注册排队。
 func (r *Registry) saveGrants() error {
 	if r == nil {
@@ -106,7 +96,6 @@ func (r *Registry) saveGrants() error {
 }
 
 // restoreGrants 读回授权表并装进内存（装配期一次，插件加载前即可调）。
-//
 // 坏表**响亮报错但不阻断**：返回 error 由调用方记日志。
 // 阻断的代价是整个内核启不来，而授权表坏掉的正确处置是"按无授权运行 + 告警"
 //
@@ -155,12 +144,11 @@ func (r *Registry) setGrantLocked(agentID string, g Grant) {
 // logIfErr 记一条落盘错误（不阻断调用方）。
 func logIfErr(what string, err error) {
 	if err != nil {
-		log.Printf("[plugin] %s: %v（本次内存态已生效，重启后会丢失）", what, err)
+		log.Printf("[plugin] %s: %v (applied in memory; will be lost after restart)", what, err)
 	}
 }
 
 // RestoreGrantsForStartup 是给装配期用的导出包装（kernelmod/pluginhost 调）。
-//
 // ★ 为什么不直接导出 restoreGrants：装配方只需要这一个动作，
 // 其余落盘细节（文件名/版本/原子提交）保持在包内。
 func (r *Registry) RestoreGrantsForStartup() (int, error) {

@@ -11,7 +11,6 @@ import (
 
 // ProtectedPaths L0 写前留档保护的系统路径前缀。主 agent 通过 files 插件写
 // 这些路径前，先自动把原文存档到 <dataDir>/file_baseline/，供 guard 还原。
-//
 // 该集合强依赖当前 Linux 发行版布局（/etc、/home）。默认值仅作兜底；
 // 生产环境应由 homed/main 或 guard.yaml 显式注入（SetProtectedPaths），
 // 以适配具体发行版/部署路径，避免硬编码失效。
@@ -59,7 +58,6 @@ func IsProtectedPath(path string) bool {
 // ArchiveBeforeWrite 在覆盖某个受保护路径前调用：若目标为已存在的普通文件，
 // 则把原文复制到 <dataDir>/file_baseline/<相对路径>（幂等：已存在同 hash 则跳过），
 // 返回是否发生了留档。用于 L0 写 /etc 前的自动留档。
-//
 // archive base 为 <dataDir>/file_baseline。path 为绝对路径。
 func ArchiveBeforeWrite(baseDir, path string) (archived bool, err error) {
 	if !IsProtectedPath(path) {
@@ -154,10 +152,8 @@ func RestoreFileFromBaseline(dataDir, path string) (bool, error) {
 }
 
 // ArchivedFiles 返回留档目录里**全部**已存档文件的原路径（绝对路径）。
-//
 // 用途：L1 还原时不必事先知道"哪些文件被改过" —— 留档目录本身就是那份清单
 // （只有真的被覆盖过的受保护文件才会出现在里面）。按路径排序，便于日志比对。
-//
 // 跳过 `<file>.mode` 侧车：它是权限元数据，不是被存档的内容。
 func ArchivedFiles(dataDir string) ([]string, error) {
 	root := FileBaselineDir(dataDir)

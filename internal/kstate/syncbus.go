@@ -1,23 +1,16 @@
 package kstate
 
 // syncbus：内核就绪状态的同步快照，驱动插件调度（设计 §2.6）。
-//
 // ## 一句话
-//
 // 内核每完成一层装配就把该层贡献的设施标记为"就绪"；
 // 插件管理器**只读**这份状态，据此拉起"依赖已齐"的插件。
-//
 // ## 为什么要有它（解决什么）
-//
 // 现状（`cmd/homed/main.go:291 loadPlugins`）是**一刀切**：
 // 12 个 init* 全部做完才加载全部插件。
 // 于是"只读本地文件"的插件也要等多模态空间（ONNX 加载）+ 知识库建索引做完。
-//
 // ## ★ 权限：插件管理器只读（这不是习惯，是设计）
-//
 // 若插件管理器能写 syncbus，它就能**谎报内核状态**，让插件在自己依赖的东西
 // 还不存在时启动 —— 那正是病 A（静默顺序错）。
-//
 // 所以类型层面分离：内核拿 `*SyncBus`（可写），
 // 插件管理器只拿 `SyncState` 接口（**上面没有写方法**）。
 // 想写也写不了 —— 编译期保证，而非"约定不要写"。
@@ -29,7 +22,6 @@ import (
 )
 
 // SyncState 是 syncbus 的**只读**视图。
-//
 // ★ 刻意不含 MarkReady/Reset：插件管理器拿到的就是这个接口，
 // 因此它**在编译期就不可能**篡改内核状态。
 type SyncState interface {
@@ -42,26 +34,20 @@ type SyncState interface {
 	// KernelComplete 报告内核是否已完全初始化（最后一层完成）。
 	KernelComplete() bool
 	// AllReady 报告给定设施是否**全部**就绪（插件调度器的核心判断）。
-	//
 	// ★ 空列表返回 false（不是 true）：见实现处的说明 ——
 	// "没有依赖"与"依赖全就绪"是不同语义，混淆会让未声明依赖的插件提前拉起。
 	AllReady(facilities []string) bool
 
 	// Known 报告某设施名**是否被内核注册过**（不论是否已就绪）。
-	//
 	// ## ★ 为什么必须有它（修一个"静默永不启动"的缺口）
-	//
 	// 插件声明 `requires_facilities` 是**字符串**。
-	//
 	// 这正是本仓反复吃亏的"静默降级"形态：系统看着正常，某插件就是不工作。
-	//
 	// ⇒ 有了 Known，调度器能在**提交时**立刻报错：
 	//   "插件 X 声明了内核从未注册过的设施 Y（可能是拼写错误）"
 	//   并列出全部已知设施名供对照。
 	Known(facility string) bool
 
 	// KnownFacilities 返回内核**注册过的全部设施名**（含尚未就绪的）。
-	//
 	// 用途：错误信息里列出可选值（让"拼错了"当场可修）。
 	KnownFacilities() []string
 }
@@ -70,7 +56,6 @@ type SyncState interface {
 type SyncBus struct {
 	mu sync.RWMutex
 	// known 是内核**注册过的全部设施名**（不论是否已就绪）。
-	//
 	// ★ 它存在的唯一目的是让"插件拼错设施名"从**静默永不启动**
 	// 变成**提交时立刻报错**（见 SyncState.Known 的说明）。
 	known    map[string]bool
@@ -87,7 +72,6 @@ func NewSyncBus() *SyncBus {
 }
 
 // MarkReady 标记一个设施就绪。**只有内核该调它。**
-//
 // 幂等：重复标记同一设施不报错（便于层边界回调重入）。
 func (b *SyncBus) MarkReady(facility string) {
 	if facility == "" {
@@ -105,7 +89,6 @@ func (b *SyncBus) MarkReady(facility string) {
 }
 
 // MarkLayerReady 在**层边界**标记该层所有模块贡献的设施（设计 §2.6.2）。
-//
 // ★ 为何以"层"而不是"单个模块"为同步点：
 // 层内是**并发**执行的，若层内逐个模块标记就绪，就绪顺序会**不确定**，
 // 而约定要求。层边界天然是一个确定的同步点。
@@ -132,13 +115,10 @@ func (b *SyncBus) MarkLayerReady(provides []string) {
 }
 
 // MarkDeclared 在**执行前**登记一批设施名（视为"内核注册过"）。
-//
 // ## ★ 为什么需要它（时序）
-//
 // 插件的 `requires_facilities` 校验要在**插件提交时**做（那是错误最该被发现
 // 的时刻，紧挨着写错的插件作者）。但插件的提交发生在内核装配**完成之后**
 // —— 那时所有层都跑完了，Known 自然齐了。
-//
 // 但仍然需要本方法，因为：
 //
 //	· 装配**中途失败**时，后面的层没跑 ⇒ 那些设施名从未登记 ⇒
@@ -159,7 +139,6 @@ func (b *SyncBus) MarkDeclared(facilities []string) {
 }
 
 // MarkKernelComplete 标记内核已完全初始化。
-//
 // 这是**未声明依赖的插件**的启动信号（默认路径 = 现行为，§2.6.5）。
 func (b *SyncBus) MarkKernelComplete() {
 	b.mu.Lock()
@@ -173,7 +152,6 @@ func (b *SyncBus) MarkKernelComplete() {
 }
 
 // OnUpdate 注册状态变化回调（插件调度器用它重新检查挂起的插件）。
-//
 // 回调在**不持锁**的情况下调用 —— 否则回调里再读 syncbus 会死锁。
 // （这个坑很容易踩：回调显然要读状态，持锁调用必然死锁。）
 func (b *SyncBus) OnUpdate(fn func(SyncState)) {
@@ -225,7 +203,6 @@ func (b *SyncBus) KernelComplete() bool {
 }
 
 // Known 报告某设施名是否被内核注册过（不论是否已就绪）。
-//
 // ★ 为何"注册过但未就绪"也算 Known：那是**正常的中间状态**
 // （如 llm 声明了但还没轮到它的装配层）。真正的错误是"内核从未注册过这个名字"。
 func (b *SyncBus) Known(facility string) bool {
@@ -247,9 +224,7 @@ func (b *SyncBus) KnownFacilities() []string {
 }
 
 // AllReady 报告给定的设施**全部**就绪（插件调度器的核心判断）。
-//
 // 空列表 = 真的全就绪 → 返回 false。
-//
 // ★ 为何空列表返回 false 而不是 true：
 // "没有依赖" 与 "依赖全就绪" 是**不同语义**，混淆会让"未声明依赖的插件"
 // 被当成"依赖已满足"而**提前拉起** —— 那就破坏了 §2.6.5 的存量兼容。

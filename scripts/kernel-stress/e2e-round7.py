@@ -28,13 +28,11 @@ FAILS = []
 # LOG 是内核启动日志路径（工具执行结果只在这里，客户端不回推）。
 LOG = os.environ.get("KSTRESS_LOG", os.path.join(tempfile.gettempdir(), "kernel-stress", "boot-round7.log"))
 
-
 def connect(sock):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(180)
     s.connect(sock)
     return s
-
 
 class Cli:
     """最小 cli 协议客户端：发一行输入，收事件直到 idle。"""
@@ -78,13 +76,9 @@ class Cli:
                 except Exception:
                     continue
                 evs.append(ev)
-                # ★ 终止条件实测确认：cli 单轮没有 session.idle，
-                # 收尾是 type=="response"（content 是模型最终回话）。
-                # 用 session.idle 等会一直挂到超时（第一版就踩了）。
                 if ev.get("type") in ("response", "session.idle", "session.error"):
                     return evs
         return evs
-
 
 def run(sock, text, key="", timeout=180):
     c = Cli(sock, key)
@@ -93,10 +87,8 @@ def run(sock, text, key="", timeout=180):
     c.s.close()
     return evs
 
-
 def tool_calls(evs):
     return [e for e in evs if e.get("type") == "tool_call"]
-
 
 def result_of(evs, tool):
     """取某工具的**工具执行结果**。
@@ -120,7 +112,6 @@ def result_of(evs, tool):
                 out.append(c)
     return "\n".join(out)
 
-
 def kernel_results(logfile, tool):
     """从**内核日志**里取某工具的执行结果行。
 
@@ -139,14 +130,12 @@ def kernel_results(logfile, tool):
         pass
     return out
 
-
 def check(name, cond, detail=""):
     if cond:
         print("  PASS  %s" % name)
     else:
         print("  FAIL  %s   %s" % (name, detail))
         FAILS.append(name)
-
 
 def all_text(evs):
     parts = []
@@ -159,7 +148,6 @@ def all_text(evs):
                 parts.append(json.dumps(v, ensure_ascii=False))
     return "\n".join(parts)
 
-
 def main():
     if len(sys.argv) < 2:
         print("usage: e2e-round7.py <cli.sock> [api_key]")
@@ -170,7 +158,6 @@ def main():
     LOG = sys.argv[3] if len(sys.argv) > 3 else LOG
 
     # ── 1. §7.2 addendum：plugin_list 走实例级虚拟插件管理器 ──
-    #
     # 判据不只看「成功」：要确认它**没有**报「缺少实例身份」——
     # 那句话就是 callerAgent 没下传的签名（本轮修的就是它）。
     print("[1/6] §7.2 addendum —— plugin_list 必须走实例视图（callerAgent 已下传）")
@@ -184,7 +171,6 @@ def main():
           "result=%s" % r[:300])
 
     # ── 2. §7.1：deny 压过 allow ──
-    #
     # 建一个 allowed_tools=[T] 且 deny_tools=[T] 的子：T 必须不可用。
     # 若 deny 被忽略，T 会照常出现在它的工具表里。
     print("[2/6] §7.1 —— deny_tools 必须压过 allowed_tools（同一工具）")
@@ -204,7 +190,6 @@ def main():
           "内核日志里没有创建结果: %s" % res[-300:])
 
     # ── 4. §7.2：技能按来源插件过滤 ──
-    #
     # 建一个只能看见 skillmgr 的子，然后在**子侧**调 skill_list。
     # 若过滤没生效，它会看见所有插件贡献的技能。
     print("[4/6] §7.2 —— 技能按来源插件过滤（只允许 skillmgr 的子）")
@@ -234,26 +219,21 @@ def main():
               "tool_call 里没有 skill_list：%r" % called)
 
     # ── 6. 执行面门禁：deny_plugins 的实例**直接点名**调被禁插件的工具必须被拒 ──
-    #
-    # ★ 这是 device 虚拟化的最后一米（2026-11-29 修）。渲染侧早就裁了，
-    #   但模型可以点名调一个它没见过的工具 —— 没有执行面闸，那就是
-    #   "看不见、调得了"（授权在渲染面生效、在执行面失效）。
-    #
+    # ★ 这是 device 虚拟化的最后一米。渲染侧早就裁了，
+    # 但模型可以点名调一个它没见过的工具 —— 没有执行面闸，那就是
+    # "看不见、调得了"（授权在渲染面生效、在执行面失效）。
     # 判据必须**绕过工具表**：断言"表里没有它"在渲染侧早就绿了。
     print("[5/6] 执行面插件门禁 —— 被禁插件的工具点名也调不了")
     # ★ 用 knowledge_list：knowledge 是**内置插件**（一定已加载），
     #   而子只被允许 skillmgr ⇒ knowledge 不可见 ⇒ 执行面必须拒。
-    #
     # ★ 不能用不存在的工具名：那样拒绝理由是"工具不存在"，
-    #   与"插件不可见"是两条完全不同的路径（第一版就这么假绿了）。
+    # 与"插件不可见"是两条完全不同的路径。
     ev = run(sock, "!exedenied knowledge_list", key)
     child_evs = [e for e in ev if e.get("is_child") is True]
     check("受限子真的开工（否则本项未验）", bool(child_evs), "没有子侧事件")
 
-    # ★ 子侧结果**异步**落日志：`run()` 只等到父的 response 就返回，
-    #   而子那一刻可能还在跑第一轮。读一次就断言会**假红**（实测：
-    #   同一份日志第二次跑就变绿 —— 因为第一次等到了文件写完）。
-    #   所以轮询等它出现，超时才算"没调到"。
+    # ★ 子侧结果**异步**落日志：`run()` 只等到父的 response 就返回，而子那一刻可能还在跑第一轮。
+    # 所以轮询等它出现，超时才算"没调到"。
     res = ""
     deadline = time.time() + 60
     while time.time() < deadline:
@@ -268,18 +248,13 @@ def main():
     executed = bool(res) and not denied
     check("被禁插件的工具没有被执行", not executed,
           "内核日志里出现了执行结果（执行面门禁失效）: %s" % res[-300:])
-    # ★ 拒绝理由必须是「实例授权」：这是"执行面门禁生效"的**唯一证据**。
-    #   若日志里没有这一行，可能只是"本轮这个子没调到那个工具"（假绿），
-    #   也可能挑错了工具名（拒绝理由是「does not exist」）。
     if not denied:
         check("★ 拒绝理由是「实例授权」而不是「工具不存在」", False,
               "日志里没有该拒绝行（本轮子没调到它？）结果=%r" % res[-300:])
     else:
         check("★ 拒绝理由是「实例授权」而不是「工具不存在」", True)
 
-
     # ── 5. §7.7：父划通道给子，子真收到输入 ──
-    #
     # !mkchild 把 cli 划给子；随后输入一律路由到子。
     # 若 device 的 AssignChannel 门禁不认「子」，create 会直接失败。
     print("[6/6] §7.7 —— 父把通道划给子（device.AssignChannel 认亲）")
@@ -298,7 +273,6 @@ def main():
         return 1
     print("ALL PASS —— 本轮六条判定在真实内核上均生效")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

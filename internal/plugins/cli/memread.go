@@ -1,15 +1,11 @@
 package cli
 
 // memread.go —— CLI 的 `/memory` 子命令**自己读库**（docs §12）。
-//
 // ## 为什么不再经 `sdk.MemoryAPI`
-//
 // 按 docs §12.1：插件不许依赖内核记忆面。路径规则是公开的：
-//
 //	<data_dir>/memory/graph.db        主图库（SQLite）
 //	<data_dir>/memory/text/           文本记忆（目录）
 //	<data_dir>/memory/documents/      冷文档（目录）
-//
 // 插件自己按规则打开、自己查、自己关 —— 于是"内核有几种 agent 类型"
 // 与"插件能不能看记忆"彻底解耦。
 
@@ -155,7 +151,6 @@ type textEvent struct {
 }
 
 // recentTextEvents 读最近 n 条文本记忆（**自己扫 JSONL**，不经内核 API）。
-//
 // 路径规则见 docs §12.2：`<data_dir>/memory/text/*.jsonl`（按时间旋转，
 // 文件名含时间戳 ⇒ 按名字倒序即时间倒序）。
 func recentTextEvents(dataDir string, n int) ([]textEvent, map[string]interface{}, error) {

@@ -1,15 +1,11 @@
 package mainagent
 
 // loop.go —— 主 agent 的**同步 agentloop**（逐 step 推进，安全点之间可挂起）。
-//
 // ## 它为什么住本包
-//
 // 所以它在这里，而不是某个"中立的 standard 库"：
-//
 //	主 agent   本文件（同步）
 //	驻留子     同一实现（见 resident 包的注册）
 //	rt         自己的异步驱动
-//
 // 唯一的共享部分是**阶段原语**（`stepPrepare` / `stepLLM` / …）——
 // 那些仍住基座，因为它们要读基座的阶段面（RunStage / CompleteLLM …）。
 // 等四个类型各自把自己的那一份搬完之后，它们会跟着去各自的包。

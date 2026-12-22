@@ -3,12 +3,10 @@ package knowledgeplugin
 import "strings"
 
 // scope 是知识库对外暴露范围。
-//
 // 存在的理由：kbtree 是**唯一**把知识库开放给外部进程的通道（HologramAgent
 // 自己的 agent 走进程内直调，不经此）。没有范围限制时，任何拿到 token 的
 // agent 都能 /tree 列出全部条目、/search 取回任意条目全文 —— 而本机库里
 // 混着个人内容（教材摘录、课表、身份合并规则），不该 broadly 可读。
-//
 // 语义：
 //   - paths 为空 ⇒ 不限范围（全部可见）。范围是"限制"不是"必填"，
 //     留空时保持既有行为，避免升级即失效。
@@ -21,7 +19,6 @@ type scope struct {
 }
 
 // newScope 解析范围配置：逗号 / 空格 / 换行分隔，逐项去空白与首尾斜杠。
-//
 // 为何容忍多种分隔符：这是给人在设置页手填的字段，`a, b` 与 `a b` 与
 // 换行粘贴都常见；只认逗号会让"看起来填了却没生效"这种错配很难自查。
 func newScope(raw string) *scope {
@@ -40,7 +37,6 @@ func newScope(raw string) *scope {
 }
 
 // allows 报告某分类（或根 ""）是否在暴露范围内。
-//
 // 条目级的判定：条目的 Category 为 "" 表示直接挂在根下（无分类），
 // 它只在**范围留空**时可见 —— 根下条目没有分类可匹配，若允许它按
 // 任意前缀可见，那范围就形同虚设（根下条目永远逃逸）。
@@ -61,7 +57,6 @@ func (s *scope) allows(category string) bool {
 }
 
 // filterTree 就地裁剪树视图，剔除范围外的分支。
-//
 // 就地改而不是重建：TreeView 是内核生成的，字段多（含 Media 切片），
 // 重建容易漏字段导致"裁剪后条目信息变空"。
 func (s *scope) filterTree(t *TreeView) {

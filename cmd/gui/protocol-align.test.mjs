@@ -1,22 +1,11 @@
 // 协议对齐判据：在真 Electron 里验证补齐的端点真的取到数据、
 // 且三个面板渲染出**可见内容**（不是空壳）。
-//
-// ## 背景
-//
-// 2026-09-28 用户要求对齐 WebAPI 协议。核实发现 GUI 只用 22 个端点，
-// 服务端有 47 个。补齐的是**只读诊断类**：agents / network / tracker /
-// config / persona / proxy(+services)。
-//
 // ★ 刻意**不接** /login 与 /logout：那是 cookie 会话认证流程，
 //   而 GUI 走 `X-API-Key` 头（见 api()）。接了反而是错的对齐。
-//
 // ★ 只加进 refreshAll、**不加** refreshDataOnly：后者每 15 秒一轮，
 //   诊断数据不必高频轮询。
-//
 // ## 为什么必须真浏览器
-//
 // 判据要验的是「面板里真的有内容」，依赖 DOM 渲染 —— node 里测不了。
-//
 // 运行：node cmd/gui/protocol-align.test.mjs
 
 import { spawn, spawnSync } from "node:child_process";
@@ -28,14 +17,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.GUI_CDP_PORT || 9370);
 
 // apiKey 从哪来：环境变量优先，否则读生产 config.db。
-//
-// ★ 默认**不能**用假 key：webui 对错误凭据返回 200 + 登录页 HTML
-//   （looks_like_login_page 会识别），于是所有取数都失败 ⇒ 判据全红，
-//   看起来像「代码坏了」，实际只是认证缺失。踩过一次。
-//
+// ★ 默认**不能**用假 key：webui 对错误凭据返回 200 + 登录页 HTML（looks_like_login_page 会识别），于是所有取数都失败 ⇒ 判据全红，看起来像「代码坏了」，实际只是认证缺失。
 // 数据目录**不写死**：生产在 /home/hologramagent，历史机器在 /home/newqqagent，
 // 开发机可能别处。硬编码单一路径的后果 = 换台机器判据直接红，看起来像代码坏了。
-//
 // 查找顺序：GUI_API_KEY 环境变量 → GUI_DATA_DIR → 常见生产路径 → 报错。
 function resolveApiKey() {
   if (process.env.GUI_API_KEY) return process.env.GUI_API_KEY;
@@ -90,7 +74,6 @@ async function ensure() {
   const bin = join(here, "node_modules/.bin/electron");
   if (!existsSync(bin)) throw new Error("electron 未安装，先 cd cmd/gui && npm i");
   // ★ setsid：detached 只脱离进程组，脚本退出仍会带走刚起的 GUI
-  //   （症状：[tray] READY 打了，判据却报「找不到 GUI 页面」）。
   spawn(
     "setsid",
     ["xvfb-run", "-a", "--server-args=-screen 0 1280x900x24", bin, "--no-sandbox",
@@ -142,9 +125,9 @@ const r = await ev(`(async () => {
   state.connections = [{id:'p',name:'p',type:'webui',url:'http://127.0.0.1:8080',apiKey:K}];
   state.currentConn = state.connections[0];
   // ★ 走应用**自己的**入口 refreshAll()，不直接调 refreshDiagData()。
-  //   早先直接调 refreshDiagData ⇒ 判据绕过了应用里的调用点 ⇒
-  //   把「await refreshDiagData()」注释掉，判据仍全绿（实测踩过）。
-  //   变异测试的意义就在于抓这种「判据没测到真路径」。
+  // 早先直接调 refreshDiagData ⇒ 判据绕过了应用里的调用点 ⇒
+  // 把「await refreshDiagData()」注释掉，判据仍全绿。
+  // 变异测试的意义就在于抓这种「判据没测到真路径」。
   await refreshAll();
   renderOverview(); renderPersona(); renderProxy();
   const txt = (id) => { const e = document.getElementById(id); return e ? e.innerText : ''; };

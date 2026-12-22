@@ -1,22 +1,17 @@
 package agent
 
 // kernel_tools.go —— **内核设施类工具**的执行体（不属于任何 agent 类型）。
-//
 // ## 归属判定标准
-//
 // 「这个工具读的是不是某个类型的私有状态？」
-//
 //	llm_*        读 kernelapi.LLMClient + ProviderManager（AgentConfig 公有字段）→ **基座**
 //	secret_*     读 SecurityGate.Store()（内核全局变量库）                → **基座**
 //	plgreload    读插件注册表（AgentConfig.PluginReg）                    → **基座**
 //	get_plugin_tools 同上                                                → **基座**
 //	output_*     读基座 io（agent/output.go 已有）                        → **基座**
-//
 // 它们**从来不属于主 agent**：任何 agent 都能问"我当前用哪个模型源"、
 // 都能登记凭据、都能重载插件。把它们留在 `mainagent` 的后果是
 // rt / worker 拿不到（它们没有那些私有状态），于是只能各写一份重复实现
 // （`worker/worker.go` 里就有一份 `ExecuteLLMTool`）。
-//
 // ★ 这里只放**执行体**，登记与路由在内核执行设施（`kernelmod/device`）。
 
 import (
@@ -28,7 +23,6 @@ import (
 )
 
 // ExecuteLLMTool 是 `llm_*` 工具的执行体。
-//
 // ★ 只读**基座的能力面**（`LLMSources` / `ActiveLLMSource` / `LLM().SetDefault`），
 // 基座再把它们转给内核设施。调用方与"是主 agent 还是工作式子"无关。
 func (a *Agent) ExecuteLLMTool(tc agentAPI.ToolCall) string {
@@ -77,9 +71,7 @@ func (a *Agent) ExecuteLLMTool(tc agentAPI.ToolCall) string {
 }
 
 // ExecuteSecretTool 是 `secret_*` 工具的执行体。
-//
 // 读的是**内核全局变量库**（`SecurityGate.Store()`），不是某个 agent 的私有状态。
-//
 // ## 设计红线：永不返回明文
 //
 //	secret_submit  接受明文（唯一入口，且必须如此才能登记）
@@ -150,7 +142,6 @@ func (a *Agent) ExecutePluginReload() string {
 }
 
 // ExecuteGetPluginTools 是 `get_plugin_tools` 工具的执行体。
-//
 // ## 三处来源，一份事实
 //
 //	① toolReg    插件工具（SDK 注册的）

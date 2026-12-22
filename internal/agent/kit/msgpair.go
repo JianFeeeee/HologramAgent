@@ -1,38 +1,26 @@
 package kit
 
 // 发送前的消息配对自检。
-//
 // ## 要解决的是什么
-//
 // 上游（OpenAI 兼容协议）对这个形态是**硬拒绝**：
-//
 //	An assistant message with 'tool_calls' must be followed by tool messages
 //	responding to each 'tool_call_id'.
 //	(insufficient tool messages following tool_calls message)
-//
 // 一旦发生，该会话的所有 provider 全部失败 —— 用户看到的是一句英文报错，
 // 而不是任何业务回复。且**没有定位信息**：协议不告诉你是哪条 call。
-//
 // ## 为什么光是修渲染层不够
-//
 // 但 A2A 新会话**仍然报同一个 400**。
-//
 // 原因：`f.Msgs` 是**多条路径**拼出来的 ——
-//
 //	prepare 重建      buildMessages
 //	中断恢复          rebaseFramePrefix（重建 prefix + 接回 tail）
 //	批末附加          flushBatchAttachments
 //	占位补全          dropContinuationPlaceholders / continuation
-//
 // 任何一条漏掉配对，最终都表现为同一个 400。所以把自检放在**唯一一次
 // 组装 provider 请求的位置**（stepLLM），而不是散在各条路径上。
-//
 // ## 为什么剔 call 而不是补占位
-//
 // 补一条 "tool result: (missing)" 会让模型看到它从未调用过的结果，
 // 可能据此继续推理 —— 那是**编造事实**。剔掉 call 只是少了一次尝试，
 // 模型可以重来，语义上是安全的。
-//
 // 被剔的 call 会记录到日志（工具名 + ID），用于定位是哪条路径产生的。
 
 import (
@@ -42,7 +30,6 @@ import (
 )
 
 // DropUnpairedToolCalls 剔掉没有配对结果的 tool_calls。
-//
 // 规则（与协议严格对齐）：
 //   - 一条 assistant 消息声明的每个 call，必须在**紧随其后的连续 tool 消息**
 //     里各有一条同 ID 的结果；
@@ -124,13 +111,12 @@ func DropUnpairedToolCalls(msgs []agentAPI.Message) []agentAPI.Message {
 	}
 
 	log.Printf("[agent] ★ dropped %d unpaired tool message(s) before send "+
-		"(names: %v) — 上游会以 400 拒绝这类序列，剔掉后请求可继续",
+		"(names: %v) — upstream rejects such sequences with 400; continuing without them",
 		dropped, droppedNames)
 	return final
 }
 
 // HasUnpairedToolCalls 是 DropUnpairedToolCalls 的**只读探测**版本。
-//
 // 单独写一份的理由：正常路径（绝大多数请求）应当零分配返回，
 // 而 DropUnpairedToolCalls 需要建 map/slice。两份逻辑必须同源，
 // 所以这里只判"是否合法"，不为修正做准备。

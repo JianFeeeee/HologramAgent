@@ -1,9 +1,7 @@
 package resident
 
 // primitives.go —— **驻留子自己的**帧推进原语（不借主 agent 的任何一份）。
-//
 // ## 对照主 agent 少了什么（"没有就不做"，不是漏接线）
-//
 //	人格 / 插件健康 / 思考开关 / 蒸馏 / 媒体整理 / 转投 —— 驻留子都没有。
 //	它有：整窗上下文、召回注入、工具表、LLM 调用、工具批、收尾。
 
@@ -20,9 +18,7 @@ import (
 )
 
 // coldStore 返回冷文档存储。
-//
 // ★ 驻留子**没有**冷文档（那是主 agent 的记忆面）⇒ 恒 nil。
-//
 //	这是明确的"没有就不做"，不是漏接线。
 
 // ComputeTokenBudget 返回本驻留子的 token 预算（整窗型：用整个模型窗口）。
@@ -62,7 +58,6 @@ func (m *M) BuildSystemPrompt(memContext, input string) string {
 }
 
 // EffectiveProtectedCount 是恢复/裁剪时要保护的最近条数。
-//
 // ★ 整窗型不裁剪 ⇒ 0（明确策略：撞窗口上报父决定）。
 func (m *M) EffectiveProtectedCount() int { return 0 }
 
@@ -102,7 +97,6 @@ type inputParts struct {
 }
 
 // ResolveInput 解析一条输入（文本 + 媒体块）。
-//
 // ★ 驻留子**不做多模态**：块被解析出来但不落图库（见 prepareInputTask）。
 //
 //	文本仍然照常处理。
@@ -159,7 +153,6 @@ func (m *M) InjectSourceContext(ctx *sdk.StageContext, evt *agentIO.InputEvent) 
 }
 
 // EmitResponse 交付本帧的回复（**基座的出口原语**，类型只负责跑阶段）。
-//
 // ★ 驻留子与主 agent 的差别只在这里：驻留子**没有** before/after_output
 //
 //	的定制（它不继承父的插件阶段面），所以直接交给基座投递。
@@ -191,7 +184,6 @@ func (m *M) BuildToolDefs() []interface{} { return m.A.PublicToolDefs() }
 func (m *M) ResolveToolPlugin(name string) string { return registry.ToolOwner(name) }
 
 // executeOrDelegateTool 执行本类型的工具或交给内核执行设施。
-//
 // ★ 驻留子**没有**私有工具族（那些是主 agent 的记忆/媒体/插件面）⇒ 全部
 //
 //	交给内核（`RunToolBatch` 的唯一入口）。
@@ -240,9 +232,7 @@ func outputSendChannel(name string) (string, bool) {
 }
 
 // pluginHealth 返回插件健康表。
-//
 // ★ 驻留子**没有插件面**（它不加载插件、不持有插件登记表）⇒ 恒健康。
-//
 //	真实的 "插件崩溃就跳过工具" 是主 agent 的语义。
 
 // toolOutcome 是一次工具执行的结果（本类型自己的形状）。

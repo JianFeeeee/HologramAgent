@@ -16,17 +16,16 @@ import (
 
 func (s *Services) initMemory(d Deps) {
 	// ★ 读取前检查（用户指定的做法："结构体成员初始置 nil 加读取前检查"）。
-	//
 	// 为何要检查 CfgReg：它是 **Group 0** 的产物（不由任何调度模块提供），
 	// 所以不可能通过 Requires 声明它 —— 依赖图保证不了它非 nil。
 	// 而上面那行 `d.Cfg.GetString(...)` 在 nil 时会**panic**，
 	// 栈信息指向 strings.Split 之类无关处，排查成本高。
 	if d.Cfg == nil {
-		log.Printf("[main] memory: CfgReg 为 nil（Group 0 必须先建好配置中心）")
+		log.Printf("[main] memory: CfgReg is nil (Group 0 must initialize config registry first)")
 		return
 	}
 	if d.DataDir == "" {
-		log.Printf("[main] memory: DataDir 为空（Group 0 必须先设置）")
+		log.Printf("[main] memory: DataDir is empty (Group 0 must set it first)")
 		return
 	}
 	memDB, err := memory.NewGraphDB(filepath.Join(d.DataDir, "memory", "graph.db"))
@@ -68,10 +67,8 @@ func (s *Services) initMemory(d Deps) {
 	s.Social = socialStore
 	s.Distiller = distiller
 	// ★ 共享词嵌入**不再由本包构造**。
-	//
 	// 它是内核设施（`FacEmbedder`，由 `kernelmod/multimodal` 提供、全进程一份），
 	// 装配点把它挂到基座上；本类型只经基座 syscall 用（docs §3.4）。
-	//
 	// 蒸馏器的语义验证在装配完成后由 installState 接线（`SetEmbedder` 传
 	// 基座 syscall 的适配器）。这里不能做 —— 那一刻基座还没挂载语义设施。
 

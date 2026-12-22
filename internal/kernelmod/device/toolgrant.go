@@ -1,20 +1,14 @@
 package device
 
 // toolgrant.go —— **工具/插件六档授权表**。
-//
 // # 为什么在 device
-//
 // 工具、设备、通道都是 device 的职责（它是 plghost 之上的更高层抽象）。
 // 授权是"这个 agentID 能用哪些工具/插件"，与"有哪些工具/插件"同层，
 // 所以表在 device —— 与输出授权表（outputgrant.go）并列。
-//
 // # 表运算的唯一实现
-//
 // 走 `internal/authz`（`(全量 ∩ allow) ∪ add − deny`），与 plghost 的
 // `Grant`、security 的判定**同一套语义**，不另写一份。
-//
 // # 空值语义
-//
 //	根实例未声明   ⇒ 不裁剪（完整授权）
 //	子实例未声明   ⇒ **不裁剪**（与存量一致：父没声明就是不给额外限制）
 
@@ -37,7 +31,6 @@ type toolGrantTable struct {
 	grants map[string]toolGrant
 	// typeDeny 是**类型固有的禁用**（类型注册时声明一次，如 worker 禁
 	// output_send__）。它与父的六档授权是两个来源，创建实例时由 device 合并。
-	//
 	// ★ 为什么在 device：类型声明的收窄与父授予的授权都作用于"这个实例能
 	//   用哪些工具"，同属 device 的工具面。类型不在每次 construct 时抄。
 	typeDeny map[string][]string
@@ -93,7 +86,6 @@ func (t *toolGrantTable) release(agentID string) {
 }
 
 // toolVisible 报告某工具在本实例的工具级授权表里可见吗。
-//
 // ★ 授权是**创建时的事实**：未登记 ⇒ 不裁剪（fail-open，与存量一致）。
 func (t *toolGrantTable) toolVisible(agentID, name string) bool {
 	if t == nil {

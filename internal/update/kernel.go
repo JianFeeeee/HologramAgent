@@ -1,12 +1,9 @@
 // 内核升级闭环：探测 / 校验 / 备份 / 原子替换 / 重启 / 回滚。
 // 包级说明见 doc.go（update 子系统）。
-//
 // 抽成独立包而不是留在 cmd/homed-upgrade：内核侧的 kernel_update 工具
 // 与 CLI 必须走**同一套**逻辑。两份实现必然漂移，而这条路径上漂移的
 // 后果是"CLI 能升级、agent 调用却把机器搞坏"。
-//
 // ## 范围：只面向内核
-//
 // 只处理 homed / depgraph.bin / waiter。**不碰插件** —— 插件有独立通道
 // （plugin_update），且与内核的兼容性由"自动禁用不兼容插件"兜底。
 package update
@@ -36,9 +33,7 @@ type BinVersion struct {
 }
 
 // ReadBinVersion 跑 `<bin> --version` 并解析（含老版本回退，用于**探测**）。
-//
 // ★ 为什么用"跑它自己"而不是读文件里的字符串：
-//
 // ★★ 注意：这个回退使 ReadBinVersion **不能**用作回滚校验。
 func ReadBinVersion(bin string) (*BinVersion, error) {
 	v, err := readBinVersionStrict(bin)
@@ -46,12 +41,10 @@ func ReadBinVersion(bin string) (*BinVersion, error) {
 		return v, nil
 	}
 	// ★ 回退：老版本内核没有 --version。
-	//
 	// 这正是 OTA 的**第一次**升级必然撞到的情况：新版工具要读线上版本，
 	// 而线上那个版本还不支持被读。此时不能失败退出——否则所有人第一次
 	// 升级都要人工介入。改为从运行中进程的环境/文件里找线索，找不到就
 	// 诚实地说"未知"，让版本比较降级（其余预检照常）。
-	//
 	// ★★ 注意：这个回退使 ReadBinVersion **不能**用做回滚校验。
 	if iv := InferVersionFromRunning(); iv != nil {
 		return iv, nil
@@ -60,7 +53,6 @@ func ReadBinVersion(bin string) (*BinVersion, error) {
 }
 
 // readBinVersionStrict 只认**这个文件自己**能报出版本，任何回退都不要。
-//
 // 用于**回滚校验**：我们要证明的是"刚替换上去的那个文件是可执行的且
 // 版本对"，而任何形式的推断（读别的路径、问运行中的进程）都会把一个
 // 死文件"验证"成活的。
@@ -136,7 +128,6 @@ type PluginCompat struct {
 }
 
 // probePluginCompat 扫插件目录，读每个插件编译时的 SDK 版本。
-//
 // 数据来源：plugin.json 里**没有** sdk_version 字段，所以读不到就诚实地说
 // "无法预判"，而不是瞎猜。能读到的（有 meta 文件的）才比较。
 func ProbePluginCompat(dir, wantSDK string) []PluginCompat {
@@ -271,18 +262,13 @@ func FileSize(p string) int64 {
 }
 
 // Apply 执行真实升级：预检 → 备份 → 写 pending → 原子替换。
-//
 // ## ★ 本函数**不重启**内核
-//
 // 重启必须由**调用方**通过内核控制通道发起，理由见
 // cmd/homed/kernel_control.go 的说明：worker 是被守护方，只有 guard
 // 知道这次退出该不该重拉（exit 42 → 重拉且不计失败轮次）。
-//
 // 本包若自己调 `systemctl restart`，会带来三个问题：
-//
 // 所以这里只承诺到"磁盘上的产物已就绪，pending 标记已写"。
 // 后续重启 → 新内核启动 → update 模块（紧跟 config）确认或回滚。
-//
 // ## 每一步都是可撤销的（顺序不可换）
 //
 //	预检 → 备份 → 记录 digest → 写 pending → 替换 depgraph → 替换 homed
@@ -302,7 +288,6 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 	}
 
 	// ── ★ 最前置的拒绝条件：没有 dataDir 就没有回滚能力 ──
-	//
 	// pending 标记、备份目录、坏二进制留档全落在 dataDir 下。空 dataDir
 	// 意味着标记写不进去 ⇒ 新内核起不来时没有任何人知道该回滚。
 	// 这种升级不是升级，是赌运气，赌输的代价是机器进崩溃循环。
@@ -311,7 +296,6 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 	}
 
 	// ── ★ 安装形态闸门：包管理器拥有的文件不允许直接替换 ──
-	//
 	// 「能写」不等于「该写」。
 	capab := Detect(binPath, dataDir)
 	if !capab.CanWriteBin {
@@ -360,7 +344,6 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 	fmt.Printf("已备份 %d 个文件 → %s\n", len(targets), backup)
 
 	// ── 写待确认升级标记（在替换**之前**）──
-	//
 	// 顺序很关键：先写标记再替换。若反过来（替换后才写），“替换成功但
 	// 没来得及写标记就崩了”会丢标记 ⇒ 下次启动不知道该回滚。
 	curVer := &BinVersion{}
@@ -478,7 +461,6 @@ func NowStamp() string {
 }
 
 // inferVersionFromRunning 在老内核不支持 --version 时，尽力推断当前版本。
-//
 // 手段按可靠性排序，任一成功即返回：
 //  1. 读 /proc/<pid>/exe 指向的文件，用 strings 找 "version=" 形态（不保证有）
 //  2. 读 WebUI 的 /api/v1/agents（那里返回 meta.Version）—— 需服务在跑
@@ -496,7 +478,6 @@ func InferVersionFromRunning() *BinVersion {
 		return v
 	}
 	// 手段 2：问 waiter。
-	//
 	// ★ 这条最可靠：waiter 与 homed **同批构建**，
 	//   而且它一直支持 --version（输出形如
 	//   `waiter 1.4.0 `）。
@@ -508,7 +489,6 @@ func InferVersionFromRunning() *BinVersion {
 }
 
 // versionFromWaiter 解析 waiter 的版本行反推内核版本。
-//
 // 只认 "waiter X.Y.Z " 这一种形态；
 // 格式变了就返回 nil（宁可说"未知"，不可瞎猜）。
 func versionFromWaiter(path string) *BinVersion {

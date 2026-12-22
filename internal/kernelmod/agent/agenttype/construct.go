@@ -1,17 +1,13 @@
 package agenttype
 
 // construct.go —— **内核按 Spec 组装实例**（插件不碰构造细节）。
-//
 // ## 插件为什么不能自己造实例
-//
 // 造一个 agent 实例要碰这些东西：
-//
 //	agent.New(AgentConfig{IO, Memory, GraphOpener, Security, Agents, ...})
 //	child.Registry / InstanceManager 登记
 //	调度器装配（有队列 vs 无队列）
 //	上下文实现（none / window / relevance）
 //	记忆句柄（none / light / full）
-//
 // 全是内核实现。插件（哪怕同进程的内置插件）拿着这些就等于绕过判定标准 §1.2
 // （"能不能只用 SDK 完整实现"）。所以插件只**声明要什么**，本文件按声明装。
 
@@ -34,7 +30,6 @@ func init() {
 }
 
 // constructImpl 按 Spec 建一个实例并登记到内核骨架。
-//
 // 复用与内置类型**同一套骨架**（`agent.EnsureInstanceManager` / `child.Registry`），
 // 所以插件类型自动获得：持久化、admin_child_list、StopAll、安全策略声明。
 func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]interface{}) (string, error) {

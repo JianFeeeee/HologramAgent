@@ -1,7 +1,7 @@
 /**
  * 设备页一级入口列表（本机 / 通道两组）。
  *
- * 从 pages/DevicePage.ets 抽出（原来是 RootEntries 一个 @Builder）。
+ * 从 pages/DevicePage.ets 抽出。
  * 宽屏高亮由组件自己读 AppStorage 的 isWideScreen 决定，
  * 页面只负责给 activeSub 与四个打开动作。
  */

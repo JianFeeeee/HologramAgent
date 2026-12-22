@@ -1,7 +1,6 @@
 package agent
 
 // promptsec_surface.go —— 基座暴露**插件声明的系统提示词段**读取面。
-//
 // 段注册表是内核设施（`FacPromptSections`，plugin-host 模块提供）。
 // 所以由基座转一次：类型问基座要，基座问内核要。
 
@@ -15,11 +14,8 @@ import (
 )
 
 // PromptSections 返回**本实例可见**的插件提示词段（已按插件可见性裁剪）。
-//
 // ★ 裁剪在**基座**：被禁插件的段不该出现在模型面前
-//
 // （工具侧已裁，渲染侧不裁就成了"看得见、调不了"）。
-//
 // 语义（三条）：
 //
 //	段无 SourcePlugins   ⇒ 恒渲染（内核/用户声明的段不受实例授权影响）
@@ -42,7 +38,6 @@ func (a *Agent) PromptSections() []model.PromptSection {
 }
 
 // SystemPromptWithSections 返回"基础提示词 + 本实例可见的插件段"。
-//
 // ★ 子类型（resident/rtchild/worker）用它，而不是裸 `SystemPrompt()`：
 //
 //	插件段里装着 skill 索引等实例该看到的内容。基座已按插件可见性裁好，

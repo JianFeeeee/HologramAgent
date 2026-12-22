@@ -94,7 +94,6 @@ func stopDeviceBridge() {
 // ===== 命令分发 =====
 
 // defaultCmdAllowlist 是**内置默认**命令白名单（命令名的第一段）。
-//
 // 只收「只读/低风险」的诊断类命令。这道闸的唯一作用是挡住
 // rm -rf /、dd、chmod 777、fork 炸弹这类破坏性命令 —— 而触发它的是
 // **agent**（经 device_ctl_cmdrun），不是人，所以需要一道机器闸。
@@ -105,7 +104,6 @@ var defaultCmdAllowlist = []string{
 }
 
 // buildCmdMatcher 由命令名列表构造匹配函数。
-//
 // 只取**命令名的第一段**再整词匹配：这样 "grep -rn x ." 能过，
 // 而 "grepXxx" / "mygrep" 不会因为 contains 而蒙混过关。
 // 空列表 ⇒ 回退默认集（★ 绝不能变成"全放行"）。
@@ -138,7 +136,6 @@ func buildCmdMatcher(cmds []string) func(string) bool {
 }
 
 // deviceCmdAllowed 是当前生效的命令白名单匹配函数。
-//
 // 包级变量 + 由 main 从配置赋值，与同文件既有的 sendBridgeResult 同一模式
 // （那里也是包级函数变量，测试可替换）。
 var deviceCmdAllowed = buildCmdMatcher(nil)

@@ -388,7 +388,6 @@ func (c *luaReg) registerRegistrars() {
 		s.InjectTextNoMemory(L.CheckString(1), L.CheckString(2), L.CheckString(3))
 		return 0
 	}))
-
 }
 
 // registerInjectors 注册全部注入接口（文本/中断/媒体/标志位）与通道注销。
@@ -448,7 +447,6 @@ func (c *luaReg) registerInjectors() {
 		L.Push(lua.LNil)
 		return 2
 	}))
-
 }
 
 // registerDataAPIs 注册 memory/doc/knowledge/text_memory/llm/social 与 set_auto_restart。
@@ -715,7 +713,6 @@ func (c *luaReg) registerDataAPIs() {
 		}
 		return pushVal([]interface{}{})
 	}))
-
 }
 
 // registerSettings 注册 sdk.settings.*（作用域变体与配置项定义）。
@@ -838,7 +835,6 @@ func (c *luaReg) registerSettings() {
 		}
 		return pushVal([]interface{}{})
 	}))
-
 }
 
 // registerEventsAndMgr 注册事件订阅与插件管理面。
@@ -849,11 +845,9 @@ func (c *luaReg) registerEventsAndMgr() {
 	_, _, _, _, _ = subTable, pushVal, pushList, pushErr, pushNil
 
 	// ---- sdk.events.*（只读事件订阅）----
-	//
 	// 用内部 SDK 的 Subscribe（内置插件用的是同一条路径）；
 	// 不用公共 SDK 的 Events()——那个 subscriber 在本内核里从未被注入
 	// （SetEventSubscriber 无调用点），拿到的永远是 nil。
-	//
 	// 回调用内核事件发布 goroutine 上执行，必须只做轻量转发（Lua 单状态 + 互斥锁）；
 	// 阻塞会卡死本插件的全部调用。返回一个取消订阅函数，并在 Stop 时兜底取消
 	// （否则插件停掉/重载后 L 已 Close，残留回调再触发就是 use-after-close）。

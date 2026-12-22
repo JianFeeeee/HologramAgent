@@ -1,5 +1,4 @@
 // 向量 + 符号融合召回。
-//
 // ★ 为什么必须融合而不是 fallback现状（toolcall.go:236）是「块向量在前，符号路兜底」：块一旦有命中就直接 return，符号路的 RecallSorted **根本没被调用**。
 //
 //	查询「本机 13010 端口对应什么」
@@ -8,7 +7,6 @@
 //
 // 设计注释里写的「端口号、分机号这类纯数字串向量天然弱」是对的，
 // 但**没有真正生效** —— 架构让符号路没有补位机会。
-//
 // 融合不是「两路结果拼在一起」，而是**给每个候选算一个统一分数**：
 // 只有一路命中的候选仍可能被另一路拉上来，而不是排在后面。
 package memory
@@ -23,13 +21,11 @@ import (
 // FusedHit 是融合后的候选。
 
 // FusionWeights 是两路的权重。
-//
 // ★ 为什么默认向量主导（0.7/0.3）而不是对半
 // 符号路在**长尾中文实体名**上非常强（「本批第181批的值班手册是第几版」
 // 这种问题 jieba+LIKE 就能定位），但它对**同义改写**毫无办法
 // （「脚本路径改到哪了」vs「/data/homeagent」零词法重叠）。
 // 向量恰好相反。
-//
 // 取 0.7/0.3 而不是 0.5/0.5：符号路的误报率更高（LIKE 命中泛词
 // 就会带出一堆无关块），而它的强项在 2 层能靠「符号命中即置顶」
 // 的规则体现，不必靠权重放大。
@@ -41,7 +37,6 @@ type FusionWeights struct {
 func defaultWeights() FusionWeights { return FusionWeights{Vector: 0.7, Symbol: 0.3} }
 
 // 融合排序的符号提取规则。
-//
 // ★ 不能直接 jieba：memory 里记过「jieba + LIKE 把『服务』『端口』
 // 这类泛词当过滤词，造成大量噪音」。所以符号路只认**高信息量**的词：
 //   - 数字串（端口、版本号、日期、批次号）
@@ -55,13 +50,11 @@ var (
 )
 
 // cjkWindow 是中文符号的切分窗口。
-//
 // ★ 为什么不用词法切分而用滑窗
 // 正确的做法是 jieba 之类的分词，但 memory 里记过它的问题：
 // 「jieba + LIKE 把『服务』『端口』这类泛词当过滤词，造成大量噪音」——
 // 它把「监控面板的端口是多少」切成「监控/面板/的/端口/是/多少」，
 // 而块文本里的词边界与它不一致，两边对不齐。
-//
 // ★ 而贪婪长串匹配更糟
 //
 //	「grafana 监控面板的端口是多少」 → [grafana 监控面板的端口是多少]
@@ -69,7 +62,6 @@ var (
 //
 // 整句变成**一个**符号，而任何块都不可能包含整句 ⇒ 符号分恒为 0，
 // 符号路对**所有纯中文查询完全失效**（只有含数字串的探针能被救）。
-//
 // 折中：2~4 字滑窗 + 泛词黑名单。宁可多提候选（靠覆盖率阈值压制
 // 噪声），也不要「一个符号都没有」。
 const (
@@ -86,7 +78,6 @@ var symbolStopWords = map[string]bool{
 }
 
 // cjkFunctionWords 是 jieba 分出来的**虚词** —— 它们是词，但不携带语义。
-//
 // ★ 与 symbolStopWords 的区别
 //
 //	symbolStopWords  滑窗的跨词伪词（2~4 字重叠窗口）
@@ -96,7 +87,6 @@ var symbolStopWords = map[string]bool{
 // 但「什么」「哪些」是真的虚词，即便 jieba 认得出它们，
 // 作为召回信号也没有区分度（库里有「什么」的块很多，
 // 而「哪些」的命中几乎覆盖全库）。
-//
 // ★ 所以两套标准分开：jieba 分出来的词过这张**虚词**表，
 //
 //	滑窗产出的候选过 symbolStopWords。
@@ -128,25 +118,19 @@ func QuerySymbols(query string) []string {
 		add(strings.ToLower(m))
 	}
 	// ★★★ 中文用 jieba 切，滑窗只作降级
-	//
 	// 为什么不用滑窗（它曾是这个函数的唯一实现）：
-	//
 	//	查询「本机服务监听哪些端口」
 	//	  滑窗 → ["本机服务", "监听哪些"]   ← 全是跨词伪词
 	//	  jieba → [本机 服务 监听 哪些 端口] ← 「端口」独立成词
-	//
 	// ★ 这是生产探针 coexist 0/1 的**真正根因**：
 	//   「端口」从未单独成窗 ⇒ 符号路对「14010端口」全打 0 分
 	//   ⇒ 直接命中全是噪音 ⇒ 图联想也无从谈起
 	//   （详见 RecallBlocksFusedBFS 的注释：联想救不了召回本身错了）
-	//
 	// ★ 为什么两者都产出
-	//
 	//   jieba 有词典依赖（词库目录）。GetJieba() 拿不到词库时返回 nil，
 	//   此时若只靠 jieba，符号会**整个消失** ⇒ 符号路彻底失效。
 	//   所以：jieba 成功则用它 + 保留滑窗作为补充；
 	//   失败则纯滑窗（退化成今天的行为，不会更差）。
-	//
 	// ★ 停用词在这里仍然生效（jieba 分出来的虚词会被 add 过滤）：
 	//   「哪些」「什么」这类词 jieba 也会切出来，不加过滤会被当信号。
 	cjkRuns := symbolCJKRunRe.FindAllString(query, -1)
@@ -160,14 +144,11 @@ func QuerySymbols(query string) []string {
 					continue
 				}
 				// ★★ 停用词表**只对滑窗生效**，对 jieba 不生效。
-				//
 				// 理由：jieba 是**词典分词**，「端口」「服务」被切成
 				// 独立词，是因为它们在语料里确实是词 ——
 				// 它们携带语义，不是伪词。
-				//
 				// 而滑窗切出来的「服务」可能只是「本机服务监听」里
 				// 恰好跨界的 2 字串，那种是伪词，该滤。
-				//
 				// 现在滑窗保持原样（全子窗没启用），jieba 独立成词
 				// 不受停用词限制 —— 两套标准分开，问题不会互相污染。
 				// ★ 只收**单个词**，不收 jieba 的组合结果
@@ -191,7 +172,6 @@ func QuerySymbols(query string) []string {
 }
 
 // cjkWindows 把一段连续中文切成 2~4 字滑窗候选。
-//
 // ★ 去重与裁剪
 // 同一段中文会产出大量重叠窗口（「监控面板的」→ 监控/控面板/面板的…），
 // 但只有**非重叠前缀**保留，避免符号集被同质候选塞满：
@@ -238,7 +218,6 @@ func isTrailingParticle(r rune) bool {
 }
 
 // SymbolScore 用查询符号在块文本里的出现情况打分（0~1）。
-//
 // ★ 精确串命中权重远高于中文词
 // 正是因为「13010」这种精确串是唯一能救回向量失手的信号，
 // 它的命中必须给满分，而不是和其它词按个数平均。
@@ -295,16 +274,13 @@ func isNumericSymbol(s string) bool {
 }
 
 // fuseCandidates 把向量候选与符号候选合并成一个统一排序。
-//
 // ★ 与仲裁的顺序：融合在**前**，仲裁在**后**
 // 仲裁判断「谁取代了谁」依赖向量的相关性来决定「给模型看哪些」，
 // 若先仲裁后融合，仲裁剔除的块可能正是符号路能救回来的那条。
-//
 // 注意 candidates 必须来自**未截断**的全量候选集 ——
 // 向量路已经把正确块挤掉的话，融合也无从救回（与仲裁同一条理由）。
 func fuseCandidates(vectorHits []BlockHit, allBlocks []MemoryBlock,
 	query string, w FusionWeights) []FusedHit {
-
 	symbols := QuerySymbols(query)
 	if len(symbols) == 0 {
 		// 无符号可提 ⇒ 退化成纯向量序（但仍标注 why，便于调试）
@@ -322,7 +298,6 @@ func fuseCandidates(vectorHits []BlockHit, allBlocks []MemoryBlock,
 	// 符号路在全量块里找命中（不是只在向量候选里找 ——
 	// 那样「向量没召回但符号命中」的块根本没有机会上场）
 	// ★ 必须用**索引**而不是 &out[i] 指针。
-	//
 	// 同理第一遍循环里那个 `byID[h.Block.ID] = &f`（f 是循环内临时变量）
 	// 也是无效指针，一并去掉。
 	idxOf := make(map[string]int, len(vectorHits))
@@ -365,15 +340,12 @@ func fuseCandidates(vectorHits []BlockHit, allBlocks []MemoryBlock,
 	for i := range out {
 		f := &out[i]
 		// ★ 精确串命中直接置顶，不参与加权。
-		//
 		// score = 1.0 × w.Symbol(0.3) = 0.300
 		// 竟然输给「符号分只有 0.333」的向量候选：
 		// score = 0.620×0.7 + 0.333×0.3 = 0.534
-		//
 		// 根因：**满分被低权重稀释了**。而精确串命中正是符号路
 		// 不可替代的能力（向量对「13010」这种串天然弱），
 		// 它的价值在于「存在与否」，不在于「有多少」。
-		//
 		// 所以 SymbolScore 给的 1.0 是布尔信号，这里必须按布尔用。
 		if f.ExactHit {
 			// 向量分只做平手时的微调（不改变「已置顶」这个事实）
@@ -407,7 +379,6 @@ func sortFused(out []FusedHit) {
 }
 
 // RecallBlocksFused 是**融合召回的对外入口**。
-//
 // 与 RecallBlocksWithArbitration 的区别：
 //   - RecallBlocksWithArbitration：向量召回 + 时序仲裁（排序仍是余弦序）
 //   - RecallBlocksFused：向量召回 + 符号路融合 + 时序仲裁
@@ -415,7 +386,6 @@ func sortFused(out []FusedHit) {
 // 返回的 FusedHit 带 Why（归因），便于模型理解「为什么这条被召回」。
 func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 	[]FusedHit, ArbitrationResult, error) {
-
 	q2 := q
 	q2.TopK = largeTopK
 	vecHits, err := g.RecallBlocks(q2)
@@ -428,11 +398,9 @@ func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 		return nil, ArbitrationResult{}, err
 	}
 	// 判定标准立刻抓到（无自动守护，靠 review）:124）：
-	//
 	//	块  {Text: "旧空间的内容", Fingerprint: "old-fp"}
 	//	查询「旧空间的内容」
 	//	⇒ 期望不召回，实际召回了（找到 1 条）
-	//
 	// 根因：符号路拿的是 `MemoryBlocks()` 的**全部**带文本块，
 	// 而 RecallBlocks 会按 fingerprint 跳过不匹配的块。
 	// 文本匹配不依赖向量空间，所以「旧空间的块」在符号路原形毕露 ——
@@ -472,21 +440,16 @@ func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 			continue
 		}
 		// ★ MinScore 按**路**应用，不是套在融合分上。
-		//
 		// 接入时我曾把 MinScore 直接传 0（理由「量纲变了」），
 		// 结果两条判定标准立刻红了：
-		//
 		//	（无自动守护，靠 review）:80  低分块不该出现（MinScore 应滤掉）
 		//	（无自动守护，靠 review）:124 指纹不匹配的块不该被召回
-		//
 		// ★ 那等于**放弃了噪声过滤** —— 「量纲变了」是事实，
 		//   但解法不是丢掉阈值，而是让阈值作用在它该作用的那一路上。
-		//
 		// 融合分有三段不同量纲：
 		//   精确串命中  ≥1.00        布尔置顶，不过滤
 		//   纯符号命中  0 ~ w.Symbol 字面强信号
 		//   纯向量命中  0 ~ w.Vector×余弦  ← MinScore 说的就是这个
-		//
 		// 而指纹不匹配的块压根不在候选里（RecallBlocks 已跳过），
 		// 它的失败另有原因 —— 见下方说明。
 		switch {
@@ -512,17 +475,13 @@ func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 }
 
 //  RecallBlocksFusedBFS —— 召回即联想
-//
 //  ★★ 这个入口是为了验证一个假设：
-//
 //  生产探针 coexist 0/1：查询「本机服务监听哪些端口」召不回 13010。
 //  直觉是「召回该联想」—— 命中节点沿边走一层，找回图上相连的上下文。
-//
 //  所以本函数**不接入生产路径**，作为独立入口保留：
 //  修好命中质量之后，它才有意义。
 
 // bfsExpansionBudget 是 BFS 追加节点的总预算上限。
-//
 // ★ 为什么必须有预算：图不是树 —— 关系边双向、稠密。
 //
 //	无预算的 BFS 在大图上会把整个连通分量拖进来，
@@ -536,7 +495,6 @@ const bfsExpansionBudget = 60
 
 // RecallBlocksFusedBFS 在向量 + 符号的直接命中之外，
 // 对每个命中节点做一层 BFS，把联想到的节点按**发现顺序**追加到尾部。
-//
 // ★ 追加而非置顶：联想是补充，不是答案。
 //
 //	混进相关性排序会污染「离查询多近」这个信号。
@@ -550,7 +508,6 @@ const bfsExpansionBudget = 60
 //	截断不该让整次召回失败。
 func (g *GraphDB) RecallBlocksFusedBFS(q BlockRecallQuery, query string, depth int) (
 	[]FusedHit, ArbitrationResult, error) {
-
 	hits, arb, err := g.RecallBlocksFused(q, query)
 	if err != nil {
 		return nil, arb, err
@@ -579,12 +536,10 @@ func (g *GraphDB) RecallBlocksFusedBFS(q BlockRecallQuery, query string, depth i
 			break
 		}
 		// ★ 真正逐层 BFS。
-		//
 		// 后果两层：
 		//   ① depth 参数形同虚设，永远不会走到第 2 层
 		//   ② staticcheck SA4008「循环变量在条件里从不改变」—— 这正是它的价值：
 		//      它看出来了 `d` 除了打分没有参与寻址
-		//
 		// 现在 frontier 逐层推进：第 d 层从第 d-1 层新发现的节点继续。
 		frontier := []MemoryBlock{{ID: seed.BlockID, Text: seed.Text}}
 		for d := 1; d <= depth; d++ {
@@ -624,7 +579,6 @@ func (g *GraphDB) RecallBlocksFusedBFS(q BlockRecallQuery, query string, depth i
 }
 
 // NeighbourBlocks 返回 startID 的**直接邻居**（一层，双向，按发现顺序）。
-//
 // ★ 与 BFSBlocks 的区别：那个按 depth 逐层展开，
 //
 //	这里专供召回链逐层调用 —— 因为要按层给不同打分。

@@ -1,17 +1,12 @@
 package agent
 
 // ioview.go —— 基座对 **虚拟 IO 管理器** 的取用面。
-//
 // # 与 pluginvirtual.go 同构
-//
 //	真实 plghost（kstate.FacPluginRegistry）→ PluginHost()  按 a.id 过滤
 //	真实 IOManager（kstate.FacIO）        → IOView()       按 a.id 过滤
-//
 // 两者都是「内核唯一事实 + 每实例视图」，都由基座一处现取 —— 类型不问、
 // 不缓存、不继承父的那份。
-//
 // # 为什么不再用 SetParentIO 那套
-//
 // 现在视图按 `a.id` 过滤：入站看 `Owner`，出站看该实例的输出授权。
 
 import (
@@ -21,7 +16,6 @@ import (
 )
 
 // IOView 返回本实例视角的 IO 视图（未装配 ⇒ nil）。
-//
 // 可见范围：
 //
 //	入站通道   Owner == 本实例（根实例可见全部 —— 它是通道的兜底持有者）
@@ -63,7 +57,6 @@ func (a *Agent) kernelIO() *agentIO.IOManager {
 }
 
 // channelReg 取内核真实的通道登记表（未装配 ⇒ nil）。
-//
 // ★ 基座内部所有"通道归属/状态"读写都走这里，不走 `a.io.ChannelRegistry()`：
 //
 //	后者是**实例自己那份**（单测里独立、生产里也可能与内核不同）。

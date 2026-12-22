@@ -43,7 +43,6 @@ processor = None
 model_lock = threading.Lock()
 ready = False
 
-
 def load_model():
     global model, processor, ready
     log.info("loading model from %s ...", MODEL_DIR)
@@ -70,7 +69,6 @@ def load_model():
     ready = True
     log.info("model loaded in %.1fs, dim=%d", elapsed, DIMENSION)
 
-
 def embed_text(text: str, side: str = "query") -> list[float]:
     """Embed text with proper Query:/Document: prefix for retrieval."""
     prefix = "Query: " if side == "query" else "Document: "
@@ -84,7 +82,6 @@ def embed_text(text: str, side: str = "query") -> list[float]:
     with torch.inference_mode():
         vec = model.embed(**inputs)
     return vec.float().cpu().numpy()[0].tolist()
-
 
 def embed_image(data_b64: str, mime: str, side: str = "document") -> list[float]:
     """Embed image from base64 data."""
@@ -102,7 +99,6 @@ def embed_image(data_b64: str, mime: str, side: str = "document") -> list[float]
     with torch.inference_mode():
         vec = model.embed(**inputs)
     return vec.float().cpu().numpy()[0].tolist()
-
 
 # ─── HTTP Server ─────────────────────────────────────────────────────────────
 class EmbedHandler(BaseHTTPRequestHandler):
@@ -180,7 +176,6 @@ class EmbedHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-
 def main():
     # Load model in background thread so server can start accepting /health
     threading.Thread(target=load_model, daemon=True).start()
@@ -197,7 +192,6 @@ def main():
 
     log.info("listening on :%d", PORT)
     server.serve_forever()
-
 
 if __name__ == "__main__":
     main()

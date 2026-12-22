@@ -1,19 +1,13 @@
 package mainagent
 
 // toolroute.go —— 工具执行的**分岔点**。
-//
 // ## 分岔标准
-//
 // 只有一条：**这个工具读的是不是本类型的私有状态？**
-//
 //	是  ⇒ 本类型执行（它持有图记忆 / 冷文档 / 社交库 / 人格库 / 实例管理器）
 //	否  ⇒ 基座 → 内核执行设施（插件工具 / 设备工具 / 内核设施类工具）
-//
 // ★ 判定标准是**登记的 Owner**，不是名字前缀。
 // 现在"谁的工具"由登记时的 `registry.Tool.Owner` 说了算。
-//
 // ## 为什么返回值形状要一致
-//
 // 后处理（裁剪 / 召回 / 记忆 / 消息落盘）在 `stepToolAfter` 里，它不该知道
 // 工具是从哪条路执行的。所以两条路都返回 `toolOutcome`，差别只在内核那条
 // 额外带回**工具声明**（`Tool` 字段），供标记消费。
@@ -32,7 +26,6 @@ func (m *Module) executeOrDelegateTool(tc agentAPI.ToolCall, channel string, tur
 }
 
 // delegateToKernel 把工具交给内核执行设施（经基座 RunToolBatch）。
-//
 // 单条提交（不是批）：本函数是 agentloop 状态机里的**一个工具一步**，
 // 批语义在 `runToolBatch` 那一层（并发判定标准看的是整批）。
 func (m *Module) delegateToKernel(tc agentAPI.ToolCall, channel string, turnScenes []string) toolOutcome {
@@ -55,7 +48,6 @@ func (m *Module) delegateToKernel(tc agentAPI.ToolCall, channel string, turnScen
 }
 
 // ownsTool 报告该工具是否由**本类型**执行。
-//
 // 判定标准是登记表里该工具的 Owner：与本类型名一致 ⇒ 本类型的私有工具。
 // 未登记（插件工具 / 设备工具 / 内核设施类工具）⇒ 不是本类型的。
 func (m *Module) ownsTool(name string) bool {
@@ -76,7 +68,6 @@ func (m *Module) ownsTool(name string) bool {
 func (m *Module) ownTypeName() string { return TypeName }
 
 // toolOwnerOf 返回工具登记时的归属。
-//
 // 三处事实来源按序问（都是**登记**，不是名字猜测）：
 //
 //	① registry.Tool.Owner    内核侧登记（内核设施类工具 / 各类型私有工具）

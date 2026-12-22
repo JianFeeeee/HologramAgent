@@ -1,16 +1,12 @@
 package main
 
 // 按 syncbus 状态**分阶段**拉起插件（设计 §2.6）。
-//
 // ## 三条规则（按优先级）
-//
 //	未声明 requires_facilities          ⇒ 等内核**完全**初始化 ← **现行为，零改动**
 //	声明了且依赖全就绪                   ⇒ 立即拉起（**尽早启动**）
 //	声明了但依赖未齐                     ⇒ 挂起，等 syncbus 更新
 //	声明 auto_start=false                ⇒ 不自动拉起，等 agent 显式启用
-//
 // ## ★ 兼容性硬约束（§2.6.5）
-//
 // 存量 42 个插件都不声明依赖 ⇒ 全部走第一条 ⇒ 启动时机**逐字不变**。
 // 这不是"顺便兼容"，而是硬约束：任何一个存量插件若因本设计改变启动时机，
 // 就可能在不该动的时候动（如假设"我 Start 时 llm 已就绪"）。
@@ -25,7 +21,6 @@ import (
 )
 
 // resolveFailbackAllowlist 解析 failback 受限启动的插件白名单（装配**前**调用）。
-//
 // 返回 nil 表示非 failback 模式（普通启动不设白名单）。
 func resolveFailbackAllowlist(cfgReg *internalConfig.ConfigRegistry,
 	bootMode, dataDir string) []string {

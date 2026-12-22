@@ -1,17 +1,12 @@
 package knowledgeplugin
 
 // http.go —— 知识库的**读写 HTTP 面**（原 kbtree 的 5 条只读路由 + 写面）。
-//
 // ## 为什么合进插件
-//
 // 「kbtree（531 行）**合入**本插件」＋「webui / proc 改走 HTTP 面
 //  （配置读 `s.Config()` 的 listen_addr/token；大正文走临时文件传路径）」
-//
 // ## 读 vs 写：两种暴露面
-//
 //	读（默认开启，仅本机）     /tree /categories /counts /search
 //	写（**默认关闭**）         POST /write（大正文走临时文件路径，见下）
-//
 // "写面默认仅本机"是刻意的：外部 agent 读知识库就够了；写入要决定分类归属
 // 与媒体处理，让外部自行拼装容易造出越界/重名条目 —— 写留给内核工具。
 // 需要时由运维显式打开 `allow_remote_write`。

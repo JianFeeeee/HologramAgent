@@ -49,10 +49,6 @@ import urllib.request
 #     127.0.0.1:9876  pluginmgr 全部路由（/plugins）—— 无 /api/v1 前缀
 #     127.0.0.1:9892  kbtree 根路由（/categories /counts /search）—— 无前缀
 #     127.0.0.1:9890  remotedevice 的设备 WS 网关（不是 REST，不压）
-#
-#   ⇒ 我第一版只压 8080 上的 webui，**漏了 pluginmgr 与 kbtree 根路由**。
-#     它们不在 /api/v1 下（实测 :8080/plugins = 404）。
-#
 #   三套认证各不相同：
 #     webui / kbtree-subpath  → config_webui 的 api_key
 #     remotedevice             → config_remotedevice 的 ws_token
@@ -71,7 +67,6 @@ BASE = PORTS["webui"]
 #   /api/v1/status 是 200。⇒ 压测脚本**必须先 probe** 再压。
 API_PREFIX = "/api/v1"
 
-# 实测确认的只读端点（GET，200，不改状态）
 READONLY = [
     # ── webui（:8080，api_key）────────────────────────────────────
     ("webui", "/api/v1/status", "小", "首页 KPI 之一"),
@@ -107,7 +102,6 @@ READONLY = [
     ("kbtree", "/counts", "小", "各分类计数（独立端口）"),
 ]
 
-
 def _cfg(table: str, key: str) -> str:
     """从生产 config.db 取插件自己的 token（不打印内容）。
 
@@ -131,7 +125,6 @@ def _cfg(table: str, key: str) -> str:
         if con is not None:
             con.close()
 
-
 def looks_like_login_page(body: bytes) -> bool:
     """webui 无认证时返回 200 + 登录页 HTML。
 
@@ -144,7 +137,6 @@ def looks_like_login_page(body: bytes) -> bool:
         or (b"<title>" in head and b"login" in head)
     )
 
-
 def one_request(group: str, path: str, keys: dict, timeout: float) -> dict:
     """打一次请求。group 决定用哪个端口与哪把 key。
 
@@ -154,12 +146,8 @@ def one_request(group: str, path: str, keys: dict, timeout: float) -> dict:
     """
     base = PORTS[group]
     # ★ 约定：端点表里存**完整路径**（含 /api/v1 前缀，若该组需要）。
-    #   这里直接拼，不再按 group 补前缀 ——
-    #   早先「表里存后半段 + 按 group 补前缀」导致 remotedevice 那条
-    #   拼成 /api/v1/api/v1/device/online ⇒ 落到 webui 兜底路由、
-    #   返回 200 + 登录页 HTML。
-    #   反过来「表里含前缀 + 仍补前缀」又让 webui 组全 404。
-    #   两种都踩过 ⇒ 统一成一种：表里写全，代码不补。
+    # 这里直接拼，不再按 group 补前缀 ——早先「表里存后半段 + 按 group 补前缀」导致 remotedevice 那条拼成 /api/v1/api/v1/device/online ⇒ 落到 webui 兜底路由、返回 200 + 登录页 HTML。
+    # 反过来「表里含前缀 + 仍补前缀」又让 webui 组全 404。
     url = base + path
     key = keys.get(group, "")
     headers = {"X-API-Key": key} if key else {}
@@ -188,7 +176,6 @@ def one_request(group: str, path: str, keys: dict, timeout: float) -> dict:
         dt = (time.perf_counter() - t0) * 1000
         return {"ok": False, "status": 0, "bytes": 0, "ms": dt, "err": repr(e)[:200]}
 
-
 def pct(vals, p):
     """百分位。空列表 / 非法入参都返回 None 而不是抛错。
 
@@ -203,7 +190,6 @@ def pct(vals, p):
     except (TypeError, ValueError):
         return None
     return s[k]
-
 
 def probe(keys: dict) -> int:
     """逐个确认端点真的可 GET、返回 JSON 而非登录页。
@@ -226,7 +212,6 @@ def probe(keys: dict) -> int:
             bad += 1
         print(f"  {flag} {group:12} {path:24} {r['status']:>3}  {r['bytes']:>7}B  {r['ms']:>7.1f}ms  [{size}] {note}{extra}")
     return 1 if bad else 0
-
 
 def bench(keys: dict, scale: int, rounds: int, conc: int, timeout: float, out: str | None):
     jobs = []
@@ -315,7 +300,6 @@ def bench(keys: dict, scale: int, rounds: int, conc: int, timeout: float, out: s
 
     return 0 if total_ok == total else 1
 
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--key", required=True, help="webui api_key（config_webui）")
@@ -344,7 +328,6 @@ def main():
     rounds = 20 * a.scale
     conc = a.conc or min(64, 8 * a.scale)
     sys.exit(bench(keys, a.scale, rounds, conc, a.timeout, a.json))
-
 
 if __name__ == "__main__":
     main()

@@ -1,14 +1,10 @@
 package memory
 
 // pure_compute.go —— 纯计算（分词 / 清洗 / 词嵌入）的**转发**。
-//
 // ## 为什么它们不在本包
-//
 // 这些是 `kernelapi/semantic` 的事（docs §3.4 语义计算能力）。
-//
 //	内核设施 `FacEmbedder` 要提供词嵌入 ⇒ 内核模块（kernelmod/multimodal）
 //	必须能 import 实现包 ⇒ 实现包不许带 SQLite（本包带）⇒ 实现必须搬家。
-//
 // ★ 这里保留同名转发（而不是让所有调用点改 import）：本包内部只有 4 处
 // 调用（indexer 的清洗与关键词、fusion 的分词、MemoryOps 适配器），
 // 外部零调用 —— 转发是省掉四个 import，不是"留回退后路"。
@@ -41,7 +37,6 @@ func SetJiebaDataDir(dir string) { semantic.SetJiebaDataDir(dir) }
 // ── 词嵌入──
 
 // StaticEmbedder 是本包对 semantic.StaticEmbedder 的持有形状。
-//
 // ★ 为什么这里还要一层：装配点（mainagent/services）用它享一个实例，
 // 而"谁持有"在迁移后仍然归主 agent（记忆面是主 agent 的）。计算在
 // semantic，持有在主 agent，二者分离。

@@ -6,7 +6,6 @@ import (
 )
 
 // asciiRunRe 匹配一段连续的 ASCII 标识符/单词（允许 . _ - / 作分隔符）。
-//
 // 为什么用正则扫原文而不是复用 jieba 的结果：jieba 对英文标识符是**按字符切**的
 // 词法路因此对标识符完全失效 —— 任意两篇含英文字母的文档 token 重叠率都能到 50%。
 var asciiRunRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.\-/]*`)
@@ -15,14 +14,10 @@ var asciiRunRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.\-/]*`)
 var identSepRe = regexp.MustCompile(`[_.\-/]+`)
 
 // identifierTokenizer 是知识库**词法路专用**的分词器。
-//
 // # 它解决的问题
-//
 // 因为查询被切成单字符，而 `hologramagent_kernel_assembly_upgrade` 里
 // 那个唯一的 `PruneOldBackups` 在单字符空间里与其他文档没有区别。
-//
 // # 做法
-//
 // 在 jieba 词之外，**额外**补两类 token：
 //
 //	· 标识符整词：`PruneOldBackups` → `pruneoldbackups`、`strip_path` → `strip_path`
@@ -31,9 +26,7 @@ var identSepRe = regexp.MustCompile(`[_.\-/]+`)
 // 刻意**不拆 camelCase**：拆了会把 `PruneOldBackups` 拆出 `old`/`backups`，
 // 而 `old` 在 `cangjie/tools/cmd-tools/cjcompat_manual` 里是 CLI 参数名 `--old`，
 // 出现 31 次 —— 拆 camelCase 反而让无关文档拿到高分。
-//
 // 同时丢掉**单个 ASCII 字母**的 token：那是 jieba 字符切分的残渣，只制造噪声。
-//
 // 中文部分完全沿用 jieba，行为不变。
 func identifierTokenizer(text string) []string {
 	base := TokenizeWords(text)

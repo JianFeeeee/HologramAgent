@@ -43,14 +43,12 @@ func (idx *Indexer) SetDenseSpace(ds kernelapi.MultimodalSpace) {
 }
 
 // retrainInterval 是增量重训的最小间隔。
-//
 // 为什么不每次都重训：TF-IDF 向量器是**全局**重训（词表与 idf 都变），
 // 一次是 O(实体数)。没有下限时，密集写入的场景下每轮召回都触发一次全量重训，
 // 把一个读操作变成写放大的热点。心跳（30min）+ 这个下限，够快也够稳。
 const retrainInterval = 30 * time.Second
 
 // maxRecalledEntities 是「已召回实体」去重集的上限。
-//
 // 无上限时它只增不减：进程活得越久，被永久跳过的实体越多，自动注入越来越「沉默」——一个只在长跑进程里才暴露的隐蔽退化。
 const maxRecalledEntities = 1024
 
@@ -136,7 +134,6 @@ func (idx *Indexer) Sync() error {
 }
 
 // syncIfStale 在实体数发生变化时补一次重建（调用方必须**不持锁**）。
-//
 // 返回是否发生了重建。计数查询走 idx_count 索引，成本可忽略；
 // 只有真的变了、且离上次同步超过 retrainInterval 才重训。
 func (idx *Indexer) syncIfStale() bool {
@@ -144,7 +141,6 @@ func (idx *Indexer) syncIfStale() bool {
 		return false
 	}
 	// ★★ 基线改数**块**
-	//
 	// ★ 口径与 Sync 保持一致：Sync 走「无关键词全量召回」，
 	//   实体数被 maxFullRecallEntities 封顶。
 	//   ★ 用 COUNT(*) 而非走召回：Sync 内部也用这个封顶口径，
@@ -183,7 +179,6 @@ func (idx *Indexer) BuildContext(userInput string) *InjectedContext {
 }
 
 // BuildContextInScene 在词法/向量召回之上叠加**场景召回**。
-//
 // 两条路正交且都要保留：
 //   - 词法/向量：话题相关（「上次那个 bug 怎么修的」）
 //   - 场景：条件相关（「在 QQ 上回消息」→ 不要 Markdown）
@@ -250,7 +245,6 @@ func (idx *Indexer) BuildContextInScene(userInput string, scenes []string) *Inje
 	}
 	if sceneRecall != nil {
 		// ★ 场景召回按**块向量余弦**排序并设下限。
-		//
 		// 块里本就存着向量，所以相关性只是一次余弦比较（不建额外索引）。
 		// 措辞零字面重合但语义相近的场景记忆仍然会被召回（既有约定要求。
 		ranked := idx.rankSceneRelationsByVector(input, sceneRecall.Relations)
@@ -411,7 +405,6 @@ func (idx *Indexer) FormatContext(ctx *InjectedContext) string {
 const sceneRelevanceFloor = 0.20
 
 // rankSceneRelationsByVector 用 query 向量给场景关系打分并截断。
-//
 // 无稠密空间（未启用多模态）时退回原顺序：此时没有可用向量，
 // 宁可少一层排序，也不能用字符串匹配冒充语义（既有判定标准明确要求
 // 「措辞与记忆零字面重合时场景路必须兜住」）。
@@ -480,7 +473,6 @@ func denseCosine(a, b []float64) float64 {
 }
 
 // maxSceneRecallRelations 是单次场景召回的关系上限。
-//
 // 场景是**每轮都要注入**的常驻内容：不封顶时一个宽场景（如 chan:qq）
 // 会把它下面所有关系都推进 prompt，把 token 预算吃光。
 const maxSceneRecallRelations = 8
@@ -493,7 +485,6 @@ const maxSceneRecallBlocks = 3
 
 // shortBlockDigest 取 digest 前 12 位做展示（与 L3 里引用媒体的写法一致）。
 // shortBlockDigest 把块 ID 截短，供提示词里指认媒体块。
-//
 // 参数曾是内容 digest；块自带负载后，指认单位改成**块 ID**（模型按块 ID
 // 取回该块的负载，不再经内容寻址层中转）。
 func shortBlockDigest(d string) string {

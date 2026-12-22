@@ -1,12 +1,9 @@
 // Package qwen 实现 Qwen3-VL-Embedding 的字节级 BPE 分词器。
-//
 // 为什么不复用 clip 的 tokenizer：CLIP 用的是「小写化 + 空白规整 + 词表 BPE」，
 // 而千问是 **GPT-2 式字节级 BPE**——先把输入按字节映射到一组可见 unicode，
 // 再对映射后的字符串做 BPE 合并。两者的预处理不可互换，硬套会在中文和
 // 空白较多的输入上产出完全不同的 token。
-//
 // 与上游（HuggingFace tokenizer.json 的 Rust 实现）对齐时的两处坑：
-//
 // 1. pre_tokenizer 正则里的 `\s+(?!\S)` 是**负向前瞻**，Go 的 RE2 不支持lookaround。
 package qwen3vl
 
@@ -22,7 +19,6 @@ import (
 )
 
 // 空白判定统一用 unicode.IsSpace（Unicode White_Space 属性）。
-//
 // 不能用 Go 正则里的 \s——那只覆盖 ASCII；也不能写 \p{White_Space}——Go 的
 // regexp 只支持 script/category，不支持二进制属性（会报 invalid character
 // class range）。上游 Rust regex 的 \s 正是 White_Space，所以这里以
@@ -132,7 +128,6 @@ func (t *Tokenizer) VocabSize() int { return len(t.vocab) }
 
 // SpecialID 返回特殊 token 的 id；不存在时 ok=false。
 // DecodeOne 把单个 token id 反解成文本片段。
-//
 // 生成侧（providers/qwen3vlgen）需要它把 argmax 出来的 id 还原成文本。
 func (t *Tokenizer) DecodeOne(id int) string {
 	if s, ok := t.idToToken[id]; ok {
@@ -178,7 +173,6 @@ func (t *Tokenizer) SpecialID(content string) (int, bool) {
 const DefaultInstruction = "Represent the user's input."
 
 // renderInstructionInput 按模型自带的对话模板拼输入（无构建标签，便于测试）。
-//
 // 必须与 HuggingFace processor 的 apply_chat_template(add_generation_prompt=True)
 // 产出完全一致：指令放 system、正文放 user、以 assistant 起始符结尾。差一个
 // 特殊 token，池化取到的「最后一个有效 token」位置就变了，嵌入也就不同——
@@ -207,7 +201,6 @@ func (t *Tokenizer) Encode(text string) []int {
 }
 
 // encodeModelInput 执行 TextTower 输入所需的 tokenizer post_processor。
-//
 // tokenizer.json 的 TemplateProcessing 规则是 `$A <|endoftext|>`；HuggingFace
 // 在 truncation=true 时先把 A 截到 maxLen-1，再保留末尾 post token。漏掉它不会
 // 触发 ONNX 错误，却会改变池化位置和整条嵌入向量，因此不能直接用 Encode 的结果。
@@ -234,7 +227,6 @@ type seg struct {
 }
 
 // splitSpecials 把输入切成普通片段与特殊 token 片段。
-//
 // 为什么必须先切：`<|im_start|>` 在词表里是一个整体 id（151644），若走 BPE
 // 会被拆成若干子 token，编码结果与上游不一致，模型看到的输入也就变了。
 func (t *Tokenizer) splitSpecials(text string) []seg {
@@ -291,7 +283,6 @@ func (t *Tokenizer) encodeOrdinary(text string) []int {
 }
 
 // ---- pre_tokenizer ----
-//
 // 上游是一条正则（tokenizer.json 的 pre_tokenizer.pretokenizers[0].pattern）：
 //
 //	(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|
@@ -385,7 +376,6 @@ func matchApostrophe(s string) int {
 }
 
 // matchWord：`[^\r\n\p{L}\p{N}]?\p{L}+`
-//
 // 注意可选字符**排除** \r \n；若吃了可选字符却没有字母跟上，整个分支失败
 // （与正则的“该分支不匹配”一致，不能把可选字符当已消耗）。
 func matchWord(s string) int {
@@ -417,7 +407,6 @@ func matchDigit(s string) int {
 }
 
 // matchPunct：` ?[^\s\p{L}\p{N}]+[\r\n]*`
-//
 // 开头是**字面空格**（不是 \s），所以只可能吃掉一个 U+0020。
 func matchPunct(s string) int {
 	i := 0
@@ -443,7 +432,6 @@ func matchPunct(s string) int {
 }
 
 // matchNewline：`\s*[\r\n]+`
-//
 // 贪婪+回溯的真实语义：`\s*` 先吃完整段空白，`[\r\n]+` 无可匹配而回退，
 // 最终停在段内**最后一个** \r 或 \n 之前，再把它之后的连续 \r\n 吃掉。
 func matchNewline(s string) int {
@@ -501,7 +489,6 @@ func (t *Tokenizer) bpe(word string) []string {
 }
 
 // bytesToUnicode 是 GPT-2 的字节↔unicode 映射表。
-//
 // 让每个字节都有一个「安全」的可见码点表示，避免原始控制字节混进 BPE 词表。
 // 可打印 ASCII 与拉丁补充区保持原样，其余字节映射到 256 之后的码点。
 func bytesToUnicode() map[byte]rune {

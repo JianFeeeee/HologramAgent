@@ -3,11 +3,9 @@ package seq
 import "strings"
 
 // seqToolDefs 返回本插件导出的六个工具定义。
-//
 // ⚠️ 全部**不声明** ParallelSafe：seq_run / seq_call 会执行**一串**工具，
 // 其中可能含写操作。标成并发安全会让内核把两条 seq_run 并发跑起来，
 // 两个序列的执行顺序交错、变量表互相污染。
-//
 // 为独立真相源：注册、判定标准、文档都从这里取，避免三处各写一份。
 func seqToolDefs() []toolDefInfo {
 	return []toolDefInfo{

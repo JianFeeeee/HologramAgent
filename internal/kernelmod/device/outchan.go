@@ -1,20 +1,15 @@
 package device
 
 // outchan.go —— output_send__<通道> 的**唯一执行体**，住在 device。
-//
 // # 为什么执行体在 device，不在基座
-//
 // output_send__<ch> 不是基座的工具：它的名字来自 device 持有的通道表，
 // 执行要读真实设备表（scope.IO）、跑实例可见的阶段管道（scope.Stages）、
 // 过安全闸门做密钥回填（scope.Gate）——三样都是 device 的事实。基座只拿
 // 一个虚拟 device 对象（DeviceFace），看不到这些，也不该看到。
-//
 // 通道划分亦同：基座以 agentID 调 VirtualDevice(...) 拿到算定好的通道表，
 // 表里的每条输出通道自带 Tools()（declDevice.Tools 报出 output_send__<ch>），
 // 基座只把它原样渲染给模型、把调用交回 DeviceFace.Execute。
-//
 // # 七步顺序（不可改，理由逐条抄自原 agent/agent/output.go:sendOneOutput）
-//
 //	① 授权：scope.io.OutputAllowed(ch) —— 唯一判定点；未授权文案必须说"未授权"，绝不能说"不存在"
 //	② 存在性：scope.io.GetDevice(ch)==nil ⇒ "不存在或不可用"
 //	③ 参数解析：payload/type/meta（数组多发、type 与 payload 对齐）——整 call 拒绝，不发一半
@@ -146,7 +141,6 @@ type    — 载荷类型（必填），枚举值见下方
 }
 
 // ── scope 传递（args 私有键，与 io.bindExecCtx 同款手法）──
-//
 // dispatch 只负责把实例作用域送到设备链，**不做 output_send 前缀判定**：
 // 是否 output_send 由 declDevice.Execute 一处决定（避免两份前缀判定）。
 const execScopeArgKey = "\x00kernel.exec_scope\x00"
@@ -197,7 +191,6 @@ func stripExecScope(args map[string]interface{}) map[string]interface{} {
 // ── 执行路径 ──
 
 // executeOutputSend 执行一次 output_send__<ch>（或它的 _help 变体）。
-//
 // scope 携带实例作用域；name 是完整工具名；dev 是已按实例授权取到的通道设备
 // （未授权 ⇒ nil，由调用方先做 ①② 判定）。
 func executeOutputSend(scope ExecScope, name string, args map[string]interface{}) (string, bool) {

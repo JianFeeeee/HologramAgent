@@ -5,16 +5,12 @@ import (
 )
 
 // 主语推导（属性型 + 一句多主语）。
-//
 // ★ 为什么必须改，而不能只调提示词
 // Split 里有这么一段：
-//
 //	if subject == "" {
 //	    continue   // 无主语直接跳过
-//
 // 唯一通过的「叙述型-批次多字段」有「第183批」这个显式主语。
 // **结论：LLM 的拆分能力和 schema 约束都是好的，坏的是主语只认「第N批」。**
-//
 // 而且这不是提示词能解决的：1.7b 处理不了「从这句话里找出主语」这种
 // 隐含约束。
 // 主语必须在 Go 侧用规则推。
@@ -32,7 +28,6 @@ type Subject struct {
 }
 
 // 维度词：属性名里表示「这个句子在说什么」的词。这些词后面通常跟值。
-//
 // 为什么要这份词表：属性型记录的形态是「<属性名> <值>，<属性名2> <值2>」，属性名本身没有显式标记，只能靠词表识别。
 var dimensionHeads = []string{
 	"分机号", "端口", "值班人", "值班", "告警规则", "容量预警", "排期",
@@ -41,7 +36,6 @@ var dimensionHeads = []string{
 }
 
 // 主体词：复合句里「谁拥有这个属性」的部分。
-//
 // 用于切分 "admin服务端口8861·billing服务端口8499·oauth服务端口8271" ——
 // 三个主体各带一个端口，必须拆成三组三元组，不能混成一条。
 var subjectHeads = []string{
@@ -66,10 +60,8 @@ var knownSubjectAliases = map[string]string{
 }
 
 // DeriveSubjects 从一条记录推导主语列表。
-//
 // 返回空切片表示「推不出主语」—— 调用方据此不产出三元组（宁可少记，
 // 不写没有主语的悬空属性）。
-//
 // 三条推导规则，按优先级：
 //  1. 显式「第N批」→ 单一主语（叙述型，原有行为）
 //  2. 属性名开头（「<属性名> <值>」）→ 该属性名作主语（属性型，缺的主路径）
@@ -89,7 +81,6 @@ func DeriveSubjects(record string) []Subject {
 	// （早先这里写的是「顺序反了会把属性型句拆成 值班/旧号 两个假主语」——
 	//  那是 indexOfRunes 未找到返回 0 的 bug 造成的假象：中文主体词在 ASCII
 	//  串上全部误命中位置 0。bug 修好后该现象不复存在，注释同步改正。）
-	//
 	// 规则 2：句首是**受控别名**（“值班室分机号…”）→ 整句一个主语。
 	// 必须是受控别名而不是启发式猜出来的：启发式会把
 	// “admin服务端口8861” 的句首也当成属性名（它在第一个数字处切，
@@ -111,7 +102,6 @@ func DeriveSubjects(record string) []Subject {
 }
 
 // deriveControlledSubject 只认 knownSubjectAliases 里的受控名（句首前缀）。
-//
 // 与 deriveAttributeSubject 的区别是**宁可推不出**：启发式会把任何
 // “句子开头到第一个数字之间”都当属性名，包括 “admin服务端口8861” 这种
 // 复合句的**首段**。而首段是复合句的一部分，不该独占主语。
@@ -136,7 +126,6 @@ func deriveControlledSubject(runes []rune) string {
 }
 
 // deriveMultiSubject 处理 "admin服务端口8861·billing服务端口8499·oauth服务端口8271"。
-//
 // 切分依据是「主体词 + 属性词」的重复模式：每段开头是主体（「admin服务」
 // 「billing服务」），后面跟属性词（「端口」）和值。
 func deriveMultiSubject(runes []rune) []Subject {
@@ -207,7 +196,6 @@ func matchedHead(seg []rune, heads []string) string {
 }
 
 // deriveAttributeSubject 处理 "值班室分机号 4324，值班 老周（…）"。
-//
 // 形态：句首是属性名（命中 dimensionHeads 或 knownSubjectAliases），
 // 属性名本身就是主语 —— 「分机号是多少」这类查询要能命中它。
 func deriveAttributeSubject(runes []rune) string {
@@ -248,7 +236,6 @@ func deriveAttributeSubject(runes []rune) string {
 }
 
 // indexOfRunes 返回 needle 在 haystack 中的起始下标，未找到返回 -1。
-//
 // ★ 契约：未找到必须是 -1，不能是 0。
 // 初版写的是「n == 0 || n > len(haystack) 时 return 0」—— 把「needle 比
 // haystack 长」当成了「命中在位置 0」。后果是主体词表里的中文词

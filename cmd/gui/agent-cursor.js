@@ -1,24 +1,10 @@
 // Agent 独立光标（模式 A）：GUI 自绘 mascot 指针 + 后台注入，全程不动用户鼠标。
-//
 // 目标：agent 操作用户电脑时，不再抢走真实光标 —— 用户可以同时干自己的事。
-//
 // 三层结构：
 //   1) overlay 窗口：全屏透明置顶层，setIgnoreMouseEvents(true) 让它不吃点击
 //   2) mascot 指针：在这个窗口里画 mascot.webp + 点击脉冲环，做移动/点击动画
 //   3) 后台注入：PostMessage 直接投递到目标窗口 hwnd，不经过系统光标
-//
-// 已实测确认的两条硬事实（cmd/gui/probe2 与 probe-inject/electron-probe.js）：
-//   A) 坐标空间：Win32 坐标 = 物理像素 = 截图像素，**不需要换算 scaleFactor**
-//      （Electron 主进程 per-monitor DPI-aware，Win32 不虚拟化）
-//   B) koffi 3.x 传指针参数必须用 **Buffer**；用普通 JS 对象不写回
-//      （GetCursorPos 传 {x,y} 读回仍是原值，传 Buffer 才拿到真值）
-//      —— 这条决定了 WindowFromPoint 必须走 Buffer，写错会拿错目标窗口。
-//
-// 不做的事（明确的取舍）：
-//   · 不做真实鼠标降级。模式 A 只保证对「接受窗口消息的程序」可靠；
-//     Chromium/Electron 自绘、游戏、DirectX 会忽略合成消息，这是
-//     Windows 消息模型的硬限制，不是实现缺陷。
-//   · 不劫持用户鼠标。任何情况下都不调用 SetCursorPos。
+// 不做的事（明确的取舍）：· 不做真实鼠标降级。
 
 const path = require("path");
 const fs = require("fs");
@@ -49,7 +35,6 @@ const CURSOR_PAGE = `<!doctype html>
   #pulse{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;
          border-radius:50%;border:2px solid rgba(96,165,250,.95);opacity:0;
          box-shadow:0 0 12px rgba(96,165,250,.55);}
-  /* 移动拖尾：光标后的一小段渐隐线，指示"正在移动过去" */
   #trail{position:absolute;left:0;top:0;height:3px;transform-origin:0 50%;
          border-radius:2px;background:linear-gradient(90deg,rgba(96,165,250,0),rgba(96,165,250,.5));}
 </style></head>
@@ -64,7 +49,6 @@ const CURSOR_PAGE = `<!doctype html>
         trail=document.getElementById('trail'),mascot=document.getElementById('mascot');
   let cur={x:0,y:0},tgt={x:0,y:0},pulseAt=0,trailAt=0,busy=false;
   function render(t){
-    // 缓动跟随：让指针有"飞过去"的观感，而不是瞬移
     cur.x+=(tgt.x-cur.x)*0.35; cur.y+=(tgt.y-cur.y)*0.35;
     c.style.transform='translate('+cur.x+'px,'+cur.y+'px)';
     // 点击脉冲：0.45s 内从 scale(0.4) 扩到 scale(2.2) 并淡出
@@ -226,7 +210,6 @@ module.exports = {
   isVisible: () => cursorVisible,
   pos: () => ({ ...cursorPos }),
   // 记住最后一次点击命中的窗口句柄。
-  //
   // 键盘类 action（keypress/hotkey/type）不带坐标，Win32 又必须知道往哪个
   // 窗口发消息 —— 而后台注入**不会移动真实光标**，所以 GetCursorPos 拿到的是
   // **用户自己**的光标位置（很可能根本不在 agent 要操作的地方）。

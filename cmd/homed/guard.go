@@ -1,7 +1,6 @@
 //go:build linux
 
 // L0/L1/L2 三层回退恢复机制的核心：父守护 guard（Linux 专属）。
-//
 // 依赖 Linux 设施：syscall.Reboot / /etc 网络基线 / overlayfs 离线回滚 /
 // unix socket IPC / systemctl 重启。Windows 等平台不编译本文件，
 // 由 guard_windows.go 提供 no-op 桩，保证 cmd/homed 跨平台可构建。
@@ -101,17 +100,14 @@ func defaultGuardConfig(dataDir string) *guardConfig {
 		LastResortCfg: lastResortConfig{SnapshotBefore: true},
 	}
 	// ★ 必须在这里就把 YAML 字符串解析成 time.Duration。
-	//
 	// 于是 guard.yaml 一旦写坏（缩进错、半截内容），返回的 cfg 里
 	// heartbeatTimeout/heartbeatInterval/recovery.attemptTimeout 全是 **0**。
 	// 而 loadGuardConfig 开头正是 defaultGuardConfig(dataDir)，
 	// 唯一给这些字段兜底的只有 defaultGuardConfig —— 可它也只给了字符串。
-	//
 	// 后果不是「配置没生效」而是 **agent 装上就崩**：
 	// heartbeatStale(path, 0) 里 `time.Since(mtime) > 0` 恒为真，
 	// 任何心跳都被判陈旧 → guard 每轮都杀 worker → 无限重启。
 	// attemptTimeout=0 则让恢复 probe 立即超时 → L1 梯子必判失败。
-	//
 	// 判定标准：cmd/homed/（无自动守护，靠 review） 的
 	// 相关行为（配置损坏后仍须正值）。
 	parseDur := func(s string, def time.Duration) time.Duration {
@@ -258,11 +254,9 @@ func runGuard(dataDir string) {
 		switch outcome {
 		case workerCleanExit:
 			// ★ 先看 worker 有没有留下控制指令（用户点了关机）。
-			//
 			// 这条指令来自心跳文件：worker 在退出前最后几次心跳里写了
 			// `cmd=shutdown`。此时 worker 已经退干净，由 guard 决定
 			// "这次退出去该不该被 systemd 重新拉起"。
-			//
 			// 为什么要读心跳而不是让 worker 直接 systemctl stop：
 			//   · worker 是被守护方，自己停服务等于在父进程眼皮底下自杀
 			//   · 只有 guard 知道防护上下文（unit 名、当前是否 failback 中）
@@ -439,7 +433,6 @@ func heartbeatStale(path string, timeout time.Duration) bool {
 }
 
 // shouldKillStaleHeartbeat 在启动宽限期满后，才对陈旧心跳做杀进程判定。
-//
 // 纯函数，把 spawnWorkerOnce 里的决策抽出来便于判定标准覆盖。
 func shouldKillStaleHeartbeat(now, startupDeadline time.Time, hbPath string, timeout time.Duration) bool {
 	if now.Before(startupDeadline) {
@@ -483,20 +476,14 @@ func captureNetworkBaseline(dataDir string) {
 }
 
 // restoreProtectedFiles L1：把 agent 改坏的受保护系统文件还原到写前留档。
-//
 // ## 为什么这一步必须存在
-//
 // 但**没有任何代码读那份归档**：`RestoreFileFromBaseline` 零调用。
 // 于是留档在磁盘上越攒越多，agent 把 /etc 改坏之后却没有任何东西会还原它 ——"留了档、没人翻"比不留更糟，因为它让人以为有保险。
-//
 // ## 为什么清单从留档目录读，而不是事先列举要还原哪些文件
-//
 // 只有**真的被覆盖过**的受保护文件才会出现在留档目录里 —— 那本身
 // 就是"哪些文件被改过"的准确清单。事先列举要么漏（新插件写了个没预料到的
 // 路径），要么多（把一个从未被改的文件也"还原"，等于用旧内容覆盖用户的合法修改）。
-//
 // ## 失败策略
-//
 // 逐个还原、单个失败不中断：一个文件还不了（磁盘满、权限、父目录不可写）
 // 不该阻止其余文件还原。每一条都打日志 —— 静默跳过会让"没还原"伪装成
 // "本来就一致"。
@@ -611,13 +598,10 @@ func doLastResort(cfg *guardConfig) {
 }
 
 //	 # 要防的是什么
-//
 //	 doLastResort(restart_app) 会执行 `systemctl restart <unit>`。而启用 guard 的
 //	 标准做法正是让 systemd 管理 `homed --role=guard` —— 也就是说 **<unit> 就是
 //	 guard 自己所在的单元**。
-//
 //	 于是 spawnWorker 失败时形成死循环：
-//
 //		guard: doLastResort → systemctl restart homeagent
 //		       → SIGTERM 杀掉自己 → systemd 按 Restart=always 拉起新 guard
 //		       → 新 guard 再 spawn 失败 → 再自杀 ……
@@ -625,16 +609,11 @@ func doLastResort(cfg *guardConfig) {
 // 每轮都白跑一遍完整启动，且日志被刷爆。
 //
 //	 # 正确解法不是「换个单元名」
-//
 //	 换成别的服务（重启 llmsproxy 之类）语义完全不对——L2 的本意是
 //	 「重启我自己」。而 systemd 的 Restart=already(always) 已经提供了这件事：
-//
 //		guard 自行退出 == systemd 重新拉起 == 重启整个单元
-//
 //	 所以自指时应当**直接退出**，效果与 restart_app 完全等价，且没有自杀窗口。
-//
 //	 # 为何还要保留 restart_command
-//
 //	 两种部署形态都合法：
 //	  - systemd 管 guard（推荐）：自指 → 退出即可
 //	  - 别的守护器管 guard（如 supervisor/前台 shell）：此时 guard 不是
@@ -658,10 +637,8 @@ func doLastResortGuarded(cfg *guardConfig, unit string) {
 }
 
 // isSelfRestartCommand 报告 restart_command 是否会重启 guard 自己所在的单元。
-//
 // 只认 `systemctl … restart <unit>` 与 `systemctl … restart <unit>.service`
 // 两种形态；其它子命令（reload/restart-or-retry 等）不误判。
-//
 // unit 传空字符串时返回 false（检测不出来就别乱杀）。
 func isSelfRestartCommand(cmd []string, unit string) bool {
 	if len(cmd) == 0 || unit == "" {
@@ -684,7 +661,6 @@ func isSelfRestartCommand(cmd []string, unit string) bool {
 }
 
 // detectOwnSystemdUnit 返回 guard 自己所属的 systemd 单元名（如 "homeagent.service"）。
-//
 // 两个探测途径（都读 Linux 已有设施，不需额外依赖）：
 //  1. /proc/self/cgroup —— cgroup v2 下形如 /system.slice/homeagent.service
 //  2. $INVOCATION_ID —— 反查 /run/systemd/invocation/<id> 的符号链接名

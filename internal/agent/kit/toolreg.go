@@ -1,16 +1,11 @@
 package kit
 
 // toolreg.go —— **工具登记簿与执行**（独立于阶段管道）。
-//
 // ## 为什么从 StageHostType 里拆出来
-//
 // 它们唯一的共同点是"插件注册进来的东西"，而不是同一种能力：
-//
 //	阶段管道  跑的是"某一轮的前置/后置动作"，不产出工具、不被模型看见
 //	工具登记  ���的是"一个可被模型调用的名字 + schema + 执行体"
-//
 // ## 现在的关系
-//
 //	ToolRegistry    工具登记 + 执行（本文件）
 //	StageHostType   只做阶段管道（stagehost.go）
 //	两者在**内核装配点**通过 kstate 协作，谁也不持有谁。
@@ -27,7 +22,6 @@ import (
 )
 
 // ToolRegistry 是**插件工具**的登记簿与执行面。
-//
 // ★ 它只管"插件注册进来的工具"。基座自己的工具面（内核族 / IO 设备 /
 //
 //	registry 表）分别有各自的来源 —— 那三者由 `agent.PublicToolDefs` 合并，
@@ -110,7 +104,6 @@ func (r *ToolRegistry) GetToolDefs() []sdk.ToolDef {
 }
 
 // ToolDef 返回某个工具声明的**副本**（不存在 ⇒ nil）。
-//
 // 只需"是否存在 + 声明项"的热路径应改用 ConcurrencySafeOf / HasTool，
 // 避免结构体拷贝。需要完整声明（如 Cleaner）才用本方法。
 func (r *ToolRegistry) ToolDef(name string) *sdk.ToolDef {
@@ -245,7 +238,6 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 }
 
 // ExecuteToolCtx 执行工具，并把 ctx 交给**内核侧的执行体**。
-//
 // ctx 沿两条路生效，都不需要插件改代码：
 //   - 插件工具（proc 桥）：经 goroutine 本地 ctx 传给 CallContext，
 //     取消时向插件进程发 call.cancel；
@@ -253,9 +245,7 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 //
 // handler 本身仍是旧签名；它若不消费 ctx，行为与今天逐字一致。
 // callerAgentArgKey 是「本次调用的发起实例」的旁路键（§7.2）。
-//
 // ⚠️ 必须与 `internal/sdk/caller.go` 的 `callerAgentArgKey` **逐字一致**：那里是**读取方**（插件用 `sdk.CallerAgent(args)` 取），这里是**写入方**。
-//
 // ★ 为什么用 args 旁路键而不是加形参：`ToolHandler` 的签名是全仓插件共用的
 //
 //	SDK 契约，为一个内核侧事实改签名会让**所有**插件被迫重编。旁路键与
@@ -263,7 +253,6 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 const callerAgentArgKey = "\x00kernel.caller_agent\x00"
 
 // withCallerAgent 把实例身份放进一份**副本**（不改调用方的 map）。
-//
 // 空身份 ⇒ 原样返回：没有实例上下文时不该凭空造一个键出来
 // （插件侧读到空串即按"不裁剪"处理，那是既有契约）。
 func withCallerAgent(args map[string]interface{}, callerAgent string) map[string]interface{} {
@@ -308,7 +297,6 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 	}
 	// ★ 安全模块入向回填：这里是**插件工具调用的唯一入口**，
 	// 填在这里就覆盖了全部插件 —— 插件本身完全无感知。
-	//
 	// 为何必须填而不是拒绝：模型手上只有别名（它从未见过明文），
 	// 而插件需要真凭据。回填是二者之间唯一的通道。
 	if s := r.secretStore(); s != nil && args != nil {
@@ -331,12 +319,9 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 const executeCtxArgKey = "\x00kernel.execute_ctx\x00"
 
 // withExecuteCtx 把 ctx 绑定到本次调用上，随 goroutine 走。
-//
 // 实现见 proc/execctx.go：Go 没有 goroutine-local storage，这里用
 // **参数旁路**（在 args 里放一个不可见的私有键）把 ctx 带进执行栈。
-//
 // ★ 必须**复制**而不是原地写：
-//
 // 调用方（executeToolCallInner）收到的是 taskFrame 上那份 tc.Arguments，而工具执行在自己的 goroutine 里跑。
 // 超时/取消路径下，主 goroutine 会在goroutine 仍存活时继续读同一份 args —— 原地写就是数据竞争。
 //

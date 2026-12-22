@@ -430,11 +430,9 @@ func (e *StaticEmbedder) VectorizeClean(text string) SparseVector {
 }
 
 // EmbedTexts 是**批量**入口：一次输入 N 个句子，返回 N 个向量。
-//
 // ★ 为什么是批量而不是单发：内核侧退化成**无状态
 // call-reply** 之后，N 个句子的向量化是 N 个独立计算 —— 一次 call 拿到
 // 全部结果，调用方不再为每句话往返一次。索引一一对应，空串 ⇒ 空向量。
-//
 // 单发场景写 `EmbedTexts([]string{x})[0]`：语义与批量里的那一项完全相同
 // （同一分词、同一合成规则，只是外面套了个长度为 1 的循环）。
 func (e *StaticEmbedder) EmbedTexts(texts []string) []map[string]float64 {

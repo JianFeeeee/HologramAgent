@@ -2,7 +2,6 @@ package mainagent
 
 // 积压任务的**自动转投**：主 agent 长时间忙时，把排队中的任务改投给内核拉起的
 // 驻留子，并在原队列位置留一条"已转投"提示。
-//
 // 与设计文档 §7 的关系（**这是刻意的例外，必须显式记录**）：
 //   设计原文写「创建/销毁/回收/查看/发送是父可调用的原语；**决策在父的模型手里**——
 //   内核不替父决定」。本特性让**内核**主动创建并使用驻留子，属于对该原则的例外。
@@ -22,7 +21,6 @@ import (
 )
 
 // 默认参数。
-//
 // 为什么默认**关闭**：自动拉起是"内核替父做决策"，改变的是系统行为而非修 bug；
 // 且它会让日志/账单里凭空多出一个 agent 在干活。默认关闭、由部署方显式打开，
 // 与「显式才是特权」（scheduler.DefaultLevel 的同一条理由）一致。
@@ -47,10 +45,8 @@ func normalizedOffload(o OffloadOptions) OffloadOptions {
 }
 
 // offloadNotice 是替换被转投任务的那条提示的正文。
-//
 // 它必须**自己说清是系统做的**：用户看到队列里出现一条没人发过的消息时，
 // 唯一能解释这件事的就是这句话本身。
-//
 // 同时要说清"不必重复处理"：那些消息已由子 agent 回复（或已回复"忙碌中"），
 // 主 agent 再处理一遍会让用户收到重复回复。
 func offloadNotice(count int, residentID string) string {
@@ -63,7 +59,6 @@ func offloadNotice(count int, residentID string) string {
 }
 
 // sched.OffloadCandidate 是一条可被转投的排队任务。
-//
 // 只有**纯排队输入**（TaskQueued + KindInput）可转投：
 //   - 中断任务带级别语义（可能正在等待抢占时机），转投会打乱中断阶梯；
 //   - self 任务是内核内部记账（记忆整理等），与父的记忆面绑定，不能换 agent。
@@ -72,7 +67,6 @@ func offloadNotice(count int, residentID string) string {
 // 它与 pumpInbox 做的事一样，但**不要求 hasRoom**：pumpInbox 在队列满时
 // 会停下以保留背压，而转投场景恰恰是「队列空/不满、但输入堵在 channel 里」
 // （因为调度器正忙于执行任务、根本回不到 pumpInbox）。
-//
 // 队列上限仍由 enqueue 把关：满了就停下，超出的输入留在 channel 里。
 func (m *Module) drainInboxToQueue() {
 	for {
@@ -96,9 +90,7 @@ func (m *Module) drainInboxToQueue() {
 // 而是直接跨 agent 推原事件 —— 见 forwardInputToResident。
 
 // offloadPendingTasks 检查是否需要转投，需要则拉起/复用一个驻留子并搬运任务。
-//
 // 返回实际转投的任务条数（0 = 未触发/未转投）。
-//
 // ❗并发前提：本函数会被 offloadLoop 在**任务执行期间**调用（那正是它的意义），
 // 因此它与 schedulerLoop 是并发跑的。所有对队列的读写都经 scheduler 的锁，
 // 而"取走哪些任务"与"放回什么"都在同一次锁内完成，不存在丢任务的窗口。
@@ -141,7 +133,6 @@ func (m *Module) offloadPendingTasks(opts OffloadOptions) int {
 	}
 
 	// ④ 搬运：逐条投进子的 inputch。
-	//
 	// 注意这里**逐条转发原文**而不是打包成一条：任务本身带 Source/OutputChannel
 	// 等路由信息，打包会让子无法把回复发回正确的通道（qq 私聊 vs 群聊不同）。
 	var moved int
@@ -162,7 +153,6 @@ func (m *Module) offloadPendingTasks(opts OffloadOptions) int {
 	}
 
 	// ⑤ 在**原队列位置**留下提示。
-	//
 	// 为什么留在队列里而不是只记日志：队列顺序就是主 agent 接下来要处理的事；
 	// 用户看会话记录时，需要在这里就看到"那几条去哪儿了"，而不是去翻内核日志。
 	m.sched.RequeueFront([]sched.OffloadCandidate{
@@ -175,10 +165,8 @@ func (m *Module) offloadPendingTasks(opts OffloadOptions) int {
 }
 
 // forwardInputToResident 把一条输入**原文**投给指定驻留子的队列。
-//
 // ❗必须推**原事件**（DeliverRouted），不能重建：原事件带 ResponseCh，而 cli / a2a / webui 这些**同步**调用方正阻塞等它。
 // 重建事件（如用InjectInputTo）会把 ResponseCh 丢掉 ⇒ 任务被子处理完、调用方却永远收不到回执。
-//
 // 用排队语义（isInterrupt=false）：转投的是"待办工作"，不是"打断子"。
 func (m *Module) forwardInputToResident(residentID string, evt *agentIO.InputEvent) error {
 	// 带上来源线索（不重建事件，只补充 payload，保留 ResponseCh/RequestID）。
@@ -197,7 +185,6 @@ func (m *Module) forwardInputToResident(residentID string, evt *agentIO.InputEve
 }
 
 // ensureOffloadResident 返回一个可用于转投的驻留子 id，必要时拉起一个新的。
-//
 // 复用规则：优先复用"内核为转投而建"且仍 running、还没满的驻留子；
 // 都不可用时（在 MaxResidents 内）新建一个。
 func (m *Module) ensureOffloadResident(opts OffloadOptions) (string, error) {
@@ -249,11 +236,9 @@ func (m *Module) ensureOffloadResident(opts OffloadOptions) (string, error) {
 }
 
 // offloadTaskPrompt 是转投专用驻留子的**分诊职责**说明。
-//
 // 为什么必须给：不给的话子完全不知道自己为什么存在（只知道自己是"小宅"），
 // 拿到一条转投消息时不知道它是"用户正在等回复的请求"，
 // 也不知道自己只有两条路可走（直接办 / 报忙碌）。
-//
 // 用户的定位：这不是"内核替父决定"，而是**及时反馈** ——
 // 主 agent 忙时不该让用户干等。
 // 子的职责是**分诊**（triage）：
@@ -303,7 +288,6 @@ func (m *Module) residentTempPath(id string) string {
 }
 
 // syntheticEvent 造一条"内核自己发的"输入事件（用于队列里的转投说明）。
-//
 // Source 取 kernel：这条消息不是任何用户发来的，日志与用户界面里都应看得出。
 // 不带 ResponseCh：没有同步调用方在等它（它只是给主 agent 看的一句说明）。
 func (m *Module) syntheticEvent(text string) *agentIO.InputEvent {
@@ -325,18 +309,14 @@ func sortStrings(s []string) {
 }
 
 // offloadLoop 周期性检查「主 agent 是否被长任务占住 + 是否有积压」。
-//
 // 为什么必须是**独立 goroutine**而不是 schedulerLoop 里的一步：
-//
 //	schedulerLoop 是**同步执行**任务的（executeNewTask 会一直阻塞到任务结束），
 //	所以「正忙」期间它根本不会回到循环顶部 —— 把检查放在那里等于永不触发。
 //	这正是本特性存在的理由（主 agent 忙时无人处理积压），不能在实现上重犯。
-//
 // 检查间隔取 BusyAfter 的 1/5（不低于 1 秒）：保证在跨过阈值后能在合理时间内
 // 触发，又不至于空转打日志。
 
 // elderKind 是"能承接积压任务的子类型"。
-//
 // ★ 这是**能力声明**，不是基座知识：转投用的是驻留子（长期驻扎、残余可回灌），
 //
 //	rt 是实时通话、worker 是一次性子任务，都不承接。类型名与它注册的
@@ -344,7 +324,6 @@ func sortStrings(s []string) {
 const elderKind = "resident"
 
 // spawnResidentViaAdmin 走**唯一协议**创建驻留子（不 import 类型包）。
-//
 // ★ 主 agent **不认识** resident 包：它只构造一个 admin_child 请求，
 //
 //	由内核按 type 查表调 `Descriptor.Construct` —— 与模型发起的调用同一条路。

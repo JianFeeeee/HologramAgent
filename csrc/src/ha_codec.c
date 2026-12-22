@@ -8,7 +8,7 @@
  *   4. **截断提前短路**：数满 keep 个 rune 立即返回，不扫完整串。
  *   5. **截断返回字节数**而非字符串：结果必然是输入前缀，调用方自己切片。
  *
- * 初版的三个反例（实测代价，见 docs/zh/c-core/llm-orchestration-c.md §7.1）：
+ * 初版的三个反例：
  *   - Go 侧 C.CString（malloc+拷贝）＋ C 侧 strlen，单这一项约 75ns，
  *     而 cgo 边界本身仅约 32ns —— 即 **82% 的开销是自找的**，不是 cgo 的成本。
  *     初版由此得出「C 比 Go 慢」的结论是错的。
@@ -23,9 +23,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* ---------------------------------------------------------------- */
 /* 大小写不敏感的子串匹配                                            */
-/* ---------------------------------------------------------------- */
 
 /* 只折 ASCII 字母；非 ASCII 字节原样（与 Go strings.ToLower 对模型名的
  * 实际效果一致——模型名都是 ASCII，中文/日文字节不受 ToLower 影响）。 */
@@ -87,9 +85,7 @@ static int mv_contains(const model_view *v, const char *sub) {
     return v->folded ? contains(v->p, v->n, sub) : contains_ci(v->p, v->n, sub);
 }
 
-/* ---------------------------------------------------------------- */
 /* 模型上下文窗口推断                                                */
-/* ---------------------------------------------------------------- */
 
 int ha_codec_model_context_window(const char *model, size_t model_len) {
     if (model == NULL || model_len == 0) {
@@ -169,9 +165,7 @@ int ha_codec_model_context_window(const char *model, size_t model_len) {
     return HA_CODEC_CONTEXT_WINDOW_UNKNOWN;
 }
 
-/* ---------------------------------------------------------------- */
 /* UTF-8 解码（与 Go utf8.DecodeRuneInString 逐值等价）               */
-/* ---------------------------------------------------------------- */
 
 /* 返回 s[0] 起始字符的字节长度（1..4）。
  *
@@ -241,11 +235,12 @@ static inline size_t utf8_char_len(const char *s, size_t remaining) {
     return 1; /* 0xF5..0xFF：无效 */
 }
 
-/* ASCII 批量扫描：返回从 text[i] 起连续 ASCII 的字节数（扫到串尾）。
+/*
+ * ASCII 批量扫描：返回从 text[i] 起连续 ASCII 的字节数（扫到串尾）。
  *
  * ★ 字（word）级探测：一次读 8 字节，用单条掩码判断「8 字节是否全为 ASCII」。
- *   逐字节比较会让 1KB ASCII 明显慢于纯 Go（后者内部有 8 字节快路径）。
- *   实测：逐字节版 ascii_1k 约 2318ns（比 Go 慢 7×），改字级后大幅收敛。 */
+ * 逐字节比较会让 1KB ASCII 明显慢于纯 Go（后者内部有 8 字节快路径）。
+ */
 #define HA_HIGH_BITS 0x8080808080808080ULL
 
 static size_t ascii_run(const char *text, size_t i, size_t len) {
@@ -264,9 +259,7 @@ static size_t ascii_run(const char *text, size_t i, size_t len) {
     return j - i;
 }
 
-/* ---------------------------------------------------------------- */
 /* token 估算                                                        */
-/* ---------------------------------------------------------------- */
 
 int ha_codec_estimate_tokens(const char *text, size_t text_len) {
     if (text == NULL || text_len == 0) {
@@ -309,9 +302,7 @@ int ha_codec_estimate_tokens(const char *text, size_t text_len) {
     return (int)t;
 }
 
-/* ---------------------------------------------------------------- */
 /* 按 token 预算计算应保留的字节数                                    */
-/* ---------------------------------------------------------------- */
 
 size_t ha_codec_truncate_by_tokens(const char *text, size_t text_len,
                                    int max_tokens) {
@@ -347,9 +338,7 @@ size_t ha_codec_truncate_by_tokens(const char *text, size_t text_len,
     return text_len; /* 未超预算：整串都留 */
 }
 
-/* ---------------------------------------------------------------- */
 /* ABI 自述                                                          */
-/* ---------------------------------------------------------------- */
 
 int ha_codec_abi_version(void) {
     return HA_CODEC_ABI_VERSION;

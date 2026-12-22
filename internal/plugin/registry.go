@@ -60,7 +60,6 @@ type PluginToolCleaner interface {
 }
 
 // PluginStageCleaner 摘除插件注册的 stage handler，由 StageHost 实现。
-//
 // 与 PluginToolCleaner 分开是为了向后兼容：旧 toolCleaner 实现（测试替身）
 // 只有 UnregisterPluginTools，经类型断言取 stage 能力，取不到则跳过。
 type PluginStageCleaner interface {
@@ -73,16 +72,13 @@ type Registry struct {
 	kernelCtl sdk.KernelControlAPI
 
 	// promptSections 是插件声明式系统提示词段的注册表（内核级共享）。
-	//
 	// ★ 与 tools / stages 同属"插件注册进来的事实"，由 plghost **内建并持有**
 	//   （见 NewRegistry）。plugin-host 模块只把它按设施名 Provide 出去
 	//   （FacPromptSections），基座与 SDK 都从那里取 —— 不再由外部造表再注回。
 	promptSections *promptsec.Registry
 
 	// secretStore 是**变量库**（凭据别名），供 sdk.SecretsAPI 桥接。
-	//
 	// 现在由 plugin-host模块从 ks.Security 取出来注入。
-	//
 	// nil 合法：未启用安全模块时 SecretsAPI.Available() == false。
 	secretStore *security.Store
 
@@ -126,14 +122,12 @@ type Registry struct {
 	stageHost  sdk.ToolSource
 
 	// deviceAuth 回答"设备 deviceID 是否已授权给当前 agent"（D4）。
-	//
 	// 由 bootstrap 在 agent 建好之后注入（registry 本身早于 agent 构造，
 	// 所以这里存的是**晚绑定**的闭包）。为 nil 时 ToolAPI.CanUse 对
 	// 设备工具放行 —— 保持存量行为不变。
 	deviceAuth func(deviceID string) bool
 
 	// kernelCfg 是**内核装配期的配置注入**（§7.6：消除 stagehost 的包级全局）。
-	//
 	// cli socket 路径、webui 监听地址这类"内核知道、插件要用"的值，
 	// 之前经 `cli.DefaultSocket = ...` / `webui.SetListenOverride(...)`
 	// 写进插件的包级变量 —— 那条路让内核模块必须 import 每个插件（分层倒挂），
@@ -146,24 +140,18 @@ type Registry struct {
 	allowlist     map[string]bool
 
 	// grants 是 per-agent 授权声明（agentID → 插件/工具三档）。
-	//
 	// 由 SetGrant / ClearGrant 写（**唯一写者 = 主 agent 的 admin_child**），
 	// 由 VirtualPlugins 返回的虚拟管理器读。与插件表共用 r.mu。
 	grants map[string]*Grant
 
 	// runtimeStopped 是**运行态**关闭门（设计 §2.6.7.3）。
-	//
 	// ## 与 knownDisabled / disabled_plugins 的区别（关键）
-	//
 	//   disabled_plugins（配置）  = 持久禁用："是否**允许**加载"，跨重启保留
 	//   runtimeStopped（本字段）  = 运行态关闭："这一次不想让它跑"，**不**持久
-	//
 	// ## 为什么必须是两个门而不是一个
-	//
 	// 所以需要一条**只改运行态**的路径。清除条件也不同：
 	//   · 持久禁用由"启用"清除（用户级决定）
 	//   · 运行态关闭由"启动"清除（会话级决定，重启自然复位）
-	//
 	// ★ 不持久是本设计的**有意选择**：运行态关闭 = "这一次不跑"，
 	// 不是"以后都不跑"。若它持久，agent 关掉一个插件后就再也没法让它
 	// 随内核起来 —— 那正是要修的毛病。
@@ -174,13 +162,11 @@ type Registry struct {
 	pluginHashes map[string]string
 
 	// procHost 是**全部子进程插件共享的那一块** StageContext 段（§3.3/§3.4）。
-	//
 	// 懒创建（首个 .bin 插件加载时），随内核存活。
 	procHostMu sync.Mutex
 	procHost   *proc.Host
 
 	// pluginChannels 记录每个插件注册过哪些 IO 通道（输出 device + 输入通道）。
-	//
 	// 不记的后果：子进程插件崩溃后它的 output device 仍在 IOManager 里，
 	// 模型依旧看到 output_send__<ch> 并调用，只能拿到 ErrProcessExited；
 	// 重启时 RegisterDevice 又因同名已存在而报 already registered，
@@ -189,7 +175,6 @@ type Registry struct {
 	pluginChannels map[string]*pluginChannelSet
 
 	// procCrashes 记录子进程插件的崩溃频次，防止崩溃循环无休止重启。
-	//
 	// 与 agent 侧 plugin_health 并存而非重复：后者只能看到工具调用路径上的
 	// panic，进程级退出（signal: killed / OOM / 自身 exit）根本不经那里。
 	crashMu     sync.Mutex
@@ -217,7 +202,6 @@ type procCrashRecord struct {
 }
 
 // pluginChannelSet 是单个插件注册过的通道**声明**。
-//
 // ★ 它不再只是"名字集合"：设备/通道的**事实**由 plghost 持有（插件注册
 //
 //	进来的东西归它），device 经虚拟插件管理器**拉取**这些声明后自己去建
@@ -253,9 +237,7 @@ func NewRegistry() *Registry {
 }
 
 // SetIOManager 注入设备与通道管理器 —— **只在自身还没有时**生效。
-//
 // # 为什么是"只补不换"（§7.5）
-//
 // IOManager 归 device 创建（第 7 层），Init 时注入 plghost 供 SDK 晚绑定（见 device/mod.go）。
 func (r *Registry) SetIOManager(iom *agentIO.IOManager) {
 	if r == nil || iom == nil {
@@ -315,7 +297,6 @@ func (r *Registry) SetBaseAPIKey(key string) {
 }
 
 // kernelControlAllowed 决定某个内置插件能否拿到内核重启/关机通道。
-//
 // ★ 为什么必须白名单，而不是"有就给"：
 //
 //	这条通道能让**整个服务停下来**（关机后不会自己回来）。
@@ -329,9 +310,7 @@ var kernelControlAllowed = map[string]bool{
 }
 
 // kernelRestartAllowed 是**仅重启**授权（不含关机）。
-//
 // ## 为什么必须把这两件事分开
-//
 // 完整通道的两个动作危险程度差一个量级：
 //
 //	RequestKernelRestart   guard 用磁盘上的二进制重拉 ⇒ 几秒后自己回来，**可恢复**
@@ -339,7 +318,6 @@ var kernelControlAllowed = map[string]bool{
 //
 // 而 kernel_update 的收尾只需要"重拉"：新二进制已经换好了，不重启等于升级
 // 永远不生效 —— 更糟的是 pending 标记会在下次启动时被判"未确认"并**回滚**。
-//
 // ⇒ 给 pluginmgr 一个**去掉关机**的通道。攻击面因此限于"能让服务重启"，
 //
 //	而不是"能让服务消失"。
@@ -359,7 +337,6 @@ func (r restartOnly) RequestKernelShutdown(reason string) error {
 }
 
 // SetKernelControl 注入内核重启/关机通道（由 cmd/homed 装配时调用）。
-//
 // ★ 为何用 setter 而不是构造参数：internal/plugin 不能 import cmd/homed
 //
 //	（那是反向依赖，且 cmd 包不可被 import）。用接口 + setter 打破方向。
@@ -393,7 +370,6 @@ func (r *Registry) SetKernelControl(k sdk.KernelControlAPI) {
 }
 
 // kernelControlFor 按插件名决定是否授予内核控制通道。
-//
 // 未在白名单里的插件拿到 nil —— SDK 侧 KernelControl() 返回 nil，
 // 调用方（插件自己）必须判 nil 并如实告知用户"当前环境不支持"。
 func (r *Registry) kernelControlFor(name string) sdk.KernelControlAPI {
@@ -404,11 +380,9 @@ func (r *Registry) kernelControlFor(name string) sdk.KernelControlAPI {
 }
 
 // kernelControlForCtl 是 kernelControlFor 的**无锁内核**：给定已快照的 ctl 决定授权。
-//
 // 拆出来的原因：buildSDK 要在**一次** RLock 里取走整组依赖（见 snapshotDeps），
 // 不能再回头单独取锁 —— RWMutex 不可重入，持锁再 RLock 在写者排队时会自锁。
 // lazyKernelControl 是**晚绑定**的内核控制通道。
-//
 // 它不持有具体实现，只持有 registry：每次调用时按授权表重新解析。
 // 这样"插件先启动、通道后注入"不会丢能力，而授权仍由
 // kernelControlAllowed / kernelRestartAllowed 决定（不因晚绑定放宽）。
@@ -447,7 +421,6 @@ func (r *Registry) currentKernelControl() sdk.KernelControlAPI {
 }
 
 // kernelControlFor 给插件返回**晚绑定**控制通道。
-//
 // 返回非 nil 即表示"该插件按授权表**可能**有这个能力"——真正的授权仍在
 // 每次调用时按 kernelControlForCtl 复核（所以晚绑定不放宽任何权限）。
 func kernelControlFor(name string, r *Registry) sdk.KernelControlAPI {
@@ -473,7 +446,6 @@ func kernelControlForCtl(ctl sdk.KernelControlAPI, name string) sdk.KernelContro
 // 现在路径只剩一条，没有第二个注入点能忘。
 
 // agentTypeRegistrarFor 给某个插件返回类型注册面（**只有内置插件能拿到**）。
-//
 // 返回 nil ⇒ 插件的 `s.AgentTypes().Register(...)` 会响亮失败
 // （`errAgentTypeUnavailable`），而不是静默成功。
 func (r *Registry) agentTypeRegistrarFor(pluginName string) (sdk.AgentTypeRegistrar, sdk.AgentTypeUnregistrar) {
@@ -490,11 +462,9 @@ func (r *Registry) agentTypeRegistrarFor(pluginName string) (sdk.AgentTypeRegist
 		return nil, nil
 	}
 	// ★ 闭包化身份 + **经 eventbus 推送**：
-	//
 	//	「插件只是把对应的回调与每个事件对应的处理函数注册进去作为一个
 	//	  参数结构体传给 sdk 接口，**由 plghost 通过 eventbus 推到内核**，
 	//	  内核再按照契约组装，而不是直接引用 agent 包」
-	//
 	// 所以这里**不直接调组装器**：组装归内核模块（kernelmod/agenttype），
 	// 本注册表只负责"以插件身份把声明发出去"。插件名在这里绑定
 	// （插件不能冒充别的插件）。
@@ -572,7 +542,6 @@ func (r *Registry) SetStageHost(sh sdk.ToolSource) {
 }
 
 // SetDeviceAuthQuery 注入"设备是否已授权"的查询（D4）。
-//
 // 由 bootstrap 在 agent 构造完成后调用。
 func (r *Registry) SetDeviceAuthQuery(fn func(deviceID string) bool) {
 	r.mu.Lock()
@@ -606,27 +575,19 @@ func (r *Registry) allowlistAllows(name string) bool {
 }
 
 // ─────────────────── per-agent 授权表（插件级 / 工具级三档） ───────────────────
-//
 // ## 为什么在**真实 plghost** 里
-//
 // 授权是「某个插件对某个实例可不可用」的事实，而"有哪些插件"的事实只在
 // 这里。拆到另一个模块就要维护两份插件清单，两份迟早不一致。
-//
 // ## 为什么一把锁够
-//
 // 只有**被选为主 agent 的实例**会调 admin_child（`registry.Meta.MayOffload`
 // 只给了 mainagent），所以写者唯一；其余全是读者。`r.mu` 已存在，授权表
 // 与插件表共用它即可。
-//
 // ## 与 SetLoadAllowlist 的区别（不要混）
-//
 //	SetLoadAllowlist  = "允许**加载**哪些插件"（failback 受限启动，全局、持久）
 //	SetGrant          = "某个**实例**能用哪些插件/工具"（运行期、per-agent）
-//
 // 两者方向不同：前者决定进程里有没有这个插件，后者决定实例看不看得见它。
 
 // SetGrant 写入（或替换）某实例的授权声明。
-//
 // 空 Grant（三档全空）合法 = 不裁剪。实例销毁时应调 ClearGrant 清掉，
 // 否则表里会积累已消失实例的记录。
 func (r *Registry) SetGrant(agentID string, g Grant) {
@@ -657,7 +618,6 @@ func (r *Registry) ClearGrant(agentID string) {
 }
 
 // publishGrantUpdate 发布"某实例的可见面变了"（订阅者据此重拉虚拟管理器）。
-//
 // ★ 为什么走总线而不是直接调各实例：plghost 不认识 agent 类型、也不该认识。
 //
 //	事件是既有职责链（与 skill_detected / tools_ready 同一套），
@@ -669,7 +629,6 @@ func (r *Registry) publishGrantUpdate(agentID string) {
 }
 
 // publishPluginsChanged 是插件可见面变化的**唯一发布口**。
-//
 // 插件生命周期（加载/卸载/重载/崩溃/启停）与授权变更都从这里走：
 // 对实例而言后果一致 —— 它看到的表要重算。
 func (r *Registry) publishPluginsChanged(agentID, reason, pluginName string) {
@@ -697,7 +656,6 @@ func (r *Registry) publishPluginsChanged(agentID, reason, pluginName string) {
 }
 
 // GrantOf 返回某实例的授权声明（不存在 ⇒ 零值 + false）。
-//
 // 唯一事实源是 `r.grants`（由 `SetGrant` / `ClearGrant` 写，创建期由`registry.Instantiate` 经窄接口转交六档授权）。
 func (r *Registry) GrantOf(agentID string) (Grant, bool) {
 	if r == nil || agentID == "" {
@@ -900,11 +858,9 @@ func (r *Registry) stageHostOrNil() sdk.ToolSource {
 
 func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 	// ★ 依赖快照。
-	//
 	// 为什么必须**一次取齐**而不是用 r.xxx 逐个裸读：
 	// 这批字段由 Set* 在装配期注入，而 buildSDK 在插件加载时同理并发执行；
 	// 每个 r.xxx 各自裸读 = 每个都是一处数据竞争。
-	//
 	// 为什么不在整个 buildSDK 外面套一把 RLock：下面的闭包（regOutput 等）
 	// 只在**插件 Start 期间**才被调用，而 Start 本身可能在持锁区外跑很久；
 	// 持着 registry 读锁跨用户代码要冒死锁风险（插件回调进内核注册面）。
@@ -948,10 +904,8 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 	agentTypeReg, agentTypeUnreg := r.agentTypeRegistrarFor(name)
 
 	// ★ 下面三个注册回调**只记录声明**，不动 IOManager：
-	//
 	//   「把 iomanager 持有的插件相关逻辑还给 plghost，iomanager 只是面向
 	//     plghost 的虚拟插件管理器的部分高层抽象（由 device 负责）」
-	//
 	// 所以 plghost 记"插件注册了什么"（ChannelDecl），device 经**虚拟插件管理器对象**拉这份声明，自己往 IOManager 建表。
 	regOutput := func(chName string, caps int, desc string, def sdk.ChannelDef, handler sdk.ToolHandler) error {
 		// ★ Def.Realtime ⇒ 补上 CapRT 位（SDK 声明 → 内核能力位）。
@@ -979,7 +933,6 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 	}
 
 	// regChannel：**完整设备声明**（替代 SDK 直接 iom.RegisterDevice）。
-	//
 	// ★ 只记声明，不碰 IOManager —— 与 regOutput/regInput 同一条纪律。
 	regChannel := func(chName string, dev agentIO.Device) error {
 		if dev == nil {
@@ -1044,7 +997,6 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 		//   "那个实例看得见哪些插件"，自己不判。
 		SourceVis: r,
 		// ★ 晚绑定。
-		//
 		// 依赖图保证不了"main 里某一行先于插件启动"，所以不能靠调整顺序，
 		// 只能让插件拿到**解析器**：调用那一刻再取真实通道。
 		KernelControl: kernelControlFor(name, r),
@@ -1174,9 +1126,7 @@ func pluginEntryHash(plgDir string) string {
 }
 
 // maybeAutoDisableIncompatible 在内核/插件版本不兼容时**持久禁用**该插件。
-//
 // ## 为什么需要它（OTA 场景）
-//
 // 内核升级只换二进制（不重编插件）。换完之后，用旧 SDK 编的插件会在握手
 // 时被判主版本不匹配而启动失败。若只是 `log.Printf` 后返回 false：
 //
@@ -1185,11 +1135,8 @@ func pluginEntryHash(plgDir string) string {
 //	· 没有任何地方告诉用户"该重编还是该卸载"。
 //
 // 所以这里把它**持久禁用**并**写下原因**，让展示层能直接说清楚。
-//
 // ## 为什么只认"版本不兼容"这一类
-//
 // 其它启动失败（端口被占、配置缺失、插件崩溃）都是**可能自愈**的临时或环境问题。
-//
 // 返回 true 表示已写入持久禁用。
 func (r *Registry) maybeAutoDisableIncompatible(name string, err error) bool {
 	if err == nil || !isVersionIncompatibleErr(err) {
@@ -1208,13 +1155,12 @@ func (r *Registry) maybeAutoDisableIncompatible(name string, err error) bool {
 	r.knownDisabled[name] = true
 	r.mu.Unlock()
 	// 用 Info 而不是 Printf：这是**状态变更**，不是过程日志。
-	log.Printf("[plugin] AUTO-DISABLED %s: %s（已写入禁用配置，跨重启保留；重编插件或手动启用即可恢复）",
+	log.Printf("[plugin] AUTO-DISABLED %s: %s (written to disabled config, persisted across restarts; recompile plugin or enable manually to recover)",
 		name, reason)
 	return true
 }
 
 // isVersionIncompatibleErr 判定错误是否为"主版本不匹配"。
-//
 // 判定标准用错误文案里的稳定片段，而不是新引入错误类型：握手错误从
 // proc 包穿过多层包装传上来，改成类型化错误要动 process.go 的返回契约，
 // 而那些错误同时被别的调用方消费。这里只做**窄**判定——认不出就不自动禁用，
@@ -1238,10 +1184,8 @@ func (r *Registry) loadOne(plgDir, name string) bool {
 		return false
 	}
 	// ② 运行态关闭门（设计 §2.6.7.3）。
-	//
 	// 与上面的持久禁用门**分开**：持久禁用由"启用"清除，运行态关闭由
 	// "启动"清除。复用一个门就会让"临时关一下"变成"以后都不自启"。
-	//
 	// 注意这一条也挡住 loadPlugins 的启动扫描 —— 若插件在启动前就被
 	// 运行态关闭（理论上不会，但保持语义一致），它不该被拉起。
 	if r.isRuntimeStopped(name) {
@@ -1329,7 +1273,6 @@ func (r *Registry) runStopHandlers(name string) {
 }
 
 // stageRegistrarFor 取带归属的 stage 注册入口。
-//
 // r.regStage 是 cmd/homed 注入的闭包（无插件名参数），而 stageHost 本体同时
 // 以 sdk.ToolSource 存在 r.stageHost 上。能取到 RegisterStageFor 时就直接用它，
 // 否则退回无归属注册（测试替身、旧集成方）。
@@ -1354,10 +1297,8 @@ func stageRegistrarForSource(sh sdk.ToolSource) (func(plugin string, stage sdk.S
 }
 
 // warnOutputOnlyChannels 在插件 Start 结束后，报告"只声明了出站、没有入站声明"的通道。
-//
 // 为什么放在 Start 之后：声明顺序自由（先出站后入站很常见），注册时刻的状态
 // 判不出意图。这里看的是**插件最终声明了什么**，因此不会误报 qq 这种写法。
-//
 // 注：这类通道内核已兜底登记 inputch（功能可用），告警只是提醒插件作者把意图写明。
 func (r *Registry) warnOutputOnlyChannels(plugin string) {
 	r.channelsMu.Lock()
@@ -1380,11 +1321,9 @@ func (r *Registry) warnOutputOnlyChannels(plugin string) {
 
 // noteChannel 记住插件注册了哪个通道，供卸载/崩溃时摘除。
 // forgetChannel 把某个通道从"本插件注册过哪些通道"的记账里摘掉（注销通道时用）。
-//
 // 不摘的话 status 的 channels 列表与 input_channels 视图会一直列着已死通道，
 // 模型会以为它还在（远程设备掉线后尤其明显）。
 // PluginOfChannel 返回注册某通道的插件名（未登记 ⇒ ""）。
-//
 // ★ 这是"IOManager 去插件化"的配套：
 //
 //	`InputChannel` 不再带 `Plugin` 字段 —— "谁注册的"是 plghost 的事实。
@@ -1425,7 +1364,6 @@ func (r *Registry) noteDeclIfAbsent(d ChannelDecl) {
 }
 
 // ChannelDecls 返回**全部通道声明**（device 经虚拟插件管理器拉取用）。
-//
 // ★ 这是 plghost → device 的**单向**数据流：plghost 只交出"插件注册了什么"，
 //
 //	device 拿到后自己建 IOManager 的表。plghost 不碰 IOManager。
@@ -1507,7 +1445,6 @@ func (r *Registry) noteDecl(d ChannelDecl) {
 }
 
 // releasePluginChannels 摘除插件注册过的全部 IO 通道，返回摘除的通道名。
-//
 // 必须做：不摘除则 ① 模型仍看得到 output_send__<ch> 却永远失败；
 // ② 插件重启时 RegisterDevice 报 already registered，新进程的通道注不上，
 // 通道永久指向已死进程的闭包。
@@ -1538,7 +1475,6 @@ func (r *Registry) releasePluginChannels(plugin string) []string {
 }
 
 // detachPlugin 把插件在内核侧的全部注册面摸干净：工具 + stage handler + IO 通道。
-//
 // 这是「卸载一个插件」的完整含义。之前各路径（Disable/Reload/Remove/
 // StopAndUnload）只调 UnregisterPluginTools，漏了 stage 与通道两项，
 // 子进程崩溃路径更是三项都没做。
@@ -1557,11 +1493,9 @@ func (r *Registry) detachPlugin(name string) {
 		r.publishPluginsChanged("", "channel-release", name)
 	}
 	// 释放**反代声明**。
-	//
 	// 更糟的是重载：新版插件换个 Host，旧声明不消失 ⇒ 两条都留在表里，
 	// 旧 Host 那条永远 502。这类残留**没有任何退出路径**（表按插件名删，
 	// 只有 Clear 能删）。
-	//
 	// 与 tool/stage/channel 的摘除放同一处：它们都是"插件注册面"的一部分，
 	// 漏一处就是一类静默残留。
 	if n := sdk.ClearBuiltinProxyDefs(name); n > 0 {
@@ -1588,9 +1522,7 @@ func (r *Registry) StopAll() {
 	r.shuttingDown.Store(true)
 
 	// 取插件快照后**立即释放 registry 锁**，再并行停。
-	//
 	// 为何必须并行：串行时最坏耗时 = Σ(每个插件) = 5s(plugin.stop 调用)+ 5s(等退出) + 2s(收割) = 12s；线上有 23 个子进程插件，即 276s，而 systemd 只给 90s ⇒ 关停必然 timed out 然后 SIGKILL。
-	//
 	// 为何先释放锁：p.Stop() 会触发 markExited → onExit → ReclaimOwner，
 	// 那条链要读共享内存段。持着 registry 锁并行跑，若某插件的 onExit
 	// 回调需要拿 registry 锁（如摘通道），就是自死锁。
@@ -1609,7 +1541,6 @@ func (r *Registry) StopAll() {
 	}
 	// 关停时摘掉所有随包 skill：进程要退出，留下 skill 会让下次启动
 	// 出现"索引里有、插件却没起"的错位（尤其插件被配置禁用时）。
-	//
 	// ★ 必须用**不加锁**的路径：此处 r.mu 是写锁，而 RemoveBuiltinSkill →
 	// skillDirOf 要取 RLock ⇒ 自死锁。
 	// 直接读 r.dataDir（已在锁内）并调纯函数 skillDirFrom。
@@ -1623,7 +1554,6 @@ func (r *Registry) StopAll() {
 	r.mu.Unlock()
 
 	// 并行停：每个插件一个 goroutine，等全部完成。
-	//
 	// ★ 不 catch Stop 的 panic：「内置插件永远不崩溃，崩溃就说明没有达到上线标准」。
 	var wg sync.WaitGroup
 	for _, t := range stoppers {
@@ -1700,10 +1630,8 @@ func (r *Registry) Reload(dir string) (string, error) {
 }
 
 // LoadOneDir 加载**单个**插件目录（供按 syncbus 分阶段启动的调度器使用）。
-//
 // 与 Load(dir) 的区别：Load 扫描整个目录并加载所有插件；
 // 本方法只加载指定的那一个，让调用方（调度器）能控制**时机**。
-//
 // 复用 loadOne 的全部语义（禁用门、运行态门、工厂查找、握手超时……），
 // **不绕过**任何既有机制 —— 分阶段启动不该是本设计的特权路径。
 func (r *Registry) LoadOneDir(plgDir, name string) error {
@@ -1717,10 +1645,8 @@ func (r *Registry) LoadOneDir(plgDir, name string) error {
 }
 
 // LoadSkipping 加载目录下**除 skip 之外**的全部插件（供分阶段启动的"兜底"路径）。
-//
 // 语义与 Load(dir) 一致，只是把交给调度器的插件排除掉（它们由调度器按
 // 依赖就绪情况拉起），避免"调度器还没轮到、Load 先把它们全拉了"。
-//
 // ★ 这个排除是分阶段启动能生效的关键：若不做，Load 的全量扫描会把
 // 所有插件（含声明了依赖的）立刻加载，调度器就无事可做了。
 func (r *Registry) LoadSkipping(dir string, skip map[string]bool) error {
@@ -2000,7 +1926,6 @@ func (r *Registry) IsPluginDisabled(name string) bool { return r.isDisabled(name
 
 func (r *Registry) DisablePlugin(name, by string) error {
 	// ★ 自锁守卫（与 StopPlugin 同一类，设计 §2.6.7.4）。
-	//
 	// 持久禁用 pluginmgr 比运行态关闭更糟：agent 从此**永远**失去插件管理能力
 	// （重启也不恢复）。虽然 CLI/webui 可人工解禁，但 agent 侧是死锁。
 	if err := r.refuseSelfLock(name, "禁用"); err != nil {
@@ -2063,7 +1988,6 @@ func (r *Registry) IsRuntimeStopped(name string) bool { return r.isRuntimeStoppe
 func (r *Registry) IsPluginRuntimeStopped(name string) bool { return r.isRuntimeStopped(name) }
 
 // StopPlugin 是**运行态**关闭：现在停掉，但**不改任何持久状态**（设计 §2.6.7.4）。
-//
 // ## 与 DisablePlugin 的区别（这是本方法存在的全部理由）
 //
 //	DisablePlugin  ⇒ 停掉 + 写 disabled_plugins（**持久**）
@@ -2071,13 +1995,10 @@ func (r *Registry) IsPluginRuntimeStopped(name string) bool { return r.isRuntime
 //
 // 用户场景："我只是想临时关掉它看现象" —— 用 DisablePlugin 会顺带把
 // 开机自启也关掉，用户下次开机会发现"怎么不启动了"。
-//
 // ## 为何拒绝关闭"插件管理自身"
-//
 // pluginmgr 被关掉后，agent 就**失去了插件管理能力**，而重新启动它
 // **只能靠插件管理工具** —— 鸡生蛋，自锁且无解。
 // 所以这条必须在**内核层面**拦死，不能靠 agent 自觉（agent 可以犯错）。
-//
 // 同理拒绝 webui：它是人机界面，关掉后人就看不见了（可被外部手段恢复，
 // 但仍是坏体验，故一并拦）。
 func (r *Registry) StopPlugin(name string) error {
@@ -2096,7 +2017,6 @@ func (r *Registry) StopPlugin(name string) error {
 	}
 	// 先摘 skill 再停插件：停用后模型若仍看到 skill，会照做并拿到
 	// 一连串"工具不存在"，且无从知道原因是插件被关了。
-	//
 	// ★ 用**不加锁**版：此处 r.mu 是写锁（上面刚 Lock 过），
 	// 而 RemoveBuiltinSkill 会取 RLock ⇒ 自死锁。
 	// 与 StopAll 是同一个坑。
@@ -2128,9 +2048,7 @@ func (r *Registry) StopPlugin(name string) error {
 }
 
 // StartPlugin 是**运行态**启动：现在拉起，**不改持久状态**（设计 §2.6.7.4）。
-//
 // ## 为何不清除 disabled_plugins
-//
 // 与 EnablePlugin 的区别：EnablePlugin 会调 RemoveDisabledPlugin
 // ⇒ 若插件本来被持久禁用，这个动作把它**解禁**了。
 // StartPlugin 只清运行态门，持久禁用仍然生效：
@@ -2140,7 +2058,6 @@ func (r *Registry) StopPlugin(name string) error {
 //	· 只是运行态关闭的插件 ⇒ StartPlugin 正常拉起
 //
 // ## 重启后的语义
-//
 // runtimeStopped **不持久** ⇒ 重启后插件按 auto_start + disabled_plugins
 // 正常决定。这正是"关闭 ≠ 以后都不启动"的落点。
 func (r *Registry) StartPlugin(name string) error {
@@ -2155,7 +2072,6 @@ func (r *Registry) StartPlugin(name string) error {
 	r.mu.Unlock()
 
 	// 已在运行 ⇒ 幂等成功（不重复加载）。
-	//
 	// ★ 判定标准必须看 **r.plugins**（真的加载了），不能看 PluginRuntime：后者在"工厂已注册但插件并未加载"时也返回 ok=true（它答的是"这个插件**已安装**吗"，不是"**正在运行**吗"）。
 	r.mu.RLock()
 	_, running := r.plugins[name]
@@ -2190,7 +2106,6 @@ func (r *Registry) StartPlugin(name string) error {
 }
 
 // refuseSelfLock 拦住会自锁的关闭/禁用操作（设计 §2.6.7.4）。
-//
 // 为何在内核层面拦而不是靠工具层校验：agent 可以犯错，
 // 而这几个操作一旦执行就**无法从 agent 侧恢复**（自锁）。
 // 内核拒绝是唯一可靠的位置。
@@ -2274,7 +2189,6 @@ func (r *Registry) RemovePlugin(name string) error {
 func (r *Registry) ReloadPlugins() (string, error) { return r.Reload(r.pluginDirOrEmpty()) }
 
 // PluginRuntime 返回单个插件的运行期状态。
-//
 // 这是「插件管理器能看到真实死活」的数据源。
 func (r *Registry) PluginRuntime(name string) (sdk.PluginRuntimeInfo, bool) {
 	if name == "" {
@@ -2427,7 +2341,6 @@ func (r *Registry) PluginDir() string {
 
 func (r *Registry) tryDynamic(plgDir, name string, config map[string]interface{}) (sdk.Plugin, error) {
 	// 按 manifest entry 分派加载通道。
-	//
 	// C ABI 通道（.so/.dll/.dylib）已整体删除：外部插件统一走子进程，
 	// 三套独立 ABI 实现收敛为单一 RPC 实现（§9.2）。
 	if detectEntryKind(plgDir) == entryProc {
@@ -2457,7 +2370,6 @@ func (r *Registry) tryDynamic(plgDir, name string, config map[string]interface{}
 }
 
 // readConfig 读插件目录里的 skill.json，并**合并内核装配期注入**（§7.6）。
-//
 // 合并顺序：磁盘值先、内核注入后 ⇒ **启动参数覆盖磁盘配置**（运维显式
 // 指定优先）。反过来的后果是"--webui 127.0.0.1:18202"这类调试参数被
 // 配置文件里上一次的值静默顶掉。
@@ -2513,7 +2425,6 @@ func (r *Registry) installedPluginNames() []string {
 }
 
 // loadFailureReason 说明"为什么没加载起来"：目录不存在 / 没清单 / 加载报错。
-//
 // 区分三者是必要的：目录不存在（名字错）与清单损坏（插件坏了）对模型
 // 意味着完全不同的下一步动作。
 func (r *Registry) loadFailureReason(name string) string {
@@ -2635,7 +2546,6 @@ func (r *Registry) PluginsAt(agentID string) []string {
 }
 
 // PluginMgrFor 返回某实例视角的插件管理器（**实例级**：谁能改什么）。
-//
 // 与 `PluginMgr()` 的分工：
 //
 //	PluginMgr()              进程级：这个内核装了什么（只读）

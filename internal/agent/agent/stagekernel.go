@@ -1,11 +1,9 @@
 package agent
 
 // stagekernel.go —— **阶段执行原语**（基座侧）。
-//
 // ★ 为什么在基座：阶段执行是"发事件 + 转给插件面"，两条都是内核设施
 //   （EventBus 与 StageHost 挂在 kstate 上）。基座不需要认识任何类型：
 //   谁的阶段处理器注册在 StageHost 里，就由 StageHost 调它。
-//
 // ★ 为什么不是方法：它不读 agent 的私有字段（通道从 StageContext 取），
 //   做成包级函数，任何类型都能用、基座也不持有 stageHost 句柄。
 
@@ -18,9 +16,7 @@ import (
 )
 
 // RunStage 执行一个阶段（返回阶段是否产生了响应）。
-//
 // ## 分层调度
-//
 // SDK 的 7 个 stage 分属 4 个层（见 stagehooks.go 的 stageLayers）：
 //
 //	LayerInput    on_input                    整条输入一次
@@ -30,7 +26,6 @@ import (
 //	LayerOutput   before/after_output         整条输出一次
 //
 // 层决定"基座一次跑几个 ctx"；**层内**按 Order 依次跑（后跑的看到前面的结果）。
-//
 // ## 执行顺序（基座只按层驱动，不解释业务）
 //
 //	① 本类型的**阶段钩子**（按 Order 依次）
@@ -39,7 +34,6 @@ import (
 //
 // 类型在先：类型持有上下文哲学（裁剪/记忆/渲染），它决定了插件看到的现场；
 // 插件是观察者与外部能力，不该反向决定类型的上下文。
-//
 // ★ 任何 stage 都被**拦下**（ctx.Response 非空）⇒ 不再进插件、不再往下走。
 func (a *Agent) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 	if a == nil || ctx == nil {
@@ -55,7 +49,6 @@ func (a *Agent) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 	}
 	if layer == LayerTool {
 		// ★ 工具类阶段由**内核工具执行链**驱动，不由 agentloop 发起。
-		//
 		//   agentloop 提交批请求（`RunToolBatch`），内核在每个工具前后各驱动
 		//   一次 before/after_toolcall —— 那样工具阶段与授权闸、设备授权、
 		//   结果清洗在同一条链上，不会出现"agentloop 也驱一遍"的双重触发。
@@ -80,14 +73,12 @@ func (a *Agent) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 }
 
 // runPluginStages 把阶段转给**本实例的虚拟阶段管道**（外部能力）。
-//
 // ★ 两条调用路径共用它：`RunStage`（类型驱动）与 `RunKernelDrivenStage`
 //
 //	（内核工具链驱动）。插件面不该因为有两条入口就各写一份 —— 那会让
 //	"插件在工具阶段收不到事件"只在其中一条路上发生。
 //
 // # 为什么必须走面
-//
 // device 向下持有三样东西，并按 agentID 派生虚拟视图：
 //
 //	plugins  → VirtualPlugins(agentID, writable)  → virtualHost
@@ -106,7 +97,6 @@ func (a *Agent) runPluginStages(stage sdk.Stage, ctx *sdk.StageContext) {
 	}
 	// 兜底：无面 = 独立使用（单测 / 独立工具 / 裁剪版内核）。
 	// 这是**明确定义的状态**，不是降级（与 pluginToolDefs 的同一条兜底同义）。
-	//
 	// ★ 兜底也**不问父**：经 `StageHostOf()` 直接取内核设施。
 	//   基座不再持有 stageHost 字段 —— 那个字段是"父子传全量句柄"的载体，
 	//   而它一旦存在就必然有人从旁路用它。
@@ -116,24 +106,19 @@ func (a *Agent) runPluginStages(stage sdk.Stage, ctx *sdk.StageContext) {
 }
 
 // RunKernelDrivenStage 是**内核工具执行链**驱动工具阶段的入口。
-//
 // ## 为什么需要独立入口（而不是让 RunStage 放行）
-//
 // `RunStage` 是**类型/agentloop 发起**的入口：工具阶段在那里必须被拒绝
 // （agentloop 不该自己跑工具阶段，否则与内核执行链双重触发）。
-//
 // 而工具阶段的真实触发点在内核链里 —— 内核在真正执行每个工具的前后，
 // 手里握着"正在执行的是哪个工具、参数是什么、结果是什么"，那一刻把事实
 // 推给注册方（类型钩子 + 插件面）。这条路径只能由**内核**调，所以是独立
 // 入口：调用者身份不同，语义就不同。
-//
 // 返回阶段是否被拦下（`ctx.Response` 非空）。
 func (a *Agent) RunKernelDrivenStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 	if a == nil || ctx == nil {
 		return false
 	}
 	// ★ 与 `RunStage` 同一套分层判断，方向相反：这里只接受 **LayerTool**。
-	//
 	// 用层（而不是 `DriverOfStage`）作判定标准的理由：层是**声明**，driver 是从层推出来的派生结论。
 	layer, known := a.stageLayerOf(stage)
 	if !known {
@@ -157,7 +142,6 @@ func (a *Agent) RunKernelDrivenStage(stage sdk.Stage, ctx *sdk.StageContext) boo
 }
 
 // stampStageIdentity 把**本次阶段属于哪个 agent**写进 ctx。
-//
 // ★ 为什么由基座填，而不是让调用点/类型各自填：
 //
 //	同一个内核里**多个 agent 并发跑**（主 agent、驻留子、rt 子、工作式子）。
@@ -166,10 +150,8 @@ func (a *Agent) RunKernelDrivenStage(stage sdk.Stage, ctx *sdk.StageContext) boo
 //
 // 具体后果：cli / webui 只能把**所有 agent 的文本与 toolcall 混成一条流**，
 // 无从分开显示；排查时也无法回答"这个工具是主 agent 调的还是驻留子调的"。
-//
 // 这与 `child.LogIdentity` 是同一类问题（把身份收进基座，别让各处自己拼），
 // 只是日志落在类型侧、而 stage 是所有类型共用的入口。
-//
 // 只在**两个入口**里调（`RunStage` / `RunKernelDrivenStage`）：即使调用方
 // 自己建了 ctx、或类型往 Extra 里塞了同名的键，真实身份都会以这里为准。
 func (a *Agent) stampStageIdentity(ctx *sdk.StageContext) {
@@ -207,12 +189,10 @@ func StageHostOf() *kit.StageHostType {
 
 // 它们是"父子之间传全量工具表"的那条路：子握着父的全量表 ⇒ 任何一处
 // 顺手用它，实例授权就静默失效。
-//
 // 现在基座只有一个来源 —— **虚拟设备面**（`DeviceFace.PluginTools()` 等）。
 // 无面时的兜底是 `ToolRegistryOf()`（直接问内核设施，**不经父**）。
 
 // ToolDefCleanerOf 取某工具声明的**结果清洗器**（全量表；无 ⇒ nil）。
-//
 // ★ 它与"能不能用"无关：本函数只回答"注册时声明了什么养护逻辑"。
 //
 //	可见性由执行链在执行前判 —— 能走到"处理结果"这一步，说明已经被允许。

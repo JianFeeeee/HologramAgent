@@ -7,17 +7,14 @@ import (
 )
 
 // procCore 把内核的 *internal/sdk.PluginSDK 收窄成子进程插件可见的能力面。
-//
 // ❗ **必须用命名字段，不能嵌入** `*isdk.PluginSDK`：嵌入会让全部方法被提升，
 // 外部插件通道就能经类型断言拿到 Supervisor()/Tracker()/Adapter()/Indexer()
 // 这些内核内部机制——权限梯度退化成纸面约定。命名字段下只有下面显式写出的
 // 方法存在，这才是 §3.8 说的「从 C ABI 表达能力的意外产物变成显式声明并强制的策略」。
-//
 // 另一个必要性：internal/sdk 的接口是公开 SDK 的**超集**（isdk.KnowledgeAPI
 // 内嵌 pubsdk.KnowledgeAPI 再加 Stats()/Remove()，isdk.MemoryAPI 加 GraphData()，
 // isdk.LLMAPI 加 Chat()/ReloadFromConfig()），Go 方法签名精确匹配下
 // *isdk.PluginSDK 本就不满足 proc.CoreSDK。
-//
 // 内置插件走的仍是原路径（直接持 *isdk.PluginSDK，拿到全量接口），不受影响。
 type procCore struct {
 	sdk *isdk.PluginSDK
@@ -39,7 +36,6 @@ func (c procCore) Secrets() pubsdk.SecretsAPI {
 }
 
 // Security 转发到内核的策略声明面。
-//
 // ★ 注意 Owner 的来源：真正的实现（internal/sdk/security_impl.go）
 // 用**内核侧真实插件名**填 Owner，不采信插件自报的值 ——
 // 所以这里如实转发即可，越权拒绝发生在那一层。
@@ -160,7 +156,6 @@ func (c procCore) InjectInputSyncOpts(source, channel, text string, opts pubsdk.
 }
 
 // InjectInputSync 收窄为公开 SDK 的三参数文本形态。
-//
 // internal/sdk.PluginSDK 的同名方法是 (source, channel, eventType, payload)
 // → *agentIO.OutputEvent，暴露了内核 IO 事件结构；外部插件只该看到回复文本。
 // 取值方式与 C ABI 路径一致（internal/plugin/cabi/loader.go 的 case 47）。
@@ -176,7 +171,6 @@ func (c procCore) InjectInputSync(source, channel, text string) string {
 }
 
 // ---- 带媒体的 IO 注入 ----
-//
 // 三个方法都直接转调 internal/sdk 的同名方法：那一层已经是三参数 + blocks
 // 的公开形态，不像 InjectInputSync 需要收窄。
 
@@ -211,7 +205,6 @@ func (c procCore) SetToolBlocks(blocks []pubsdk.ContentBlock) {
 }
 
 // RegisterProxy 把插件的运行期反代声明送到内核。
-//
 // ★ 转调 internal/sdk 的同名方法 ⇒ 落到**内置声明表**（RegisterBuiltinProxy）。
 func (c procCore) RegisterProxy(name string, def pubsdk.ProxyDef) {
 	c.sdk.RegisterProxy(name, def)
@@ -225,11 +218,9 @@ func (c procCore) SetAutoRestart(enabled bool) { c.sdk.SetAutoRestart(enabled) }
 var _ proc.CoreSDK = procCore{}
 
 // procPluginAdapter 把 *proc.Plugin 适配到 registry 的 sdk.Plugin 接口。
-//
 // 两者只差 Start 的参数类型：registry 传 *isdk.PluginSDK（全量能力），
 // 而子进程插件只该拿到收窄后的 proc.CoreSDK。转接在此发生，
 // 权限收窄就成了**类型系统强制**的事，而不是约定（§3.8）。
-//
 // Name/Stop/Close 经嵌入指针提升；Close 对 registry.closeDynamic 可见，
 // 故重载时能真正 kill 子进程——对比 cabi 路径的 Close 只做 dlclose，
 // 而 dlclose 对 Go c-shared 是 no-op（§1.1，热重载静默失效的根因）。

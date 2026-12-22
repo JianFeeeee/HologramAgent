@@ -1,10 +1,8 @@
 // Package seq 实现「工具序列」：把可复用的多步工具流程固化为可命名、
 // 可复用、可删除的对象。
-//
 // 边界：本包是**插件**，不是内核。内核只提供并行执行这一项基础设施
 // （见 core 的 batchRunnable），序列的全部语义——分组、具名槽、条件、
 // 调用图——都在本包内自建，不要求内核开任何新接口。
-//
 // 能力边界与设计文档 docs/zh/toolcall-contract-and-sequence-design.md §7/§8对应。
 package seq
 
@@ -24,11 +22,9 @@ type Sequence struct {
 	Groups      []Group `json:"groups"`
 
 	// Boot 标记该序列在**系统就绪时自动执行一次**（每次进程启动一次）。
-	//
 	// 执行时机：订阅 agent_ready 事件（内核在 kernel assembly → 插件调度
 	// → agent.Start() 之后发布），因此执行时工具已全部注册、agent 已能
 	// 接受输入。
-	//
 	// 声明方式：seq_create 传 boot:true，或序列文件里写 "boot": true。
 	Boot bool `json:"boot,omitempty"`
 }
@@ -107,7 +103,6 @@ type rawSeq struct {
 }
 
 // Parse 把序列文本解析为 AST 并完成**全部静态校验**。
-//
 // 校验在此处一次做完（而不是留到执行期），因为 group 拥有独立签名：
 // 具名槽、写错的目标、同名 as 都能**构建期**发现——这正是具名槽相对
 // 自动编号（$0/$1）的全部价值。
@@ -229,7 +224,6 @@ func buildGroup(rg rawGroup) (Group, error) {
 }
 
 // splitToolList 把 `;` 分隔的 tools 字符串解析为若干工具调用。
-//
 // ⚠️ `;` **仅在 brace/bracket 深度为 0 且不在字符串内**时才是分隔符。
 func splitToolList(s string) ([]ToolCall, error) {
 	if strings.TrimSpace(s) == "" {
@@ -397,7 +391,6 @@ func trunc(s string, n int) string {
 }
 
 // friendlyJSONError 把 encoding/json 的原始报错翻译成**模型可执行**的话。
-//
 // 为什么必须翻译：模型把 group 的 `in` 传成字符串 "{}"
 // 时，原始报错是
 //
@@ -408,7 +401,6 @@ func trunc(s string, n int) string {
 // （in 应该写成对象 {"键":"类型"}）。模型为此重试了 **3 次**才改对。
 // 残留的 `rawSeq` / `Go struct field` 更是 Go 内部实现细节，
 // 对模型无意义且会误导它去猜一个叫 rawSeq 的东西。
-//
 // 这与本仓反复吃亏的那类问题同源：`20s` 少引号 → 静默降级 →
 // cmd_run 失败率 34%。**报事实不报改法，模型只能猜。**
 func friendlyJSONError(err error) error {
@@ -444,7 +436,6 @@ func friendlyJSONError(err error) error {
 }
 
 // shortFieldName 把 "rawSeq.groups.0.in" 缩成 "in"。
-//
 // 剥掉 Go 内部类型名（rawSeq）：那是本包的实现细节，模型无从得知，
 // 照抄反而会去猜"rawSeq 是什么"。
 func shortFieldName(f string) string {

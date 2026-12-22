@@ -1,7 +1,6 @@
 package resident
 
 // marks.go —— **驻留子自己的**标记解释。
-//
 // ★ 解释归类型（docs §7）：驻留子**不挂起、不抢占**，它只有"入队"。
 //   所以这里只关心两件事：是不是中断、是不是显式停止。
 //   同一个 `priority="L4"` 在主 agent 那里意味着"取消+入栈"，
@@ -29,7 +28,6 @@ func stopRequested(evt *agentIO.InputEvent) bool {
 }
 
 // levelOf 把优先级标签转成**驻留子自己的**调度级别。
-//
 // ★ 与主 agent 的那份不共享：驻留子的映射是它自己的策略，
 //
 //	主 agent 改自己的阶梯不该影响它（docs §0.3）。

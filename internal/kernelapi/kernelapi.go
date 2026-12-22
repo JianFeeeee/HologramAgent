@@ -1,14 +1,10 @@
 // Package kernelapi 是内核能力的**纯接口层**（叶子包）。
-//
 // ## 它解决什么
-//
 // 在此之前，任何想用记忆/安全/插件/知识能力的模块都必须 import 那一个
 // **实现包**（`internal/memory`、`internal/security`、`internal/plugin`…），
 // 于是 agent 子包在编译期被绑死在实现上，也无法被"像插件那样装配"。
-//
 // 现在：实现包把能力以**接口**形式挂到内核挂载点（`kstate.State.Provide`），
 // 消费方 `Require(设施名) → 断言成本包接口`，编译期不再依赖任何实现。
-//
 // ## 依赖方向（编译器强制）
 //
 //	kernelapi → stdlib + kernelapi/model + agent/api + agent/io
@@ -16,7 +12,6 @@
 //	消费方   → kernelapi（接口）+ kstate（挂载点）
 //
 // ## 接口按「消费方实际用到的方法集」定义，不是生产方的导出面
-//
 // 这是刻意的：接口越窄，实现越自由，也越不容易把实现的内部形状泄漏成契约。
 // 每加一个方法都要有真实消费方；没有消费方的能力留在实现包里。
 package kernelapi
@@ -33,7 +28,6 @@ import (
 )
 
 // ───────────────────────── 设施名（挂载点上的键） ─────────────────────────
-//
 // ★ 这些名字是**模块间的协议**：提供方与消费方必须逐字一致。
 // 之所以放在本包而不是 kernelmod：本包是叶子，任何消费方都能 import；
 // 而 kernelmod 会拉进 kernelboot（agent 子包不许依赖它）。
@@ -52,7 +46,6 @@ const (
 	FacEventDispatch = "eventbus.dispatch"
 	// FacEventBusRaw 是**裸总线**（kernel-io 模块创建；只有 security 取它，
 	// 用来挂闸门并把它挡在消费方可达面之外）。消费方**不得**使用本设施名。
-	//
 	// ★ 名字本身就是一条纪律：能取到 Raw 的只有装配侧的 security。
 	FacEventBusRaw = "eventbus.raw"
 	// FacLua 是 Lua 协议适配 VM（lua 模块提供）。
@@ -66,7 +59,6 @@ const (
 	// FacLLMDefault 是默认 provider（llm 模块提供）。
 	FacLLMDefault = "llm.default"
 	// FacLLMClient 是 **LLM 设施**（重试/fallback/记账/活动源/分类错误，§3.2.1）。
-	//
 	// ★ 与 FacLLM（多源管理器）不同：管理器是"有哪些源"的**事实**，
 	//   本设施是"怎么用它们"的**策略**。基座只持本设施的句柄。
 	FacLLMClient = "llm.client"
@@ -75,22 +67,18 @@ const (
 	// FacMultimodalStatus 是多模态空间的启用状态（provider 名 / 失败原因）。
 	FacMultimodalStatus = "multimodal.status"
 	// FacEmbedder 是**稀疏词嵌入**（fastText 词向量 + jieba 分词）。
-	//
 	// ★ 它是**语义计算能力**，不是记忆（docs §3.4）。
 	//   记忆（图库/文档/文本日志）归主 agent；而"句 → 向量"
 	//   这个纯计算归内核设施 —— 否则每个类型各建一个 fastText 模型
-	//
 	// ★ 与 FacMultimodal 同住 multimodal 模块：稠密空间（provider 为空时禁用）
 	//   与稀疏词嵌入（永远可用）是同一件事的两个档位。
 	FacEmbedder = "memory.embedder"
 	// FacONNX 是内嵌 ONNX 运行时（onnx 模块提供）。
 	FacONNX = "onnx"
 	// FacStageHost 是**阶段管道**（plugin-host 模块提供，表由 plghost 内建并持有）。
-	//
 	// ★ 它**不含工具注册表**：工具登记归 FacToolReg。
 	FacStageHost = "stagehost"
 	// FacToolReg 是**插件工具登记簿**（plugin-host 模块提供，表由 plghost 内建并持有）。
-	//
 	// ★ 分工：本设施只持有"名字 + schema + handler"（一个空容器）；
 	//   **执行**是 device 的能力（`DeviceFace.Execute`）—— 它按名字取本表
 	//   里的 handler 来跑，并叠加设备/插件授权、并发、超时、脱敏。
@@ -118,7 +106,6 @@ const (
 	// FacAgent 是主 agent（agent 模块提供）。
 	FacAgent = "agent"
 	// FacAgentRegistry 是 **agent 记录表**（唯一事实来源，见 model.AgentRecord）。
-	//
 	// ★ 与 FacAgent（主 agent 实例）不同：登记表描述"这台内核下有哪些 agent
 	//   以及父为它们声明了什么"，与"主 agent 是谁"无关。安全模块只读它。
 	FacAgentRegistry = "agent.registry"
@@ -133,7 +120,6 @@ const (
 	// FacDataDir 是数据目录（config 模块提供，与 ks.DataDir 同值；给只读接口用）。
 	FacDataDir = "kernel.datadir"
 	// FacBootArg 是**启动参数**（bootstrap-args 模块提供：parseFlags 的产物）。
-	//
 	// ★ 它是图的第一层（Requires=nil）：把"命令行怎么说的"变成一个可依赖的
 	//   设施，让 config 模块能 `Requires{FacBootArg}` 而不是"假设 main 已经
 	//   解析过 flag"。
@@ -143,16 +129,13 @@ const (
 	// FacLogDir 是**日志目录**（logging 模块提供）。
 	FacLogDir = "log.dir"
 	// FacCfg 是**配置快照**（config-snapshot 模块提供：cfgReg.ToConfig() 的产物）。
-	//
 	// ★ 与 FacConfig 的关系：FacConfig 是"配置库就绪"这个**阶段标记**
 	//   （config 模块 Provide），FacCfg 是**解密后的配置值**（config-snapshot
 	//   在 security 之后 Provide）。后者 Requires 前者 + FacSecurity。
 	FacCfg = "config.snapshot"
 	// FacAgentTypeHost 是**插件类型组装器**（agent-type 模块提供）。
-	//
 	// 它把插件声明的中立类型（`sdk.AgentTypeDef`）组装成内核注册项
 	// （`registry.Descriptor`），并挂上插件提供的回调。
-	//
 	// ★ 为什么是内核设施而不是插件自己注册：造实例要碰 IO / GraphOpener /
 	//   Security / child.Registry —— 那些是内核实现，插件不认识。
 	FacAgentTypeHost = "agent.type-host"
@@ -161,7 +144,6 @@ const (
 // ───────────────────────── 图记忆 ─────────────────────────
 
 // GraphMemory 是任意 agent 都能用的图记忆面。
-//
 // 实现者：`*memory.GraphDB`（根 agent）与 `*memory.LightMemory`（驻留子：读
 // temp∪main、只写 temp）。
 type GraphMemory interface {
@@ -278,7 +260,6 @@ type Distiller interface {
 // ───────────────────────── 文档记忆 / 知识库 ─────────────────────────
 
 // ChannelCleaner 是「给某个来源取一个清洗器」的函数类型（可 nil）。
-//
 // ★ 声明点在本包，实现包（coldcontext）以别名转发 —— 这样两边的
 // 方法签名逐字相同，接口断言才能通过。
 type ChannelCleaner func(source string) func(string) string
@@ -296,7 +277,6 @@ type DocStore interface {
 	Stats() map[string]interface{}
 	Stop()
 	// ContextToColdContext 把 L1 事件归档成 L2 文档。
-	//
 	// ★ 参数用 model 值类型 + 裸函数：接口包不能 import coldcontext 实现包。
 	ContextToColdContext(source string, entries []model.ContextEntry, embedder any,
 		cleanFn func(string) string, toolCleanFn func(name, output string) string,
@@ -333,7 +313,6 @@ type LLMManager interface {
 }
 
 // MultimodalSpace 是统一多模态向量空间（内嵌 ONNX 或外部 HTTP 服务均可）。
-//
 // 消费方只经本接口调：具体是哪种后端属于实现细节。
 type MultimodalSpace interface {
 	VectorizeDense(text string) ([]float64, error)
@@ -347,7 +326,6 @@ type MultimodalSpace interface {
 // ───────────────────────── 事件总线 ─────────────────────────
 
 // EventBus 是内核事件总线的**消费面**。
-//
 // ★ 它是**安全模块注册的代理面**，不是裸总线的形状：
 //
 //	设施表 `FacEventBus` 上放的就是它，裸总线退到 `FacEventBusRaw`
@@ -374,7 +352,6 @@ type EventBus interface {
 }
 
 // EventDispatcher 是**投递驱动者**（由事件循环实现）。
-//
 // ★ 为什么放在接口层：安全模块持有裸总线，而"投递由谁推动"是**运行期**
 //
 //	事件循环的决定，不是安全模块的决定。所以安全模块只提供**注入点**
@@ -382,14 +359,12 @@ type EventBus interface {
 //	裸总线始终不出 security 的手。
 type EventDispatcher interface {
 	// Dispatch 把一次**已过闸、已脱敏**的事件投给这批订阅者。
-	//
 	// 传进来的 evt/handlers 已经是可以被看见的东西：授权与脱敏都在
 	// 发布时刻完成了。实现只负责"什么时候投、按什么顺序投"。
 	Dispatch(evt *model.Event, handlers []model.Handler)
 }
 
 // EventDispatchSink 是**投递驱动者的注入点**（安全模块提供）。
-//
 // 只有运行期的事件循环会调它一次；消费方拿不到（也拿不到裸总线）。
 type EventDispatchSink interface {
 	SetDispatcher(d EventDispatcher)
@@ -399,16 +374,13 @@ type EventDispatchSink interface {
 // Close / ExportTriples / LightCommon / LightTemp）。按 docs §6.4，子 agent
 // 的图记忆能力**只能**经主 agent 注册的 `graph_*` 槽内工具获得 ——
 // 它们不认识 GraphDB / LightMemory / 任何开库方法。
-//
 // 因此这个接口与它的 6 个方法一并删除：留着它等于给"自己开库"留后门。
 
 // ───────────────────────── 安全闸门 ─────────────────────────
 
 // SecurityGate 是横在 Core 与全部外部模块之间的**数据面闸门**。
-//
 // 它不是"某个能力"，而是边界：出向（Core → 外部）与入向（外部 → Core）
 // 都要经它审查。消费方只依赖本接口，不 import security 实现包。
-//
 // ★ 方法集按**消费方实际用到**的（agent 侧的 security_profile.go / toolcall.go /
 //
 //	toolguard.go / memory_scrub.go / log_scrub.go）定义，不是生产方的导出面。
@@ -436,22 +408,18 @@ type SecurityGate interface {
 	//   DeclareOutputs / ReleaseOutputs / CheckOutput —— 那会让 security
 	//   反过来持有 device，形成双向耦合。
 	// Archive 是**写前留档**：受保护路径被写之前先备份一份（供 L1 还原）。
-	//
 	// ★ 为什么它属于闸门而不是"另一个设施"：它是**写路径上的数据面动作**，
 	//   与 CheckPath/CheckOutput 同一层（同一个边界、同一份配置、同一套目录）。
 	//   放在这里让基座只经闸门调用它 —— 于是 `internal/agent/**` 对
 	//   `internal/security` 的 import 可以是**零**（§8 判定标准 3）。
-	//
 	// 返回 archived=true 表示真的留了一份（调用方据此记日志）。
 	Archive(dataDir, path string) (archived bool, err error)
 	// ClampPriority 把注入方声明的中断级别**收到允许的范围**。
-	//
 	// ★ 这是一个**授权**判定，不是调度判定：
 	//   L4 是"只有编译期内置插件可声明"的级别；外部插件/普通来源拿到它
 	//   就能抢占全部执行且父无从分辨来源。所以夹取必须发生在**注入路径**
 	//   （闸门这一侧），而不是让每个 agent 在投递时各夹一次 ——
 	//   那样任何 agent 收到的 L4 都不可信。
-	//
 	// 语义：
 	//   特权来源（内置插件 / 父 agent）⇒ 原样返回
 	//   其余来源                      ⇒ 夹到 L3（LevelInteractive）
@@ -460,11 +428,9 @@ type SecurityGate interface {
 	// Store 返回变量库（明文 ↔ 别名）。
 	Store() SecretStore
 	// ScrubLog 清洗要写进日志的文本（**日志脱敏的唯一入口**）。
-	//
 	// ★ 为什么在安全模块而不是调用方：
 	//   脱敏是安全职责。调用方各自拼一遍，等于"哪些内容不能落盘"这条
 	//   策略有多个实现者，漂移不会被审计看到。
-	//
 	//   与 `ScrubInbound` 的分工：那个管**进模型上下文**的内容，本方法管
 	//   **落盘**的文本（日志是永久的，比上下文更危险）。
 	ScrubLog(text, where string) string
@@ -491,7 +457,6 @@ type SecurityRound interface {
 }
 
 // ToolGrantWriter 是**工具/插件六档授权**的写面（由 device 实现）。
-//
 // ★ registry.Instantiate 一处收口：解析 GrantArg 后写 device（唯一事实源）。
 //
 //	device 的虚拟面用它裁工具/插件可见性；判定端不再各持副本。
@@ -503,7 +468,6 @@ type ToolGrantWriter interface {
 
 // SecretStore 是变量库（明文的唯一落盘处）。
 // OutputGrantWriter 是**输出授权表的写面**（由 device 实现）。
-//
 // ★ registry.Instantiate 把 arg 里的授权直接交给它 —— 一处收口，
 //
 //	五个 agent 类型都不参与授权搬运。
@@ -514,7 +478,6 @@ type OutputGrantWriter interface {
 
 type SecretStore interface {
 	// Replace 把明文换成别名，返回替换后的文本与逐条记录。
-	//
 	// detect nil 表示用实现侧的内置模式库 —— 消费方**不该**为"用哪些模式"
 	// import security 实现包（规则是实现细节，不是调用方的选择项）。
 	Replace(text, where string, detect []model.SecretPattern) (string, []model.Evt)
@@ -558,24 +521,19 @@ type PluginHost interface {
 	IsPluginDisabled(name string) bool
 
 	// PluginOfChannel 返回注册某 IO 通道的插件名（未登记 ⇒ ""）。
-	//
 	// ★ IOManager 不再持有插件归属：
 	//   "谁注册了这条通道"是 plghost 的事实，要问就经本方法问。
 	PluginOfChannel(channel string) string
 
 	// ChannelDecls 返回**全部通道声明**（device 拉取后自己建 IOManager 的表）。
-	//
 	// ★ 这是 plghost → device 的唯一数据流方向：
-	//
 	//	plghost 只记"插件注册了什么"（声明）
 	//	device 经虚拟插件管理器**拉**声明，自己往 IOManager 建表
-	//
 	//	plghost 不碰 IOManager（那曾是"越权操作 device 持有的表"）。
 	ChannelDecls() []ChannelDecl
 }
 
 // ChannelDecl 是一条**通道声明**（插件注册时交出的事实，归 plghost）。
-//
 // ★ 住在 kernelapi（叶子契约）：plugin 包与 device 都要用它，
 //
 //	而两边不能互相 import。
@@ -595,11 +553,9 @@ type ChannelDecl struct {
 	// Handler 是出站通道的执行体（入站为 nil）。
 	Handler func(args map[string]interface{}) (interface{}, error)
 	// Dev 是**完整设备声明**（RegisterChannel 交出的 agentIO.Device）。
-	//
 	// ★ 为什么声明里可以带 Device：它是插件**交出的能力描述**（名/类型/
 	//   工具表/执行体），不是"对内核表的引用"。plghost 收下它记进声明，
 	//   device 拿它建表 —— 插件仍然不碰 IOManager。
-	//
 	// 非 nil ⇒ device 直接把该对象注册进设备表（Handler/OutputCaps 无效）。
 	Dev agentIO.Device
 }
@@ -607,7 +563,6 @@ type ChannelDecl struct {
 // ───────────────────────── 工具 / 阶段 ─────────────────────────
 
 // StageHost 是工具注册表与阶段管道（插件声明的执行面）。
-//
 // 它同时是"工具定义来源"与"工具执行入口"：工具执行必须始终经过 agent 的
 // 完整执行链（schema 校验 → 授权闸 → 超时 → panic 恢复 → 脱敏），
 // 本接口只提供**管道**，不替代那条链。
@@ -678,7 +633,6 @@ type SyncState interface {
 // ───────────────────────── IO / 设备数据面 ─────────────────────────
 
 // IO 是内核 IO 抽象层（输入事件、输出设备、工具执行）。
-//
 // ★ 它是**别名**而不是新接口：`internal/agent/io` 本身就是零依赖叶子包
 // （只 import stdlib），所以这里不需要再抽一层（多一层只会多一份漂移风险）。
 type IO = agentIO.IOManager
@@ -688,7 +642,6 @@ type IO = agentIO.IOManager
 // ───────────────────────── 取用辅助 ─────────────────────────
 
 // Provider 是"能按设施名取实现"的最小面（kstate.State 满足它）。
-//
 // ★ 刻意用接口而不是直接 import kstate：本包是叶子，不能依赖挂载点；
 // 而消费方本来就已经 import kstate，传进来即可。
 type Provider interface {
@@ -696,7 +649,6 @@ type Provider interface {
 }
 
 // Lookup 取出并断言成某个能力接口。
-//
 // 用法：
 //
 //	gate, ok := kernelapi.Lookup[kernelapi.SecurityGate](ks, kernelapi.FacSecurity)
@@ -716,7 +668,6 @@ func Lookup[T any](p Provider, name string) (T, bool) {
 }
 
 // MultimodalStatus 是多模态向量空间的启用状态（provider 名 / 打开失败原因）。
-//
 // 放在本包而不是实现包里：它是**拷问装配结果**的只读值，消费方（状态面、
 // healthcheck）只需要这三个字段，不该为它们 import multimodal 实现包。
 type MultimodalStatus struct {
@@ -730,19 +681,15 @@ type PromptSections interface {
 }
 
 // ───────────────────────── 装配期取值辅助 ─────────────────────────
-//
 // 下面这些是**具名设施的窄取值器**：装配模块（kernelmod/*）用它取到
 // 自己依赖的能力，缺了就返回 nil（由调用方响亮报错）。
-//
 // 它们存在只是为了省去每个 mod.go 里重复的"Require + 断言"三行样板；
 // 判定标准在 `ok==false` 时必须失败（装配契约），不许当默认值用。
 
 // ───────────────────────── agent 登记（C+D，§3.2.2） ─────────────────────────
 
 // AgentIndex 是 agent 记录的**只读视图**（叶子层，安全模块与基座都用它）。
-//
 // ## 为什么只读接口放这里
-//
 // 安全模块**不能** import `internal/agent/agent`（那是把墙焊到基座上），
 // 而它需要知道"这个 agent 被授权了什么"。所以：
 //
@@ -752,7 +699,6 @@ type PromptSections interface {
 //	kernelmod/security         经 SetAgentRegistry 持有记录表（运行期判定用）
 //
 // ## 契约（改语义就是改安全行为）
-//
 //   - **fail-open**：记录缺失（裸 agent / 单测）⇒ 放行。
 //   - **deny 优先**：全局 policy deny 先判，再判父声明的 allow，顺序不变。
 //   - **profiles 校验不变**：未声明的档位名照样**响亮报错**。
@@ -779,7 +725,6 @@ type AgentRegistry interface {
 }
 
 // AgentRegistryOf 从闸门取出记录表的**写面**（未装配 ⇒ nil）。
-//
 // ★ 为什么挂在闸门上而不是单独注入：记录表与安全模块是**同一组装配事实**
 //
 //	（记录描述"谁被授权了什么"，闸门执行判定）。让 agent 只接一个字段，
@@ -798,13 +743,10 @@ func AgentRegistryOf(g SecurityGate) AgentRegistry {
 }
 
 // ───────────────────────── 虚拟设备管理器（每实例一份） ─────────────────────────
-//
 // # 它是什么
-//
 // device = **tool + ch 的抽象**，把插件、通道、工具、阶段、执行链收成一个
 // 面向基座的**确定性接口**。每个 agent 实例拿一份（`VirtualDevice` 派生），
 // 于是"每个实例独占一个设备管理器"在代码里字面成立。
-//
 // # 三条纪律（与 plugin.VirtualPlugins / io.VirtualIO 同构）
 //
 //	① real 是唯一事实 —— 视图不复制数据，只持指针
@@ -840,12 +782,10 @@ type DeviceFace interface {
 	InputChannels() []agentIO.InputChannel
 
 	// ── 入站通道的**划分**（通道的正式管理者在 device）──
-	//
 	// 落盘与通知**不需要调用方做**：登记表的 `SetOnChange` 钩子已经做了
 	// "先落盘、后 publishChannelsChanged"，所以划分走这里就自动获得一致性。
 	AssignChannel(name, agentID string, capacity int) (drained []*agentIO.InputEvent, err error)
 	// AssignChannelWithCapability 是带**能力位校验**的划分（rt 等专型通道用）。
-	//
 	// ★ 两侧能力位由**调用方**给：device 不持有 agent 层级与能力面
 	//   （那是基座的事实）。让 device 去查会多开一个"谁有什么能力"的答案。
 	AssignChannelWithCapability(name, agentID string, capacity int,
@@ -853,15 +793,12 @@ type DeviceFace interface {
 	// OrphanChannel 把入站通道置为**悬空**（原持有者释放，输入写 stash 等人接回）。
 	OrphanChannel(name string) error
 	// RestoreChannel 是**回滚专用**：把通道归属恢复到"我改之前的样子"。
-	//
 	// ★ 为什么不能复用 AssignChannel / OrphanChannel：那两个是**授权授予**（只能给本人或我的子），而回滚是**撤销我刚做的授予**、恢复到原状（原归属可能是任何实例）。
-	//
 	// 门禁是精确的：**只有"当前归属是我的子（或我）"才允许恢复** ——
 	//   即"我刚把它划出去"，此刻撤销是正当的。别人持有的通道仍拒。
 	RestoreChannel(name, owner string, capacity int) error
 
 	// RegisterInbound 登记一条**归本实例所有**的入站通道。
-	//
 	// ★ 通道登记表的唯一写入口在 device（它持有登记表）。基座与类型都不碰
 	//   `ChannelRegistry()` —— 那条直连让每个调用点各自绕开归属门禁。
 	RegisterInbound(ch agentIO.InputChannel) error
@@ -882,20 +819,17 @@ type DeviceFace interface {
 	// ── 工具面（全部算定，按本实例裁剪）──
 
 	// PluginTools 返回本实例可见的**插件工具**声明。
-	//
 	// ★ 为什么由面提供而不是让基座自己 `ToolRegistry().GetToolDefs()`：
 	//   后者是全量表，于是 `deny_plugins:["cli"]` 的实例渲染出来的清单里
 	//   照样有 cli 的工具 —— 模型看得见、调一次被拒一次。
 	PluginTools() []agentIO.ToolDef
 	// ToolVisible 报告某工具是否在本实例**工具级授权**范围内（渲染过滤用）。
-	//
 	// ★ 基座渲染只问本方法（虚拟 device），device 内部再问虚拟 plghost 的
 	//   Grant.ToolVisible —— 基座不再自持白/黑名单副本。
 	ToolVisible(name string) bool
 	// ToolDefOf 取某个**本实例可见**的插件工具声明（不可见 / 不存在 ⇒ nil）。
 	ToolDefOf(name string) *agentIO.ToolDef
 	// ToolOwnerOf 取某个**本实例可见**工具的归属插件名（不可见 / 无归属 ⇒ 空）。
-	//
 	// ★ 归属是"谁登记了它"，可见性是"本实例能不能用" —— 两件事。
 	//   面先判可见性再报归属：报告被禁插件的归属等于确认"它存在"。
 	ToolOwnerOf(name string) string
@@ -903,7 +837,6 @@ type DeviceFace interface {
 	PluginToolParallelSafe(name string) (safe, found bool)
 
 	// KernelToolDefs 返回本实例可见的**内核族工具**（含 childadmin 三件套）。
-	//
 	// ★ 由面按 side 算定：基座不再直连全局 `registry.ToolsFor(side)`，
 	//   否则"本实例该不该看到 secret_* / llm_*"会退化成基座渲染时的临时判断。
 	KernelToolDefs() []KernelToolDef
@@ -913,7 +846,6 @@ type DeviceFace interface {
 	IsOutputGateTool(name string) bool
 
 	// RegisterExtSlot 把一个**槽内工具**交给内核（由被选中为主 agent 的实例调用）。
-	//
 	// ★ 写入口只在 device（它持有真实表），基座经本方法转达 ——
 	//   否则基座与 device 持有同一个 *kit.ToolRegistry 指针 ⇒ 两个写入口。
 	//   `ownerAgentID` 由调用方给出（device 不持有"谁是主 agent"的事实）。
@@ -925,7 +857,6 @@ type DeviceFace interface {
 	// ── 阶段 ──
 
 	// RunStage 跑本实例可见的阶段处理器。
-	//
 	// ★ 这是"插件级禁用 = 该插件注册的一切不生效"的**阶段这一块**：
 	//   被禁插件的 handler 不参与该实例的任何阶段（内核自身注册的恒跑）。
 	RunStage(stage pubsdk.Stage, ctx *pubsdk.StageContext)
@@ -933,14 +864,12 @@ type DeviceFace interface {
 	// ── 执行 ──
 
 	// Execute 执行一批工具调用（走完整内核执行链）。
-	//
 	// 实例句柄随调用传入 —— device 服务全部实例，**不持有任何 per-agent
 	// 状态**（那会让主 agent 的设置泄漏给子）。
 	Execute(ctx context.Context, h agentAPI.AgentHandle, calls []agentAPI.ToolCall) []agentAPI.BatchResult
 }
 
 // KernelToolDef 是一条**内核族工具的算定声明**。
-//
 // ★ 交出的是值而不是 `registry.Tool`：后者带 `Handle`（执行体闭包）。
 //
 //	声明与执行是两件事 —— 渲染只需要 name/desc/schema，执行链自己按名字
@@ -954,7 +883,6 @@ type KernelToolDef struct {
 }
 
 // VirtualDeviceDeriver 是"按 agentID 派生虚拟 device"的窄契约。
-//
 // ★ 为什么用窄接口而不是让基座断言 `*device.Device`：断言具体类型
 //
 //	就要求基座 import device 包 —— 那正是要消灭的依赖方向。
@@ -973,7 +901,6 @@ type PluginVisibleGate interface {
 }
 
 // ToolVisibleGate 回答"某工具对该实例可见吗"（工具级授权，按 Grant.ToolVisible）。
-//
 // ★ 虚拟 plghost 实现它；device 的 DeviceView 用它把插件工具表裁到工具级，
 //
 //	再由 DeviceVisible 面直接回答基座 —— 基座渲染只问虚拟 device，不再自持

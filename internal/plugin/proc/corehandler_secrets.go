@@ -1,17 +1,12 @@
 package proc
 
 // 变量库的 proc 桥（内核侧）。
-//
 // ## 与 settings 的分工
-//
 //	settings  —— **每个插件自己的**配置（各自的 config_<name> 表）
 //	secrets   —— **全进程共享的**变量库（security.Global() 单例）
-//
 // 这个区别是本质的：变量库全局唯一（设计 S10），主/子/驻留子 agent
 // 与全部插件共用同一套别名。所以它不该走 settings 的命名空间机制。
-//
 // ## 为何需要这层桥
-//
 // 外部插件是**子进程**，它的 `sdk.Secrets()` 拿到的是模板里的
 // `procSecrets`（见 templates/proc_main.go.tmpl），它把调用转成 RPC
 // 发到这里。这条链路有 4 个地方要同时改（协议常量 / 路由 / 分发 / 能力表），

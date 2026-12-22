@@ -17,11 +17,9 @@ KEY = os.environ.get("KCLI_KEY", "618e73dc2968966b94beab4f7fc799e9")
 
 results = []
 
-
 def check(name, ok, detail=""):
     results.append((name, ok, detail))
     print(("PASS  " if ok else "FAIL  ") + name + (("  :: " + detail[:160]) if detail else ""))
-
 
 def send(text, wait=1.5):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -33,7 +31,6 @@ def send(text, wait=1.5):
     time.sleep(wait)
     s.close()
 
-
 def log_offset():
     """返回日志当前末尾字节偏移。"""
     try:
@@ -44,7 +41,6 @@ def log_offset():
         print(f"读取日志失败: {exc}")
         return 0
 
-
 def read_from(off):
     try:
         with open(LOG, "rb") as f:
@@ -52,7 +48,6 @@ def read_from(off):
             return f.read().decode("utf-8", "replace")
     except OSError:
         return ""
-
 
 def wait_for(off, needle, timeout=25):
     end = time.time() + timeout
@@ -64,7 +59,6 @@ def wait_for(off, needle, timeout=25):
         time.sleep(0.3)
     return buf
 
-
 def line_with(off, needle, timeout=25):
     buf = wait_for(off, needle, timeout)
     for line in buf.splitlines():
@@ -72,13 +66,11 @@ def line_with(off, needle, timeout=25):
             return line.strip()
     return ""
 
-
 def send_and_get(text, needle, timeout=25):
     """发一条输入，等日志里出现 needle 的行。"""
     off = log_offset()
     send(text)
     return line_with(off, needle, timeout)
-
 
 # ① 主 agent 调 output_send__cli → 成功
 r = send_and_get("!outsend cli", "output_send__cli result:")
@@ -109,7 +101,6 @@ buf = wait_for(off, "未授权", 30)
 line = next((ln.strip() for ln in buf.splitlines() if "output_send__cli result:" in ln), "")
 check("⑤ 子实例收窄 → 未授权非不存在", "未授权" in line and "does not exist" not in line, line)
 
-# ⑥ devicectl 回归
 r = send_and_get("!devprobe", "devicedetect result:", timeout=30)
 check("⑥ devicectl/devicedetect 回归", bool(r) and "does not exist" not in r, r)
 

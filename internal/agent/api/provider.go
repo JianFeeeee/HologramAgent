@@ -134,7 +134,6 @@ func (m Message) MarshalJSON() ([]byte, error) {
 type CompletionRequest struct {
 	Model string `json:"model,omitempty"`
 	// Source 指定**这次请求要走哪个源**（空 = 设施的默认候选链）。
-	//
 	// ★ 用途是「按能力选源」：主模型不支持 vision/audio 时，模态回退要换到
 	//   一个声明了该能力的源上。设施的候选链排序不知道"这次请求带图"，
 	//   所以调用方在这里点名，设施照办（这点名不是绕过回退，它只是候选链的
@@ -183,7 +182,6 @@ type TokenUsage struct {
 	Total      int `json:"total"`
 
 	// ── 缓存与推理归因（详见 （无自动守护，靠 review） 的说明）──
-	//
 	// 参考 llmsproxy 的 internal/types.TokenUsage 与
 	// internal/gateway/chat.go:recordChatUsage：那边已把
 	// 「OpenAI v2 的 prompt_tokens_details.cached_tokens」与
@@ -195,19 +193,16 @@ type TokenUsage struct {
 	// CacheMiss 是未命中的输入 token 数（上游只给其一时另一侧留 0）。
 	CacheMiss int `json:"cache_miss,omitempty"`
 	// CacheReported 区分「上游报了缓存但命中为 0」与「上游根本没报缓存」。
-	//
 	// 为何必须分开：混为一谈会把「无数据」显示成 0% 命中率，
 	// 让人去优化一个本来就没开的功能 —— 那是拿假数据做的决定。
 	CacheReported bool `json:"cache_reported,omitempty"`
 	// ReasoningTokens 是计费输出里属于「思考」的那部分。
-	//
 	// 为何要单独拎出来：缺了它，成本归因会把思考 token 算进「回答长度」，
 	// 于是长思考被误读成啰嗦。
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
 }
 
 // Add 把另一次调用的用量并入本结构（求和）。
-//
 // 用途：一次用户请求（一个 TaskFrame）可能触发多轮 LLM 调用（工具回环），
 // 对外的 usage 需要报**本次请求**的合计，与 OpenAI 的语义一致；
 // 会话级累计另由 usageLedger 承担（链事件里的 usage_session）。
@@ -222,7 +217,6 @@ func (t *TokenUsage) Add(u TokenUsage) {
 }
 
 // IsZero 报告该用量是否**完全没有数据**。
-//
 // 调用方据此决定「不报 usage」而不是「报 0」：把「不知道」画成 0
 // 会让人去优化一个本来就没开的功能（与 UsageTotals.CacheHitRate 的
 // ok=false 同一口径）。
@@ -232,20 +226,16 @@ func (t TokenUsage) IsZero() bool {
 }
 
 // DeriveCacheMiss 在**上游只报了命中侧**时补出未命中输入数。
-//
 // 这是「缓存命中率」这条规则的**唯一实现**（见文件头"单一实现"说明）：
 // Go 侧的 chunkAssemble 与 Lua 适配器结果的落地处都调它，
 // 不允许任何一方自己再算一遍 —— 两套实现迟早会漂移，
 // 而漂移的表现是「同一份上游数据，配不配适配器给出不同命中率」。
-//
 // 为何必须补：OpenAI v2 只在 `prompt_tokens_details.cached_tokens` 里给**命中侧**，不给未命中数。
 // 留 0 的后果不是"少一点"，而是：命中率 = CacheRead/(CacheRead+0) = **恒 100%**。
-//
 // 补的依据是 `Prompt`（上游给的输入总数，权威）：
 // 未命中输入 = 输入总数 - 命中数。DeepSeek 那种**两边都给**的上游
 // （prompt_cache_hit_tokens + prompt_cache_miss_tokens）CacheMiss != 0，
 // 直接不动 —— 上游明说的值永远优先于我们推的。
-//
 // 边界：
 //   - 未报缓存（CacheReported=false）⇒ 不动，让消费方显示「—」；
 //   - 报了但命中 0 ⇒ miss = prompt（全部未命中）。这是**有数据**的 0%，
@@ -364,13 +354,10 @@ type ToolOutput struct {
 func (t ToolOutput) String() string { return t.Text }
 
 // IsContextFull 报告一个 provider 错误是否表示「上下文装不下」。
-//
 // ## 归属：识别在上游调用的发出者，处置在类型
-//
 // `ErrContextFull` 是 provider 回给**发请求那一方**的事实。判定本身是纯协议
 // 事实（错误码 → 类别），与任何 agent 类型无关，所以它住在 `api` 这个叶子包，
 // 由内核的 LLM 设施与基座共用同一份实现 —— 不允许两处各写一遍。
-//
 // 处置（裁/剔页/抢占/终止/上报父/什么都不做）一律由该类型注册的
 // `OverflowHandler` 决定。
 func IsContextFull(err error) bool {

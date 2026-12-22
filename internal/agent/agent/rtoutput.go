@@ -1,22 +1,16 @@
 package agent
 
 // rtoutput.go —— **rt 输出通道**（`outputch(rt)`）归基座管理。
-//
 // ## 为什么在基座
-//
 // 也就是说：agent 说出来的每一段增量，**自动**经它被划到的那个 rt 输出通道
 // 发出。这是 device 层的能力，与"是哪个类型"无关 —— 类型不该知道
 // 设备名、不该持有异步队列、不该自己去 Execute。
-//
 // `rtchild` 自己持有 `pump *kit.OutputPump`、自己 `GetDevice(...)`、
 // 自己 `dev.Execute(...)`。后果：
-//
 //	· 换一种类型（比如未来的"低延迟语音子"）要重写一遍这套异步壳
 //	· 通道数量约束无处落地（一个 rtchild 最多一对 rt 通道，见下）
 //	· 类型认识 `agentIO.Device` 的形状 —— 越过 device 抽象
-//
 // ## 一条 rt 输出通道，不是一个列表
-//
 // 一个 rt agent **最多被划一对** rt 通道（input + output）：
 // 双通道会让"说出去的话"有两条落点，用户听到的与界面上看到的不一致。
 // 因此这里是**单值字段**而不是 map/列表，重复划拨由内核拒绝。
@@ -31,7 +25,6 @@ import (
 )
 
 // rtOutputState 是本 agent 的 rt 输出通道状态（基座持有）。
-//
 // 用独立小结构 + 独立锁：它被 rtLoop（写）与 Dispose（拆）并发访问，
 // 而 Agent 的字段锁（semanticMu）同时保护很多别的东西 —— 混用会让
 // "推一段文本"卡住一次装配期写。
@@ -43,7 +36,6 @@ type rtOutputState struct {
 }
 
 // SetRTOutputChannel 把一个**输出通道**设为本 agent 的 rt 输出。
-//
 // 由内核在划拨 rt 通道时调用（`AssignRealtime`）。空名表示撤销。
 func (a *Agent) SetRTOutputChannel(name string) error {
 	if a == nil {
@@ -90,7 +82,6 @@ func (a *Agent) RTOutputChannel() string {
 }
 
 // EmitRTText 把一段增量交给本 agent 的 rt 输出通道（**异步**）。
-//
 // ★ 这是类型唯一的"说话"入口：它只给文本，不知道通道是谁、也不碰设备。
 //
 //	异步的理由：插件侧的延迟（TTS / 网络编码 /

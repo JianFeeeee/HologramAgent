@@ -1,18 +1,13 @@
 package registry
 
 // persist.go —— **实例创建参数的持久化**（软重启与进程重启共用）。
-//
 // 现在把持久化收在**实例管理器**这一层（不按类型各写一份）：
-//
 //	创建 → remember（内存）+ Save（落盘）
 //	销毁 → forget + Save
 //	进程启动 → Load + 按 type 重新 Construct
-//
 // 于是"新增一种可持久化的子 agent 类型"不需要再写一遍持久化逻辑 ——
 // 只要该类型的 Construct 能接受同样的参数（幂等）。
-//
 // ## 为什么不存运行态
-//
 // 运行态（轮次、处理表、contextfull 标记）属于实例自己的 context.json / graph.db。
 // 这里只存**创建参数**：那是父的决定，不能重算。
 
@@ -35,11 +30,9 @@ type persistedInstance struct {
 	Arg     map[string]interface{} `json:"arg"`
 	Created string                 `json:"created"`
 	// WorkDir 是本实例的工作数据目录（内核派生并落盘）。
-	//
 	// ★ 为什么落盘而不是恢复时重算：目录里装着这个实例的**全部运行数据**（上下文、图库、临时文件）。
 	WorkDir string `json:"work_dir,omitempty"`
 	// Lifecycle 是运行态（running / stopped）。
-	//
 	// ★ stopped 的实例**不自动拉起**：它是"保留记录但别跑"的显式状态，
 	// 重启后无条件拉起会让人无法关掉一个子 agent。
 	Lifecycle string `json:"lifecycle,omitempty"`
@@ -131,20 +124,17 @@ type Record struct {
 }
 
 // ShouldRestore 报告本条记录在进程启动时是否应被重建。
-//
 // ★ 只跳过显式 `stopped`：空值按 running（存量表没有这个字段，
 func (r Record) ShouldRestore() bool {
 	return !strings.EqualFold(strings.TrimSpace(r.Lifecycle), "stopped")
 }
 
 // ArgWorkDir 是创建参数里"本实例工作目录"的键名。
-//
 // ★ 它是**内核填的**，不是调用方给的：模型调 admin_child 时不应也不能指定
 // 自己的数据目录（那会把"一条记录 = 一个目录"的纪律让给调用方）。
 const ArgWorkDir = "work_dir"
 
 // Restore 按快照重建实例（进程启动时调一次）。
-//
 // 返回值：成功数、失败详情（失败**不阻断**其余实例的恢复 ——
 // 一个类型被撤销/参数不兼容不该让全部子 agent 起不来）。
 func Restore(host Host, recs []Record) (int, []string) {
@@ -181,18 +171,15 @@ func Restore(host Host, recs []Record) (int, []string) {
 			arg[ArgWorkDir] = dir
 		}
 		// ★ `Instantiate` 成功 ≠ "这个实例能恢复"。
-		//
 		// 类型在 `construct` 里可能已经做完一部分（造实例、登记），
 		// 而后续步骤（如划入 inputch）失败并返回 error —— 那时实例
 		// **不在了**（construct 自己回滚），所以必须计入失败而不是成功。
-		//
 		// 这里只按 error 判：非 nil 就是没恢复上。`ok++` 只给真正成功的那条。
 		if _, _, err := Instantiate(d, host, arg); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", r.ID, err))
 			continue
 		}
 		// ★ 恢复出来的实例必须**起运行期**。
-		//
 		// `Instantiate` 只做「construct + Initialize」，**不做 Start**（Start 必须排在面挂好之后，见 registry.StartInstance 的注释）。
 		if nh, ok := host.(NewlyCreatedHost); ok {
 			StartInstance(nh.NewlyCreated())

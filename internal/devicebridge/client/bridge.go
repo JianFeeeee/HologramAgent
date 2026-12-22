@@ -24,11 +24,9 @@ type CmdResultHandler func(reqID, status, output, errMsg string)
 type DataHandler func(reqID, kind, mime string, data []byte)
 
 // PushHandler 接收 agent **主动投递**给本设备的内容。
-//
 // 与 cmd 的区别：cmd 是"让设备做一件事"（请求-响应，结果要回传），
 // push 是"把这段内容交给设备"（agent 经 output_send__device/<id> 发起，
 // 一种单向投递）。宿主按自己的形态落地：终端打出来、音箱念出来、屏幕显示。
-//
 // typ: text / structured / image / file / audio（二进制走 DataHandler，不走这里）
 type PushHandler func(reqID, typ, payload, meta string)
 
@@ -175,7 +173,6 @@ func (b *Bridge) markUnbound(reason string) {
 }
 
 // Bound 返回服务端是否已确认 bind。
-//
 // 为什么要单独一个状态：连接成功 ≠ 设备可用。bind 被拒时 TCP/WS 是通的，
 // 但设备没有登记进网关，命令永远下发不到 —— 只看「连接是否建立」的
 // 健康检查会给出假阳性。
@@ -521,7 +518,6 @@ func (b *Bridge) handleMessage(msg map[string]interface{}) {
 
 	case "hello_ack", "bind_ack":
 		// ★ 必须分别处理，且要判失败。
-		//
 		// 更严重的是失败无人处理：服务端 bind 被拒时回
 		// {"op":"bind_ack","ok":false,"error":"bind rejected"} 并**关闭连接**，
 		// 客户端却既不报错也不重连，设备静默失联。

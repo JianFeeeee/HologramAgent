@@ -1,12 +1,9 @@
 package resident
 
 // driver.go —— **驻留子自己的**调度驱动。
-//
 // ## 为什么它必须在本包
-//
 // 驻留子今天的行为与主 agent **逐字相同**（同队列、同四级抢占、同挂起栈），
 // 但那是**当前事实**，不是保证：
-//
 // 借用主 agent 的循环意味着"主 agent 改了取任务时机 / 背压策略"，
 // 驻留子**被动跟着变**，而它没有选择权。这正是 §8.4 记录的那个病。
 
@@ -20,7 +17,6 @@ import (
 )
 
 // SchedulerLoop 是驻留子"取任务 → 跑任务"的驱动（本类型自己的那份）。
-//
 // ★ 调度器实例从基座取（`m.sched`，由 StartRuntime 用 `SetScheduler`
 //
 //	交出去），所以驱动代码在本包、实例仍是驻留子自己的 —— 改本函数
@@ -99,9 +95,7 @@ func (m *M) pumpInbox() {
 }
 
 // executeNewTask 跑一个新任务（panic 隔离）。
-//
 // ★ 帧推进（step 状态机）**当前仍是借主 agent 的**：它读的几乎全是基座公有面
-//
 // （`a.IO()` / `a.Scheduler()` / `a.Notify` / `a.RunToolBatch`），
 // 逐 step 拆包要先有 §8.4.3 说的共享原语载体。
 func (m *M) executeNewTask(t *sched.Task) {
@@ -125,7 +119,6 @@ func (m *M) executeNewTask(t *sched.Task) {
 		}
 		f, _ := m.RunInputTask(evt)
 		// ★ 记账：
-		//
 		// `residentLoop` 是"帧推进 + inputch 记账"的统一入口，但它**没有任何调用方** —— 驱动走的是本函数。
 		// 后果：处理表恒 0 条，父用 `admin_child action=table` 永远读到「（尚无记录）」，而子其实处理过了（context.json 里 resp 有值）。
 		m.AutoRecordInputch(f)

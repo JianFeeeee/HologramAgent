@@ -1,8 +1,6 @@
 // provider 出向装饰器：把明文替换成变量别名。
-//
 // 落点：`ProviderManager.Register`（唯一入口，已核 —— 见
 // docs/zh/kernel-secret-firewall-design.md §5.1）。
-//
 // 装饰在这里而不是每个调用方，是因为 CodeGraph 交叉验证确认：
 // Get / Default / OrderedProviders / ResolveForModel 全都从 Register
 // 写入的那张 map 取，装饰 Register 即全覆盖。
@@ -17,14 +15,10 @@ import (
 )
 
 // secureProviderDecorator 在**发往 LLM 之前**把消息里的明文换成别名。
-//
 // ### 为何要逐条消息扫，而不是拼起来扫
-//
 // 拼接会跨越消息边界产生误报：上一条的结尾与下一条的开头恰好连成
 // 一个 token 形状。逐条扫不可能有这种跨边界命中。
-//
 // ### 为何同时处理 Content 与 Blocks
-//
 // 内核的消息有多模态 Blocks（截图描述等）。只扫 Content 会漏掉
 // 图片 URL 之类的载荷。这里两者都过一遍。
 type secureProviderDecorator struct {
@@ -33,7 +27,6 @@ type secureProviderDecorator struct {
 }
 
 // WrapProviderForSecurity 给 provider 套上出向改写。
-//
 // store 为 nil 时原样返回（安全模块未启用 ⇒ **零成本**）。
 func WrapProviderForSecurity(p Provider, store kernelapi.SecretStore) Provider {
 	if p == nil || store == nil {
@@ -46,11 +39,8 @@ func (d *secureProviderDecorator) Name() string          { return d.inner.Name()
 func (d *secureProviderDecorator) MaxContextTokens() int { return d.inner.MaxContextTokens() }
 
 // ★★ 模态能力必须**透传**给被包装的 provider。
-//
 // ## 缺陷
-//
 // `ProviderManager.Register` 在 security 启用时把每个 provider 包成secureProviderDecorator。
-//
 // 后果是一条完整的静默失效链：
 //
 //	配置 core.llm.sources.llmsproxy.vision = true       （本来就是对的）

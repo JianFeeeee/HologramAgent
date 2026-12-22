@@ -1,13 +1,10 @@
 package proc
 
 // 统一共享内存区域布局（§13.1）。
-//
 // 之前的两块独立 memfd（StageContext 256KB + EvtRing ~320KB，fd 3/4）
 // 合并为单一 memfd（fd 3），eventfd 独占 fd 4。
-//
 // 区域内按固定偏移定位各 segment，所有偏移相对段起始，跨进程 mmap 到
 // 不同虚拟地址仍能正确解引用（§3.3 实验 2 已验证）。
-//
 // │ SuperBlock 64B                                       │
 // │   magic / version / generation / capacity / reserved │
 // │   ctxOff / ctxSize / evtOff / evtSize                │
@@ -32,7 +29,6 @@ const (
 )
 
 // SuperBlock 布局：64 字节，所有偏移相对区域起始。
-//
 // [0,4)   magic
 // [4,8)   reserved（原 version，已废：SuperBlock 靠 magic + capacity 自描述）
 // [8,16)  generation（atomic uint64，resize 时 bump）
@@ -63,9 +59,7 @@ const (
 )
 
 // SharedRef 是跨进程共享内存句柄，替代内联 JSON 数据。
-//
 // ## 为什么不存真实地址
-//
 // 现在 ref 只存**分配表下标 + 块内偏移**：
 //
 //	ref.Handle      —— 共享内存头里分配表的下标（稳定，搬块不改变）
@@ -73,15 +67,11 @@ const (
 //
 // 真实地址必须经分配表查询（内核写、插件只读）。搬块只改表项里的
 // offset，句柄不变 ⇒ 持有者无需感知，整理随时可做。
-//
 // ## 块头校验头
-//
 // 查表与访问之间仍存在窗口（内核可能刚好搬完块）。块头带 checkId，
 // 与表项比对不一致即说明块迁移过：调用方应重查一次表。这是小众但
 // 真实存在的竞态，必须显式处理，不能静默读到错位数据。
-//
 // ## ★ 必须显式声明 json tag
-//
 // 曾以为"Go 的 JSON 字段匹配大小写不敏感，所以 Handle/InnerOffset 这类
 // 单词字段不需要 tag"。前半句对，但它**不忽略下划线**：
 //
@@ -92,7 +82,6 @@ const (
 // 一直被掩盖；改成 InnerOffset 后立刻爆出来 —— 表现为内核把结果从**块首**
 // 读起，读到"参数 JSON + 结果 JSON"拼接体，报
 // `invalid character '{' after top-level value`。
-//
 // 所以这里逐个写明 tag，与 SDK 模板侧的 SharedRef 严格对齐。
 type SharedRef struct {
 	Handle      uint32 `json:"handle"`       // 分配表下标（0 = 空引用）
@@ -108,7 +97,6 @@ func (r SharedRef) IsZero() bool {
 }
 
 // unifiedRegion 统一共享内存区域的内核侧视图。
-//
 // arenaOff/arenaCap 指向 Exchange Arena 段；槽池句柄由 Host 持有
 // （见 arena.go），unifiedRegion 只负责布局与 generation。
 type unifiedRegion struct {

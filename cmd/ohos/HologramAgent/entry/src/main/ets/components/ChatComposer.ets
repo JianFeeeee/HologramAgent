@@ -1,10 +1,6 @@
 /**
  * 悬浮输入区：加号菜单 + 待发送附件预览 + 输入行（含发送/中断）。
  *
- * 从 pages/ChatPage.ets 抽出（原来是 ChatBody 的层2 + AttachMenu /
- * AttachOption / PendingAttachmentChip 三个 @Builder，外加选图/选文件、
- * 沙箱落盘、带附件发送这一整套方法）。
- *
  * 输入区自己持有文本与附件状态；只有会影响【列表底部留白】的三项
  * （inputMultiLine / attachMenuOpen / pendingName）用 @Link 与页面共享。
  */
@@ -134,8 +130,6 @@ export struct ChatComposer {
 
   /**
    * 把 picker 给的 URI 复制到应用沙箱。
-   * http 的 multiFormDataList.filePath 只能读应用自己的沙箱路径，
-   * 直接把 picker 的 media:// URI 交过去会读不到内容。
    */
   private stagePickedFile(srcUri: string, isImage: boolean): void {
     try {
@@ -161,7 +155,6 @@ export struct ChatComposer {
     chatStore.forceRefresh();
   }
 
-  /** 丢弃待发送附件，并删掉沙箱里的临时副本 */
   private clearPendingFile(): void {
     if (this.pendingPath.length > 0) {
       try {
@@ -304,13 +297,7 @@ export struct ChatComposer {
         })
 
         // 上层：输入框。
-        // 单行时左右让出加号(42+8)与发送键(44+8)的位置，与它们同处一行；
-        // 多行时整体上移 52 抬到那一行之上，并铺满整行宽度。
-        //
-        // 之前"只上移不变宽"是因为宽度被钉死了：让宽度跟着实测高度变会形成
-        // 布局反馈环（变宽→文字回落成一行→变窄→又折行），卡在半弹出态抖动。
-        // 现在改用 MeasureUtils 直接量文字：始终按【窄宽度】测量是否需要换行，
-        // 判定输入只依赖文本内容，与控件实际宽度无关，所以变宽也不会自激。
+        // 现在改用 MeasureUtils 直接量文字：始终按【窄宽度】测量是否需要换行，判定输入只依赖文本内容，与控件实际宽度无关，所以变宽也不会自激。
         Row() {
           TextArea({
             placeholder: '输入消息...',
@@ -343,8 +330,6 @@ export struct ChatComposer {
             })
         }
         .width('100%')
-        // 多行时必须显式写 0：给 .padding() 传 undefined 在增量更新时会被当作
-        // "不修改该属性"，旧的左右 50/52 留在原地 —— 这就是"只上移不变宽"。
         .padding(this.inputMultiLine
           ? { left: 0, right: 0 }
           : { left: INPUT_LEFT_GAP, right: INPUT_RIGHT_GAP })

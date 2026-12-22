@@ -1,11 +1,9 @@
 // Command homed-graph-migrate 把存量 entities 迁移成块节点（entities 退场第 3 步）。
-//
 // 背景
 // entities 是旧形态：只有 name/type/mention_count，没有向量。块节点
 // (memory_blocks) 带 vector/fingerprint/modality，是图节点的正统形态。
 // MigrateLegacyMediaEntities 已经把媒体类实体迁过一次（internal/memory/migrate.go），
 // 本命令处理剩下的文本类实体。
-//
 // 安全设计（与 homed-kb-migrate 同款）
 //  1. **默认只报告**（-apply 才真迁移）。迁移本身是单事务、全成功或全回滚，
 //     但「迁完召回是否变好」只有跑过才知道。
@@ -43,17 +41,17 @@ func main() {
 	flag.Parse()
 
 	if *dbPath == "" {
-		fmt.Fprintln(os.Stderr, "错误：必须指定 -db <graph.db 路径>")
+		fmt.Fprintln(os.Stderr, "error: -db <graph.db path> is required")
 		os.Exit(2)
 	}
 	if _, err := os.Stat(*dbPath); err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打不开 %s: %v\n", *dbPath, err)
+		fmt.Fprintf(os.Stderr, "error: cannot open %s: %v\n", *dbPath, err)
 		os.Exit(2)
 	}
 
 	db, err := memory.NewGraphDB(*dbPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打开图库失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to open graph db: %v\n", err)
 		os.Exit(1)
 	}
 	defer db.Close()
@@ -61,12 +59,12 @@ func main() {
 	// ── 报告现状 ──
 	before, err := legacyStats(db)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：读取现状失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to read current state: %v\n", err)
 		os.Exit(1)
 	}
 	stats, err := db.BlockVectorStats()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：读取块向量状态失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to read block vector state: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("迁移前：%s\n", before)
@@ -84,8 +82,8 @@ func main() {
 	if *provider != "" {
 		adapter, err := buildEmbedder(*provider, *modelDir)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "错误：打开 provider %q 失败: %v\n", *provider, err)
-			fmt.Fprintln(os.Stderr, "（不带向量也能迁移：结构正确，向量可后续回填）")
+			fmt.Fprintf(os.Stderr, "error: failed to open provider %q: %v\n", *provider, err)
+			fmt.Fprintln(os.Stderr, "(migration works without vectors: structure is valid, vectors can be backfilled later)")
 			os.Exit(1)
 		}
 		defer adapter.Close()
@@ -117,7 +115,7 @@ func main() {
 	// ── 快照 ──
 	backup := fmt.Sprintf("%s.bak-%s", *dbPath, time.Now().Format("20060102-150405"))
 	if err := copyFile(*dbPath, backup); err != nil {
-		fmt.Fprintf(os.Stderr, "错误：快照失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: snapshot failed: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("\n已快照：%s\n", backup)
@@ -126,30 +124,28 @@ func main() {
 	t0 := time.Now()
 	res, err := db.MigrateLegacyTextEntities(embed)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "\n迁移失败（已整体回滚）: %v\n", err)
-		fmt.Fprintf(os.Stderr, "快照可用于人工核对：%s\n", backup)
+		fmt.Fprintf(os.Stderr, "\nmigration failed (fully rolled back): %v\n", err)
+		fmt.Fprintf(os.Stderr, "snapshot available for manual inspection: %s\n", backup)
 		os.Exit(1)
 	}
 
 	// ★★ scene_refs 迁移必须与块迁移**同一次**完成
-	//
 	// scene_refs 里的 kind='entity' / 'relation' 指向旧表的行。
 	// 块迁移完成但 scene_refs 没迁 ⇒ 场景式记忆全部指向不存在的对象，
 	// 而 RecallByScene 只 JOIN 块/边 ⇒ **静默召回空**。
-	//
 	// ★ 之前它是独立函数（只在测试里被调过），
 	//   于是生产迁移留下 718 条旧 kind 引用 —— 验证脚本当场抓到。
 	scN, err := db.MigrateSceneRefsToBlocks()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "\nscene_refs 迁移失败（已整体回滚）: %v\n", err)
-		fmt.Fprintf(os.Stderr, "快照可用于人工核对：%s\n", backup)
+		fmt.Fprintf(os.Stderr, "\nscene_refs migration failed (fully rolled back): %v\n", err)
+		fmt.Fprintf(os.Stderr, "snapshot available for manual inspection: %s\n", backup)
 		os.Exit(1)
 	}
 	fmt.Printf("\n  scene_refs：迁移 %d 条（kind 分布迁移后应为 block/edge/document）\n", scN)
 
 	after, err := legacyStats(db)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：读取迁移后状态失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to read post-migration state: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("\n迁移完成（%.1fs）\n", time.Since(t0).Seconds())
@@ -165,7 +161,7 @@ func main() {
 	// ★ 迁移后必须重建中心向量，否则召回没有区分度。
 	if embedFP != "" {
 		if _, anomalous, err := db.RebuildCentroid(embedFP); err != nil {
-			fmt.Fprintf(os.Stderr, "警告：重建中心失败（召回将无区分度）: %v\n", err)
+			fmt.Fprintf(os.Stderr, "warning: centroid rebuild failed (recall will lack discrimination): %v\n", err)
 		} else if anomalous {
 			fmt.Println("已重建中心向量（检测到各向异性，已启用双边中心化）")
 		} else {
@@ -180,7 +176,6 @@ func main() {
 }
 
 // buildEmbedder 按名字打开向量 provider 并适配成 VectorizeDense 形态。
-//
 // 走 pkg/embedding 注册表（内核无感边界）：换模型只改 -embed-provider，
 // 本命令不含任何 provider 名分支。
 func buildEmbedder(name, modelDir string) (*vector.ProviderAdapter, error) {
@@ -203,7 +198,6 @@ func buildEmbedder(name, modelDir string) (*vector.ProviderAdapter, error) {
 type legacyStat struct {
 	Entities, Relations, Blocks, BlockEdges int
 	// RelationsTotal 是 relations 全表数（不过滤 status）。
-	//
 	// 迁移转换全表（MigrateLegacyTextEntities 按 ORDER BY id 遍历），
 	// 而 Introspect 的 relation_count 是**活跃数**（status='active'），
 	// 两者语义不同：报告必须用这个，否则「预计产出」会少报
@@ -216,22 +210,18 @@ func (s legacyStat) String() string {
 }
 
 // legacyStats 汇总迁移前后的库规模。
-//
 // 复用既有的 Introspect（实体/关系统计）与 BlockVectorStats（块向量状态），
 // 不新增统计 API：句数与块边数用只读查询补齐。
 func legacyStats(db *memory.GraphDB) (legacyStat, error) {
 	var s legacyStat
 	// ★★ 全部直查旧表，不用 Introspect
-	//
 	// Introspect 的 entity_count / relation_count 在读侧切块之后
 	// 数的是**块侧**（块数、活跃块边数）。而本命令的全部意义是
 	// 「旧表还有多少没迁走」⇒ 口径必须是旧表。
-	//
 	//   ★★ 那句话会让运维以为「旧关系早迁完了」，从而跳过迁移 ——
 	//      而实际上 980 条关系一条都没迁。这是**诊断误导**，
 	//      比报错危险：报错了会有人查，误导了没人会。
 	// ★ 错误一律**返回**，不吞。
-	//
 	// 迁移报告的价值全在数字准确上；一个被静默吞掉的查询错误
 	// 会变成「库里没有关系」，而迁移会照跑，把该迁的漏掉。
 	for _, spec := range []struct {
@@ -276,7 +266,6 @@ func copyFile(src, dst string) error {
 }
 
 // legacyCount 直查旧表的行数。
-//
 // ★ 为什么不用 Introspect：它数的是块侧（读侧切块后），
 //
 //	而迁移报告要的是「旧表还剩多少」。
@@ -294,10 +283,8 @@ func legacyCount(db *memory.GraphDB, table string, where ...string) (int, error)
 	q := "SELECT COUNT(*) FROM " + table
 	for i, w := range where {
 		// ★ 第一个条件要 WHERE，后续才 AND。
-		//
 		// 我写成统一的 `q += " AND " + w`，于是第一条条件产生
 		// `FROM relations AND status='active'` —— SQL 语法错误。
-		//
 		// ★★ 而错误被调用方的 `if err == nil` 吞掉，
 		//   于是报告打出「关系 0」：一个**语法错误**伪装成
 		//   「库里没有关系」。

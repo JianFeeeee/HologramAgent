@@ -96,7 +96,6 @@ class StageTrail {
       return;
     }
     if (phase === 'on_input') {
-      // 新的一轮：清空上一轮的轨迹
       this.items = [];
       this.push(0, 'stage', '输入', '输入');
     } else if (phase === 'pre_action') {

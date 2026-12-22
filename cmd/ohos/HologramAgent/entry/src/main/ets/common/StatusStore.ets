@@ -28,7 +28,6 @@ export interface StatGroup {
 }
 
 // ===== 运行态快照（/runtime）=====
-//
 // 与 StatGroup 的分工：明细卡回答「内核有哪些东西、多少」，
 // 运行态回答「现在在干什么」——四级中断队列积压多少、有几个驻留子。
 // 两者数据源不同（/kernel vs /runtime），所以分开取、分开存。
@@ -99,7 +98,6 @@ export const K_TOOLS: string = 'statTools';
 export const K_ERR: string = 'statErr';
 export const K_LOADING: string = 'statLoading';
 export const K_REV: string = 'statRev';
-/** 内核身份副行：内核名 · commit。版本号光有一个号码分不清是哪个内核、哪次构建。 */
 export const K_BUILD: string = 'statBuildSub';
 
 class StatusStore {
@@ -206,9 +204,6 @@ class StatusStore {
         kernelFields.push({ label: '内核启动', value: formatTime(startTime) });
       }
 
-      // 构建身份：版本 / commit / SDK 兼容都取自 /kernel 的 build（-ldflags 注入）。
-      // 为何不能只用 /status 的 version：那里只有一个版本号，分不清是哪个内核、
-      // 哪次构建；许可标识更是完全没有。
       const build: Record<string, Object> | undefined = k['build'] as Record<string, Object>;
       let lic: string = '';
       let licURL: string = '';

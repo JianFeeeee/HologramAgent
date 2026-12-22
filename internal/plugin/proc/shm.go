@@ -1,5 +1,4 @@
 // Package proc 实现外部插件的子进程加载通道（plugin.bin）。
-//
 // 数据面设计：定长头 + arena，变长数据用相对基址的 {off,len} 描述符
 // （相对偏移是关键：各进程 mmap 到不同虚拟地址也能正确解引用）。
 //
@@ -18,12 +17,10 @@ import (
 )
 
 // shmMagic 标识 HologramAgent 的 StageContext 共享段。
-//
 // **不设版本号**：段布局自描述 —— 内核把描述符个数写进 header
 // （offFieldCount），插件据此定位标志位，不再用自己编译期的常量推算。
 // 这样「加字段」不再需要一个人工维护、必然腐烂的版本号来兜底：
 // 布局不一致由描述符个数这种**派生事实**自动检出（见 AttachSegment）。
-//
 // 协议兼容性由双方版本号的**主版本**在握手上校验（见 protocol.go 的
 // MajorVersion）。
 const (
@@ -64,7 +61,6 @@ const sliceSize = 8
 func (s Slice) IsUnset() bool { return s.Off == 0 && s.Len == 0 }
 
 // stageField 枚举 StageContext 的 16 个字段在共享段中的槽位。
-//
 // 字段内部的编码方式（原始字符串 vs JSON）不影响这一性质：
 // ToolCall.Arguments 是 map[string]interface{}、ToolResult.Result 是 interface{}，
 // 无法拆成定长结构，故以 JSON 存入 arena——工具结果中位数仅 93B（§2.5），
@@ -91,9 +87,7 @@ const (
 	fExtraInputSource
 	fExtraOutputChannel
 	// fExtraBag 承载 Extra 里**具名 4 键之外的全部插件自建键**（JSON）。
-	//
 	// 背景：qq 插件靠 ctx.Extra["qq_auth"] 把身份绑到推理帧上（中断抢占/并发合并场景下全局身份不可靠，见该插件README「身份必须绑帧」）。
-	//
 	// bag 把 Extra 恢复成「任意键跨进程/跨 stage 存活」的原语义。值以 JSON
 	// 往返：插件侧拿到 map[string]interface{}（数字统一 float64），不能
 	// 类型断言回私有 struct —— 插件侧解码约定见 sdk example/qq。
@@ -164,12 +158,10 @@ func (s *Segment) ArenaUsed() uint32 {
 func (s *Segment) ArenaCap() uint32 { return s.arenaCap() }
 
 // alloc 在 arena 上分配 n 字节并返回相对 arenaBase 的偏移。
-//
 // **append-only（§3.3）**：插件把 FinalText 从 10 字节改成 10KB 时分配新区域、
 // 更新描述符，旧区域留作垃圾；arena 用尽由内核在 stage 结束后（此时无插件持锁）
 // 整体压实。代价是单次 stage 内写入总量有上限——**上限必须显式报错而非静默截断**
 // （§4.4 风险登记）。
-//
 // 调用方须持有 stage 写锁（锁仲裁见 lock.go），故这里用非原子的读-改-写即可；
 // 仍用原子操作是为了让未持锁的诊断读取（ArenaUsed）不产生数据竞争。
 func (s *Segment) alloc(n int) (uint32, error) {
@@ -254,7 +246,6 @@ func (s *Segment) setFlag(bit int, v bool) {
 }
 
 // Compact 回收 arena 垃圾：把仍被描述符引用的数据紧凑重排到段头部。
-//
 // 必须在**无插件持锁**时调用（§3.3：由内核在 stage 结束后执行）。
 // 返回回收的字节数。
 func (s *Segment) Compact() uint32 {

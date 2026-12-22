@@ -145,7 +145,6 @@ func (l *Ladder) Run(ctx context.Context) *Result {
 		l.addStep(res, "network restore: %d changed", len(nested))
 	}
 	// ★ 每次都重新取 err，不复用初始探测的那个。
-	//
 	// 语义统一成"探测结论说了算，error 只进日志"：probe 报错本身不代表
 	// 不可达（生产里的 prober 把失败吞成 (false,nil)，第三方实现未必）。
 	ok, perr := l.Probe(ctx, "after-network")
@@ -231,11 +230,9 @@ func ResultPath(dataDir string) string {
 }
 
 // ───────────────────────── 恢复轮次态（guard → worker 交接） ─────────────────────────
-//
 // guard 是 failback 轮次的权威（它决定第几轮、预算上限、是否耗尽）。
 // 而安全模式 worker 拿不到 guard 的内存 —— 所以 guard 在每轮写一份
 // `rounds.json`，worker 装配期读回，填进 KernelStatus.Boot 供 webui 渲染。
-//
 // 与 recovery_task.json / recovery_result.json 同一套文件协议：确定性、
 // 落盘（tmp 不必要 —— 单文件小、写失败不致命，读侧容错当零值）。
 

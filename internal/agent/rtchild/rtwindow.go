@@ -1,14 +1,10 @@
 package rtchild
 
 // rtwindow.go —— rt 的 **OverflowHandler 装配**（§7.7 补六）。
-//
 // # 为什么 rt 也需要钩子（它不是"不处置"）
-//
 // rt 的策略是滑窗：视图按组丢最旧、`history` 永不裁。但滑窗有两个入口：
-//
 //	普通路径（拼上下文时）       buildRTContext → rtTrimToWindow
 //	超页钩子（上游 context_full / 空中断 / 恢复）
-//
 // 现在两处共用 `rtWindowPlan`（判定只写一次），钩子也有了。
 
 import (
@@ -18,7 +14,6 @@ import (
 )
 
 // rtFrame 是 rt 交给 OverflowHandler 的**帧**（基座不认识它）。
-//
 // ★ 为什么用帧而不是让基座传消息：帧是类型内部的数据结构（docs §0.3）。
 // rt 的"历史"是这通电话累积的那份，只有它自己知道该在哪裁。
 type rtFrame struct {
@@ -28,7 +23,6 @@ type rtFrame struct {
 }
 
 // rtEntryOf 取本实例的 rt 载体（非 rt 实例 ⇒ nil）。
-//
 // ★ rt 实例本身就是载体（`*rtChild` 里的 A 指回同一个 agent），
 //
 //	所以按 agentID 在子表里查即可 —— 没有第二条索引。
@@ -53,7 +47,6 @@ func (m *M) snapshotHistory(a *agent.Agent) []agentAPI.Message {
 }
 
 // evaluateWindow 是 rt 的超页判定 + 执行（滑窗，滑无可滑则上报父）。
-//
 // handled=false 的语义是**明确的**：没有可裁的东西（历史太短 / 窗口未知）
 // ⇒ 交给调用方按原样走。这不是"失败"，是"本策略无事可做"。
 func (m *M) evaluateWindow(a *agent.Agent, f *rtFrame) (bool, int) {

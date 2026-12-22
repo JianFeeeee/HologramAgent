@@ -1,9 +1,6 @@
 /**
  * 单条聊天气泡（含头像、渠道名、思考卡、工具卡、附件卡、正文）。
  *
- * 从 pages/ChatPage.ets 抽出（原来是 Avatar / ChanAvatar / BubbleSlot /
- * MessageBubble / BubbleBody 五个 @Builder）。
- *
  * 传参约定：一切都在构造时快照进来。ForEach 的键（structSig）只在
  * 消息"结构"变化时改变（新增思考/工具/附件/来源、定稿），结构一变
  * 气泡就整条重建，因此结构类字段不需要二次更新；唯一会在键不变时
@@ -91,19 +88,6 @@ export struct ChatBubble {
 
   /**
    * 气泡占位槽 —— 分栏右侧被切掉的根因就在这里。
-   *
-   * 原来 BubbleBody 直接放进 Row，它的 constraintSize maxWidth 是百分比
-   * （78% / 92%）。百分比是相对【父节点外框】解析的，而这个 Row 自带
-   * 左右 8 的 padding、外层列表 Column 又有左右 14 的 padding，
-   * 于是 92% 算出来的宽度里包含了这些 padding，再加上 28 的头像和 8 的
-   * 间距，一行的总宽就超过了可用内容宽。窄屏因为整体够宽看不出来，
-   * 分栏后左栏只有 420vp，溢出的十几 vp 直接被栏宽裁掉 —— 表现为
-   * 消息右侧被切了一条（这与 MarkdownView 里 width('100%') 溢出 12vp
-   * 被 clip 的问题是同一个成因）。
-   *
-   * 修法同 MarkdownView：用 layoutWeight(1) 拿"剩余空间"而不是百分比。
-   * 槽自身无 padding，外框宽 == 内容宽 == 头像与间距之外的真实可用宽度，
-   * 气泡的百分比再相对它解析，无论栏宽多少都不可能溢出。
    */
   @Builder
   BubbleSlot() {

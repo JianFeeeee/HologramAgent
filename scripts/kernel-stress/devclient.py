@@ -23,7 +23,6 @@ import time
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-
 class WS:
     def __init__(self, host, port, path, timeout=30):
         self.sock = socket.create_connection((host, port), timeout=timeout)
@@ -97,7 +96,6 @@ class WS:
             payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         return opcode, payload
 
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
@@ -154,7 +152,6 @@ def main():
             with open(args.out, "a") as f:
                 f.write(json.dumps(m, ensure_ascii=False) + "\n")
             print("[devclient] ✅ 收到 push（agent → 设备链路通）", flush=True)
-
 
 if __name__ == "__main__":
     main()

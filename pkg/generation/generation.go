@@ -1,10 +1,8 @@
 // Package generation defines the public SPI for text-generation providers used
 // by background pipelines (notably triple distillation).
-//
 // The HologramAgent core depends only on this package. Model runtimes, tokenizers,
 // prompt templates, sampling, and model-specific configuration belong in
 // provider packages registered with Register.
-//
 // This mirrors pkg/embedding deliberately: a model may implement both SPIs from
 // one weight set (an embedding front half + a generation head), registering
 // under each. The two registries stay independent so a build can select an
@@ -22,7 +20,6 @@ import (
 )
 
 // Request is the model-neutral generation request.
-//
 // Prompt is the fully-rendered input text; the core does not apply chat
 // templates. A provider whose model needs a chat template applies it from
 // Prompt internally. JSONSchema, when non-empty, asks the provider to constrain
@@ -57,7 +54,6 @@ type Info struct {
 }
 
 // Provider is the public Go extension point for text generation.
-//
 // Implementations must be safe for concurrent Generate calls unless their
 // factory documents otherwise and serializes internally.
 type Provider interface {

@@ -1,11 +1,8 @@
 // Package knowledgereg 是**知识库插件的注册点**（装配侧适配）。
-//
 // ## 为什么单独一个包
-//
 // `internal/plugins/knowledge` 不能 import `internal/sdk`（`sdk.KnowledgeAPI`
 // 指向它的 `Store` ⇒ 会成环），也不能 import `internal/plugin`（那会反过来
 // 引到 sdk）。所以"把插件注册进工厂表"这件事必须住在**只依赖两者**的装配侧。
-//
 // 这就是"装配是装配"的落点：插件自己实现能力，装配侧负责把它接上宿主。
 package knowledgereg
 
@@ -41,7 +38,6 @@ func (pp *platformPlugin) Start(s *sdk.PluginSDK) error {
 		return err
 	}
 	// ★ 发布能力：知识库实现能力，内核不持有它的句柄。
-	//
 	// 别的插件（cli / webui / healthcheck / lua / proc 桥）仍要在进程内用它，
 	// 所以需要一处"能力目录"。发布点在这里（装配侧），因为只有这里同时
 	// 认识 SDK 与插件实现 —— 插件自己 publish 就得 import sdk（成环）。
@@ -74,7 +70,6 @@ func (h hostAdapter) Settings() knowledge.Settings { return settingsAdapter{st: 
 func (h hostAdapter) Status() knowledge.Status { return statusAdapter{st: h.sdk.Status()} }
 
 // Media 返回媒体字节的取回面。
-//
 // ★ 插件自己按公开路径规则读库（docs §12.1）：不再从 sdk.Memory 拿句柄。
 //
 //	路径：<data_dir>/memory/graph.db，块 ID 前缀定位（至少 12 字符）。

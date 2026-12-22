@@ -1,15 +1,11 @@
 package security
 
 // 敏感信息模式库。
-//
 // ## 设计原则：**宁可漏，不可误伤**（文档 S4）
-//
 // 误报比漏报严重得多：它会把正常文本换成别名提示、把任务搞坏，
 // 而且现象会出现在很后面（agent 拿到错误的参数），归因极难。
 // 所以每条规则都要求**强特征**（固定前缀 + 长度 + 字符集），不用泛化启发式。
-//
 // ## 覆盖范围
-//
 // 主流平台的访问令牌 + 常见凭据形态（赋值语句、私钥块、认证头）。
 
 import (
@@ -24,18 +20,14 @@ type Pattern struct {
 	RE   *regexp.Regexp
 
 	// Prefilter 是**必含的字面量**：不含它就一定不匹配，可直接跳过 RE。
-	//
 	// `\b` 不能删（它防 `xghp_xxx` 这类误伤，见 （无自动守护，靠 review），
 	// 所以改为**先用 O(n) 的字面量包含检查快速排除**：
 	// 绝大多数文本根本不含 `ghp_`/`glpat-` 等前缀，连正则都不用跑。
-	//
 	// 空串表示"没有可用前缀"，那就直接跑正则（这类模式本身很快）。
-	//
 	// ★ 支持**多个候选**（用 `|` 分隔，任一中即放行）——
 	// 因为有些模式的正则本身有多个备选分支（如 assigned_secret 的
 	// `[:=]`）。初版只允许单个前缀，于是把 `:` 当 prefilter 后
 	// `api_key = "..."` 就被挡在外面 ⇒ **漏报**。
-	//
 	// 规则：prefilter 的候选集**必须覆盖**正则里所有"必含"的字面量分支。
 	// 加分支时须逐个形态自查覆盖（无自动守护，靠 review）。
 	Prefilter string
@@ -50,10 +42,8 @@ func (p Pattern) prefilterAlternatives() []string {
 }
 
 // matchesPrefilter 报告文本是否**可能**匹配该模式。
-//
 // 返回 false ⇒ 一定不匹配，可安全跳过正则。
 // 返回 true  ⇒ 可能匹配，需跑正则确认。
-//
 // ★ 保守方向必须是"宁可漏判为可能"：前缀检查只用来**排除**，
 // 不能用来**认定** —— 认定仍交给正则（S4：宁可漏，不可误伤）。
 func (p Pattern) matchesPrefilter(text string) bool {
@@ -70,7 +60,6 @@ func (p Pattern) matchesPrefilter(text string) bool {
 }
 
 // Patterns 是内置模式库。
-//
 // 排序无要求（每条独立替换）。
 var Patterns = []Pattern{
 	// —— 平台访问令牌（强前缀，几乎不会误伤）——
@@ -96,15 +85,12 @@ var Patterns = []Pattern{
 		`-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----[\s\S]{64,}?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----`), Prefilter: "-----BEGIN"},
 
 	// —— 赋值语句里的长密钥 ——
-	//
 	// ⚠️ 这条最容易误伤，所以限制得很死：
 	//   · 键名必须是明确的凭据词（api_key / token / password …）
 	//   · 值必须有 16+ 位、且是常见的密钥字符集
 	// （像 `version = "1.2.3"`、`name = "hello"` 都不会命中）
 	// assigned_secret 没有**单一**字面量前缀（它匹配多种键名）。
-	//
 	// ★ prefilter 必须覆盖正则里的**两种**分隔符（`:` 与 `=`）——初版只写 `"="`，于是 `password: "..."`（冒号形态）被 prefilter静默挡住 ⇒ **漏报**。
-	//
 	// 现在用 `":"` 作 prefilter（冒号在 JSON/YAML/日志里更常见），
 	// 加分隔符时须逐个自查覆盖（无自动守护，靠 review）。
 	{Name: "assigned_secret", Prefilter: ":|=",
@@ -113,7 +99,6 @@ var Patterns = []Pattern{
 }
 
 // 注意：**刻意不包含**"裸的 40 位 hex"（Gitea token 形状）。
-//
 // 为什么：40 位 hex 与 git SHA-1**形态完全相同**。
 
 // ---------------- base64 辅助（集中一处，便于审计） ----------------

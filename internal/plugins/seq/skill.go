@@ -1,16 +1,11 @@
 package seq
 
 // seq 的随包 SKILL 文档。
-//
 // ## 插件这边只做一件事：交出文档正文
-//
 // 写盘、幂等、事件通知、停用时清理——全部由内核统一处理
 // （internal/plugin/builtin_skill.go，挂载在 loadOne / StopPlugin / StopAll）。
-//
 // 正确语义：skill 是插件能力的一部分，生命周期必须与插件同生共死。
-//
 // ## 为什么要有 skill（而不只靠 ToolDef.Description）
-//
 // skill 会被 skillmgr 汇总成索引注入系统提示词（buildSystemPrompt 的 skillIndex 段）：模型**每轮**都能看到"有这么个能力"的一行摘要。
 
 const builtinSkillName = "seq-tools"
@@ -23,9 +18,7 @@ func (p *Plugin) BuiltinSkills() map[string]string {
 }
 
 // seqSkillMarkdown 是 SKILL 正文。
-//
 // frontmatter 的 name 必须与 map 的键（也就是目录名）一致。
-//
 // ⚠️ 注意 description 的取值：内核的 extractDescription **跳过 frontmatter**，
 // 取正文第一个非空非标题段落。所以正文首段必须能独立看懂——
 // 它才是注入系统提示词的那一行。

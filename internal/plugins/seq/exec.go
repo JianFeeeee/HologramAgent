@@ -14,7 +14,6 @@ import (
 type toolRunner interface {
 	call(name string, args map[string]interface{}) (string, error)
 	// parallelSafe 报告工具是否**声明**可并发。
-	//
 	// ⚠️ 引擎层（execGroup）必须有它：否则"含非并发安全工具则整批串行"
 	// 这条规则只在上层（runGroup）实现 —— 任何人直接调 execGroup 都会
 	// 拿到不受约束的并发（曾真实发生，压力场景抓出）。
@@ -22,7 +21,6 @@ type toolRunner interface {
 }
 
 // batchCanRun 并发执行本组工具的判定标准。
-//
 // 规则：**全部**工具都声明并发安全才并发；一个不安全就**整批**串行。
 // 不做部分并发 —— 收益不抵其不可预测性。
 func batchCanRun(g Group, runner toolRunner) bool {
@@ -38,7 +36,6 @@ func batchCanRun(g Group, runner toolRunner) bool {
 }
 
 // errToolNotFound 表示「工具不存在」（未注册 / 插件未加载、已卸载或崩溃）。
-//
 // 它是**本包定义**的标记，不复用内核的 agentIO.ErrToolNotFound：seq 是插件，
 // 拿得到的是 sdk.ToolAPI（ExecuteTool/GetAllTools），拿不到 io 包的类型
 // （见设计文档 §7 的边界声明）。内核侧的类型化错误本就要经 D4 才下放到插件。
@@ -67,7 +64,6 @@ type ToolRun struct {
 }
 
 // execGroup 执行一组工具。
-//
 // 三个不变量（各自有（无自动守护，靠 review）1. **组内并行、组间串行**：parallel=true 时各工具并发跑。
 // 2. **合并按声明顺序**：结果写入各自槽位的"暂存区"，组屏障处按 tools 数组顺序**一次性**合并。
 func execGroup(g Group, args map[string]interface{}, runner toolRunner) (GroupResult, error) {
@@ -120,7 +116,6 @@ func execGroup(g Group, args map[string]interface{}, runner toolRunner) (GroupRe
 
 		// 「工具不存在」单独处理：动态注册下它是**常态**（插件未加载/崩溃），
 		// 与「执行失败」语义不同 —— 前者该按 missing 策略走，后者才该 retry。
-		//
 		// ⚠️ 必须先于通用的 on_error 检查：若「不存在」先被记成 firstErr/
 		//   failed，missing skip/degrade 就会被 on_error=abort 连坐中断。
 		if r.Err != nil && IsToolNotFound(r.Err) {
@@ -162,7 +157,6 @@ func execGroup(g Group, args map[string]interface{}, runner toolRunner) (GroupRe
 }
 
 // substituteArgs 把 args 里的 $args.* 替换为实参值。
-//
 // 两种替换形态（缺一不可）：
 //
 //	· **整值引用**："$args.count" 整个值就是引用 ⇒ 替换为**原始值**，
@@ -250,7 +244,6 @@ func interpolate(s string, scope map[string]interface{}) string {
 }
 
 // scalarToString 渲染标量值。
-//
 // ⚠️ 对象/数组用**紧凑 JSON**，绝不用 fmt.Sprintf("%v")——那会产出
 // `map[k:v]` 这种模型读不懂的 Go 语法（core 的 renderToolResult 同样约定）。
 func scalarToString(v interface{}) string {
@@ -274,7 +267,6 @@ func scalarToString(v interface{}) string {
 }
 
 // evalCond 求值 `when` 条件。
-//
 // 支持（L1+L2，见设计文档 §5）：
 //   - `true` / `false`
 //   - `$args.key`（布尔真值）
@@ -449,7 +441,6 @@ func groupTimeout(g Group) time.Duration {
 }
 
 // compactJSON 渲染结构化值为紧凑 JSON。
-//
 // ⚠️ 绝不用 fmt.Sprintf("%v")：那会产出 `map[k:v]` 这种模型读不懂的
 // Go 语法（core 的 renderToolResult 同样约定，见设计文档 §5.2）。
 func compactJSON(v interface{}) string {
@@ -475,7 +466,6 @@ func parseFallback(s string) interface{} {
 
 // dealMissing 处理「工具不存在」这一**常态**情形（动态注册下插件可能
 // 未加载、已卸载或崩溃），按 group 的 missing 策略处置。
-//
 // 与「执行失败」严格分开：后者才该走 on_error / retry。若把两者混同，
 // 一条"插件挂了"会被当成业务失败反复重试，或反过来该重试的被整组跳过。
 func dealMissing(g Group, tc ToolCall, r ToolRun, res *GroupResult, failed *bool, firstErr *error) {

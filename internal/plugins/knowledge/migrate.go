@@ -1,9 +1,7 @@
 package knowledgeplugin
 
 // migrate.go —— 知识库目录改名迁移（原 kernelmod/knowledge 的 migration 模块）。
-//
 // ## 为什么它现在就在 Start 里，而不是内核依赖图上的独立模块
-//
 // 那个约束是真的，但**内核依赖图**不是它的正确落点 —— 迁移是知识库自己的
 // 数据目录整理（它知道自己的目录、自己的命名规则）。放在插件 Start 里，
 // "先迁移再扫盘"就是两行顺序，不依赖任何跨模块排序。
@@ -11,7 +9,6 @@ package knowledgeplugin
 import "log"
 
 // migrateDefaultApply = false ⇒ 启动时只扫描并报告，不改名。
-//
 // 为什么不自动改：改名是不可逆的盘上动作，且"哪些名字算非法"取决于
 // 命名规则演化。报告模式把决定权交给运维（homed-kb-migrate -apply）。
 const migrateDefaultApply = false

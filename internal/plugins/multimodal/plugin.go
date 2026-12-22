@@ -1,7 +1,5 @@
 // Package multimodal 是多模态工具的内置插件实现。
-//
 // # 本插件如何拿到媒体（不依赖内核的 pendingMedia）
-//
 // 两条来源，都不经内核：
 //
 //	① **path**：设备/工具回传的媒体已被 remotedevice 落盘（如 screensee 的
@@ -252,11 +250,9 @@ func (p *Plugin) audPromptOrDefault() string {
 }
 
 // describe 解析媒体来源 → 切源（若指定）→ 发一次多模态请求。
-//
 // ★ 失败一律以 **error** 上抛，不渲染成普通文本。
 func (p *Plugin) describe(args map[string]interface{}, prompt, prefix string,
 	maxTokens int, blockType string) (interface{}, error) {
-
 	url, err := p.resolveMedia(args, blockType)
 	if err != nil {
 		return nil, err
@@ -375,7 +371,6 @@ func mimeByExt(p string) string {
 }
 
 // mediaBlockBytes 按媒体块引用从图库里取回字节与 MIME（**自己读 SQLite**）。
-//
 // 路径规则见 docs §12.2：<data_dir>/memory/graph.db。
 // 块 ID 是内容派生的（blk_media_<hash>），前缀足以唯一定位
 // （与内核同口径：至少 12 字符；0 个或多义都不猜）。

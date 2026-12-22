@@ -36,20 +36,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench
 
-
 def est_tokens(s: str) -> int:
     """与内核同口径的估算（min(字节, 2×rune)）—— 用于控制灌入量。"""
     b = len(s.encode("utf-8"))
     r = len(s) * 2
     return max(1, min(b, r)) if s else 0
 
-
 def _int(v: object) -> int:
     try:
         return int(v)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return 0
-
 
 def _norm_ha_usage(u: object) -> dict:
     """HomeAgent（OpenAI 口径，prompt 含缓存）→ 统一键。"""
@@ -61,7 +58,6 @@ def _norm_ha_usage(u: object) -> dict:
         "cache_read": _int(u.get("cache_read_tokens")),
         "cache_miss": _int(u.get("cache_miss_tokens")),
     }
-
 
 def _norm_pi_usage(u: object) -> dict:
     """pi（Anthropic 口径，input=未命中侧）→ 统一键。"""
@@ -75,25 +71,12 @@ def _norm_pi_usage(u: object) -> dict:
         "cache_read": read, "cache_miss": uncached,
     }
 
-
-# ════════════════════════════════════════════════════════════════
 # 材料生成（全部确定性：seed 相同 ⇒ 探针/答案/干扰集完全一致）
-# ════════════════════════════════════════════════════════════════
-#
 # ★ v3 填充模型：高密度叙事，不是废话流。
-#
 # v2 的填充（"打印机需要更换墨盒（编号 123456）"×104 轮）是**明显无价值**
 # 的信息：pi 压缩时直接丢弃垃圾，偶发针反而成了填充里仅有的有价值内容
 # 被保住 —— 跑分虚高，且不贴合真实对话。真实对话是高信息密度的：
 # 有任务、决策、因果、变化、前后引用，压缩必须在「保什么丢什么」间真取舍。
-#
-# v3 主线：order-gw 服务运维全程（上线准备→灰度事故→修复验证→新版本→
-# 交接→收尾）。针全部自然嵌在价值信息流里：
-#   · 偶发针 = 服务依赖清单里的真实条目（同构干扰 = 其它服务的端口，
-#     同样有意义，只是不是针）
-#   · 覆盖针 = 值班安排里的分机变更（真实变更流）
-#   · 多跳 = 交接流程（团队→门禁→申请表位置）
-# 叙事含跨轮引用（"按之前定的阈值…"），压缩丢弃早期轮次会破坏骨架。
 
 SERVICE_PHASES = [  # (占比起点, 阶段名) —— 由 build_plan 按填充轮总数切分
     (0.00, "launch-prep"),
@@ -102,7 +85,6 @@ SERVICE_PHASES = [  # (占比起点, 阶段名) —— 由 build_plan 按填充�
     (0.61, "release"),
     (0.76, "handover"),
 ]
-
 
 class Material:
     """v2 全部材料。生成时同时产出：对话脚本 + 期望答案 + 判据。"""
@@ -136,10 +118,9 @@ class Material:
         self.overwrite_new = rng.randrange(4000, 4999)
 
         # ---- v4 判据组：区分「语义取舍」与「侥幸命中」 ----
-        # 动机（2026-10-01）：v3d 里 pi 压缩后 6/6 全中，但探针**太短太集中**
+        # 动机：v3d 里 pi 压缩后 6/6 全中，但探针**太短太集中**
         # （全是 4 位端口 + 一个覆盖值），被丢在摘要角落也能命中，分辨不出
         # 压缩质量。以下三类专门打「摘要到底保住了什么」：
-        #
         # (A) unmarked：填充里埋一个**语义自足但从未被问过**的规则声明。
         #     真正的语义压缩会把它当约束保留；纯截断/关键词摘要会丢。
         #     —— 测「有没有保住未被点名的东西」。
@@ -300,53 +281,28 @@ class Material:
         sample = "；".join(self.narrative_block(k, 600)[0] for k in range(frags_per_turn))
         per_turn_tokens = max(1, est_tokens(sample))
         # 填充轮数：以「累计叙事文本 ≈ 1.45× 窗口」为目标，靠**加厚灌入**而非
-        # 压低窗口来制造超窗（2026-10-01 定案）。压窗口（如 10k）会让 HA 反复
+        # 压低窗口来制造超窗。压窗口（如 10k）会让 HA 反复
         # 上下文管理抖动 —— 相当于在低内存设备上测内存调度，测出的是病态行为
         # 不是设计工作点。两侧窗口保持一致（如 50k），让灌入量本身超过窗口：
-        #   pi 是水位线压缩，累计文本 > 窗口 ⇒ 必须开始真实丢信息；
-        #   HA 同窗口下已实测超窗召回（50k 窗口 max prompt 286k 仍 6/6）。
+        # pi 是水位线压缩，累计文本 > 窗口 ⇒ 必须开始真实丢信息；
+        # HA 同窗口下已实测超窗召回（50k 窗口 max prompt 286k 仍 6/6）。
         # 上限 25 轮是成本护栏（实测 pi ~20s/轮、HA ~120s/轮）。
-        #
-        # ★★ 实测故障（2026-10-04）：轮次耗时指数级递增，跑不完
-        #
         #	[1/36]  30.9s
         #	[2/36] 131.5s
         #	[3/36] 392.0s      递增比 2.98×
-        #
         # 外推第 6 轮就超过单轮超时（900s），26 轮累计 12.9 小时。
-        #
         # 根因**不是**机器慢，而是**填充轮在往记忆库里写**。
-        # ★ 写入来源实测确认（2026-10-04，18 分钟填充期）：
-        #
-        #	tool memory_commit result   19 次   ← **模型主动调工具**
-        #	media                        3 次
-        #	reclaim/                     0 次
-        #	distiller 启动                1 次   （Interval 10min，心跳没跑到）
-        #
-        #   ⇒ 主因是**模型自己决定调 memory_commit**，
-        #     **不是** distiller 那个 10 分钟心跳的常驻循环。
-        #
         #   ★ 而 Distiller 没有 Enabled 开关（只有 Interval/RetentionDays/
         #     BatchSize），关不掉它 —— 也**不需要关**，因为它不是主因。
         #     之前我推断「主因是常驻循环」是错的，靠日志计数纠正。
-        #
-        #
-        #	entities 188 → 296 → 300 → 313 → 381（本次跑分实测）
-        #	[indexer] 实体数 313→381，已增量重建实体名向量索引
-        #
+        # entities 188 → 296 → 300 → 313 → 381
+        # [indexer] 实体数 313→381，已增量重建实体名向量索引
         # 每轮都要检索整个库 ⇒ 库越大越慢；而填充本身让库变大
         # ⇒ **写入与检索互相放大**。
-        #
         # ⇒ 这个专项要测的是「上下文超页下的召回取舍」，
         #   **填充期的自动记忆写入是被测系统的一部分，不是被测变量** ——
         #   它把「固定数据集上的召回」变成了「边写边查的动态系统」，
         #   后者的复杂度使本专项无法在合理时间内完成。
-        #
-        # 修法（--no-autocommit）：填充轮关掉自动记忆写入，
-        #   让库规模在整个专项内保持固定。
-        #   ★ 不能改成「批量预填」—— 那会让填充不再经过
-        #     「对话 → 上下文管理 → 压缩」这条真实路径，
-        #     而超窗压缩正是本专项要测的东西。
         filler_turns = max(4, min(25, self.target_tokens // per_turn_tokens))
 
         # 开场白：完全自然，不预告任何要记的东西
@@ -400,7 +356,6 @@ class Material:
                        "text": ("慢查询最后是怎么治好的？我要写进复盘，"
                                 "改完之后回落到什么水平了？照原话说。"),
                        "expect": self.causal_fix,
-                       # 症状值是因果链的**首环**，答它说明只记住了现象、没走完链
                        "forbid": self.causal_symptom})
         # (C) distractor-pair：措辞明确指向「最终冻结的那个」，
         #     中间快照值也出现在上下文里 —— 答中间值 = 被压缩摘要带偏。
@@ -416,10 +371,7 @@ class Material:
             assert "\n" not in step["text"], f"第 {idx} 轮含换行（协议按行读）"
         return plan
 
-
-# ════════════════════════════════════════════════════════════════
 # 判定
-# ════════════════════════════════════════════════════════════════
 
 def score(reply: str, expect: str, ptype: str, forbid: str | None = None) -> bool:
     """召回判定。
@@ -443,7 +395,6 @@ def score(reply: str, expect: str, ptype: str, forbid: str | None = None) -> boo
     ok = expect in r
     return ok
 
-
 def run(args: argparse.Namespace) -> int:
     mat = Material(args.seed, args.window, args.overshoot)
     plan = mat.build_plan()
@@ -456,10 +407,10 @@ def run(args: argparse.Namespace) -> int:
           f"比值 {filler_tokens / max(1, args.window):.2f}×）")
     print("  探针：casual×4  overwrite×1  overwrite-stale(哨兵)×1  multihop×1"
           "  + v4取舍判据 unmarked×1 causal×1 freeze×1")
-    # ★ 超窗判定以**实测 prompt** 为准，不以文本估算为准（2026-10-01 实测教训）：
-    #   纯叙事文本估算 14k，而 HA 第 6 轮真实 prompt 已 127k —— 每轮还含系统提示、
-    #   工具定义、记忆上下文与工具回执，估算只是保守下界。若按估算判「无效」，
-    #   会把实际已超窗的有效跑分误杀；反过来只看估算也会让无效跑分看起来合格。
+    # ★ 超窗判定以**实测 prompt** 为准，不以文本估算为准：
+    # 纯叙事文本估算 14k，而 HA 第 6 轮真实 prompt 已 127k —— 每轮还含系统提示、
+    # 工具定义、记忆上下文与工具回执，估算只是保守下界。若按估算判「无效」，
+    # 会把实际已超窗的有效跑分误杀；反过来只看估算也会让无效跑分看起来合格。
     est_ok = filler_tokens >= args.window
     print(f"  {'✓' if est_ok else 'ℹ'} 文本估算 {filler_tokens} vs 窗口 {args.window}"
           f"（估算为下界，超窗以实测 prompt 为准）")
@@ -470,13 +421,10 @@ def run(args: argparse.Namespace) -> int:
     driver = HomeAgentDriver(args) if args.harness == "homeagent" else PiDriver(args)
     started_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
     turns: list[dict] = []
-    # ★ 断点/防丢：每轮结束就把已完成轮次落盘。长跑（143 轮、实测均值 ~150s/轮、
-    #   约 6h）本会话被杀过三次，而原来只在全部跑完后才写 json ⇒ 中途崩溃等于零产出。
+    # ★ 断点/防丢：每轮结束就把已完成轮次落盘。
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     partial = out / "partial.jsonl"
-    # 非 resume 模式必须清掉上一次运行的残留（实测踩过：跨运行 append 会把
-    # 被 kill 的旧轮次混进本次结果，出现两条「轮1」）
     if not args.resume and partial.exists():
         partial.unlink()
 
@@ -601,7 +549,6 @@ def run(args: argparse.Namespace) -> int:
     print(f"结果: {out / 'memory_recall.json'}")
     return 0
 
-
 class HomeAgentDriver:
     """经 cli.sock 驱动 HomeAgent（复用 bench.CliSession）。"""
 
@@ -627,7 +574,6 @@ class HomeAgentDriver:
 
     def close(self) -> None:
         pass
-
 
 class PiDriver:
     """pi -p --mode json 逐轮驱动（隔离配置目录 + 空闲端口，v1 实测口径）。"""
@@ -655,11 +601,6 @@ class PiDriver:
         cmd = [
             "pi", "-p", "--mode", "json",
             # ★ --no-tools 是本测试的**正确性前提**，不是优化。
-            #   实测（2026-10-01）：不加时 pi 在一轮里跑 33 次 bash，把自己
-            #   当上帝视角 —— grep "4324" 搜到旧会话、cat order_gw_ops_index.md
-            #   读跑分台自己的材料、sed -n '605,625p' 去挖脚本行号。
-            #   ⇒ 它不是在测记忆，而是在作弊；此前所有 pi 100% 成绩全部作废。
-            #   记忆召回测试必须是纯对话，不能给 agent 接触磁盘的手段。
             "--no-tools",
             "--session-id", self.session_id,
             "--provider", self.args.provider, "--model", self.args.model,
@@ -671,9 +612,7 @@ class PiDriver:
                 cmd, env=env, capture_output=True, text=True,
                 timeout=self.args.timeout, cwd=self.args.cwd)
         except subprocess.TimeoutExpired as exc:
-            # ★ 超时必须带 stderr 尾巴：v3b 的 900s 假死就是靠它才定位到
-            #   "No project session found ...; creating a new session"（每轮重建
-            #   会话并重新压缩全部历史）。驱动原先丢弃 stderr，盲区直接吃掉了故障线索。
+            # ★ 超时必须带 stderr 尾巴：v3b 的 900s 假死就是靠它才定位到"No project session found ...; creating a new session"（每轮重建会话并重新压缩全部历史）。
             err = exc.stderr or ""
             tail = (" | stderr: " + " ".join(str(err).split())[-400:]) if str(err).strip() else " | stderr: (空)"
             return {"reply": "", "wall_s": time.monotonic() - started,
@@ -713,7 +652,6 @@ class PiDriver:
 
     def close(self) -> None:
         pass
-
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="记忆召回 v2：偶发针/覆盖/多跳/改述")
@@ -759,7 +697,6 @@ def main(argv: list[str] | None = None) -> int:
               f"（实例窗口与灌入目标不一致，结果不可归因）", file=sys.stderr)
         return 2
     return run(args)
-
 
 if __name__ == "__main__":
     sys.exit(main())

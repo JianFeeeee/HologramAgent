@@ -1,26 +1,17 @@
 // GUI 发行打包配置的一致性判据。
-//
 // ## 要判的是什么
-//
 // 两条打包路径的配置各自漏过东西，且都是**静默**失败：
-//
-//   1) electron-packager（make build-gui，Windows 发行 + 本机安装都走它）
-//      · 曾漏 --icon=icon.ico ⇒ exe 一直是 Electron 默认图标
-//        （已修：Makefile e79eff6）
-//
+// 1) electron-packager（make build-gui，Windows 发行 + 本机安装都走它）
+// · 曾漏 --icon=icon.ico ⇒ exe 一直是 Electron 默认图标
 //   2) package.json 的 build 段（electron-builder，Linux 发行走它）
 //      · files 白名单漏了 icon.ico / icon-tray*.png ⇒ 图标不进包
 //      · win.icon 路径写错（electron-builder 相对**项目目录**解析，
 //        写 'build/icon.ico' 会找不到文件）
-//
-//   3) deploy/packaging/package-linux.sh 的手工组装曾逐文件 cp 七个文件，
-//      漏掉 renderer/vendor/*（本地化的 four 个库）与全部图标文件
-//      ⇒ Linux 发行包装完星图与托盘图标直接坏，且**没有任何构建报错**
-//      （已修：改目录整体同步 + 必备文件校验）
-//
+// 3) deploy/packaging/package-linux.sh 的手工组装曾逐文件 cp 七个文件，
+// 漏掉 renderer/vendor/*（本地化的 four 个库）与全部图标文件
+// ⇒ Linux 发行包装完星图与托盘图标直接坏，且**没有任何构建报错**
 // 打包配置类问题的特点是"改了没人知道、坏了要等用户装上才发现"，
 // 所以在这里钉死。
-//
 // 运行：node package-config.test.mjs
 
 import { readFileSync, existsSync } from "node:fs";

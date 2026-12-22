@@ -1,15 +1,11 @@
 package webui
 
 // memread.go —— WebUI 记忆面板**自己读库**（docs §12.1）。
-//
 // ## 为什么不再经 `sdk.MemoryAPI`
-//
 // 按 docs §12：插件不许依赖内核记忆面。路径规则是公开的：
-//
 //	<data_dir>/memory/graph.db        主图库（SQLite）
 //	<data_dir>/memory/text/           文本记忆（JSONL）
 //	<data_dir>/memory/documents/      冷文档
-//
 // WebUI 是**只读观察者**：一律以 `mode=ro` 打开。写记忆
 // 归 agent 的工具面与内核自己的整理流水线，不是面板的职责。
 

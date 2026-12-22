@@ -20,7 +20,6 @@ import (
 // （与记忆块的 `MediaBlockID` 同构：同内容⇒同 Digest），但**字节不在别处**：
 // 字节作为条目自带数据落在条目目录的 `File` 上（与 content.md 并列，随条目生灭）。
 // 向量不入侧车——它随条目在内存/稠密缓存里按需算。
-//
 // 命名为 KnowledgeMediaRef 而非 MediaRef，是为了不与别的包的类型撞名。
 
 // KnowledgeMediaRef 的别名，照顾内部可读性。
@@ -71,7 +70,6 @@ type Store struct {
 
 	// lex 是**词法路**索引（TF-IDF），与 vec（稀疏语义路）同为
 	// **退化路径**的组成部分。
-	//
 	// ★ 主路径已改为纯稠密向量检索：注入多模态空间时
 	//   SearchIn 直接用 denseHits，**不碰这两路**。它们只在未注入空间
 	//   的部署里生效（见 SearchIn 的退化路径注释）。
@@ -101,7 +99,6 @@ type Store struct {
 	//   vectorizer 把文本变成稀疏特征（TF-IDF/词向量），供**退化路径**使用；
 	//   dense 把 text/image 投到同一个稠密坐标系，让「按图搜知识」
 	//   「按文搜含图知识」成立。文档记忆（coldcontextStore）走的就是后者。
-	//
 	// 为何不把稠密向量塞进 s.vec：vector.Store 是稀疏倒排结构
 	// （feature → {docID: weight}），稠密向量会把倒排表退化成全量特征桶，
 	// 同时破坏 TF-IDF 语义（vector.MultimodalEmbedder 的注释已明言）。
@@ -110,7 +107,6 @@ type Store struct {
 }
 
 // mediaSidecarName 是每条知识目录下存放媒体引用的文件名。
-//
 // 为何媒体引用必须落盘：它是**作者数据**（谁给哪条知识挂了哪张图），不是可重算的派生量。
 const mediaSidecarName = ".media.json"
 
@@ -122,7 +118,6 @@ type denseCacheEntry struct {
 }
 
 // denseCache 是稠密向量的全局缓存文件。
-//
 // 因此与媒体引用分开存放、分开承担风险。
 type denseCache struct {
 	Fingerprint string                     `json:"fingerprint"`
@@ -171,11 +166,9 @@ func (s *Store) denseEnabled() bool {
 }
 
 // denseFor 计算一条知识的稠密向量：正文文本向量 ⊕ 各媒体块向量。
-//
 // 只有与当前空间**同指纹且同维度**的媒体向量才参与融合。只比指纹不够：
 // 指纹相同但维度不同的向量会被 FuseVectors 按最大维度拼成错维度结果，
 // 而它下次又被当成"已对齐"，就永远错下去。
-//
 // 返回 nil 表示本条目在当前空间下无向量（检索侧会跳过它）。
 func (s *Store) denseFor(k *Knowledge) []float64 {
 	if !s.denseEnabled() {
@@ -251,7 +244,6 @@ func (s *Store) ReindexDense() (built, skipped int) {
 }
 
 // AttachMedia 给一条已有知识挂上媒体，并**当场重算**它的稠密向量。
-//
 // 单独抽出来的理由：媒体入库（AddWithMedia）与媒体后续到达是两条时序，
 // 前者少见（大多数场景是先有知识、图片晚一点才上传）。不重算的话，
 // 新挂的媒体要等下次 ReindexDense 才参与召回。
@@ -343,14 +335,12 @@ func (s *Store) reindexWithVectorizer(v vector.Vectorizer) {
 }
 
 // lexText 是一条知识参与**词法路**（TF-IDF）统计的文本。
-//
 // 为何用规范名而不是原始入参名：DF 统计必须与 lex 里实际插入的文档
 // **逐字一致**，否则重启后重新 Train 的 DF 与运行时增量维护的 DF 会对不上，
 // IDF 悄悄漂移。取名一律以 items 里的规范名为准。
 func lexText(id, content string) string { return id + " " + content }
 
 // indexDocLocked 把一条知识登记进词法路索引并更新 IDF 统计。
-//
 // IDF 与索引必须**同步**维护：只插索引不更新 DF，新引入的词 df=0 会被
 // Vectorize 当作未知词跳过，于是「新增的知识当场搜不到，重启后才恢复」。
 // 同一个词的 DF 也不能重复计：覆盖写同名条目时先 RemoveDoc 旧文本。
@@ -429,19 +419,15 @@ func (s *Store) Stop() {
 }
 
 // 退化路径（未注入多模态空间时）的稀疏两路权重。
-//
 // 正常路径已不再做融合（稠密路是唯一召回路径，见 Search 的注释），
 // 这个权重只影响**没配多模态空间的部署**——那些部署仍靠稀疏两路检索。
-//
 // sparseSemWeight 是稀疏预算里语义路占的比例（剩下给词法路）。
 var sparseSemWeight = 0.5
 
 // denseSpaceWeight 已随「稠密路成为唯一召回路径」退场：既然不再融合，就不存在「稠密路占多少预算」的问题。
 
 // Search 检索知识库：**词法路为主、稠密路为辅**。
-//
 // # 现行为
-//
 // 两路各自打分，由 fuseLexPrimary 合并（见 fusion.go）：
 //
 //	· 词法路（标识符感知 TF-IDF）给主序，**保留分数差距**
@@ -450,13 +436,10 @@ var sparseSemWeight = 0.5
 // 词法路的分词器不是朴素分词，而是 identifierTokenizer
 // （见 identtoken.go）：jieba 会把 `PruneOldBackups` 切成单字符，词法路
 // 对英文标识符因此完全失效。
-//
 // # 为什么词法为主（与「稠密更先进」的直觉相反）
-//
 // 原因是本项目记录过的已知代价：chineseclip 双塔的**纯文本语义弱于
 // MLLM 型嵌入器**。而这里 154/196 条是同一种文档（cangjie），在 512 维里
 // 挤成一团，稠密打分对「哪个才对」几乎没有分辨力。
-//
 // 换嵌入器（比如换成语义更强的 MLLM 型）后必须重测：那时稠密路名次可能
 // 反超，权重需要跟着改。（无自动守护，靠 review）。 与
 // （无自动守护，靠 review）。
@@ -465,10 +448,8 @@ func (s *Store) Search(query string, topK int) []*Knowledge {
 }
 
 // SearchIn 与 Search 同语义，但可把召回范围限定在某个分类子树内。
-//
 // category 为空 = 全库（等价于 Search）。
 // 非空时**前缀匹配**该分类路径：查 "tech" 命中 "tech/go"、"tech/rust" 下的条目；查 "tech/go" 只命中它的子孙。
-//
 // 为何用前缀而不是精确相等：分类是**层级**，不是标签。要么看整棵子树，
 // 要么用精确路径定位到某一层；只匹配精确相等会让 "tech" 查不到
 // "tech/go" 里的东西，那正是层级索引最该提供的价值。
@@ -501,7 +482,6 @@ func (s *Store) SearchIn(query, category string, topK int) []*Knowledge {
 	}
 
 	// ★ 稠密路 + 词法路按 **RRF（倒数排名融合）** 合并。
-	//
 	// 两路权重：稠密 1.0、词法 0.5 —— 语义仍是主线，词法只做精确命名的救助。
 	if s.denseEnabled() {
 		qv, err := s.dense.VectorizeDense(query)
@@ -529,7 +509,6 @@ func (s *Store) SearchIn(query, category string, topK int) []*Knowledge {
 	}
 
 	// ——— 退化路径：未注入多模态空间 ———
-	//
 	// 有意保留，不是遗漏：把 core.multimodal.provider 留空的
 	// 部署仍需可检索，否则知识库直接变成「完全不能用」——那是比排序差
 	// 更严重的失败。此路径的排序质量与接入稠密路之前逐字一致
@@ -610,11 +589,9 @@ func (s *Store) Add(name, content string) error {
 }
 
 // AddWithMedia 写入一条知识，可携带媒体块（媒体作为一等节点参与稠密召回）。
-//
 // 与 Add 的区别只在于媒体：稠密向量会把正文向量与各媒体向量**融合**成一个
 // 向量（同一坐标系内求和后归一化），所以一条带图的知识既能被文字搜到，
 // 也能被“这张图”本身搜到。
-//
 // 为何 EmbedImageDense 可能失败：当前模态不在本空间覆盖范围（如音频）时返回
 // ErrModalityUnsupported。此时**静默跳过该媒体**、仅用文本建立向量——
 // 绝不能拿另一个模型的向量顶替，那会把两套坐标系混进同一空间，相似度全无意义。
@@ -666,7 +643,6 @@ func (s *Store) Write(in KnowledgeEntryInput) error {
 	s.items[id] = k
 
 	// 覆盖同名条目时必须先摘掉旧向量。
-	//
 	// vector.Store.Insert 是**追加**语义（s.docs = append + index.Add），不按 id去重。
 	s.vec.Remove(id)
 
@@ -702,7 +678,6 @@ func (s *Store) Write(in KnowledgeEntryInput) error {
 }
 
 // Remove 删除一条知识。
-//
 // 不存在的条目返回 ErrNotFound（webui 的 DELETE 处理器把 error 映射成 404，
 // 正是这个语义）。只删不存在的条目是幂等操作，不算错误。
 func (s *Store) Remove(name string) error {
@@ -815,7 +790,6 @@ func (s *Store) writeIndex() error {
 }
 
 // flushIndexLocked 把过期的 .index.json 写回（调用方须持写锁）。
-//
 // 为什么延迟：批量导入 400 条就是 400 次全量序列化，
 // 而该文件**目前没有任何读取方**（Start 是全量扫盘重建索引）。
 // 改为标脏 + 在 Stop/Flush 时收口，导入成本降为一次写。
@@ -943,12 +917,10 @@ var ErrInvalidName = errors.New("knowledge: 知识名不合法")
 var ErrNotFound = errors.New("knowledge: 知识不存在")
 
 // normalizeName 把外部传入的知识名规范成**唯一**的规范名。
-//
 // 规范名同时充当三样东西：内存 map 的键、LLM 可见的知识名、盘上相对目录。
 // 三者必须逐字相同——扫盘重建（scanDir）读回的是真实目录名，若与 Add 时的
 // 键不一致，重启那一刻知识名就变了，knowledge_list / knowledge_delete 的
 // key 全部对不上，删除还会静默失败（详见 Remove）。
-//
 // 为何**逐段** sanitize 而非整串：sanitize 内含 TrimSpace，只作用于整串两端。
 // 整串处理时 "tech/ Go /note" 得到 id="tech/_go_/note"（段内前后空格变 "_"），
 // 而建目录时逐段 sanitize 得到 "tech/_go/note"（段内空格被 TrimSpace 掉）——
@@ -1015,7 +987,6 @@ func (s *Store) findByLeafFold(want string) (string, int) {
 }
 
 // resolve 把外部传入的名字解析到一个真实存在的条目。
-//
 // 为何不能只查规范名：scanDir 是按**盘上目录原样**建键的，所以修复前 Add
 // 留下的目录（大写、带空格，如 "Tech/Upper"）在 items 里的键就是那个原样名。
 // 直接拿 normalizeName 的结果去查会查不中，而盘上条目又确实存在——
@@ -1081,7 +1052,6 @@ func (s *Store) hasInScopeLocked(category string) bool {
 }
 
 // denseHits 在多模态空间内对全库打分。
-//
 // 维度守卫是硬要求：不同模型/维度的向量混进来算出的余弦没有意义
 // （会得到一个夹在两套坐标系之间的方向，且“看起来还挺像”）。维度不符
 // 一律跳过。同维但指纹过期的（模型换过）也跳过。
@@ -1130,7 +1100,6 @@ func shortFP(fp string) string {
 }
 
 // flushDenseLocked 把脏的稠密缓存落盘（调用方须持写锁）。
-//
 // 为何在 Add 当场落盘而不是等 Stop：进程可能被 kill -9，那时没有任何
 // 优雅关停钩子可跑，这批向量的计算就白费了（coldcontextStore 的 BuildDenseIndex
 // 出于同样理由选择当场写盘）。
@@ -1151,7 +1120,6 @@ func (s *Store) flushDenseLocked() error {
 // ——— 稠密向量缓存 ———
 
 // loadDenseCache 读回稠密向量缓存。只在该空间未变更时命中。
-//
 // 缓存本身是派生数据，坏了就当没有（下次重算），绝不返回 error 卡住启动。
 func (s *Store) loadDenseCache() {
 	s.mu.Lock()
@@ -1192,7 +1160,6 @@ func (s *Store) maybeLoadDenseCacheLocked() {
 }
 
 // saveDenseCacheLocked 把稠密向量写回缓存文件（调用方须持写锁）。
-//
 // 用 tmp+rename 原子替换：写一半的缓存文件会被下次启动当成"损坏"而整体丢弃，
 // 代价是一次全量重算——可接受，但不该每次都发生。
 func (s *Store) saveDenseCacheLocked() {

@@ -10,13 +10,10 @@ import (
 )
 
 // Supervisor 是内核侧**唯一**的子进程台账。
-//
 // 为什么必须有它，而不是让每个 Plugin 各自管好自己的 Process：
-//
 // 1. **没有台账就没有"全部子进程"这个概念**。
 // 内核关停时只能遍历 registry 的插件表逐个 Stop，而 registry 表是按插件名索引的——握手失败、Start 中途出错、或刚 spawn 还没进表就崩了的进程，registry 根本不知道它们存在，那些进程会变成孤儿（ppid=1）继续跑，还持有共享段映射。
 // 2. **诊断面缺失**。
-//
 // 生命周期：Spawn 成功握手后 track，Process.markExited 里 untrack。
 type Supervisor struct {
 	mu    sync.RWMutex
@@ -31,7 +28,6 @@ func NewSupervisor() *Supervisor {
 }
 
 // track 登记一个已握手成功的子进程。
-//
 // 同名覆盖是正常情况（重载：旧进程 untrack 早于或晚于新进程 track 都可能，
 // 取决于 Kill 与 Spawn 的交错），故不报错，只在真覆盖时留日志。
 func (s *Supervisor) track(p *Process) {
@@ -102,7 +98,6 @@ func (s *Supervisor) List() []ProcInfo {
 
 // StopAll 停止全部在册子进程：先并发发 plugin.stop 走优雅路径，
 // 到期仍在的一律 Kill。
-//
 // 这是内核关停时**必须**调的：不调则子进程被 init 收养成孤儿，
 // 继续持有共享段映射（段已被内核 unmap，它们下次访问就是 SIGBUS），
 // 并且下次 homed 启动时同名插件会与残留进程抢同一份外部资源

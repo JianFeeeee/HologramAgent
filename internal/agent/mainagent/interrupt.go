@@ -34,7 +34,6 @@ func (m *Module) raiseKernelInterruptAt(source, channel, text string, level sche
 }
 
 // raiseTaskPanic 把一个任务 panic 报告成内核 L4 中断。
-//
 // 递归保护是**结构性**的：若 panic 的任务本身就是 L4 内核中断，则不再产生
 // 新的 L4 —— 否则同一个 panic 会自我放大成中断风暴。
 func (m *Module) raiseTaskPanic(t *sched.Task, r interface{}) {

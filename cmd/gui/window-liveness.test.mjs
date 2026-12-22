@@ -1,35 +1,17 @@
-// 窗口/renderer 存活性的行为判据（2026-10-05）。
-//
+// 窗口/renderer 存活性的行为判据。
 // ## 要判的是什么
-//
-// 实测故障：GUI 在后台挂很久（数小时）后，从托盘打开是**白屏**，
-// 且不会自愈 —— 重启进程才恢复。
-//
 // 原因链（三个洞叠加）：
-//
 //  1. **没有任何崩溃监听**。全代码搜不到 render-process-gone /
 //     unresponsive / child-process-gone。renderer 被 Chromium 回收
 //     （GPU context lost，或渲染进程被判hung 杀掉）后，没有任何代码
 //     感知这件事。
-//
-//  2. **窗口「可见」不等于「有内容」**。renderer 挂掉后窗口句柄还在、
-//     isVisible() 仍返回 true —— 而 showMainWindow() 原来只判
-//     `if (!isVisible()) show()`，于是 show() 被跳过，从托盘打开就是白的。
-//
+// 2. **窗口「可见」不等于「有内容」**。
 //  3. **ready-to-show 用了 once**。once 只等第一次首帧；窗口被系统回收后
 //     重建、或 GPU 重启后重新 load，那些路径都需要再show 一次，
 //     once 让它们静默失败。
-//
-// 仓库历史上有过「白屏修复(惰性Tray)」提交，但那只修了**首次**显示
-// 时机，没管**长期后台后**。本判据盯后者。
-//
 // ## 为什么用文本扫描而非真跑
-//
-// 复现需要「挂后台数小时 + renderer 被回收」，构造那个时序要真Electron
-// 且依赖驱动行为，CI 里不可靠。故从源码判「该有的监听与判据是否在位」——
-// 与 endpoint-align / device-bridge-liveness 同路子。真正需要证明
-// 「重载后能出内容」时，靠 device-bridge-liveness 那类跑真实函数的判据。
-//
+// 故从源码判「该有的监听与判据是否在位」——与 endpoint-align / device-bridge-liveness 同路子。
+// 真正需要证明「重载后能出内容」时，靠 device-bridge-liveness 那类跑真实函数的判据。
 // 运行：node window-liveness.test.mjs
 
 import { readFileSync, existsSync } from "node:fs";
@@ -65,7 +47,6 @@ if (!existsSync(MAIN)) {
 const src = readFileSync(MAIN, "utf8");
 
 // ── 1) renderer 崩溃监听必须存在 ───────────────────────────────────
-//
 // 没有它 ⇒ renderer 挂掉全程无感知，窗口留在白屏态。
 
 check(
@@ -93,7 +74,6 @@ check(
 );
 
 // ── 2) GPU 崩溃监听 ────────────────────────────────────────────────
-//
 // 无边框窗口（frame:false）在 GPU 进程重启后，常见「停在上一帧不动」
 // 或整片白 —— 与 renderer 崩溃是不同现象，但表现重合。
 
@@ -105,17 +85,10 @@ check(
 );
 
 // ── 3) 显示路径必须查 renderer 健康 ───────────────────────────────
-//
 // 这是「白屏」被直接看见的地方：只判 isVisible() 会跳过 show()。
 
 // showMainWindow 的源码切片。
-//
-// ★ 不用 /function showMainWindow\(\)[\s\S]*?\n}\n/ —— 函数体内有多处
-//   嵌套闭合（try/catch/if），非贪婪匹配会在中途的 `\n}\n` 就停，
-//   切片里根本不含函数尾部那几行。实测：删掉 isCrashed 判定后，
-//   「showMainWindow 检查 isCrashed」仍显示绿 —— 切片里还有别的
-//   isCrashed 残留，而真正的判定已在切片外。
-//   改为：从函数声明行扫到**列 0** 的 `}`（顶层函数结束）。
+// ★ 不用 /function showMainWindow\(\)[\s\S]*?\n}\n/ —— 函数体内有多处嵌套闭合（try/catch/if），非贪婪匹配会在中途的 `\n}\n` 就停，切片里根本不含函数尾部那几行。
 function sliceFunction(name) {
   const start = src.indexOf(`function ${name}(`);
   if (start < 0) return null;
@@ -130,11 +103,9 @@ function sliceFunction(name) {
 }
 
 // ── 3) 「唤起窗口」的决策：**调接口**断言 ─────────────────────────
-//
 // 决策已抽到 `renderer/window-show.js` 的 `decideShow(state)`。
 // 原判据正则匹配 showMainWindow 切片里有没有 `if (wc.isCrashed())` 与
 // 紧跟的 `reload()` —— 那只能证明"源码里出现过这两个词"。
-//
 // 现在喂状态、断言动作：
 {
   const W = loadWindowShow();
@@ -181,7 +152,6 @@ function sliceFunction(name) {
 }
 
 // ── 4) ready-to-show 不能是 once ──────────────────────────────────
-//
 // once 只等第一次首帧；窗口重建 / GPU 重启后的再显示路径全靠它。
 
 check(
@@ -192,7 +162,6 @@ check(
 );
 
 // ── 5) 所有「显示窗口」的入口都应走 showMainWindow ──────────────────
-//
 // 通知点击、托盘菜单若自己调 show()，就绕过了上面的健康检查。
 
 const directShows = [

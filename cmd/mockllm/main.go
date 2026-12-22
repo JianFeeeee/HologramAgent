@@ -1,21 +1,15 @@
 package main
 
 // mockllm 是一个**按请求内容应答**的 OpenAI 兼容 LLM 源，专用于测试。
-//
 // ## 为什么按内容而不是按剧本顺序
-//
 // 剧本顺序（第 N 次请求返回第 N 步）在多 agent / 并发 / 中断场景下会失效：
 // 每个 agent 的请求交错到达，"第几次"没有意义。真实模型看的是**这段对话
 // 到哪一步了**，所以 mock 也必须这样判断：
-//
 //	最后一条是 tool 结果     ⇒ 这轮工具做完了，收尾
 //	最后一条是用户任务        ⇒ 决定调不调工具、调什么
 //	已经调过 N 次工具了       ⇒ 停止，给结论
-//
 // 这样多 agent 并发时各自独立推进，互不干扰。
-//
 // ## 判断依据（全部来自真实对话内容）
-//
 //	① 最后一条消息 role=tool      ⇒ 工具已返回 ⇒ 收尾（若有未完成任务则继续）
 //	② 最后一条 user 含任务关键词   ⇒ 调工具（按关键词选工具与参数）
 //	③ 已经出现过 tool 消息 N 次    ⇒ 超过上限就直接给结论（防死循环）
@@ -104,7 +98,6 @@ type Rule struct {
 	Text      string                 `json:"text,omitempty"`
 	Reasoning string                 `json:"reasoning,omitempty"`
 	// OnResult 只在**工具结果**里匹配（多步链条用）。
-	//
 	// ★ 与 Match 分开的理由：`Match` 是"用户说了什么就该调这个工具"，
 	//   而工具**返回内容**里往往也含同样的词（用户问"通道"、工具结果里写着
 	//   "4 个通道"）⇒ 用 Match 判"结果后是否继续"会无限自触发。
@@ -188,7 +181,6 @@ func (r *roundStats) bumpRule(key, rule string) int {
 }
 
 // sessionKey 区分不同 agent/会话（并发测试的隔离键）。
-//
 // 优先 user 字段；否则取第一条 system 消息的前 200 字符（驻留子的
 // system prompt 里有自己的 id，主 agent 没有 —— 足以区分）。
 func sessionKey(req chatReq) string {
@@ -213,9 +205,7 @@ func decide(req chatReq, sc *script, rs *roundStats) decision {
 
 	// ① 判"工具调用回来了没有"：看最后一条 **tool** 消息之后，
 	//    还有没有新的 assistant(tool_calls)。
-	//
 	// ★ 依据来自内核真实发出的对话结构（`-dump` 抓的）：
-	//
 	//	[00] system   (人格/提示词)
 	//	[01] user     (用户输入)
 	//	[02] user     (同一条输入，内核另加一份 — 见下)
@@ -223,7 +213,6 @@ func decide(req chatReq, sc *script, rs *roundStats) decision {
 	//	[04] assistant tool_calls=...
 	//	[05] tool     (工具结果)
 	//	[06] user     "请根据以上工具结果继续。"   ← **内核自己加的**
-	//
 	// ★ 关键：`[06]` 是内核在工具返回后追加的 user 消息。所以
 	//   "最后一条是 user ⇒ 新一轮" 的判定标准必错 —— 它会把"工具结果回来"
 	//   误判成"新用户指令"，于是重复调工具（我踩了三次）。
@@ -272,11 +261,9 @@ func decide(req chatReq, sc *script, rs *roundStats) decision {
 	_ = lastRole
 
 	// ② 工具已返回 ⇒ **默认收尾**。
-	//
 	// ★ 这个默认值是刻意的：真模型看到工具结果后绝大多数时候就该给结论。
 	//   若把"继续调"当默认，一次任务会无限调工具直到撞上限 —— 测出来的
 	//   行为与生产不一致（生产里模型有 stop 倾向，不是"永远再调一次"）。
-	//
 	//   需要多步链条时，规则里用 Only=false + 明确的下游 Match 声明，
 	//   由 nextRuleAfterTool 判断"这一步是否还有后续"，且链条长度受
 	//   MaxToolRounds 约束。
@@ -313,7 +300,6 @@ func applyRule(r Rule, key string, rs *roundStats) decision {
 }
 
 // nextRuleAfterTool 处理"工具结果驱动下一步"的情形（多步流程）。
-//
 // ★ 只匹配**工具结果**本身，不看用户消息：否则"用户说 A、规则里 A 要调工具"
 // 会在工具返回后又命中一次，变成无限调。
 func nextRuleAfterTool(lastUser, toolResult string, sc *script, rs *roundStats, key string) (Rule, bool) {
@@ -428,7 +414,6 @@ func handle(w http.ResponseWriter, r *http.Request, sc *script, rs *roundStats, 
 }
 
 // dumpReq 把一次请求的**对话骨架**记下来（role 序列 + 工具调用名 + 内容摘要）。
-//
 // 用途：写 mock 判定标准时必须知道内核真实发出的 messages 长什么样 ——
 // 靠猜 role 顺序写出来的判定标准会在"看起来一样的对话"上给出错误决策。
 var (
@@ -477,7 +462,6 @@ func dumpReq(req chatReq) {
 }
 
 // isKernelNudge 判这条 user 消息是不是**内核自己加的续跑提示**，而不是用户输入。
-//
 // 内核在工具结果之后追加一条 user「请根据以上工具结果继续。」来推动下一轮 ——
 // mock 必须把它与真实用户输入区分开，否则会把它当成"新一轮指令"。
 func isKernelNudge(t string) bool {

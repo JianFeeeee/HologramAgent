@@ -59,9 +59,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
         abort(); /* 契约：空输入返回 0 */
     }
 
-    /* ---- 不变式 2：截断返回的字节数恒在 [0, len] 内 ----
-     * 这是 Go 侧 `s[:keep]` 切片的前提。越界即为可利用的内存安全缺陷：
-     * Go 会切出一个指向别处的 string。 */
+    /*
+     * ---- 不变式 2：截断返回的字节数恒在 [0, len] 内 ----这是 Go 侧 `s[:keep]` 切片的前提。
+     */
     for (int t = 0; t < 4; t++) {
         int max_tokens = t == 0 ? 0 : t == 1 ? 1 : t == 2 ? n / 4 : n;
         size_t keep = ha_codec_truncate_by_tokens(s, Size, max_tokens);

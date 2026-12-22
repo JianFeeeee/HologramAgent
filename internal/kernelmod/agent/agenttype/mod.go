@@ -1,5 +1,4 @@
 // Package agenttype 把**插件声明的类型**组装成内核可用的注册项。
-//
 // ## 它做什么
 //
 //	插件：填 sdk.AgentTypeDef（中立类型 + 三个回调）

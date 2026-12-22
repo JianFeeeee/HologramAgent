@@ -1,27 +1,19 @@
 package mainagent
 
 // 内核自身声明的系统提示词段。
-//
 // 在此之前的形态是两套并存：
-//
 //	① 内核在 buildSystemPrompt 里用 appendPromptBlock 硬拼十几块
 //	② 插件（skillmgr）走 promptSections 声明自己的段
-//
 // 两套并存的问题不是"不好看"，而是**顺序不可控**：插件段只能整体插在
 // 内核硬拼流程的某个固定位置，没法说"我要排在某两块之间"；而内核那十几块
 // 的相对顺序又完全由代码书写顺序决定，改一处顺序得动函数体。
-//
 // 现在统一走一个注册表：内核把自己那十几块也**声明**进去，由 Order 决定
 // 全部顺序。内核只是"另一个声明者"，插件看到的渲染规则与内核完全一致。
-//
 // ## 与插件段的区别（只有一点）
-//
 //	插件段：插件声明 → 常驻注册表（跨轮存活，可运行时更新）
 //	内核段：每轮根据当前 agent 实例状态实时计算 → 当轮渲染
-//
 // 内核块大多依赖实例状态（人格卡、记忆上下文、任务提示词、索引器、首启门禁），
 // 不能预先存进共享注册表。所以内核走"当轮临时渲染"：
-//
 //	kernelSections(a, memContext)  →  当轮快照  →  与注册表合并  →  渲染
 
 import (
@@ -32,7 +24,6 @@ import (
 )
 
 // 内核段的 Order 区段。
-//
 // 区段划分与 SDK 的 PromptSection.Order 约定一致（见 sdk/systemprompt.go）：
 //
 //	0–99     内核框架（基础人格、人格卡、任务提示词）
@@ -102,10 +93,8 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 	}
 
 	// 【三层记忆】只留"模型据此选择工具"的语义。
-	//
 	// 它讲的是内核真实执行语义（哪些内容在哪一层、何时进上下文、哪个工具
 	// 会做什么），不是工具用法 —— 工具用法归各 ToolDef.Description。
-	//
 	// ★ 但有一件事必须说：coldcontext_query 会把历史事件**插回时序**，
 	//   而不是返回摘要 —— 这与模型对"检索工具"的默认预期相反，不说就误用。
 	out = append(out, kernelSection{
@@ -130,7 +119,6 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 	})
 
 	// 【工具执行顺序】只留**模型必须据此作决定**的三条。
-	//
 	// 必须在并行执行落地之后才加：反序会让本段对模型说谎 —— 说"并发"而
 	// 内核仍串行，模型据此推断安全性并写出真正依赖顺序的调用。
 	// ⚠️ 措辞必须与 batchRunnable 的**真实**判定标准一致。
@@ -153,7 +141,6 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 	}
 
 	// seq 的触发条件**刻意不写在这里**。
-	//
 	// 一度加过【加速序列】块，理由是"skill 索引只给一行摘要，模型不知道何时该用"。
 	// 那个理由站不住：插件声明的技能索引已明确要求"准备调用某个插件的工具时
 	// 先看同名技能"，seq 的"什么时候用"写在 skill 正文里会被这条规则正确带到
@@ -196,10 +183,8 @@ func kernelOutputRules() string {
 }
 
 // renderSystemPrompt 把内核当轮段与插件声明段合并渲染成最终 system prompt。
-//
 // ★ 这是**唯一**的渲染入口：buildSystemPrompt 只负责算出 memContext 递进来，
 // 不再自己拼块。这样"提示词长什么样"只有一处可看。
-//
 // 合并语义：
 //   - 内核段与插件段按 order 统一排序（同 order 按段名字典序，保证稳定）
 //   - 段间用空行分隔（与 appendPromptBlock 的语义一致，保证输出逐字不变）
@@ -213,7 +198,6 @@ func (m *Module) renderSystemPrompt(memContext string) string {
 		all = append(all, renderableSection{order: k.order, name: k.section, content: k.content})
 	}
 	// 插件声明的段：**基座给的读取面**（类型不碰 kstate）。
-	//
 	// ★ 先按本实例插件表裁，再参与排序：被禁插件的段不该出现在模型面前
 	//   （工具侧已经裁了，渲染侧不裁就成"看得见、调不了"）。
 	for _, s := range m.a.PromptSections() { // 基座已按本实例插件可见性裁剪

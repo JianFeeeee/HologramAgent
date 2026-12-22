@@ -1,18 +1,13 @@
 package webui
 
 // push.go —— 输出通道与 stage 处理器把内容**直接**送到当前浏览器连接。
-//
 // ## 为什么没有总线
-//
 // 这里的三条推送源全是**本插件自己的闭包**：
-//
 //	输出通道 handler   agent 逐 chunk 调 EmitOutputTo（docs §9.2 第 5 行）
 //	stage handler      agent 跑 RunStage → 本插件的回调
-//
 // 它们与"当前有哪些 SSE 连接"住在同一个进程、同一个 Plugin 实例里。
 // 中间加一层发布/订阅等于把内部调用改成异步消息 —— 凭空多一份状态
 // （订阅者表、事件类型、重放语义）而没有任何收益。
-//
 // ★ 与内核事件总线的界限（docs §9.4）：总线是**内核模块之间**的通道。
 //   webui 的浏览器连接、终端输出、进度提示都是插件侧状态，不进总线。
 
@@ -25,7 +20,6 @@ import (
 )
 
 // PushChannelOutput 把一个输出通道调用（args）转成对浏览器的推送。
-//
 // ★ 生产路径：插件的 `RegisterOutputChannel("webui", ...)` handler 调它。
 // ★ 判定标准路径：测试用同一个入口（device.Execute("output", args) → 这里）。
 func (h *Handler) PushChannelOutput(args map[string]interface{}) {
@@ -56,14 +50,11 @@ func (h *Handler) PushChannelOutput(args map[string]interface{}) {
 }
 
 // pushDelta 推送一条**流式增量**（逐 token）。
-//
 // ★ 事件名沿用 `content_delta` / `reasoning_delta`：前端已有渲染逻辑，
 // 换名字就是强制前端同步改。变的是**来源**（输出通道调用），不是名字。
-//
 // ★ 增量不进 sseEventRing：断线重连只重放聚合事件，重放增量会与聚合内容
 
 // pushOutput 推送一条**完整输出**（含图片/文件卡片）。
-//
 // 这条**进** sseEventRing：断线重连要能补到"刚才发了一张图"，
 // 否则用户重连后那张卡片永久消失。
 func (p *Plugin) pushOutput(payload map[string]interface{}) {
@@ -121,11 +112,9 @@ func (h *Handler) pushOutputFrame(payload map[string]interface{}) {
 }
 
 // addStageAgent 把**这次阶段属于哪个 agent** 附进帧。
-//
 // 同一内核里主 agent 与子 agent 并发跑，二者各自的文本与 toolcall 是
 // **不同的现场**。不带身份，前端只能把它们混成一条流 —— 看起来像一个
 // agent 在同时干两件事，且无从知道"这一步是谁在做"。
-//
 // 字段由基座填（`StageContext.AgentID/AgentType/IsChild`，见
 // `agent.stampStageIdentity`），插件只转发，不自己推断。
 func addStageAgent(frame map[string]interface{}, ctx *sdk.StageContext) {
@@ -142,7 +131,6 @@ func addStageAgent(frame map[string]interface{}, ctx *sdk.StageContext) {
 }
 
 // pushLLMDelta 消费**流式增量**（基座在 on_llm_call 上逐 chunk 推送）。
-//
 // 契约（见 sdk.StageContext 注释）：
 //
 //	Extra["streaming"] = true   增量帧：LLMText 是**当前累计正文**

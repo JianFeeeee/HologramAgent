@@ -1,5 +1,4 @@
 // Package kernelmod 是内核模块的**注册表**。
-//
 // ## 目录形状
 //
 //	internal/kernelmod/
@@ -11,7 +10,6 @@
 //	    security/ supervisor/ tracker/ update/
 //
 // ## 职责边界（刻意做窄）
-//
 // 本文件**只做两件事**：
 //
 //	· `Register(m)` —— 模块在 init() 里自注册
@@ -20,23 +18,18 @@
 // 它**不做**依赖解析/分层/执行 —— 那些是 `internal/kernelboot` 的事。
 // 分开的理由：注册表是"名册"，分层器是"调度器"。混在一起会让
 // "只想知道有哪些模块"的人被迫拉进整个调度逻辑。
-//
 // ## ★ 为什么列表是"乱序"，以及这为什么是对的
-//
 // 注册顺序取决于 **Go 的 init() 执行顺序**（由 import 图决定，
 // 规范未定义跨包的**具体**顺序）。若把注册顺序当成"可信的启动顺序"，
 // 那就是**隐式顺序依赖** —— 正是本设计要消灭的东西（§1 的病 A）。
-//
 // 所以 `Registered()` **刻意不排序**，并明确"顺序无意义"：
 //
 //	· 模块只能用它回答"内核注册了哪些模块"
 //	· **不能**用它推断先后 —— 先后只由 Requires/Provides 决定
 //
 // ## ★ 关于 import 清单（为什么必须有，且 `all/all.go` 是**唯一**的一处）
-//
 // Go 要求"包被 import 才会编译进来"。模块各自在 init() 里注册，
 // 但**必须有东西把它们引进来** —— 这就是下面那些空白导入。
-//
 // 为什么不能省（也解释了一个真实的 Go 约束）：
 //
 //	core.go 想 import lua/  ⇒ core → lua → core（lua 要调 Register）
@@ -45,7 +38,6 @@
 // 解法：注册表 API 放在**本包**、模块 import 本包（单向），
 // 而"把它们引进来"的清单只能放在**本包之外** —— 见
 // `internal/kernelmod/all/all.go`（只做 import，无逻辑）。
-//
 // ⇒ 加模块 = **加一个文件夹 + 在 all.go 加一行**（唯一的一处编辑）。
 package kernelmod
 
@@ -74,7 +66,6 @@ var (
 )
 
 // Register 由模块在自己的 init() 里调用。
-//
 // 重复注册同名模块会被**记录**（不 panic）：panic 发生在 init 阶段，
 // 栈信息对使用者毫无意义（他只想知道哪个模块重名）。由 Registered 报出。
 func Register(m kernelboot.Module) {
@@ -100,7 +91,6 @@ func Register(m kernelboot.Module) {
 }
 
 // Registered 返回全部已注册模块。
-//
 // ★ **顺序无意义**（见包注释）：它取决于 init() 执行顺序。
 // 只用它回答"内核注册了哪些模块"，**不要**用它推断先后。
 func Registered() []kernelboot.Module {

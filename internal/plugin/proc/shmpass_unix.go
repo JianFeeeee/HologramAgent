@@ -8,7 +8,6 @@ import "os"
 func (h *Host) procEnvForShm() []string { return nil }
 
 // procExtraFilesForShm 返回经 ExtraFiles 传给子进程的 fd 列表。
-//
 // 顺序即 fd 编号（cmd.ExtraFiles[0] → 子进程 fd 3）：
 //
 //	fd 3 = 统一共享内存区域（SuperBlock + StageContext + EvtRing）

@@ -1,30 +1,18 @@
-// 星图 GPU 资源生命周期判据（2026-10-05）。
-//
+// 星图 GPU 资源生命周期判据。
 // ## 要判的是什么
-//
-// 实测故障：聊天页长时间挂着之后 GUI 卡死。CDP 抓生产实例（2588 节点）：
-//
 //	Mesh/SphereGeometry    2588 个   geometry 数据合计 22.67MB
 //	Sprite/BufferGeometry  1294 个   label 纹理，256×64 RGBA ≈ 64KB/个
-//
 // 进程常驻内存反复冲上 GB 级、被 GC 拉回后又再度暴涨，界面随之卡住。
-//
-// 两个叠加缺陷：
-//
 //  1. **几何体从不共享**。每个节点都 new THREE.SphereGeometry(r, 16, 12)
 //     —— 因为半径各异，看起来「只能各自 new」。但 three.js 里大小应由
 //     mesh.scale 表达，几何体应共享。2588 份独立几何体数据。
-//
 //  2. **重建时不 dispose**。buildChatStarmapGraph 只 starmapScene.remove(m)，
 //     从不 dispose()。remove 只改场景树，geometry/material/texture 仍占着
 //     WebGL 资源。星图每次全量重建泄漏一整轮，节点数还随记忆增长 ——
 //     泄漏只增不减。全代码搜不到 dispose() 就是铁证。
-//
 // ## 为什么用文本扫描
-//
 // 真跑需要在 CDP 里连生产后端抓 renderer.info.memory.geometries，
 // 依赖 driver/GL 与网络，CI 不可靠。判据钉「该有的共享与释放是否在位」。
-//
 // 运行：node starmap-gpu-lifecycle.test.mjs
 
 import { readFileSync, existsSync } from "node:fs";
@@ -59,7 +47,6 @@ if (!existsSync(APP)) {
 }
 const src = readFileSync(APP, "utf8");
 // ── 释放决策：**调接口**断言 ────────────────────────────────────────
-//
 // 决策抽到 `renderer/dispose-plan.js` 的 `planDispose(root, shared)`，
 // 返回待释放清单。原判据只能正则匹配「remove 旁边有没有 dispose」——
 // 那证明不了三件真正要紧的事：去重、排除共享资源、纹理收齐。
@@ -105,7 +92,6 @@ const src = readFileSync(APP, "utf8");
   }
 }
 
-
 // 从函数声明扫到列0 的 }（嵌套闭合都有缩进）。
 function sliceFunction(name) {
   const start = src.indexOf(`function ${name}(`);
@@ -120,10 +106,6 @@ function sliceFunction(name) {
 }
 
 // ── 1) 球体几何体必须共享 ───────────────────────────────────────────
-//
-// 判据要盯的是「循环体内不再 new SphereGeometry(...)」——
-// 只看文件里有没有 SphereGeometry 会被starmapSphereGeometry 里的
-// 那一次正当构造骗过去。
 
 const build = sliceFunction("buildChatStarmapGraph");
 check(
@@ -166,26 +148,18 @@ if (build) {
   );
 
   // ── 2) 重建必须 dispose ──────────────────────────────────────────
-  //
   // 只 remove 不 dispose 是泄漏的根。判据要求 remove 旁边有 dispose。
-  //
-  // ★ 先剥注释再匹配：函数上方的说明块里也写着
-  //   `starmapNodeMeshes.forEach` 与 `disposeStarmapObject`（用于描述原
-  //   实现的缺陷），裸正则会从注释开始匹配、在 200 字窗口内撞上别处的
-  //   disposeStarmapObject 而误判为绿。
   const buildCode = build
     .split("\n")
     .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
     .join("\n");
 
-  //
-  //
   // 窗口必须**小于**「节点 forEach 结束」到「边的 disposeStarmapObject(l)」
   // 之间的距离。实测距离 84 字符（变异后）：
-  //   starmapNodeMeshes.forEach(function (m) {\n    starmapScene.remove(m);\n  });\n
-  //   starmapEdgeLines.forEach(function (l) {\n    disposeStarmapObject(l);
+  // starmapNodeMeshes.forEach(function (m) {\n    starmapScene.remove(m);\n  });\n
+  // starmapEdgeLines.forEach(function (l) {\n    disposeStarmapObject(l);
   // 窗口开到 120/200 时，节点那处换成 remove 之后，**边**的 dispose 仍在
-  // 窗口内 ⇒ 误判为绿（实测踩过两次）。
+  // 窗口内 ⇒ 误判为绿。
   // 取 40：足够跨过 forEach 的函数头，又够不到下一个 forEach。
   const NODE_WINDOW = 40;
   check(
@@ -203,11 +177,9 @@ if (build) {
 }
 
 // ── 3) dispose 决策：**调接口**断言（不再读 disposeStarmapObject 源码）──
-//
 // 「递归到子节点 / 释放纹理 / 排除共享几何」这三条原是正则匹配源码，
 // 现在由 planDispose 的行为判定（见文件顶部那组判据）。
 // 这里只保留"入口存在"与"label 纹理有释放路径"两条结构性检查。
-//
 // ★ 判定标准：`planDispose` 收一棵带子节点的假树就能验这三件事，
 //   而正则只能验"源码里出现过 traverse / isTexture / starmapUnitSphere"。
 const disposeFn = sliceFunction("disposeStarmapObject");
@@ -223,7 +195,6 @@ check(
 );
 
 // ── 4) label 纹理数量应有上限感知的注释 ─────────────────────────────
-//
 // label 是 CanvasTexture，节点越多纹理越多；与节点同阶增长，
 // 这次不单独限流（共享/释放已解决主要泄漏），但要留下判据位置，
 // 避免将来有人再加节点类型时无人察觉。

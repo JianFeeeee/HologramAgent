@@ -6,7 +6,6 @@ import (
 )
 
 // 块 union 化数据迁移：把媒体字节从旧 CAS 回填进块自身的 data 列。
-//
 // 为什么不靠 MediaBlockID 重算身份
 // 存量块 ID 是旧式 blk_<ts>_<n>（对话期生成），不是内容派生的
 // blk_media_<sha>。迁移**保留原块 ID**，只把 data 按 payload_digest 回填 ——
@@ -44,12 +43,10 @@ func (g *GraphDB) CountBlockDataBackfillCandidates() (int, error) {
 }
 
 // BackfillBlockData 把块负载从旧 CAS 回填到 data 列。
-//
 // resolve 按 payload_digest 取字节（由调用方提供，如迁移命令直接读旧 CAS 的
 // 冻结布局 blobs/<d[:2]>/<d[2:]>）。
 // 单事务、全成功或全回滚。幂等：只处理 data 为空且 payload_digest 非空的块，
 // 重复运行不会覆盖已回填的字节。
-//
 // ★ 不校验「回填字节的 sha256 == payload_digest」：那是旧 CAS 的不变量，
 // 应由提供 resolve 的一方在读出时校验（homed-media-backfill 的 blobReader
 // 就是这么做的）。这里再算一次 sha256 对上万张图是纯浪费。
@@ -187,7 +184,6 @@ func (g *GraphDB) SampleFilledBlockIDs(n int) ([]string, error) {
 }
 
 // ensurePayloadDigestColumn 保证 memory_blocks 里有 payload_digest 列。
-//
 // SQLite 没有 ALTER ... ADD COLUMN IF NOT EXISTS，靠"错误即忽略"实现幂等。
 func (g *GraphDB) ensurePayloadDigestColumn() error {
 	_, err := g.db.Exec(`ALTER TABLE memory_blocks ADD COLUMN payload_digest TEXT DEFAULT ''`)

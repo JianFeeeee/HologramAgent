@@ -3,7 +3,6 @@ package mainagent
 import "time"
 
 // OffloadOptions 是**积压任务自动转投**的判定与执行参数。
-//
 // ★ 归主 agent：自动转投是它的一个决策（"我忙不过来，把活分出去"），
 //
 //	不是内核的通用能力。默认关闭（Enabled=false）—— 它让类型替父做决策，

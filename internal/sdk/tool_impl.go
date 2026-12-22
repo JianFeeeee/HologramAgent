@@ -68,7 +68,6 @@ func (t *toolImpl) ExecuteTool(name string, args map[string]interface{}) (interf
 var _ ToolAPI = (*toolImpl)(nil)
 
 // ToolDefByName 按名字查任一来源的工具声明（StageHost 优先，再查 IO 设备）。
-//
 // 用途：插件在**运行前**判断目标工具是否存在、是否并发安全。工具是动态
 // 注册的，"不存在"是常态（插件未加载/已卸载/崩溃），因此查不到一律返回
 // nil 交由调用方按"不存在"处理——不得 panic。
@@ -109,13 +108,10 @@ func (t *toolImpl) ToolDefByName(name string) *ToolDef {
 }
 
 // CanUse 报告「执行该工具是否被授权」（D4）。
-//
 // 实现要点：**必须与 core.executeToolCallInner 里的那道闸同源同语义**，
 // 否则两条路径判定不同，本身就是漏洞。
 // 逐例比对两条路径的结论。
-//
 // 判定标准只有一条：设备类工具按 `device/<id>` 查当前 agent 的 allowedOutputs。
-//
 // ⚠️ device_id 缺失时**放行**（fail-open）——这是内核现状。
 // 两处行为必须一致（无自动守护，靠 review）；若将来要改成
 // fail-closed，**必须两处同时改**，否则两条路径不一致。
@@ -135,7 +131,6 @@ func (t *toolImpl) CanUse(toolName string, args map[string]interface{}) bool {
 }
 
 // canUseDevice 是**可注入**的授权查询。
-//
 // 为何不直接在 toolImpl 里调 Agent：toolImpl 在 internal/sdk 包，
 // 而 IsOutputAllowed 是 core.*Agent 的方法（core 反向依赖 sdk，
 // sdk 不能依赖 core）。故内核在装配时把查询函数注入进来。
@@ -143,7 +138,6 @@ func (t *toolImpl) CanUse(toolName string, args map[string]interface{}) bool {
 var deviceAuthQuery func(deviceID string) bool
 
 // SetDeviceAuthQuery 注入"设备是否已授权"的查询（由内核在装配时调用）。
-//
 // 传 nil 表示尚未注入 ⇒ CanUse 对设备工具**放行**（保持存量行为不变）。
 func SetDeviceAuthQuery(fn func(deviceID string) bool) { deviceAuthQuery = fn }
 
@@ -155,7 +149,6 @@ func (t *toolImpl) canUseDevice(deviceID string) bool {
 }
 
 // builtinExec 执行内核内置工具。
-//
 // 放在本文件是因为要用 agentIO.ErrToolNotFound（sdk/tool.go 未导入 agentIO）。
 // 未注入 provider 时返回**类型化**的 not-found，使调用方（如 seq 的
 // missing 策略）能把它与「插件执行失败」区分开 —— 二者的处置完全不同。

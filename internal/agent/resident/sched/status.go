@@ -1,9 +1,7 @@
 package sched
 
 // status.go —— 调度器状态面的**本地** DTO 转换。
-//
 // ★ 这是**驻留子自己的**状态面 DTO 转换。
-//
 // 主 agent 有 `mainagent/sched.StatusOf`，本包这份独立存在（docs §0.3 铁律）。
 // 两份今天实现相同 —— 那是现状；将来分叉时各改各的。
 

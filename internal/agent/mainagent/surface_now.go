@@ -1,12 +1,9 @@
 package mainagent
 
 // surface_now.go —— 基座的面**现读**（不存快照）。
-//
 // ## 为什么不缓存
-//
 // `IO` / `StageHost` / `PluginDir` 都经 `MountSurface` 挂到基座，
 // （`PluginHost` 已改为按 agentID 从 kstate 现取，不再是挂载的字段。）
-//
 // ★ 每读一次都是一次 `semanticMu.RLock` + 字段取值（纳秒级），
 // 不值得为它引入"快照 + 失效"这套东西。
 
@@ -17,7 +14,6 @@ import (
 )
 
 // hasPluginSurface 报告**本实例有没有插件面**（阶段/工具/插件都从它来）。
-//
 // 现在只有一个判定：面在不在。**真正的阶段执行**由基座 `RunStage`
 // 统一走面（`DeviceView.RunStage`）—— 调用点不再碰管道本体。
 func (m *Module) hasPluginSurface() bool {
@@ -28,7 +24,6 @@ func (m *Module) hasPluginSurface() bool {
 }
 
 // toolRegNow 返回**注册事实**（工具表，全量）。
-//
 // ★ 它与"本实例可见的工具"是两件事：
 //
 //	可见性（渲染 / 执行 / 并发判定）  → 走**面**（`PluginToolDef` 等）
@@ -38,7 +33,6 @@ func (m *Module) hasPluginSurface() bool {
 // 归属是"谁登记了它"、清洗器是"声明了什么养护逻辑"。插件未加载时
 // 表里也查不到，所以不存在"泄露被禁插件"的问题（被禁 ≠ 未注册，
 // 而调用方在这条路上都不做可见性判断）。
-//
 // ⚠️ 不许用它做"这个工具能不能用"的判断 —— 那是面的活。
 func (m *Module) toolRegNow() *kit.ToolRegistry {
 	if m == nil || m.a == nil {

@@ -1,9 +1,7 @@
 // Package tfidf 提供 TF-IDF 向量化作为 MultimodalEmbedder 的一个实现。
-//
 // 设计：核心（内侧）只认 vector.MultimodalEmbedder 接口；本包是外层可插拔
 // 的一个具体实现，与 Jina HTTP / ONNX CLIP 并列。启动时由 cmd/homed 按配置
 // 选择注入，核心代码零改动。
-//
 // 稀疏向量 → 稠密桥接：TF-IDF 产出的是稀疏 map[feature]weight，通过特征哈希
 // 投射到固定维度（默认 4096）的 []float64，供统一的 cosine 检索使用。
 // 哈希碰撞在 4096 维下可接受（英文单词 ~50k，碰撞率 ~3%）。

@@ -1,21 +1,16 @@
 #!/usr/bin/env node
 // 把 shared/starmap/*.js 同步进各客户端的内联脚本标记块。
-//
 // ## 为什么是「生成器」而不是「运行时加载」
-//
 // 两个客户端的内联脚本形态不同、加载机制也不同：
 //   · WebUI：dashboard.js 由 Go 的 //go:embed 编进二进制，再被 init() 拼进 HTML
 //   · GUI ：app.js 由 electron 用 file:// 直接 <script src> 加载
-//
 // 让 GUI 去服务端拉 dashboard.js 会把「星图能否初始化」绑到网络与登录态上
 // （实测 GUI 是 file:// + 可能离线启动），而让 WebUI 内联一份 GUI 的代码则
 // 要动 embed 与启动顺序。两者都比「编辑期把同一份源码写进两个文件的标记块」
 // 风险大得多。
-//
 // 所以取生成器方案：**唯一事实源在 shared/，两份客户端文件里的相应区间由本
 // 脚本重写**。判据（starmap-perf.test.mjs 一侧）钉住三处逐字节相同，
 // 手改任一副本会被立刻拦下。
-//
 // 用法：
 //   node tools/starmap-sync.mjs           # 同步
 //   node tools/starmap-sync.mjs --check   # 只校验，漂移则退出 1

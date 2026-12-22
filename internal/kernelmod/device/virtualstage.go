@@ -1,31 +1,21 @@
 package device
 
 // virtualstage.go —— **按实例裁剪的虚拟 stagehost**。
-//
 // # 为什么 stagehost 也要虚拟化
-//
 // 理由与插件/工具完全同构：阶段处理器是**插件注册进来的**，而"某实例能不能用
 // 插件 P"已经由 Grant 表算出来了。若阶段管道跑全量条目，就会出现：
-//
 //	该实例 deny_plugins=["cli"]
 //	但 cli 注册的 on_input / before_toolcall 依然在每个阶段被调起
 //	⇒ 用户禁用了一个插件，它的钩子还在改这个实例的行为
-//
 // 这正是"插件级禁用 = 该插件注册的**一切**内容不生效"（plan 决策 7）缺的那一块。
-//
 // # 与 plghost 的同构点
-//
 //	plugin.VirtualPlugins(agentID)   → 每个实例一个虚拟插件管理器
 //	device.VirtualStageHost(agentID)  → 每个实例一个虚拟 stagehost（本文件）
-//
 // 三条纪律也一样：
-//
 //	① real 是唯一事实 —— 视图不持条目，只持 real 指针 + 该实例的插件表
 //	② 每条查询转给 real，再按该实例的表过滤
 //	③ 事实层一行不改
-//
 // # 过滤的三档语义
-//
 //	条目 plugin = ""     ⇒ 内核自身注册，**不受任何实例授权收窄**，恒跑
 //	条目 plugin = P      ⇒ P ∈ 该实例插件表 才跑
 //	条目 plugin = P      ⇒ P ∉ 该实例插件表 ⇒ **不跑**（这就是"禁用插件后钩子不触发"）
@@ -36,7 +26,6 @@ import (
 )
 
 // VirtualStageHost 是一个实例视角的阶段管道。
-//
 // ★ 它**不缓存条目**：条目随插件加载/卸载变化（且 real 已经用锁保护），
 // 缓存会让"插件刚注册的 handler 在下次重建前不可见"。
 // 与 DeviceView 的"表算定"不同 —— 阶段条目是**插件生命周期**的产物，
@@ -48,7 +37,6 @@ type VirtualStageHost struct {
 }
 
 // VirtualStageHost 返回某实例视角的阶段管道（未装配 / 无 allow ⇒ nil）。
-//
 // allowed 由调用方给（device 从虚拟插件管理器取 PluginVisible 的闭包），
 // 而不是这里 import plugin 包 —— device 只认 `kernelapi.PluginHost`。
 func (d *Device) VirtualStageHost(agentID string,
@@ -60,7 +48,6 @@ func (d *Device) VirtualStageHost(agentID string,
 }
 
 // RunStage 跑该实例可见的阶段处理器。
-//
 // 被禁插件的条目在 `real.RunStageFiltered` 的**同一把锁内**被筛掉 ——
 // 不是在视图里先筛一遍再交给 real（那样两次加锁之间条目可能变化）。
 func (v *VirtualStageHost) RunStage(stage sdk.Stage, ctx *sdk.StageContext) {

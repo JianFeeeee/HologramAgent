@@ -67,9 +67,7 @@ func (m *Module) SceneKeysFor(evt *agentIO.InputEvent, toolName string) []string
 }
 
 // mergeSceneKeys 把「声明路」与「涌现场景」两路合并成一个**无重复**的场景集合。
-//
 // 为什么需要它：两路各自都去重过（sceneKeysFor 内部有 seen、resolveTurnScenes内部也有），但**两路之间**没有共同的 seen。
-//
 // 功能上 RecallByScene 内部会再去重，所以这不是 bug，但有两个实际代价：
 // 日志里的 scenes=[...] 会误导排查；每次白走一遍前缀匹配。
 func mergeSceneKeys(declared, emergent []string) []string {
@@ -101,11 +99,9 @@ type memoryPassOut struct {
 }
 
 // memoryPass 是「取进来（召回）」与「踢出去（裁剪）」的**唯一入口**。
-//
 // prune 与 recall 是两根正交的声明轴（默认值刻意相反：裁剪是破坏性的、
 // 默认关；召回是只读增量、默认开），但两者都建立在**同一份清洗后的 query**
 // 之上。调用点只负责解析声明，这里统一做三件各写一遍就会写歪的事：
-//
 //  1. 同一 query：prune 与 recall 用同一个查询向量来源，避免「裁错事件、
 //     召回错记忆」——原始内容里的 ANSI/base64/JSON 噪声会把相关性打分带偏。
 //  2. 同一次预算：召回文本按 token 预算截断只做一次（见 recallText）。
@@ -144,7 +140,6 @@ func (m *Module) PruneByQuery(query string) int {
 }
 
 // pruneWithHook 是**声明式裁剪**的唯一入口（按通道声明触发，不是超页）。
-//
 // ★ 它与超页处置是两件不同的事：
 //
 //	声明式裁剪   `context_policy=prune` 声明的输入/工具触发 —— 业务策略
@@ -157,7 +152,6 @@ func (m *Module) pruneWithHook(query string, protected int) int {
 }
 
 // pruneForResume 是按「指定保护条数」执行的裁剪，供任务恢复入口使用。
-//
 // 与 pruneByQuery 的唯一差别是 protected 的来源：
 //
 //	pruneByQuery    protected = m.EffectiveProtectedCount()（全局末尾 N 条）
@@ -174,7 +168,6 @@ func (m *Module) PruneForResume(query string, protected int) int {
 		protected = 0
 	}
 	// ★ 不能直接复用 ContextTopK()：它内部会把 topK 抬到EffectiveProtectedCount()+1（全局末尾保护），而恢复场景的保护范围是**本帧现场**，两者不是同一个数。
-	//
 	// 这里按**本帧保护条数**重新推导：先算 token 预算能装几条，
 	// 再保证下限是 protected+1（否则 Prune 会把 protected 之外的裁光）。
 	topK := m.ContextTopKForProtected(protected)
@@ -182,7 +175,6 @@ func (m *Module) PruneForResume(query string, protected int) int {
 }
 
 // contextTopKForProtected 是按**指定保护条数**推导保留条数的版本。
-//
 // 与 contextTopK 的唯一差别是下限：后者用 EffectiveProtectedCount()（全局末尾
 // 保护），这里用调用方给的 protected。恢复场景必须用后者——保护范围是本帧现场。
 func (m *Module) ContextTopKForProtected(protected int) int {
@@ -224,14 +216,11 @@ func (m *Module) ContextTopKForProtected(protected int) int {
 }
 
 // contextTopK 推导裁剪后应保留的**条数**。
-//
 // ★ 为什么不能直接用 maxContextSize：max_context_size 是**条数**、与窗口 token 毫无换算关系。
-//
 // 正确做法：用已按窗口算好的 ContextTokens 预算**反推条数**。
 // 一个事件平均占多少 token 由实际数据决定，不用常量猜：
 // 取本 agent 当前积累的实际平均（accumulatedTokens / 事件数），
 // 至少给 1 个 token 的下限（极短事件不会让除零或把预算除成 0）。
-//
 // max_context_size 仍作为**上限**保留：它是运维给的「活跃条数」硬约束，
 // 预算算出来的条数超过它时以它为准（否则改了配置不生效会让人困惑）。
 func (m *Module) ContextTopK() int {
@@ -268,7 +257,6 @@ func (m *Module) ContextTopK() int {
 	// ★ 下限必须是 protectedCount+1，否则裁剪会**无效**：Prune 里
 	//   keepCount = topK - len(protected)，若 topK <= protected 则 keep 为空、
 	//   全部事件被归档，裁完一轮上下文还是超页。
-	//
 	// 此时正确的做法不是「只留 1 条」（等于清空记忆），而是至少留够 protected 条 ——宁可暂时超页，等 budget 或事件尺寸回到正常区间再裁。
 	if min := m.EffectiveProtectedCount() + 1; topK < min {
 		topK = min
@@ -291,24 +279,20 @@ func (m *Module) protectedContextCount() int {
 }
 
 // defaultAvgEventTokens 是「没有积累样本时」用于反推的事件平均 token。
-//
 // 取值依据：一条运维叙事事件通常 1500-3000 token（含工具回灌），
 // 保守取 2000 —— 偏大意味着预算算出的条数偏少、裁得更狠，
 // 宁可多裁也不要让积累量重新涨过窗口。
 const defaultAvgEventTokens = 2000
 
 // 场面指纹：场景**涌现**的原料
-//
 // 场景不是谁声明的，而是从交互流里长出来的。长出来的原料就是每轮可观察的
 // 场面指纹——在哪个通道、跟谁、在做什么、聊什么、什么时段。全部取自运行时
 // 已有量，不需要模型配合，也不需要人工标注。
 
 // sceneSuppressed 报告本次输入是否被声明为**不参与场面识别**。
-//
 // 读取面与其它记忆声明完全一致：先看注入点 payload（单次覆盖），
 // 再看通道定义（ChannelDef.ScenePolicy），都没声明 = 参与（保持既有行为）。
 // 优先级与 pruneDeclared / recallDeclared 同构。
-//
 // 为什么要一个显式开关：场面指纹只要 evt.Source != "" 就无条件产出一个 chan
 // 特征，于是内核自循环（system）、心跳（timer）、内部状态汇报（kernel）这类
 // **纯信噪通道**也在撑场面——它们每次触发都让一个不相干的场景长出来或变强，
@@ -327,7 +311,6 @@ func (m *Module) sceneSuppressed(evt *agentIO.InputEvent) bool {
 }
 
 // sceneFeaturesFor 采集一轮交互的场面指纹。
-//
 // 特征权重由种类决定（见 model.SituationFeature.Weight）：通道与对象是
 // 「同一个场面」最强的同一性信号，工具是行为信号，话题是软信号。
 func (m *Module) situationFeaturesFor(evt *agentIO.InputEvent, cleanInput, tool string) []model.SituationFeature {
@@ -409,7 +392,6 @@ func partOfDay(t time.Time) string {
 
 // 返回结果的 Primary 用于**写**（优先细粒度的涌现场景，首次交互退到声明场景
 // 兜底），Keys 用于**读**（两条路的并集，去重）。
-//
 // 解析会**写库**（场景强化/长出），所以必须一轮一次：多调一次就多给场景记
 // 一次强度，"工具调得多"会被误读成"这个场面更常出现"。
 func (m *Module) resolveTurnScenes(f *TaskFrame, tool string) model.TurnScene {

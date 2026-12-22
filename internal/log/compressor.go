@@ -76,7 +76,6 @@ func compressMonthly(logDir string) error {
 			continue
 		}
 		// ★ 月份必须**从日期算出**，不能用 ISO 周号截断。
-		//
 		// 判定月的口径：取该 ISO 周**周一所在月**。跨月的周（如 06-29 周一
 		// 到 07-05 周日）归到前一个月 —— 这只是命名约定，关键是它必须是
 		// 一个能被 `2006-01` 解析的真月份。
@@ -178,7 +177,6 @@ func tarGzFiles(baseDir, dst string, filenames []string) error {
 }
 
 // appendTarGzFiles 把 filenames 追加进已存在的 tar.gz（不存在则新建）。
-//
 // 实现：解出已有条目的**原始字节**→与目录里的新文件一起写进临时文件
 // →`os.Rename` 原子替换。不复制旧条目到内存字符串，避免大归档爆内存：
 // 逐条 `io.Copy` 到新 tar。

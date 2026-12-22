@@ -9,7 +9,6 @@ import (
 )
 
 // countOurShmMappings 在 Linux 上审计本 Host 的共享段被多少进程映射。
-//
 // 原理：memfd 是匿名对象，文件系统无名，但在每个映射它的进程的
 // /proc/<pid>/maps 里会有一行形如：
 //
@@ -18,7 +17,6 @@ import (
 // 我们遍历 Supervisor.List() 给出的全部子进程 PID，统计它们的 maps 中
 // 出现 "memfd:hastagectx" 的行数。
 // homed 自身的映射不算（它本来就该有一份）。
-//
 // 局限：/proc/<pid>/maps 需要同 UID/同命名空间读。读不到的 PID 直接跳过，
 // 返回 ok=true 但少计——审计是告警不是判定标准，宁缺毋滥。
 func (h *Host) countOurShmMappings() (int, bool) {
@@ -44,7 +42,6 @@ func (h *Host) countOurShmMappings() (int, bool) {
 }
 
 // countMemfdLinesForPID 读 /proc/<pid>/maps，统计含 tag 的行数。
-//
 // 一个进程对同一 memfd 多次 mmap 会产生多行；我们计数"行数"而非
 // "是否出现"，这样能发现一个插件进程泄漏了多余映射的情况。
 func countMemfdLinesForPID(pid int, tag string) (int, error) {

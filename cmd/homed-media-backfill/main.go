@@ -1,5 +1,4 @@
 // Command homed-media-backfill 把存量媒体字节从旧 CAS 回填进块自身的 data 列。
-//
 // 存量事实（生产 /home/newqqagent/memory）：
 //   - graph.db 有 112 个媒体块，引 106 个唯一 digest
 //   - blobs 87M，112/112 digest 命中
@@ -39,17 +38,17 @@ func main() {
 	flag.Parse()
 
 	if *dbPath == "" || *mediaDir == "" {
-		fmt.Fprintln(os.Stderr, "错误：必须指定 -db <graph.db> 和 -media <cas 目录>")
+		fmt.Fprintln(os.Stderr, "error: -db <graph.db> and -media <cas dir> are required")
 		os.Exit(2)
 	}
 	if _, err := os.Stat(*dbPath); err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打不开 %s: %v\n", *dbPath, err)
+		fmt.Fprintf(os.Stderr, "error: cannot open %s: %v\n", *dbPath, err)
 		os.Exit(2)
 	}
 
 	g, err := memory.NewGraphDB(*dbPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打开图库失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to open graph db: %v\n", err)
 		os.Exit(1)
 	}
 	defer g.Close()
@@ -60,7 +59,7 @@ func main() {
 	// 报告：有多少块待回填
 	cands, err := g.CountBlockDataBackfillCandidates()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：统计候选失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: failed to count candidates: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("待回填块：%d（data 为空且 payload_digest 非空）\n", cands)
@@ -71,7 +70,7 @@ func main() {
 
 	probe, perr := g.ProbeBackfillAvailability(resolve)
 	if perr != nil {
-		fmt.Fprintf(os.Stderr, "警告：CAS 探针失败: %v\n", perr)
+		fmt.Fprintf(os.Stderr, "warning: CAS probe failed: %v\n", perr)
 		probe = -1
 	}
 
@@ -87,7 +86,7 @@ func main() {
 	if !*noSnapshot {
 		backup := fmt.Sprintf("%s.bak-%s", *dbPath, time.Now().Format("20060102-150405"))
 		if err := copyFile(*dbPath, backup); err != nil {
-			fmt.Fprintf(os.Stderr, "错误：快照失败: %v\n", err)
+			fmt.Fprintf(os.Stderr, "error: snapshot failed: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("已快照：%s\n", backup)
@@ -97,7 +96,7 @@ func main() {
 	t0 := time.Now()
 	st, err := g.BackfillBlockData(resolve)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "\n回填失败（已整体回滚）: %v\n", err)
+		fmt.Fprintf(os.Stderr, "\nbackfill failed (fully rolled back): %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("\n回填完成（%.1fs）\n", time.Since(t0).Seconds())
@@ -121,7 +120,6 @@ func main() {
 }
 
 // blobReader 按旧 CAS 的冻结布局读字节并校验内容摘要。
-//
 // 布局：blobs/<digest[:2]>/<digest[2:]>（digest < 4 字符时不分目录）。
 // 校验：sha256(字节) == digest —— 旧 CAS 的核心不变量，迁移自己守。
 func (b *blobReader) get(digest string) ([]byte, bool) {

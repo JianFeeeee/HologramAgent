@@ -111,7 +111,6 @@ const (
 )
 
 // Step 是**驻留子自己**状态机的游标。
-//
 // 具体有哪些 step、怎么转移，是**本类型**的 agentloop 决定的事。
 type Step int
 

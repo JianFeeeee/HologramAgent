@@ -8,7 +8,6 @@ import (
 )
 
 // handlePluginMgr 处理插件管理：reloadOne / listLoaded / isDisabled。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handlePluginMgr(method string, params json.RawMessage) (interface{}, error) {
@@ -84,7 +83,6 @@ func (h *coreHandler) handlePluginMgr(method string, params json.RawMessage) (in
 			return nil, err
 		}
 		return map[string]interface{}{"runtime_stopped": pm.IsPluginRuntimeStopped(p.Name)}, nil
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，
@@ -93,7 +91,6 @@ func (h *coreHandler) handlePluginMgr(method string, params json.RawMessage) (in
 }
 
 // handleStageLocks 处理共享段锁仲裁（§3.7）。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleStageLocks(method string, params json.RawMessage) (interface{}, error) {
@@ -109,7 +106,6 @@ func (h *coreHandler) handleStageLocks(method string, params json.RawMessage) (i
 			return nil, fmt.Errorf("stage.unlock: 锁仲裁未就绪")
 		}
 		return nil, h.locks.release(h.name)
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，
@@ -118,7 +114,6 @@ func (h *coreHandler) handleStageLocks(method string, params json.RawMessage) (i
 }
 
 // handleEvents 处理事件订阅（§3.6，子进程下首次真正可用）。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleEvents(method string, params json.RawMessage) (interface{}, error) {
@@ -136,7 +131,6 @@ func (h *coreHandler) handleEvents(method string, params json.RawMessage) (inter
 		}
 		// 订阅请求来自子进程——handler 直接注册到 Bus，
 		// 事件经 EventRing 写入环后由子进程消费。
-		//
 		// ★ 用 tracked 版本：订阅会被登记，Host.Close 在内核关停时统一退订。
 		// 必须如此——这些 handler 写共享内存，而 Host.Close 会 munmap 整块区域；
 		// 未退订的 handler 在关停后会写已解除映射的内存 ⇒ SIGSEGV。
@@ -151,7 +145,6 @@ func (h *coreHandler) handleEvents(method string, params json.RawMessage) (inter
 		// 因此这里仍是 no-op；但「统一清理」现在是真的有实现，
 		// 不再是只写在注释里的承诺。
 		return nil, nil
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，
@@ -160,7 +153,6 @@ func (h *coreHandler) handleEvents(method string, params json.RawMessage) (inter
 }
 
 // handleArena 处理共享槽池分配/释放（内部传输层，见 protocol.go）。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleArena(method string, params json.RawMessage) (interface{}, error) {
@@ -183,7 +175,6 @@ func (h *coreHandler) handleArena(method string, params json.RawMessage) (interf
 			return nil, err
 		}
 		return nil, h.arenaFree(p.Ref)
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，

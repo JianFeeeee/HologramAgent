@@ -37,7 +37,6 @@ import time
 FAILS = []
 LOG = os.environ.get("KSTRESS_LOG", os.path.join(tempfile.gettempdir(), "kernel-stress", "boot-extreme.log"))
 
-
 def connect(sock, key):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(300)
@@ -53,7 +52,6 @@ def connect(sock, key):
         if b"authenticated" not in buf:
             raise RuntimeError("auth failed: %r" % buf[:160])
     return s
-
 
 def send_and_collect(sock, key, text, timeout=240):
     """发一条输入，收事件直到本轮 response。返回事件列表。"""
@@ -87,7 +85,6 @@ def send_and_collect(sock, key, text, timeout=240):
     finally:
         s.close()
 
-
 def kernel_lines(pattern, since=0):
     """读内核日志里匹配的行（since 是起始字节偏移，只看新增部分）。"""
     out = []
@@ -101,13 +98,11 @@ def kernel_lines(pattern, since=0):
         pass
     return out
 
-
 def log_size():
     try:
         return os.path.getsize(LOG)
     except OSError:
         return 0
-
 
 def kernel_input_channels(sock, key):
     """从 `/kernel` 取 input_channels（内核的**正式事实**）。
@@ -140,14 +135,12 @@ def kernel_input_channels(sock, key):
     finally:
         s.close()
 
-
 def check(name, cond, detail=""):
     if cond:
         print("  PASS  %s" % name)
     else:
         print("  FAIL  %s   %s" % (name, detail))
         FAILS.append(name)
-
 
 def created_ids(lines):
     """从 admin_child 成功行里抽出被创建的 id。"""
@@ -158,7 +151,6 @@ def created_ids(lines):
         for m in re.finditer(r'"id":"([A-Za-z0-9_.-]+)"', ln):
             ids.append(m.group(1))
     return ids
-
 
 def main():
     if len(sys.argv) < 2:
@@ -175,7 +167,6 @@ def main():
     print()
 
     # ── 场景 0：四类型的**内置信息**都能查到（admin_child_help）──
-    #
     # `admin_child_help(type=...)` 是"这个类型怎么用"的正式入口：创建参数、
     # 可用动作、注意事项。它在建子之前就该可用 —— 模型靠它决定怎么建。
     print("[0/4] 四类型内置信息（admin_child_help）")
@@ -212,18 +203,13 @@ def main():
           "没有子侧事件 —— 子没开工")
 
     # ★ 核对子**真的在跑**：数内核的 "started, waiting for IO interrupts"。
-    #
     #   为什么不用 `admin_child_list`：`!resn` 把 cli 划给了子，于是此后
     #   所有输入都路由到**子**（通道归属生效），主 agent 收不到 `!kids`。
     #   子自己调 admin_child_list 列的是"它的下级"（0 个）—— 语义正确，
     #   但不是我们要验的东西。
-    #
     #   "started" 是内核在子**进入调度循环**时打的，比解析状态文本更硬：
     #   它意味着子已装配完、在等输入。
     # ★ 只数**本轮**建的子（按 uniq 里的 id 匹配），不是全量。
-    #
-    #   同一个数据目录跑第二遍时，上一轮的子在日志里仍在 —— 数全量会把
-    #   "历史残留"当成"本轮失败"（实测第二次跑就假红了）。
     pat = "|".join(re.escape(i) for i in uniq) if uniq else r"rn[^]]*-\d+"
     started = kernel_lines(r"resident:(%s)\] .*started, waiting for IO interrupts" % pat, off)
     print("       内核报 started 的子：%d 个" % len(started))
@@ -232,7 +218,6 @@ def main():
 
     # ★ 父侧能**看到**这些子：每个子在父的通道登记表里有一条
     #   `child/<id>` 入站通道，owner = 父。
-    #
     #   这是 `admin_child_list` 的数据来源（它列出每个子的 ID/State/InputChs），
     #   也是 `CallParent` 的投递目标。查 `/kernel` 的 input_channels 是
     #   **官方事实**，不靠日志文本。
@@ -244,11 +229,9 @@ def main():
           len(mine) >= N, "只看到 %d 条（要 %d）" % (len(mine), N))
 
     # ── 场景 2：N 个子**同时**主动上行（reportparent）──
-    #
     # ★ 机制：子的 task_prompt 里带 `!report`，mock 收到就回一个
     #   `reportparent` 工具调用 ⇒ **每个子开工第一轮就向父上报**。
     #   20 个子并发跑，于是上行是**真并发**，不是串行模拟。
-    #
     # ★ 判据看两处：
     #   ① 内核日志里 reportparent 的执行痕迹（子侧真调了）
     #   ② 父侧收到投递（上行链路通）
@@ -289,7 +272,6 @@ def main():
     #   任务，没有"创建实例"这个说法。只认前者会把 worker 的成功算成失败。
     ok = [l for l in lines if "已创建" in l or "子任务已启动" in l]
     # rt 的如实拒绝有两种形态：没有 rt 通道 / 通道缺 CapRT。
-    #   后者在内置 cli 通道上是**常态**（cli 只声明 CapText），不是缺陷。
     rt_rejected = [l for l in lines
                    if "rt 通道" in l or "需要插件" in l or "能力位" in l or "CapRT" in l]
     print("       工具结果行 %d 条，成功 %d 条，rt 相关拒绝 %d 条"
@@ -304,7 +286,7 @@ def main():
           len(res_ok) >= 1 and len(wrk_ok) >= 1,
           "resident=%d worker=%d 成功行: %r"
           % (len(res_ok), len(wrk_ok), [l[-100:] for l in lines[:4]]))
-    # rt 若是因"没有 rt 通道"被拒，那是**如实拒绝**（不是缺陷）——但要记下来
+    # rt 若是因"没有 rt 通道"被拒，那是**如实拒绝**——但要记下来
     if rt_rejected:
         print("       注：rt 被如实拒绝（%s）—— rtvoice 插件未装载时这是正确行为"
               % rt_rejected[0][-120:])
@@ -327,7 +309,6 @@ def main():
         return 1
     print("ALL PASS —— 极限并发剧本在真实内核上通过")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

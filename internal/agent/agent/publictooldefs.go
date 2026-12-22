@@ -1,21 +1,15 @@
 package agent
 
 // publictooldefs.go —— 基座给类型提供**公有工具清单**（已过滤）。
-//
 // ## 三类工具，归属各不同
-//
 //	公有  基座直接按差异呈现 ← 本文件
 //	槽    基座直接按差异呈现（父为子划定的范围）
 //	私有  类型自己执行、自己追加（基座不认识）
-//
 // ## 为什么必须由基座给
-//
 // 公有面的来源不止一处：
-//
 //	registry 表      内核族 / admin_child / output_* / llm_* / input_channels
 //	IO 设备工具      通道与设备能力
 //	插件工具          插件经 ToolRegistry 注册的那些
-//
 // 四个类型看得到的公有面因此互不相同 —— 而它们**本该同构**（docs §0.3：
 // 类型之间的差异来自声明，不来自各自拼装）。
 
@@ -24,7 +18,6 @@ import (
 )
 
 // PublicToolDefs 返回**本 agent 可见的公有工具清单**（已过滤）。
-//
 // 顺序固定：内核族声明 → IO 设备工具 → 插件工具 → registry 表。
 // 顺序稳定的意义：工具表每轮重建，顺序乱跳会让上游的 prefix cache 失效。
 func (a *Agent) PublicToolDefs() []interface{} {
@@ -58,7 +51,6 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	tools = append(tools, a.RegistryToolDefs()...)
 
 	// ⑤ `output_send__<通道>` 的工具声明**不在这里**。
-	//
 	// ★ 它们是通道的投影，由 `declDevice.Tools()` 报出，随 `ch.Tools`
 	//   在②段一起渲染。基座再手写一份 schema 就是同一件事的第二个实现 ——
 	//   而两份必然漂移（例如通道新增自定义 type 时只有一份会跟）。
@@ -82,7 +74,6 @@ func llmToolSchema(name, desc string, params map[string]interface{}) map[string]
 }
 
 // toolSchema 拼一条声明，并把 properties 包成合法 JSON Schema。
-//
 // ★ OpenAI 要求 `parameters` 顶层**必须有 `type: object`**：
 //
 //	{"type":"object","properties":{...}}
@@ -104,7 +95,6 @@ func toolSchemaOf(name, desc string, properties map[string]interface{}) map[stri
 }
 
 // cleanParamsOf 归一化一份参数表（互斥形态补 type=object）。
-//
 // ★ 与 mainagent 的 `cleanParams` 同一语义：空表要写成
 // `{"type":"object"}`，否则部分上游拒收。
 func cleanParamsOf(p map[string]interface{}) map[string]interface{} {
@@ -123,7 +113,6 @@ func cleanParamsOf(p map[string]interface{}) map[string]interface{} {
 var _ = agentIO.ToolDef{}
 
 // outputSendChannels 返回**本 agent 被授权**的主动输出通道。
-//
 // 两个条件缺一不可：
 //
 //	通道类型是输出（DeviceOutput / DeviceIO）

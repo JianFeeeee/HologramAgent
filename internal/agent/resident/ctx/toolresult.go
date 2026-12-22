@@ -1,35 +1,25 @@
 package ctx
 
 // 超长工具结果的「全文落盘 + 按范围回读」（纯逻辑部分）。
-//
 // ## 为什么需要它
-//
 // 工具结果进上下文时没有任何长度上限（task.go 直接 `Content: result`）。
-//
 // 之前有两条错的路子，这里都不走：
-//
 //   - **截断**（方案 A）：模型拿到残缺信息且**不知道**被截过，会基于残缺
 //     数据下结论。与本仓反复吃亏的「静默降级」同族。
 //   - **只统计不裁剪**（方案 B，toolresult_budget.go）：设计上是对的（不欺骗
 //     模型），但停在「报告」这一步 —— oversizeTools 计数没有任何消费者，
 //     所以那条超大结果照样整条进上下文，照样撞窗口。
-//
 // 本文件补的是方案 B 缺的那一半：结果**全文保存**，上下文里只放
 // 「预览 + 句柄 + 总量导航」，模型用 toolresult_read 按 offset/limit
 // 取任意区间。
-//
 //   - 模型不会被骗：它明确知道看到的是预览，并有手段取全文
 //   - 取哪一段由**模型**决定，不是内核武断裁一刀
 //   - 上下文预算可控，且**信息不丢**（约定要求
-//
 // ## 存活期：跟随事件，不引入 TTL
-//
 // 全文存在**事件自己的目录**里（与 Blocks 同一套处置，见 mediaref.go 的
 // 「块存储在事件自身，不维护引用账本」）。所以：
-//
 // 刻意**不做**独立的过期时间/清理定时器：那会让「一件事记两处」，
 // 且两处一旦不一致，就会出现「事件还在但全文没了」或反过来的静默错误。
-//
 // ★ 磁盘读写不在这里，而在 context.go（persistToolResult / readToolResultBody /
 //   purgeToolResultDir）。原因：内核除「记忆面持久化」（context.go）外
 //   不得做本地文件读（架构约定，无自动守护，靠 review）。这本来就是一件
@@ -45,7 +35,6 @@ import (
 const toolResultDirName = "toolresults"
 
 // toolResultStoreHardCap 是单条结果落盘的硬上限（1 GiB）。
-//
 // 为什么还要上限：不设的话一个 `cat /dev/urandom` 就能把磁盘写满。
 // 但它**不是**静默截断 —— 超限部分记进 TruncatedBytes 并明确告诉模型。
 const toolResultStoreHardCap = 1 << 30
@@ -98,7 +87,6 @@ func (c *RelevanceContext) FindToolResultStore(evtID string) *ToolResultStore {
 		return &evt.ToolResultStores[0]
 	}
 	// 事件还没进 L1（同一帧内刚落盘、尚未 append）：查待登记表。
-	//
 	// ★ 不能只看 c.events：落盘发生在 toolMsg 定稿时，而事件 append 在更晚。
 	if sts, ok := c.pendingToolResults[evtID]; ok && len(sts) > 0 {
 		return &sts[0]
@@ -122,7 +110,6 @@ func (c *RelevanceContext) HasAnyToolResultStore() bool {
 }
 
 // registerToolResultStore 把落盘记录登记到对应事件上。
-//
 // 若该事件还没进 L1（同一帧内多条超长结果时可能先于事件 append），
 // 先挂在 context 的待登记表里，等事件进来后再认领——否则句柄会悬空。
 func (c *RelevanceContext) RegisterToolResultStore(evtID string, st *ToolResultStore) {
@@ -145,7 +132,6 @@ func (c *RelevanceContext) RegisterToolResultStore(evtID string, st *ToolResultS
 }
 
 // newEventID 生成事件 ID（`evt_<纳秒>`）。
-//
 // ★ 与基座同名函数内联重复（两者不能互相 import）；两边 BlockID 约定必须一致
 //
 //	只钉**形状**（前缀 + 单调递增），因为纳秒值本身不可比。
@@ -167,7 +153,6 @@ func FormatReadBack(st *ToolResultStore, offset int, body string, atEnd bool) st
 }
 
 // PreviewToolResult 生成进上下文的预览：头部若干行 + 句柄 + 读法。
-//
 // ★ 文案三要素（缺一不可，（无自动守护，靠 review）
 //  1. 明确说明「这不是全文」以及总大小 —— 否则模型会当成完整内容下结论
 //  2. 给出句柄（事件 ID）与工具名 —— 否则它没法取

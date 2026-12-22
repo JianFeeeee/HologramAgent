@@ -2,7 +2,6 @@ package mainagent
 
 // embedder_face.go —— 把基座的稀疏语义计算 syscall 包成本类型上下文要的
 // `ctx.Embedder`（批量句进 → 向量出）。
-//
 // ★ 为什么不直接传 `*agent.Agent`：ctx 的接口只有两个方法（EmbedTexts /
 // Loaded），传整个基座进去等于把几十个 syscall 都暴露给它 —— 上下文的
 // 职责是"算相关性与渲染"，不是"调工具、管子 agent"。窄接口是边界。

@@ -10,9 +10,7 @@ import (
 const timeLayout = "2006-01-02T15:04:05Z07:00"
 
 // 树形只读视图（供 HTTP/Skill 等外部消费者使用）。
-//
 // 与 TreeIndex 的区别，也是本文件存在的理由：TreeIndex 是**内部导出物**，面向 .index.json 落盘，每个 IndexItem 带着 top-20 的 TF-IDF 特征向量。
-//
 // 所以这里定义**面向服务**的视图：不带向量，带条目数与可读摘要，
 // 并支持按需只取某棵子树（懒加载），避免一次性吐出整棵树。
 
@@ -95,10 +93,8 @@ func nodeSegment(category, root string) string {
 }
 
 // treeLocked 是 Tree/Subtree 的实现（调用方须持读锁）。
-//
 // category 非空时返回那棵子树（根节点 Path 即 category）；
 // 为空时返回整棵树（根节点 Name "root"，Path 空）。
-//
 // 节点 Name 是**本级段名**（如 "go"），Path 是完整路径（如 "tech/go"）。
 // 两者分工：Name 给前端渲染层级标签，Path 给程序定位与再请求。
 func (s *Store) treeLocked(category string, opt TreeOptions, depth int) *TreeView {

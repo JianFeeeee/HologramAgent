@@ -71,7 +71,6 @@ func channelDirection(t agentIO.DeviceType) string {
 }
 
 // collectKernelStatus 收集**基座公共面**的状态（类型专属的段由持有者注册）。
-//
 // ## 这里只留真正公共的
 //
 //	Uptime / StartTime / Build / AgentID   内核身份
@@ -126,7 +125,6 @@ func collectKernelStatus(
 	// Tools
 	if toolReg != nil {
 		// ★ 只给**摘要**，不给完整定义。
-		//
 		// 摘要保留"有哪些工具、属于哪个插件、能干什么"，足够状态页与模型判断；
 		// 需要完整参数表的场景走 get_plugin_tools(<plugin>)，那是按需的。
 		defs := toolReg.GetToolDefs()
@@ -171,7 +169,6 @@ func collectKernelStatus(
 }
 
 // bootStatus 合成内核启动态。
-//
 // 数据来源两处（均在 kstate 挂载点上，未装配时零值）：
 //   - Mode：kstate.BootMode（"normal" | "failback"；failback 对外表现为 safemode）。
 //   - Round/MaxRounds/Exhausted/LastCause/HandoffPending：guard 每轮写的 rounds.json。
@@ -200,7 +197,6 @@ func bootStatus() sdk.BootStatus {
 }
 
 // NewRuntimeSection 是**基座注册**的 "runtime" 段（与任何 agent 无关）。
-//
 // 它凭什么归基座：Go runtime 统计在主 agent 挂掉之后依然存在，
 // 与任何类型的上下文管理/记忆策略无关。
 func NewRuntimeSection() RuntimeStatus {
@@ -214,7 +210,6 @@ func NewRuntimeSection() RuntimeStatus {
 }
 
 // NewLLMSection 是**基座注册**的 "llm" 段。
-//
 // 它凭什么归基座：`Provider` / `ProviderManager` / `PreferredProvider` 是
 // `AgentConfig` 的**公有字段**，主/驻留/rt 每个实例都有；只由主 agent 注册，
 // 驻留子与 rt 的源可用性就会在状态面完全消失。
@@ -227,7 +222,6 @@ func NewLLMSection(providerName string, sourceCount int) LLMStatus {
 }
 
 // agentsStatusSnapshot 合成内核内**全部 agent 实例的身份列表**（根 + 全部子）。
-//
 // ★ 类型是基座持有的事实：
 //   - 根实例：`a.cfg.TypeName`（建实例时内核填入）
 //   - 子实例：`a.children` 里每个 `Entry.Kind()` / `Entry.State()`

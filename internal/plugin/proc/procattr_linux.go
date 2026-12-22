@@ -8,7 +8,6 @@ import (
 )
 
 // applyProcAttr 让子进程在父进程（homed）死亡时收到 SIGKILL。
-//
 // 这是**最后一道兜底**，不是主路径：正常关停走 Supervisor.StopAll。
 // 它兜的是内核自身异常终止的场景——homed 被 SIGKILL、段错误、OOM——
 // 此时没有任何 Go 代码有机会运行，Supervisor 也来不及 StopAll，
@@ -19,7 +18,6 @@ import (
 //
 // Pdeathsig 由内核在父进程退出时投递，不依赖任何用户态代码，
 // 因此在 homed 被 SIGKILL 的情况下依然生效。
-//
 // 仅 Linux 有此机制。macOS/Windows 无等价物，回退为空实现（procattr_other.go）：
 // 那两个平台上孤儿风险依旧存在，靠 StopAll 覆盖正常关停路径。
 func applyProcAttr(cmd *exec.Cmd) {

@@ -1,12 +1,9 @@
 // Package agent 是 agent 模块：主 Agent（需在插件加载前创建，
 // 因为插件 Configure 需要 StatusProvider）。
-//
 // ## 依赖
-//
 // buildAgent 收 provider/providerMgr/iom/mem.db/mem.indexer/trk/coldcontextStore/
 // knowledge/mem.social/textMem/personality/pluginReg/embedder/
 // multimodalSpace/stageHost/evBus ⇒ 依赖除 supervisor 外的几乎全部下层模块。
-//
 // 人格设定（loadPersonality）在本模块内完成 —— 它只读配置文件，
 // 没有独立产物的价值，不必单列模块。
 package agent
@@ -38,7 +35,6 @@ import (
 	// import 即注册：每种类型在自己的 `init()` 里 `registry.Register(Descriptor)`。
 	// 加一种新类型 = ①新建 `internal/agent/<type>/` 包 ②**在这里加一行**。
 	// 基座 / 执行设施 / 既有类型一行都不用改。
-	//
 	// ★ 漏加一行的后果是**静默的**：`admin_child(type="<type>")` 会报"类型未注册"，而编译期什么都不报（Go 不会因为"这个包没被 import"报错）。
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent"
 	_ "github.com/JianFeeeee/HologramAgent/internal/agent/resident"
@@ -61,21 +57,16 @@ func (Module) Requires() []string {
 		kernelmod.FacStageHost,
 		// ★ FacSecurity：这是**真实存在**的依赖，
 		// 之前只是没在图上声明。
-		//
 		// 为什么它必须在这里而不是“反正 security 在低层、agent 在最高层”：
-		//
 		// 1. 图是**唯一**保证顺序的地方。
 		// 不声明 => `buildAgent` 读 `ks.Security`就是读一个“恰好已被别人填好”的字段，那是隐式顺序依赖，正是本模块化设计要消灭的东西（见 kernelboot.Module 的 Requires 注释）。
 		// 2. 如果将来 security 因为新依赖被推到更高层，本模块的`ks.Security == nil` 检查会**在运行期**报错 —— 而声明了依赖，图会直接把它排后，运行期不会发生。
-		//
 		// 是否应该反过来把工具执行完全迁进 device，让 agent 不持有 security？
 		// 那是 device 第二阶段的事（见 device/mod.go 包注释）。当前阶段 toolcall
 		// 仍在 core，所以依赖是真实的，就该如实声明。
 		kernelmod.FacSecurity,
 		// ★ FacToolReg：插件工具登记簿。
-		//
 		// 这是同一个教训的第三次（前两次：FacSecurity 漏声明、Mount* 漏接线）：**不声明依赖 ⇒ `MustValue` 返零值 ⇒ 挂了个 nil ⇒ 整块能力静默消失**。
-		//
 		// 缺它时无法在运行期"响亮失败" —— `ToolRegistryOf()` 返回 nil
 		// 是明确定义的状态（无内核 = 独立使用）。所以只能靠图声明保证。
 		kernelmod.FacToolReg,
@@ -98,26 +89,20 @@ func (Module) Init(k *kstate.State) error {
 		return errMissing("agent", kernelmod.FacPluginRegistry)
 	}
 	// ★ FacSecurity 已声明在 Requires 里，到这里它必须非 nil。
-	//
 	// 为何在这里“响亮失败”而不让 nil 传给 Agent：nil 会让
 	// `securityDecisionFor` 恒放行，而策略表本身完全正确 —— 结果是
 	// “配置里写了黑名单、日志里一条拒绝都没有”，看起来像没人违规。
 	// 这种静默降级比启动失败难查得多。
-	//
 	// 注意区分：**配置显式关闭**时 security 模块装的是 Disabled Runtime
 	// （非 nil，零成本透传），所以这里报错只可能是装配顺序错了。
 	if !k.Has(kernelapi.FacSecurity) {
 		return errMissing("agent", kernelmod.FacSecurity)
 	}
 	// ★ 主 agent 的唯一实例化点。
-	//
 	// 走类型注册表而不是直接 `agent.New(...)`：这样主 agent 与驻留子 / rtchild走**同一张表、同一个调用**，而"某类 agent 有没有实例"完全由"有没有那条 Instantiate 调用"决定。
-	//
 	// 为什么必须在这里而不是独立模块：
-	//
 	//	security（第 2 层）判定要读记录表，而它装配时记录表必须已存在。
 	//	若记录表随本模块（第 8 层）才创建，security 装配时它还不在 ⇒ fail-open。
-	//
 	// 解法是**方向反转**：security 在装配期只需要**持有**这张表（判定在运行期），
 	// 所以这里创建后**推注**到低层模块。层序允许 8 → 2/7，不允许反向 pull。
 	store := agentreg.New()
@@ -140,7 +125,6 @@ func (Module) Init(k *kstate.State) error {
 	k.Provide(kernelapi.FacAgent, mainAgent)
 
 	// 推注给两个消费方（缺任一条的后果都是"机制在、接线没生效"）：
-	//
 	//	security(2)  判定读记录表（没它 = 授权档位恒空）
 	//	device(7)    ParentOf 判"目标是不是我的子"（没它 = 父划给子被拒）
 	pushAgentIndex(k, store, mainAgent)
@@ -215,7 +199,6 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 		mainType = agentCore.TypeNameMain
 	}
 	// ★ 安全模式：内核在 failback 启动时，把根类型切到 safemode。
-	//
 	// 这是「根 agent 由配置选出」的直接推论：安全模式 = 一套把 main_type
 	// 指向 safemode 的配置集。放这里覆盖而非分裂配置库的理由：
 	//   · config.db 是**同一个**（安全模式要读同一份配置找 rescue 源）；
@@ -235,22 +218,18 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 		Cfg:     cfgReg,
 		DataDir: cfg.Daemon.DataDir,
 		// ★ 记录表**构造期**传入（不是事后 SetAgentsRegistry）。
-		//
 		// 这是 §7.1 那一整条链的第一环：`agent.New` 里 `reg.Register(rec)`把七档授权事实落表，security / plghost 才有东西可读。
 		Agents: store,
 		// ★ 工作目录由**内核**派生（docs §10：实例目录内核分配，类型只消费）。
-		//
 		// 缺它的后果：`InstanceDir()` 返回空 ⇒ 上下文 savePath 为空
 		// ⇒ 超长工具结果落盘报「未配置持久化目录」⇒ 340k token 的召回正文
 		// 原样塞进上下文（正是§13 那条 single-event 超预算）。
-		//
 		// ★ 目录里的类型段用 `mainType`（配置选中的那个），不是写死的主 agent 常量：
 		//   同一份装配对 resident / rt / worker 一视同仁，换类型只换目录名。
 		WorkDir: filepath.Join(cfg.Daemon.DataDir, "agents", mainType, "main"),
 	}
 
 	// ★ 造主 agent：走**唯一那张类型表的 Construct**（所有 agent 对内核一致）。
-	//
 	// 内核把配置项放进 arg（`arg["cfg"]`），类型的 Construct 自己造实例并交回。
 	// 于是"谁来填这些配置项"的答案只有一个（内核），换主 agent 类型不改装配点。
 	rootHost := agentCore.NewRootHost(rootCfg)
@@ -261,11 +240,9 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	}
 	// ★ 主 agent 私有值随**装配料**一起进 Construct（`arg` 就是装配料的
 	//   正当通道，不进 AgentConfig —— §2 结论 4）。
-	//
 	//   为什么必须在这一步给：`installState` 跑在 Initialize 期内，而
 	//   `MountMainValues` 若是"造完之后再挂"，人格在 installState 里读到的
 	//   还是 nil。
-	//
 	// ★ 人格不进这里：它是配置项 `core.agent.personal_prompt`，
 	//   类型经 `AgentConfig.Cfg`（基座的配置读面）自己读 —— 与其他所有配置项
 	//   同一形态。装配点不替任何类型生产"私有值"。
@@ -284,14 +261,12 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 
 	// ★ 语义计算设施挂载（docs §3.1 / §3.4）：装配点把它们交给**基座字段**，
 	//   不进 AgentConfig（§2 结论 4：AgentConfig 是配置项透传，不是依赖容器）。
-	//
 	//   两类东西来源不同，所以分两次挂：
 	//     MountSemantic     句→向量的计算（FacEmbedder / FacMultimodal）
 	//     MountSemanticOps  名字能否落库 / 文本→三元组（artifacts 契约的两个实现）
 	// ★ 面：IO / 阶段管道 / 安全闸 / 记录表 / 插件表 / LLM 设施。
 	agent.MountSurface(iom, secRT.AsGate(), agentregOf(k), cfg.Plugin.Dir, llmClientOf(k))
 	// ★ **插件工具登记簿不再是"挂到基座"的东西**。
-	//
 	// 它在 plghost 的工厂里注册（`reg.SetToolRegistrar`），基座需要时自己去
 	// 设施取（`ToolRegistryOf()`）或经虚拟面拿（`PluginTools()`）。
 	// 父子之间**不传句柄** —— 传了就会有人从旁路用它。
@@ -299,28 +274,23 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 
 	// ★ 主 agent 私有值已在上面随 `arg` 进 Construct（那里挂得比 installState 早）。
 	// ★ 工具执行链**不再单独注入**。
-	//
 	// 执行入口是 `DeviceFace.Execute`，而面在 `MountSurface` 里挂好了
 	// （见 agent/deviceface.go）。这里再塞一个执行设施就是第二条路径 ——
 	// 而两条路径必然漂移（其中一条会绕过实例插件门禁）。
-	//
 	// （无自动守护，靠 review）
 	// 不许复活（复活即意味着又开了第二条执行路径）。
 
 	mountSemanticFacilities(k, agent)
 	// ★ **装配期只造实例，不启动**。
-	//
 	// 三处真实损害：
 	//	① 类型运行期跑两遍 —— `StartMainRuntime` 里 `go m.SchedulerLoop()`
 	//	   没有幂等守卫 ⇒ **同一主 agent 两个调度循环并发**（压测里
 	//	   `max_concurrent=2`、响应时长成对出现，根因就是它）。
 	//	② 第一次的 `RegisterInputSink` 静默失效（`kernelloop.Current()` 还是 nil）。
 	//	③ 三个内核状态段被注册两遍（覆盖式注册的告警就是它报的）。
-	//
 	// 运行期起点只有一处：`cmd/homed/runtime.go` 的 `agentStarter()`。
 
 	// ★ **恢复子 agent 挂到"插件就绪"之后**。
-	//
 	// 恢复要的是"通道已注册"，那是插件的产物 ⇒ 必须等 `PluginsReady`。
 	// 与 pluginhost 的 `loadRest` 用**同一个**就绪信号。
 	mountRestoreOnReady(k, agent)
@@ -328,11 +298,9 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	_ = evBus
 
 	// D4：把「设备是否已授权」的判定标准注入插件侧（toolImpl.CanUse 消费它）。
-	//
 	// 为什么必须在这里：判定标准要用 agent 自己的 allowedOutputs，而
 	// pluginReg 早于 agent 构造（newStageAndRegistry 在 main() 里先跑），
 	// 所以 registry 存的是**晚绑定**闭包，注入点必须在 agent 建好之后。
-	//
 	// 不注入的后果：设备授权闸只存在于core.executeToolCallInner，即「agent 收到模型 tool_call」那条路径；而 ToolAPI.ExecuteTool 是**另一条**独立入口，不经那道闸 ⇒凡是走 ToolAPI 的调用都能绕过 AllowedOutputs。
 	pluginReg.SetDeviceAuthQuery(func(deviceID string) bool {
 		// ★ 走**安全模块**的同一道闸。
@@ -341,12 +309,10 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	})
 
 	// 方案 B：把 agent 的**内置工具面**注入 ToolAPI。
-	//
 	// 缺口背景：`memory_*` / `knowledge_*` / `doc_*` / `person_*` 这 20+ 个
 	// 在 executeToolCallInner 里按前缀分派，从不进 ToolAPI ⇒ 插件经 ToolAPI
 	// 既查不到也调不了。真机实跑实证：seq_run 报「工具 knowledge_list
 	// 不存在或未注册」，而同一轮模型直接调它是成功的。
-	//
 	// 注入必须在此处（agent 构造之后）：内置工具的可见性由运行期状态门控
 	// （memory/knowledge 是否就绪），而 provider 持有的是 agent。
 	// ★ 内置工具族的 provider 现在由**类型自己**注入（mainagent 的 init 里），
@@ -357,9 +323,7 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 	//   那会把工厂装满的槽位整表覆盖掉。
 
 	// ★ 主 agent 的**后台维护任务**在这里**声明**（装配期只登记，不启动）。
-	//
 	// ⇒ 类型模块声明"我要哪些任务"，**刻度**由内核事件循环承担（见 cmd/homed/runtime.go 的 startRuntime）。
-	//
 	// 为什么声明在装配点：蒸馏/归档/合并/复审/转投是**主 agent 的职责**，
 	// 驻留子与 rtchild 不该跟着起这些任务。基座只提供声明面。
 
@@ -367,9 +331,7 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 }
 
 // wirePluginSDK 注入**只有 agent 才知道**的那两项（KERNEL-REGISTRY-SETLOCK 去重后）。
-//
 // ## 为什么这里不再注入那 7 项底层依赖
-//
 // 判掉哪一侧：留 pluginhost，砍这边。理由是**必要性不对称**：
 //
 //	· pluginhost 的注入是**必需**的 —— 它自己紧接着就 LoadSkipping 拉插件，
@@ -380,7 +342,6 @@ func buildAgent(k *kstate.State, store kernelapi.AgentRegistry) (*agentCore.Agen
 //	  Supervisor 只因 FacSupervisor 已在 Requires 里而恒非 nil）。
 //
 // ## 注意：去重**不能**替代加锁
-//
 // 去重后本函数仍有 SetStatusProvider / SetDeviceAuthQuery 两项要写，而
 // pluginhost 同时可能正在加载插件（buildSDK 读 status）⇒ 写读依然并发。
 // 所以 registry 侧 Set*/读侧的锁是**真正的修复**，去重只是消除了一处
@@ -392,13 +353,10 @@ func wirePluginSDK(k *kstate.State) {
 		return
 	}
 	// ★ 状态面 provider **必须**注入。
-	//
 	// 重构时这里曾改成 `_ = a`（理由是"状态面由类型注册 RegisterStatusSection
 	// 就够了"）—— 错在混淆了两件事：
-	//
 	//	RegisterStatusSection  类型往**段表**里挂自己那段快照
 	//	SetStatusProvider      注册表能**取到整个状态**（GetKernelStatus）
-	//
 	// 插件的 `s.Status().GetKernelStatus()` 走第二条。不注入 ⇒ cli 的
 	// `/status`、`/kernel`、`/runtime` 三个命令全部返回
 	// "status provider not available"。
@@ -435,7 +393,6 @@ func llmClientOf(k *kstate.State) kernelapi.LLMClient {
 }
 
 // mountSemanticFacilities 把内核侧的语义计算设施挂到基座字段上。
-//
 // ★ 为什么在这里（而不是 AgentConfig）：AgentConfig 只装配置项透传，
 //
 //	设施句柄由装配点直接交给基座（docs §2 结论 4 / §0.1 结论 5）。
@@ -470,9 +427,7 @@ func mountSemanticFacilities(k *kstate.State, a *agentCore.Agent) {
 	a.MountSemantic(emb, mm)
 
 	// ② 判定面：归一化（名字能否落库）+ 三元组提取器 + 纯函数记忆算子。
-	//
 	// 三者的实现分别在 memory / nlp 包，基座只认识契约（artifacts / kernelapi）。
-	//
 	// ★ 三个实现包都由**装配点**直接 import（本文件在允许列表里）：
 	//   nlp     → 三元组提取器（带 ONNX 依存句法）
 	//   memory  → 名字归一化判定 + 纯函数记忆算子（本包已 import mainagent）
@@ -488,20 +443,16 @@ func mountSemanticFacilities(k *kstate.State, a *agentCore.Agent) {
 }
 
 // mountRestoreOnReady 把"恢复子 agent"接到**插件全部注册完毕**之后。
-//
 // ## 两次失败换来的结论
 //
 //	插件还没加载，`cli` 的 inputch 不存在 ⇒ 6 个子实例全跳过，
 //	而日志报 `restored 6`（计数说谎）。
 //
 // ② 改挂 `SyncBus.OnUpdate` + `KernelComplete()` —— **仍然太早**：
-//
 // ## 正确的信号是 `tools_ready`
-//
 // `pluginhost` 在 `loadRest` 的 `sync.Once` 里、内置插件加载完之后
 // `publishToolsReady(ks)`（`EventToolsReady`）。那是"工具已全部注册完毕"
 // 的唯一信号 —— 通道（`inputch`）也在此刻才全部就位。
-//
 // 订阅发生在**模块 Init 期**（早于任何插件加载），所以不存在漏收。
 func mountRestoreOnReady(k *kstate.State, agent *agentCore.Agent) {
 	// ★ 安全模式不恢复子 agent：恢复全部子实例是重路径（建面/图库/LLM），
@@ -534,7 +485,6 @@ func mountRestoreOnReady(k *kstate.State, agent *agentCore.Agent) {
 }
 
 // restoreChildren 走实例表恢复全部子 agent（**基座能力，类型不参与决策**）。
-//
 // ★ 直接调 `EnsureInstanceManager().Restore()` 而不是经主 agent 的 `Wrap`：
 //
 //	恢复是内核的执行（docs §10），kernelmod 也不该 import 具体类型包
@@ -549,7 +499,7 @@ func restoreChildren(a *agentCore.Agent) {
 	}
 	n, errs := im.Restore()
 	if n > 0 || len(errs) > 0 {
-		a.Logf("restore: %d ok, %d skipped（等 tools_ready 之后执行）", n, len(errs))
+		a.Logf("restore: %d ok, %d skipped (runs after tools_ready)", n, len(errs))
 	}
 	for _, e := range errs {
 		a.Logf("restore child skipped: %s", e)
@@ -557,13 +507,10 @@ func restoreChildren(a *agentCore.Agent) {
 }
 
 // pushAgentIndex 把记录表**推注**给低层模块（第 8 层 → 2 / 7）。
-//
 // # 为什么是推注而不是让它们 pull
-//
 // 记录表在本模块（第 8 层）创建，而消费方在更低的层。pull 的方向
 // （低层向高层要）违反层序；而两个消费方在装配期只需要**持有**这张表
 // （判定发生在运行期），所以推注在层序上是合法的唯一方向。
-//
 // # 缺任一条的后果（都不是编译错，全是"机制在、接线没生效"）
 //
 //	security  授权档位恒空 ⇒  deny/allow 全部失效（fail-open）

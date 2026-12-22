@@ -10,7 +10,6 @@ import (
 )
 
 // allocShm 用临时文件 + mmap 创建共享段（macOS）。
-//
 // macOS 没有 memfd_create。改用 os.CreateTemp 后立即 unlink：文件名从目录树消失，
 // 但 fd 与映射继续有效，进程退出即回收——与 memfd 的不残留语义一致。
 // 已 unlink 的 fd 仍可经 ExtraFiles 传给子进程，子进程 mmap 同一 inode，
