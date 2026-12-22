@@ -26,119 +26,25 @@ package device
 //	⑦ StageAfterOutput：通道回报 status=unconfirmed/queued ⇒ 不能对模型谎报"已发送"
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
 
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
 // ── 参数原语（从 agent 侧整体搬来，只有 device 认识它们）──
 
-// outputItem 是一条待发送的输出项。
-type outputItem struct {
-	payload string
-	typ     string
-	meta    string
-}
+// outputItem / parseOutputItems 已下沉到 internal/agent/kit（outputitems.go）：
+// 渲染侧与执行侧必须对「payload/type/meta 怎么对齐」用同一份判定，
+// 两处各写一份必然漂移（"发一半再报错"就是这类分叉的产物）。
+// 这里只保留 device 自己的类型别名与调用。
+type outputItem = kit.OutputItem
 
-// parseOutputItems 把工具参数解析成 1..N 条待发送项。
-//
-// 对齐规则：payload 与 type 必须等长；type 省略/单值 ⇒ 广播（缺省 text）；
-// meta 单值广播。长度不符 ⇒ 整 call 拒绝（不能发一半再报错）。
-// payload 为空字符串**合法**（可能是占位，真实内容由插件按 meta 取）。
 func parseOutputItems(args map[string]interface{}) ([]outputItem, error) {
-	payloads := stringOrArray(args["payload"])
-	types := stringOrArray(args["type"])
-	metas := stringOrArray(args["meta"])
-
-	if len(payloads) == 0 {
-		return nil, fmt.Errorf("payload 不能为空")
-	}
-	if len(types) == 0 {
-		types = []string{"text"}
-	}
-	if len(types) == 1 && len(payloads) > 1 {
-		broadcast := types[0]
-		types = make([]string, len(payloads))
-		for i := range types {
-			types[i] = broadcast
-		}
-	}
-	if len(types) != len(payloads) {
-		return nil, fmt.Errorf("payload 有 %d 条，type 有 %d 条 —— 数量必须一致"+
-			"（或只给一个 type 表示全部同类型）", len(payloads), len(types))
-	}
-	for i, ty := range types {
-		if strings.TrimSpace(ty) == "" {
-			types[i] = "text"
-		}
-	}
-	if len(metas) == 1 && len(payloads) > 1 {
-		broadcast := metas[0]
-		metas = make([]string, len(payloads))
-		for i := range metas {
-			metas[i] = broadcast
-		}
-	}
-	if len(metas) == 0 {
-		metas = make([]string, len(payloads))
-	}
-	if len(metas) != len(payloads) {
-		return nil, fmt.Errorf("payload 有 %d 条，meta 有 %d 条 —— 数量必须一致"+
-			"（或只给一个 meta 表示全部同一目标）", len(payloads), len(metas))
-	}
-
-	items := make([]outputItem, len(payloads))
-	for i := range payloads {
-		items[i] = outputItem{payload: payloads[i], typ: types[i], meta: metas[i]}
-	}
-	return items, nil
-}
-
-// stringOrArray 把一个 JSON 参数读成 []string（字符串 / []string / []interface{} / 结构化值序列化）。
-func stringOrArray(v interface{}) []string {
-	switch t := v.(type) {
-	case string:
-		return []string{t} // 空串保留：合法占位，交给插件判断
-	case []string:
-		return t
-	case []interface{}:
-		out := make([]string, 0, len(t))
-		for _, e := range t {
-			out = append(out, coerceToString(e))
-		}
-		return out
-	}
-	// 结构化值（对象/数字）序列化保留 —— 模型对 meta 传参形态不稳定，
-	// 直接传对象时返回 nil 会让插件收到空 meta（实测 QQ 失败率飙升）。
-	if t, ok := marshalToJSONString(v); ok {
-		return []string{t}
-	}
-	return nil
-}
-
-func coerceToString(v interface{}) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	if t, ok := marshalToJSONString(v); ok {
-		return t
-	}
-	return ""
-}
-
-func marshalToJSONString(v interface{}) (string, bool) {
-	if v == nil {
-		return "", false
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", false
-	}
-	return string(b), true
+	return kit.ParseOutputItems(args)
 }
 
 // ── 通道表的工具投影（declDevice.Tools 用）──
@@ -362,9 +268,9 @@ func executeOutputSend(scope ExecScope, name string, args map[string]interface{}
 	b.WriteString(fmt.Sprintf("已通过 [%s] 通道发送 %d/%d 条：\n", channel, okCount, len(items)))
 	for i, r := range results {
 		if r.ok {
-			b.WriteString(fmt.Sprintf("  [%d] %s ok\n", i+1, items[i].typ))
+			b.WriteString(fmt.Sprintf("  [%d] %s ok\n", i+1, items[i].Type))
 		} else {
-			b.WriteString(fmt.Sprintf("  [%d] %s 失败：%s\n", i+1, items[i].typ, r.msg))
+			b.WriteString(fmt.Sprintf("  [%d] %s 失败：%s\n", i+1, items[i].Type, r.msg))
 		}
 	}
 	b.WriteString("失败的条目请单独重发。")
@@ -374,11 +280,11 @@ func executeOutputSend(scope ExecScope, name string, args map[string]interface{}
 // sendOneViaChannel 发送一条，完整走 ④～⑦。
 func sendOneViaChannel(scope ExecScope, channel string, dev agentIO.Device, item outputItem) (bool, string) {
 	args := map[string]interface{}{
-		"payload": item.payload,
-		"type":    item.typ,
+		"payload": item.Payload,
+		"type":    item.Type,
 	}
-	if item.meta != "" {
-		args["meta"] = item.meta
+	if item.Meta != "" {
+		args["meta"] = item.Meta
 	}
 
 	// ④ StageBeforeOutput。Extra 三个键缺一不可：插件据此判断"是不是发给我的"、
@@ -386,12 +292,12 @@ func sendOneViaChannel(scope ExecScope, channel string, dev agentIO.Device, item
 	//   ★ 不在这里判空 payload：空串可能是占位（type=sticker + meta.sticker_index），
 	//     真实 URL 由插件自己取；拿内核不理解的字段判空会挡掉合法用法。
 	stageCtx := &sdk.StageContext{
-		FinalText: item.payload,
+		FinalText: item.Payload,
 		Phase:     sdk.StageBeforeOutput,
 		Extra: map[string]interface{}{
 			"output_channel": channel,
-			"output_meta":    item.meta,
-			"output_type":    item.typ,
+			"output_meta":    item.Meta,
+			"output_type":    item.Type,
 		},
 	}
 	// 身份由 device 填（基座不参与）——VirtualStageHost 只按插件表过滤，
@@ -402,7 +308,7 @@ func sendOneViaChannel(scope ExecScope, channel string, dev agentIO.Device, item
 	if stageCtx.Response != nil {
 		return false, fmt.Sprintf("输出被插件拦截: %s", *stageCtx.Response)
 	}
-	if item.payload != "" && stageCtx.FinalText == "" {
+	if item.Payload != "" && stageCtx.FinalText == "" {
 		return false, "输出被插件清空"
 	}
 	args["payload"] = stageCtx.FinalText
