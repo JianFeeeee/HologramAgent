@@ -8,11 +8,6 @@ import (
 )
 
 // values.go —— **主 agent 上下文自己的**值类型（docs §0.3 铁律）。
-//
-// ★ 原先在 `agenttypes/contextvalues.go`（公共值层）。按「agent 间是隔离实例，
-//   任何情况不允许共享」，这些归**用它的那个上下文实现**：
-//   主 agent 的这份在这里，驻留子的那份在 resident 包里各自定义。
-//   两份今天字段相同 —— 那是现状，不是允许共用的理由。
 
 type ContextEvent struct {
 	// ID 是事件的稳定标识。惰性生成：只有真的要挂媒体块时才赋值。
@@ -25,9 +20,7 @@ type ContextEvent struct {
 	Input     string    `json:"input"`
 	Response  string    `json:"response,omitempty"`
 
-	// ReasoningContent 是本轮 assistant 的思考内容（thinking 模式的思维链）。
-	//
-	// ## 为什么必须存并必须回传（2026-11-11 生产故障）
+	// ## 为什么必须存并必须回传
 	//
 	// 生产报：
 	//
@@ -41,11 +34,7 @@ type ContextEvent struct {
 	//
 	// 而内核**每一轮都带 tools**（工具定义常驻），所以这条必触发。
 	//
-	// 此前这里没有这个字段：resp.ReasoningContent 收到了（只用于发事件、
-	// 显示思考过程），但**没进 L1**，下一轮 renderL1Messages 自然带不上
-	// ⇒ 只要对话里出现过一次工具调用 + 思考，整个会话就永久 400
-	// （上游多家 agent 项目都踩了同一个坑：langchain #37179、n8n #34924、
-	//   opencode #24722、codex #24500）。
+	// opencode #24722、codex #24500）。
 	//
 	// 语义边界：这是**协议字段**，不是记忆内容 ——
 	//   · 不向量化、不进 L2/L3 蒸馏（思维链不是事实）
@@ -64,24 +53,12 @@ type ContextEvent struct {
 
 	// InactivePages 是**本次渲染**中不参与渲染的页序号。
 	//
-	// ★ 它是渲染期状态，不是记忆属性（用户裁定，2026-10-29）：
-	//
-	//	"inactive 是在 context 渲染时的标记，被淘汰到 doc 后还保留干啥？
-	//	 甚至可以说 inactive 是每次 prune 后被重置的"
-	//
-	// 因此：
-	//   · **不持久化**（json:"-"）—— 重启后由本轮渲染重新判定
-	//   · **不迁移到 L2** —— 淘汰（归档）意味着整帧离开 L1，
-	//     剔除本来就是"在有限窗口里少渲染几页"的临时手段，
-	//     帧都走了再记着"它当时少渲染了哪页"毫无意义
-	//   · **每次 Prune 后清空** —— 新一轮窗口重新规划，旧标记失效
+	// ★ 它是渲染期状态，不是记忆属性：
 	//
 	// 语义：剔除 = 标注，不是删除。数据仍在（ToolCalls/ToolResults/Blocks），
 	// 只是不渲染成消息。清空本列表即恢复渲染。
 	//
-	// 为什么最小单位是页而不是块：渲染时 `assistant(tool_calls)` 后面必须
-	// 紧跟**配对齐全**的 `tool` 消息，否则上游直接 400（task.go:160 有生产事故
-	// 记录）。所以只能整页剔除 —— 剔掉 call 却留下 result 就是造一个必崩的帧。
+	// 所以只能整页剔除 —— 剔掉 call 却留下 result 就是造一个必崩的帧。
 	//
 	// 页序约定（与 coldcontext 的 DocEvent 分页一致）：
 	//   1        = llm_round（用户输入 ↔ 模型输出）
@@ -104,7 +81,7 @@ type ContextEvent struct {
 	//
 	// ★ 与 ToolDef.NoMemory 语义一致：只影响计算层，不影响存储层。
 	//
-	// ★★ 为什么不能顺手把归档也关掉（2026-10-22 踩过的坑）：
+	// ★★ 为什么不能顺手把归档也关掉：
 	//
 	//	coldcontext_query 的 Consume 已经**从 L2 删除**了原文。若回填事件在 L1
 	//	被裁掉时又不归档，它就**三层都不在**了 —— 内容被永久丢弃。

@@ -31,8 +31,6 @@ const (
 	// 只用于兼容读取；判断时一律先过 EffectiveProxyAuth 归一化。
 	ProxyAuthAgentLegacy = pubsdk.ProxyAuthAgentLegacy
 
-	// ProxyAuthHomeAgent 是 ProxyAuthAgent 的旧名，仅为存量源码保留。
-	//
 	// Deprecated: 用 ProxyAuthAgent。
 	ProxyAuthHomeAgent = pubsdk.ProxyAuthHomeAgent
 )

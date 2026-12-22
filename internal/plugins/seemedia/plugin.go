@@ -1,16 +1,14 @@
 // Package seemedia 让模型**主动一手**去看图/看视频/听音频。
 //
-// # 与 multimodal 插件的分工（2026-10-11 新增）
+// # 与 multimodal 插件的分工
 //
-// `multimodal`（describe_image / transcribe_audio / ocr_image）走的是**二手**路：
-// 插件自己起一次 VLM 子调用，把结果**文字**喂回主模型。省 token、能入记忆正文、
-// 主模型非视觉也能用，但模型看到的是「别人转述的描述」，细节丢失不可逆。
+// `multimodal`（describe_image / transcribe_audio / ocr_image）走的是**二手**路：插件自己起一次 VLM 子调用，把结果**文字**喂回主模型。
 //
 // 本插件走的是**一手**路：把图/帧/音频的字节**直接投给主模型**，经
 // `PluginSDK.SetToolBlocks` → 内核在紧随的 user message 里带上 image_url/audio_url
 // 块（task.go `ConsumeToolBlocks`）。模型是**自己看到**原始像素，而不是读描述。
 //
-// 两者刻意并存（用户 2026-10-11 决策 coexist）：
+// 两者刻意并存：
 //   - 要省 token、要把结论写进记忆、主模型不支持该模态 → describe_image（二手）
 //   - 要模型亲自判读细节（看清一张截图、逐帧看一段操作） → see_image/see_video（一手）
 //
@@ -21,8 +19,6 @@
 // 的网关（那会被剥离后返回 200，模型答「没看到图」而内核以为成功）。所以本插件
 // 只管「把字节交给内核」，支不支持、要不要回退由内核决定。
 //
-// # 媒体来源（用户决策 path + digest + url 三者都支持）
-//
 //	path   —— 设备/工具回传的落盘文件（local_screensee、browser_screenshot、mc 截图…）
 //	digest —— 用户上传已入库的媒体，用 sdk.Memory().MediaBytes 按块取回，不在内核与插件间传 base64
 //	url    —— http(s) 直链；图/音频原样透传给模型（不下载，不入 CAS，交给上游拉取），
@@ -30,20 +26,14 @@
 //
 // # 媒体入记忆（天然打通，本插件无需自己写库）
 //
-// seemedia 经 SetToolBlocks 注入的块，内核在 task.go `captureBlockMedia` 处**无条件**
-// 落进 CAS 并转成一等记忆块挂到本轮 ContextEvent（「无论直视还是回退转写，媒体
-// 本体都该进记忆」）。所以记忆载体块化之后，一手看到的图/帧**同时**进了记忆，
-// 之后能按多模态向量被 coldcontext_query / memory_recall 召回。本插件不写任何入库代码。
+// 所以记忆载体块化之后，一手看到的图/帧**同时**进了记忆，之后能按多模态向量被 coldcontext_query / memory_recall 召回。
+// 本插件不写任何入库代码。
 //
 // ★ 但有一个边界：`captureBlockMedia` 只对 **data URL** 做 CAS 入库，http(s) URL
 // 会被跳过（不下载、不入记忆、不算向量——避免下载引入超时/SSRF）。因此：
 //
 //	path / digest 来源 → 转 data URL → 进记忆块（可召回）
 //	url（http 直链）  → 原样透传给模型看 → 模型看得到，但**不进记忆**
-//
-// 这是刻意取舍，不是缺陷：要让一份 http 媒体长期可召回，应先把它落盘再传 path。
-//
-// # 为什么是内置插件而不是子进程插件（用户决策 builtin）
 //
 // 与 multimodal 并排，形态一致、最省心。代价是延续了「内核进程内读任意本地文件」
 // 这个 a02d8b00 本想消除的张力——但既然 multimodal 已是内置且同样读 path，这里
@@ -168,13 +158,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	if err := s.RegisterTool("hear_audio", sdk.ToolDef{
 		Name: "hear_audio",
-		// ★ 不得无条件承诺「你会听到」（2026-10-11 e2e 抓出）。
-		//
-		// 实测：当前部署里**所有** LLM 源都是 audio=false，且
-		// core.input_processing.audio.fallback_provider 为空 ⇒ 内核既不能直视
-		// 也无法回退转写，只会发一条 notice 说「拿不到音频」。此前描述写死
-		// 「你会直接听到它」，与内核随后发的 notice 自相矛盾，模型据此困惑
-		// （实测它转而去数 WAV 字节）。描述必须如实说明可能拿不到。
+		// ★ 不得无条件承诺「你会听到」。
 		Description: "【亲自听音频】把一段音频**原样投给你自己**去听。若当前模型支持音频" +
 			"（或配了可用的音频回退源），你会在下一步直接听到它。" +
 			"★若当前模型与回退源都不支持音频，内核会明确告诉你拿不到音频（不会假装听到）——" +
@@ -307,8 +291,6 @@ func (p *Plugin) handleSeeVideo(args map[string]interface{}) (interface{}, error
 
 // mediaBytes 按媒体块引用取回字节与 MIME。
 //
-// ★ CAS 淘汰后插件取媒体的唯一路径：块 ID（内容派生）就是媒体身份。
-//
 //	取不到时返回 ok=false（“这个引用没媒体”是常态，不是错误）。
 func (p *Plugin) mediaBytes(ref string) (data []byte, mime string, ok bool, err error) {
 	if p.sdk == nil {
@@ -347,8 +329,6 @@ func (p *Plugin) resolveMediaURL(args map[string]interface{}, kind string) (stri
 		return dataURL(mimeByExtOr(path, kind), b), nil
 
 	case ref != "":
-		// ★ CAS 淘汰：digest 参数现收**媒体块引用**（块 ID 或其唯一前缀），
-		//   由记忆层按块取字节 —— 不再有独立的 digest 寻址层。
 		b, mime, ok, err := p.mediaBytes(ref)
 		if err != nil {
 			return "", fmt.Errorf("按块引用取媒体失败 %s: %w", ref, err)
@@ -371,8 +351,6 @@ func (p *Plugin) resolveMediaURL(args map[string]interface{}, kind string) (stri
 //	url    → 原样交给 ffmpeg（ffmpeg 原生支持 http 输入），无需下载
 //	path   → 直接用该路径
 //	digest → 从 CAS 取字节落到临时文件（ffmpeg 需要可寻址的输入）
-//
-// 返回的 cleanup 负责删掉临时文件（path/url 情形是 no-op）。
 func (p *Plugin) resolveVideoInput(args map[string]interface{}) (input string, cleanup func(), err error) {
 	noop := func() {}
 	path := strings.TrimSpace(argStr(args, "path"))
@@ -395,7 +373,6 @@ func (p *Plugin) resolveVideoInput(args map[string]interface{}) (input string, c
 		return path, noop, nil
 
 	case ref != "":
-		// ★ CAS 淘汰：digest 参数现收**媒体块引用**，由记忆层取字节。
 		b, _, ok, e := p.mediaBytes(ref)
 		if e != nil {
 			return "", noop, fmt.Errorf("按块引用取视频失败 %s: %w", ref, e)

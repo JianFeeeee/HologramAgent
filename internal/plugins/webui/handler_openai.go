@@ -54,10 +54,6 @@ func (h *Handler) handleOpenAICompletions(w http.ResponseWriter, r *http.Request
 
 	// ★ 流式与非流式是**两条不同的实现路径**，不能共用「先同步等完再分帧」。
 	//
-	// 原实现两条路都走 InjectTextSyncNoMemory（同步等完整回复），流式只是
-	// 把已拼好的全文切成 3 个 chunk 吐出去 —— 实测首字节 7.79s、随后
-	// 整段到达，客户端的「生成中」/取消/进度条全部失效。
-	//
 	// 真流式必须**订阅增量事件边收边转**：先写 SSE 头（把响应状态锁定为
 	// 200，之后再出错也无法改状态码），随后把 EventContentDelta 逐块转成
 	// chunk，最后用同步调用拿到的完整回复收尾（补 usage、发 finish）。
@@ -153,14 +149,6 @@ func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model
 	// close 后再发会 panic（生产日志里出现过单日数千次）。
 	//
 	// ★★ 并发契约：本函数内 w 只有一个写者 = 下面这个 writer goroutine。
-	// 此前 handler goroutine 在收尾处直写 w（finish chunk/[DONE]/Flush），
-	// 与这里的写 goroutine 并发写同一个 http.ResponseWriter —— gzip 中间件
-	// 的 mode/wroteHeader/buf 被两个 goroutine 同时读写，-race 单跑即可
-	// 稳定复现 6~8 条 DATA RACE。修法选「单写者模型」而非给
-	// gzipResponseWriter 加锁：加锁只哄住 race detector（治标），且持锁跨
-	// 网络 Write/Flush 会把整条 SSE 卡在一个串行点上；「同一时刻只有一个
-	// goroutine 写 w」才是 SSE 帧完整性的正确约束。于是终止帧也必须交给
-	// 这个唯一的写者：见 finishCh / sendFinish。
 	finishCh := make(chan finishItem, 1)
 	writerExit := make(chan struct{})
 	// 用 safeclose 而不是裸 close：本仓 close 纪律测试
@@ -207,7 +195,7 @@ func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model
 				flushPending()
 			case f := <-finishCh:
 				// 先把攒着的尾部 delta 发完，再发终止帧 —— 顺序不能反，
-				// 否则客户端会先看到 [DONE] 再看到内容（旧写法的缺陷）。
+				// 否则客户端会先看到 [DONE] 再看到内容。
 				flushPending()
 				if f.timedOut {
 					fmt.Fprintf(w, "data: %s\n\n", `{"error":{"message":"agent timeout (300s)"}}`)
@@ -247,7 +235,7 @@ func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model
 		}
 	}
 
-	// ★ 增量**不再订阅事件**（docs §9.2 第 5 行，用户裁定 2026-11-25）：
+	// ★ 增量**不再订阅事件**：
 	// 它们由输出通道 handler 经 `h.addDeltaSink` 直接投递到这里。
 	//
 	// 必须在启动注入**之前**登记，否则会漏掉开头几个分片。

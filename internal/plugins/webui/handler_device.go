@@ -33,7 +33,6 @@ func (h *Handler) handleDeviceGatewayProxy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	// 客户端鉴权模式：服务端不再提供授权接口（授权由设备端本地控制）。
-	// 拒绝旧的 /device/auth 调用，避免误导。
 	if strings.HasSuffix(r.URL.Path, "/device/auth") {
 		writeJSON(w, http.StatusGone, map[string]string{
 			"error": "device authorization moved to client-side; the server no longer stores authorization state",
@@ -61,13 +60,9 @@ func (h *Handler) handleDeviceGatewayProxy(w http.ResponseWriter, r *http.Reques
 
 // upstreamClient 是旧反代路径共用的 HTTP 客户端。
 //
-// ★ 为什么必须**自定义**而不是用 http.DefaultClient（两者都有实际故障）：
+// ★ 为什么必须**自定义**而不是用 http.DefaultClient：
 //
-//  1. **禁止跟随重定向**。默认客户端最多跟 10 跳，于是上游回 302 时：
-//     反代跟过去 → 目标可能是内网另一个服务或不可达 → 最终把
-//     「上游的 302」变成「本层的 502」，并且错误里带着内网 URL。
-//     外部用户看到 Bad Gateway + 他访问不了的内网地址：既无用又泄露拓扑。
-//     反代**不应有重定向策略** —— 那是客户端的事，原样透传才对。
+// 1. **禁止跟随重定向**。
 //
 //  2. **超时必须存在**。默认客户端不设超时，上游卡住会拖住本层 goroutine
 //     直到客户端放弃；并发下会把连接与内存占满。
@@ -103,9 +98,6 @@ var hopByHopHeaders = []string{
 
 // reverseToUpstream 是两条旧反代路径（设备网关 / pluginmgr）共用的转发实现。
 //
-// 抽出来是因为原来两处各抄了一份，于是同一个 bug 修了两遍还漏了两处
-// （跟随 3xx、不 flush、不透传 X-Forwarded）。共用一份就不会再分叉。
-//
 // authToken 非空时以 X-API-Key 注入（上游是受令牌保护的内网服务）。
 func (h *Handler) reverseToUpstream(w http.ResponseWriter, r *http.Request, url, authToken string) {
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, url, r.Body)
@@ -122,7 +114,6 @@ func (h *Handler) reverseToUpstream(w http.ResponseWriter, r *http.Request, url,
 	resp, err := upstreamClient.Do(req)
 	if err != nil {
 		// ★ 错误细节**不得**回给客户端：原始 err 里含上游地址与栈
-		// （实测泄露 "http://127.0.0.1:9890/...: connect: connection refused"）。
 		// 那对用户无用（内网地址他访问不了），却把内部拓扑说给了外人。
 		// 完整原因写日志，对外只给一句话。
 		log.Printf("[webui] reverse-proxy upstream unreachable url=%s err=%v", url, err)
@@ -143,15 +134,6 @@ func (h *Handler) reverseToUpstream(w http.ResponseWriter, r *http.Request, url,
 	w.WriteHeader(resp.StatusCode)
 
 	// ★ 逐帧 flush：这是「流式透传」的关键。
-	//
-	// 原实现用 io.Copy(w, resp.Body)：ResponseWriter 自带缓冲，
-	// 上游按帧下发的 SSE/长轮询内容会全部堆到上游响应结束才吐出。
-	// 实测（裸 TCP 观测）上游每 80ms 一帧共 3 帧，缓冲版本只产生
-	// **1 次**读（集中在 161ms），客户端表现为「卡住不动然后一次性全出来」。
-	//
-	// 为什么不用 httputil.ReverseProxy：本函数要保留「注入 X-API-Key」
-	// 这类旧行为，改写量比重写还大；且新反代 proxy.go 已用 ReverseProxy，
-	// 这里保持手写但补上 flush 即可。
 	flushCopy(w, resp.Body)
 }
 

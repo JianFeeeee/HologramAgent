@@ -100,14 +100,7 @@ func defaultGuardConfig(dataDir string) *guardConfig {
 		},
 		LastResortCfg: lastResortConfig{SnapshotBefore: true},
 	}
-	// ★ 必须在这里就把 YAML 字符串解析成 time.Duration（2026-10-11 修）。
-	//
-	// 原先只在 loadGuardConfig 里 parseDur，而 parseDur 是在 yaml.Unmarshal
-	// **之后**执行的。问题出在「解析失败」那条早退路径：
-	//
-	//	if err := yaml.Unmarshal(data, cfg); err != nil {
-	//	    log.Printf(...); return cfg   ← 直接返回，没走下面的 parseDur
-	//	}
+	// ★ 必须在这里就把 YAML 字符串解析成 time.Duration。
 	//
 	// 于是 guard.yaml 一旦写坏（缩进错、半截内容），返回的 cfg 里
 	// heartbeatTimeout/heartbeatInterval/recovery.attemptTimeout 全是 **0**。
@@ -375,12 +368,6 @@ func spawnWorkerOnce(exe, dataDir, boot, hbPath string, cfg *guardConfig, sigCh 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	// ★ 启动宽限期：新 worker 冷启动要做完重型装配（onnx 多模态空间 + 26 个外部
-	// 插件 + Python skill 子进程实例化，实测 40s+）才开始写心跳。此宽限**独立于**
-	// heartbeat_timeout（那个是运行期 liveness 判定，300s 用来覆盖慢启动是错配）。
-	// 宽限由 guard.yaml 的 startup_grace 配置（默认 180s），并经 --startup-grace
-	// 传给 worker：worker 在装配期**早期**就开始写心跳（不再等运行期循环），
-	// guard 侧同时用这个宽限兜底——两层独立生效。
 	startupGrace := cfg.startupGrace
 	if startupGrace <= 0 {
 		startupGrace = 180 * time.Second
@@ -428,12 +415,6 @@ func spawnWorkerOnce(exe, dataDir, boot, hbPath string, cfg *guardConfig, sigCh 
 		case <-hbTicker.C:
 			// IPC PING/ACK 存活判定（带自诊断上报），失败回退文件心跳 mtime。
 			if st, perr := ipcClient.Ping(cfg.heartbeatTimeout); perr != nil {
-				// ★ 启动宽限：新 worker 先做完全部重型初始化（graph/文本/向量/
-				// 多模态空间/知识库，实测冷启动约 5–8s）才写心跳（main.go:190）。
-				// 而 heartbeat 文件 mtime 是**上一代 worker** 的——停机 >heartbeatTimeout
-				// 后，新 worker 还没启动、文件就已"过期"。无宽限时 guard 的 ticker
-				// 先到、拿旧 mtime 判 stale → 把还在加载的 worker SIGKILL，循环抖动
-				// （2026-10-12 部署实测触发：6 次 failback Safe-Mode）。
 				if shouldKillStaleHeartbeat(time.Now(), startupDeadline, hbPath, cfg.heartbeatTimeout) {
 					log.Printf("[guard] heartbeat stale for pid=%d (ipc: %v), treating as hang, SIGKILL", pid, perr)
 					cmd.Process.Kill()
@@ -460,9 +441,6 @@ func heartbeatStale(path string, timeout time.Duration) bool {
 // shouldKillStaleHeartbeat 在启动宽限期满后，才对陈旧心跳做杀进程判定。
 //
 // 纯函数，把 spawnWorkerOnce 里的决策抽出来便于判定标准覆盖。
-// 之所以不能只测 heartbeatStale：真正的回归是「拿上一代 worker 的
-// 旧 mtime，在新 worker 还在加载时就判 stale」——只有与启动宽限
-// 结合才暴露（无自动守护，靠 review）。
 func shouldKillStaleHeartbeat(now, startupDeadline time.Time, hbPath string, timeout time.Duration) bool {
 	if now.Before(startupDeadline) {
 		return false // 启动宽限期：不判
@@ -506,13 +484,10 @@ func captureNetworkBaseline(dataDir string) {
 
 // restoreProtectedFiles L1：把 agent 改坏的受保护系统文件还原到写前留档。
 //
-// ## 为什么这一步必须存在（2026-11-16 接的最后一米）
+// ## 为什么这一步必须存在
 //
-// 写前留档（`ArchiveBeforeWrite`）从 L0 起就在做 —— 生产 `file_baseline`
-// 里实测已有 `/etc/systemd/system/gzu-rss.service` 与两条 llmsproxy lua。
 // 但**没有任何代码读那份归档**：`RestoreFileFromBaseline` 零调用。
-// 于是留档在磁盘上越攒越多，agent 把 /etc 改坏之后却没有任何东西会还原它 ——
-// "留了档、没人翻"比不留更糟，因为它让人以为有保险。
+// 于是留档在磁盘上越攒越多，agent 把 /etc 改坏之后却没有任何东西会还原它 ——"留了档、没人翻"比不留更糟，因为它让人以为有保险。
 //
 // ## 为什么清单从留档目录读，而不是事先列举要还原哪些文件
 //
@@ -545,7 +520,6 @@ func restoreProtectedFiles(dataDir string) {
 			log.Printf("[guard] restored protected file: %s", p)
 			restored++
 		default:
-			// 没留档 / 非受保护路径：两种都不算故障，但要留痕便于排查
 			log.Printf("[guard] protected file %s has no baseline, skipped", p)
 		}
 	}
@@ -571,7 +545,6 @@ func restoreNetworkBaseline(dataDir string) {
 	}
 }
 
-// writeRecoveryTask 写本轮 failback 恢复任务文件。
 func writeRecoveryTask(dataDir string, cfg *guardConfig, attempt int) error {
 	task := &recovery.Task{
 		Attempt:        attempt,
@@ -637,10 +610,6 @@ func doLastResort(cfg *guardConfig) {
 	}
 }
 
-// ══════════════════════════════════════════════════════════════════════
-//
-//	 L2 自杀防护（2026-10-11）
-//
 //	 # 要防的是什么
 //
 //	 doLastResort(restart_app) 会执行 `systemctl restart <unit>`。而启用 guard 的
@@ -653,8 +622,7 @@ func doLastResort(cfg *guardConfig) {
 //		       → SIGTERM 杀掉自己 → systemd 按 Restart=always 拉起新 guard
 //		       → 新 guard 再 spawn 失败 → 再自杀 ……
 //
-//	 每轮都白跑一遍完整启动，且日志被刷爆。这与 2026-09-05 那次 systemd 审计
-//	 记录的事故同类（坏配置导致 836 次重启、79 分钟）。
+// 每轮都白跑一遍完整启动，且日志被刷爆。
 //
 //	 # 正确解法不是「换个单元名」
 //

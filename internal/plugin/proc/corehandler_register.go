@@ -50,8 +50,6 @@ func (h *coreHandler) handleRegister(method string, params json.RawMessage) (int
 		if err := validateRecallPolicy("input.register", p.Def.RecallPolicy); err != nil {
 			return nil, err
 		}
-		// 整体传 p.Def（只是把函数型的 Cleaner 换成代理），不要手写字段白名单：
-		// 白名单会让新增字段静默丢失。
 		def := p.Def
 		def.Cleaner = cleaner
 		return nil, h.sdk.RegisterInputChannel(p.Name, def)
@@ -64,9 +62,6 @@ func (h *coreHandler) handleRegister(method string, params json.RawMessage) (int
 		if err := unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		// 结构体整体传（同 input.register）：手写字段白名单会让 ProxyDef
-		// 新增的字段静默丢失（那正是「声明了却没生效」的历史形态）。
-		//
 		// ★ 校验放在这里而不是只在内核端做：插件作者拿到的是**明确的错误**，
 		// 而不是"声明了、反代层悄悄标成冲突/非法"。
 		if msg := pubsdk.ValidateProxyDef(p.Def); msg != "" {

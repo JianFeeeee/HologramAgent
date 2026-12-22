@@ -118,8 +118,6 @@ const (
 	PriorityL4 = pubsdk.PriorityL4
 )
 
-// InjectOptions / 上下文策略常量：内置插件与外部插件必须用同一套类型与取值，
-// 否则内核要认两份，而漏认会静默丢失标志位。
 type InjectOptions = pubsdk.InjectOptions
 
 const (
@@ -152,10 +150,7 @@ type PluginMeta struct {
 
 // PluginRuntimeInfo 是插件的**运行期**状态，与 plugin.json 里的静态元数据相对。
 //
-// 为何需要：子进程插件的进程可能已经死了而注册表里还有条目（或反过来，
-// 崩溃摘除后注册表已无条目但目录还在）。此前 plugin_list / GET /plugins
-// 只读 plugin.json，无论插件死活都返回同一份内容——WebUI 与模型都看不出
-// 「已安装」与「正在运行」的区别，插件被 kill 后只表现为工具静默失败。
+// 为何需要：子进程插件的进程可能已经死了而注册表里还有条目（或反过来，崩溃摘除后注册表已无条目但目录还在）。
 type PluginRuntimeInfo struct {
 	Name string `json:"name"`
 	// Loaded 表示注册表中存在该插件实例。
@@ -177,7 +172,7 @@ type PluginRuntimeInfo struct {
 	// AutoStart 声明该插件是否随内核启动（plugin.json 的 auto_start，缺省 true）。
 	//
 	// 为什么必须暴露：`Loaded=false` 有三种完全不同的含义，只看 loaded 无法区分：
-	//   · auto_start=false 且未运行 → **按需插件正常待命**（不是故障）
+	//   · auto_start=false 且未运行 → **按需插件正常待命**
 	//   · auto_start=true  且未运行 → 启动失败/被运行态 stop（需要关注）
 	//   · disabled=true              → 用户显式禁用（有意如此）
 	// 前端把三者都显示成「未加载」，用户会误以为按需插件坏了。
@@ -307,7 +302,7 @@ func (s *PluginSDK) PluginsAt(agentID string) []string {
 
 // PluginMgrFor 返回某实例的插件管理面（写操作过门禁）。
 //
-// ★ 与 PluginMgr() 的分工（用户裁定「保留两条道路」）：
+// ★ 与 PluginMgr() 的分工：
 //
 //	PluginMgr()              进程级：这个内核装了什么（只读）
 //	PluginMgrFor(agentID, w) 实例级：启停/重载要过 writable + visible 门禁
@@ -345,7 +340,7 @@ func (s *PluginSDK) Events() pubsdk.EventsAPI { return s.events }
 
 // Knowledge 返回知识库能力。
 //
-// ★ 知识库是**内部插件**（用户裁定 2026-11-18），内核不持有它的句柄。
+// ★ 知识库是**内部插件**，内核不持有它的句柄。
 //
 //	provider 由插件在 Start 时发布（见 internal/sdk/knowledge_provider.go）；
 //	插件没加载时这里返回 nil —— 那是对的，能力确实不存在。
@@ -360,7 +355,7 @@ func (s *PluginSDK) Knowledge() KnowledgeAPI {
 	return KnowledgeProvider()
 }
 
-// LLM 返回大模型源。媒体字节请走 Memory().MediaBytes(ref)（CAS 已淘汰）。
+// LLM 返回大模型源。
 func (s *PluginSDK) LLM() LLMAPI { return s.llm }
 
 // promptSectionAdapter 把内核的 promptsec.Registry 适配成公共 SDK 的
@@ -512,10 +507,6 @@ type SDKConfig struct {
 	// ★ 注入而不是让 sdk 读 security.RuntimeGlobal() 包级单例：
 	// 单例绕开了内核统一挂载点（kstate.State.Security），且 sdk 不能
 	// import kstate（kstate 依赖 sdk，会成环）。
-	//
-	// 本判定标准的由来（2026-11-04）：原实现让 sdk 自己取单例，导致
-	// "单例装的时机"与"插件加载的时机"隐式耦合 —— 装晚了插件就用默认
-	// 最小策略，而日志里一个字都没有。
 	SecurityRuntime *security.Runtime
 	// PromptSections 是插件声明式系统提示词段的注册表（内核级共享）。
 	//
@@ -573,9 +564,7 @@ func New(name string, cfg SDKConfig) *PluginSDK {
 	if cfg.Security != nil {
 		base.SetSecurityAPI(cfg.Security)
 	}
-	// ★ 系统提示词声明面（2026-11-04）。不接这一行，插件的
-	// DeclarePromptSection 会拿到 nil API ⇒ skillmgr 的索引**静默不入**
-	// 系统提示词（测试全绿因为测试自己 Mount 了挂载点，生产是坏的）。
+	// ★ 系统提示词声明面。
 	if cfg.PromptSections != nil {
 		base.SetSystemPromptAPI(promptSectionAdapter{reg: cfg.PromptSections})
 	}
@@ -718,7 +707,7 @@ func (s *PluginSDK) OutputChan() <-chan *agentIO.OutputEvent {
 }
 
 func (s *PluginSDK) RegisterChannel(name string, dev agentIO.Device) error {
-	// ★ 走**声明**而不是直接 iom.RegisterDevice（2026-12-04）：
+	// ★ 走**声明**而不是直接 iom.RegisterDevice：
 	//   直接写表会绕过 plghost 的记账 ⇒ 插件禁用时那条通道不会被摘除。
 	if s.regChannel != nil {
 		return s.regChannel(name, dev)
@@ -798,9 +787,7 @@ func (s *PluginSDK) EventBus() BusHandle { return BusHandle{bus: s.eventBus, nam
 
 // Subscribe 以**本插件身份**订阅事件。
 //
-// ★ 之前这里调的是裸 Bus.Subscribe —— 不查策略、不报错。
-// 现在走 SubscribeAs，被拒时会记日志（不能用 error：旧调用点习惯
-// 只拿一个 unsub 函数，改签名会波及几十处）。
+// 现在走 SubscribeAs，被拒时会记日志（不能用 error：旧调用点习惯只拿一个 unsub 函数，改签名会波及几十处）。
 func (s *PluginSDK) Subscribe(eventType events.EventType, handler events.Handler) func() {
 	if s.eventBus == nil {
 		return func() {}

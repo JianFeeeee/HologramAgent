@@ -29,8 +29,6 @@ func (t *toolImpl) GetAllTools() []ToolDef {
 	out := make([]ToolDef, 0, len(defs))
 	for _, d := range defs {
 		// ⚠️ ParallelSafe 必须一并带出：它决定该工具能否被并发执行。
-		// 此前这里漏了它 ⇒ 插件看到的设备工具一律"不可并发"，
-		// 设备工具的并发声明等于对插件不可见。
 		out = append(out, ToolDef{
 			Name:         d.Name,
 			Description:  d.Description,
@@ -93,8 +91,7 @@ func (t *toolImpl) ToolDefByName(name string) *ToolDef {
 			}
 		}
 	}
-	// ③ 内核内置工具（方案 B）：此前这里直接返回 nil ⇒ 插件既查不到也调不了
-	//    memory_*/knowledge_*/doc_*/person_*。
+	// memory_*/knowledge_*/doc_*/person_*。
 	for _, d := range builtinDefs() {
 		if d.Name == name {
 			return &ToolDef{
@@ -143,10 +140,6 @@ func (t *toolImpl) CanUse(toolName string, args map[string]interface{}) bool {
 // 而 IsOutputAllowed 是 core.*Agent 的方法（core 反向依赖 sdk，
 // sdk 不能依赖 core）。故内核在装配时把查询函数注入进来。
 // deviceAuthQuery 是**历史注入面**（保留以兼容存量装配点）。
-//
-// ★ 2026-11-17：授权判定已归安全模块（`kernelapi.SecurityGate.CheckOutput`）。
-// 内核装配点现在注入的是"经安全模块的查询"，而不是 agent 自己的字段比较 ——
-// 于是 ToolAPI 与 agent 工具链**同源同语义**，不需要再靠两处对齐。
 var deviceAuthQuery func(deviceID string) bool
 
 // SetDeviceAuthQuery 注入"设备是否已授权"的查询（由内核在装配时调用）。

@@ -43,7 +43,7 @@ type BatchResult struct {
 
 	// Tool 是这条结果对应工具的**完整声明**。
 	//
-	// ## 为什么结果必须带声明（用户裁定 2026-11-19）
+	// ## 为什么结果必须带声明
 	//
 	// 流向：类型 agentloop 过滤出**自己定义的工具**自己执行，其余丢给基座
 	// → 基座 call 内核 → 内核执行 → **把结果 + 声明返给 agentloop**，
@@ -66,8 +66,6 @@ type BatchResult struct {
 // 不经这个句柄 —— 那正是"device 不依赖基座能力"的含义。
 //
 // # 为什么没有 DialTool
-//
-// # 为什么没有 DialTool（2026-11-27 删除）
 //
 // 它曾让 device 回调基座执行"基座登记的工具"。但分层路由之后
 // （`RunToolBatch`：基座挑走自己那批，剩下整批给 device），
@@ -112,7 +110,6 @@ type AgentHandle interface {
 type ToolExecutor interface {
 	// Execute 执行一批工具调用，返回与入参**同序**的结果。
 	//
-	// 只有三个参数（2026-11-27 收敛）：`ctx` 取消域、`h` 实例句柄、
-	// `calls` 要执行什么。此前的 `BatchOpts` 7 个字段里 4 个是死字段或逃逸。
+	// 只有三个参数：`ctx` 取消域、`h` 实例句柄、`calls` 要执行什么。
 	Execute(ctx context.Context, h AgentHandle, calls []ToolCall) []BatchResult
 }

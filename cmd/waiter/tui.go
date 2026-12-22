@@ -11,9 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// ---------------------------------------------------------------------------
 // 配色（对齐 deveco-code 深色主题：12 阶灰阶 + 语义色，无 emoji，纯文本标记）
-// ---------------------------------------------------------------------------
 
 var (
 	cStep3   = lipgloss.Color("#1e1e1e")
@@ -48,9 +46,7 @@ var (
 	styleToolFail    = lipgloss.NewStyle().Foreground(cRed)
 )
 
-// ---------------------------------------------------------------------------
 // 消息模型
-// ---------------------------------------------------------------------------
 
 type msgKind int
 
@@ -85,9 +81,7 @@ type readerErrMsg struct {
 
 type reconnectDoneMsg struct{ ok bool }
 
-// ---------------------------------------------------------------------------
 // Model
-// ---------------------------------------------------------------------------
 
 type tuiModel struct {
 	state *State
@@ -206,9 +200,7 @@ func (m *tuiModel) readPump(gen int) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Update
-// ---------------------------------------------------------------------------
 
 func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -403,8 +395,7 @@ func (m *tuiModel) handleServerLine(line string) {
 		m.sealLastAgent()
 		m.append(chatMsg{kind: msgTool, tool: rl.Tool, status: rl.Status, result: rl.Result})
 	case "response":
-		// 聚合最终响应：覆盖/替换 delta 累积的最后一条 agent 消息（内容相同），
-		// 或在无 delta 时新建。置 final 标记本轮完成。
+		// 聚合最终响应：覆盖/替换 delta 累积的最后一条 agent 消息（内容相同），或在无 delta 时新建。
 		m.busy = false
 		if n := len(m.messages); n > 0 && m.messages[n-1].kind == msgAgent && !m.messages[n-1].final {
 			if rl.Content != "" {
@@ -453,9 +444,7 @@ func (m *tuiModel) addrLabel() string {
 	return m.cfg.Socket
 }
 
-// ---------------------------------------------------------------------------
 // 渲染
-// ---------------------------------------------------------------------------
 
 const tagWidth = 5
 
@@ -604,9 +593,7 @@ func truncateTail(s string, max int) string {
 	return out + "…"
 }
 
-// ---------------------------------------------------------------------------
 // 布局与视图
-// ---------------------------------------------------------------------------
 
 const (
 	headerRows  = 1
@@ -718,9 +705,7 @@ func maxInt(a, b int) int {
 	return b
 }
 
-// ---------------------------------------------------------------------------
 // 入口
-// ---------------------------------------------------------------------------
 
 // runTUI 启动 Bubble Tea 全屏界面。
 func runTUI(state *State, cfg *Config, history *History) error {

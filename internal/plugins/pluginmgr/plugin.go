@@ -72,12 +72,6 @@ var downloadClient = &http.Client{
 
 // defaultHTTPAddr 是 HTTP API 的**内置默认**监听地址。
 //
-// ★ 曾经这里是一个**包级可变全局** `var HTTPAddr`，且 Start() 会把 settings 读到的值
-// **反写**回该全局。两个真实后果：
-//  1. 多实例互相污染——测试并行起两个 Registry，后启动的实例会把地址写进全局，
-//     先启动那个的 startHTTPServer 读到的是别人的地址（实测与生产 homed 抢 9876）；
-//  2. 全局读写在并发下没有同步，属数据竞态。
-//
 // 现在改为实例字段 p.httpAddr（默认值走本常量），不再有可被任意代码改写的包级状态。
 const defaultHTTPAddr = "127.0.0.1:9876"
 
@@ -150,12 +144,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	// ★ pluginDir 的正确来源是**内核**（PluginMgrAPI.PluginDir），
 	// 不是 core.plugin.dir 配置项。
-	//
-	// 实测教训（2026-10-15）：用 GetCore("plugin.dir") 读时，生产 config.db
-	// 里**根本没有这个键**（内核只是"播种"默认值，不一定落库），于是
-	// p.pluginDir 为空 —— 而所有以它为起点的功能（技能重扫、删除插件目录）
-	// 会**静默什么都不做**。安装却照常成功（那条路径用的是自己算的 dir），
-	// 所以症状是"局部静默失效"，极难发现。
 	//
 	// 先问内核，配置项只作兼容回退。
 	if mgr := p.pluginMgr(); mgr != nil {
@@ -387,7 +375,7 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 
 	// ---- 运行态启停（设计 §2.6.7.4）----
 	//
-	// ★ 与 plugin_enable/plugin_disable 的分工（用户明确指出"只有 reload"的缺口）：
+	// ★ 与 plugin_enable/plugin_disable 的分工：
 	//
 	//	plugin_enable/disable ⇒ **持久**：写 disabled_plugins，跨重启保留
 	//	plugin_start/stop     ⇒ **运行态**：现在启停，不写任何配置
@@ -518,9 +506,7 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 	//   · 外置插件根本 import 不到内核内部包
 	//   · 请求与进度都在总线上，WebUI 能显示"谁请求 → 到哪步 → 结果如何"
 	//
-	// 注意：内核升级的**重启**仍走既有 KernelControlAPI（restartCh → exit 42
-	// → guard 重拉），本订阅只负责"受理请求 + 执行替换"。
-	// ★ 订阅要带**插件身份**（原来拿裸总线，可不经任何授权订阅）。
+	// 注意：内核升级的**重启**仍走既有 KernelControlAPI（restartCh → exit 42→ guard 重拉），本订阅只负责"受理请求 + 执行替换"。
 	if unsub, err := s.EventBus().Subscribe(events.EventUpdateRequest, p.onUpdateRequest); err == nil {
 		p.unsubUpdateReq = unsub
 	} else {
@@ -597,8 +583,6 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 // 本方法与 WebAPI（/plugins/update）都调 internal/update 的
 // Check/Upgrade —— 两份实现必然漂移（"agent 说没有更新、WebUI 却升了级"）。
 // 这里只做**参数解析 + 范围选择 + 调底层 + 呈现**。
-//
-// ## 两阶段（用户口径）
 //
 //	阶段 1（apply=false）：只检查，不改动任何东西
 //	阶段 2（apply=true）： 对 plugins 指定的范围真正升级
@@ -1011,7 +995,7 @@ func (p *Plugin) installFromURL(rawURL string, overwrite bool) (interface{}, err
 
 // preservedPluginDirs 是升级时必须**原样保留**的顶层目录。
 //
-// ## 为什么（2026-11-15 线上事故：重装 qq 直接把它打挂）
+// ## 为什么
 //
 // 升级实现是「旧目录改名 .bak → 解压新包 → 删 .bak」。而插件包里**不含**
 // 这些东西，它们按设计就在 .gitignore / 构建期注入：
@@ -1022,9 +1006,6 @@ func (p *Plugin) installFromURL(rawURL string, overwrite bool) (interface{}, err
 //	                   且用户必须重新扫码登录。
 //	rawfile/napcat/    构建脚本注入的内嵌 NapCat（112MB，不入包）
 //	rawfile/models/    Vosk ASR 模型（66MB，不入包）
-//
-// 这些都不是"包的旧版本"，而是**插件自己攒下的状态与随装资源**，
-// 换个包不该把它们清掉。所以升级时先从旧目录挪出来，解压完再挪回去。
 //
 // 只保这两类：其余（plugin.bin / plugin.json / skill / 包内 rawfile）
 // 都是"包的内容"，必须被新包整体替换，否则会出现新旧混装。
@@ -1074,9 +1055,7 @@ func (p *Plugin) installFromData(data []byte, overwrite bool) (interface{}, erro
 	}
 
 	if existing && overwrite {
-		// ★ 先记住升级前是否在运行：StopAndUnload 会把它停掉，而升级不该
-		// 顺手改变运行状态。生产实测（2026-10-20）：重装 qq 后它静默停着，
-		// agent 发现工具全没了，只能 get_plugin_tools×N → plugin_start 摸回来。
+		// ★ 先记住升级前是否在运行：StopAndUnload 会把它停掉，而升级不该顺手改变运行状态。
 		wasLoaded := false
 		if p.sdk != nil && p.sdk.PluginMgr() != nil {
 			for _, rt := range p.sdk.PluginMgr().ListPluginRuntimes() {
@@ -1096,10 +1075,6 @@ func (p *Plugin) installFromData(data []byte, overwrite bool) (interface{}, erro
 		backup := target + ".bak"
 		os.RemoveAll(backup)
 
-		// ★ 先把运行时目录挪到**独立的**暂存目录：它们不在包里，
-		// 改目录名+删 .bak 会连它们一起清掉。详见 preservedPluginDirs
-		// （2026-11-15 重装 qq 的事故）。
-		//
 		// ★★ 暂存目录必须与 backup 分开：stash 先建目录，紧接着
 		// os.Rename(target, backup) 会因目标目录已存在而 EEXIST 失败。
 		stash := target + ".rt"
@@ -1118,7 +1093,6 @@ func (p *Plugin) installFromData(data []byte, overwrite bool) (interface{}, erro
 			log.Printf("[pluginmgr] %s: preserve runtime dirs: %v (它们可能丢失)", pkg.Name, keepErr)
 		}
 		if err := extractPackage(data, dir); err != nil {
-			// 回滚：恢复旧目录并重新加载旧版
 			os.RemoveAll(target)
 			if rbErr := os.Rename(backup, target); rbErr != nil {
 				return map[string]interface{}{
@@ -1253,10 +1227,6 @@ func (p *Plugin) listPlugins() (interface{}, error) {
 	}
 
 	// 运行期状态一次取齐，避免逐个插件回内核查。
-	//
-	// 为何要带运行期：只读 plugin.json 的旧实现无法区分「已安装」与「正在跑」。
-	// 生产上 editdoc 子进程被 kill 后，plugin_list 依旧把它列为正常插件，
-	// 模型与 WebUI 都看不出异常，只能在调工具时吃一个“进程已退出”。
 	runtimes := map[string]sdk.PluginRuntimeInfo{}
 	if mgr := p.pluginMgr(); mgr != nil {
 		for _, rt := range mgr.ListPluginRuntimes() {
@@ -1318,9 +1288,6 @@ func (p *Plugin) pluginMgr() sdk.PluginManager {
 }
 
 // pluginStatus 返回插件运行期状态（进程存活/PID/崩溃计数/工具清单）。
-//
-// 这是子进程化后插件管理器必须补上的一块：以前插件与内核同进程，
-// “加载了”就等于“能用”；现在插件是独立进程，两者不再等价。
 func (p *Plugin) pluginStatus(name string) (interface{}, error) {
 	mgr := p.pluginMgr()
 	if mgr == nil {
@@ -1537,11 +1504,6 @@ func parseLimitMB(v interface{}) int64 {
 //
 // ★ 为什么必须在这里做，而不是读完再检查：
 //
-// 原实现在 io.ReadAll 之后才 `len(data) > 100<<20`。那时内存**已经占用**，
-// 一个声明 `Content-Length: 10GB` 的请求可以先把进程撑爆再收到"包太大"的报错 ——
-// 限制形同虚设。读前限流才是有意义的防护（也是本次把上限变成配置项的前提：
-// 放宽一个无效检查不会带来新风险，放寛一个有效检查才会）。
-//
 // limit <= 0 表示不限制。
 func readLimited(r io.Reader, limit int64) ([]byte, error) {
 	if limit <= 0 {
@@ -1563,8 +1525,6 @@ func readLimited(r io.Reader, limit int64) ([]byte, error) {
 // validatePackage 只做**结构合法性**校验（元数据、平台二进制、路径安全）。
 //
 // 大小不在这里判：它必须在读入内存之前决定，见 readLimited。
-// （曾经这里有一个 `len(data) > 100<<20` 的检查，属于"事后检查"，
-// 挡不住任何东西却会在有一天需要大包时成为障碍 —— 已移除。）
 func validatePackage(data []byte) (*pluginPackage, error) {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -1572,15 +1532,6 @@ func validatePackage(data []byte) (*pluginPackage, error) {
 	}
 
 	// ★ 路径检查必须遍历**全部**条目，与找 manifest 分开。
-	//
-	// 原实现把路径检查放在寻找 plugin.json 的循环里，而该循环找到
-	// manifest 后会 `break` —— 于是排在 plugin.json **之后**的条目
-	// 完全没被检查。hmapdev 打包出的 rawfile 条目恒在 plugin.json 之后，
-	// 正好落在检查盲区（实测发现）。
-	//
-	// 落盘侧（extractPackage）另有独立的 path traversal 检查，
-	// 所以这不是可利用漏洞；但"校验函数只校验了一部分还叫校验"本身就是缺陷，
-	// 且一旦将来有人复用 validatePackage 做准入判断就会出事。
 	for _, f := range reader.File {
 		if strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") {
 			return nil, fmt.Errorf("invalid path: %s", f.Name)
@@ -1743,8 +1694,6 @@ func extractPackage(data []byte, pluginDir string) error {
 		}
 
 		// 子进程插件必须可执行。
-		// zip 保留了原文件权限位，但经某些工具链/传输后可能丢失；
-		// 内核加载时会因缺执行位报错（带 chmod +x 提示），在此提前补上。
 		if filepath.Base(dest) == "plugin.bin" {
 			if err := os.Chmod(dest, 0o755); err != nil {
 				return fmt.Errorf("chmod %s: %w", dest, err)
@@ -1755,8 +1704,6 @@ func extractPackage(data []byte, pluginDir string) error {
 	return nil
 }
 
-// stashPreservedDirs 把 target 下的运行时目录挪到 stashRoot 下，返回已挪动的相对路径。
-//
 // 为什么要挪而不是"先拷一份"：qq 的 work/ 是 2.2GB，拷贝既慢又要双倍空间，
 // 而同一文件系统内的 rename 是瞬时的、不占额外空间。
 //

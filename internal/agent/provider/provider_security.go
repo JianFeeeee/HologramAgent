@@ -47,11 +47,9 @@ func (d *secureProviderDecorator) MaxContextTokens() int { return d.inner.MaxCon
 
 // ★★ 模态能力必须**透传**给被包装的 provider。
 //
-// ## 缺陷（2026-10-17 生产实测）
+// ## 缺陷
 //
-// `ProviderManager.Register` 在 security 启用时把每个 provider 包成
-// secureProviderDecorator。而本装饰器原先只实现了 Name/MaxContextTokens/
-// Chat/ChatStream —— **漏了 ModalProvider 的两个方法**。
+// `ProviderManager.Register` 在 security 启用时把每个 provider 包成secureProviderDecorator。
 //
 // 后果是一条完整的静默失效链：
 //
@@ -63,9 +61,6 @@ func (d *secureProviderDecorator) MaxContextTokens() int { return d.inner.MaxCon
 //	  → prepareToolBlocks 判定"主模型不支持图片"
 //	  → see_image 的 image_url 被当成需要回退的块
 //	  → resolveModalFallback 找不到可用视觉源 ⇒ 回「没有可用的视觉回退源」
-//
-// 症状极具误导性：模型是能看图的（配置对、后端支持），但内核一口咬定
-// 不支持，用户以为是模型配置问题、以为是缓存没热生效、以为要重启。
 //
 // ⇒ 装饰器只负责**改写请求内容**，不该改变能力声明。所有 ModalProvider
 //

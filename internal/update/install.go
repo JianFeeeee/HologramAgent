@@ -34,10 +34,6 @@ import (
 )
 
 // DefaultServiceUnit 是内核的服务单元名。
-//
-// ★ 从 internal/systemd 取，**不在本包重复定义**：单元名曾经在两处各写一份，
-// 改名时只改了一处（systemd.UnitName="hologramagent.service"），而
-// cmd/homed-upgrade 仍硬编码 "homeagent" —— 升级成功的机器重启了错误的服务。
 const DefaultServiceUnit = systemd.UnitName
 
 // InstallKind 是本机的安装形态。
@@ -116,14 +112,8 @@ const (
 
 // Channel 决定本机该走哪条升级通道。
 //
-// ## 为什么 deb/rpm 一律走包管理器（即使用户有 root）
-//
 // 「能写文件」不等于「该写文件」。dpkg 记录了每个受管文件的校验和，
 // 绕过它替换的后果：
-//
-//	· 下次 apt upgrade 覆盖回旧版（升级"消失"）
-//	· 或 dpkg 检测到本地修改，**拒绝**后续升级（机器被卡住）
-//	· 两种都必须人工介入才能恢复
 func (c Capabilities) Channel() UpgradeChannel {
 	switch c.Kind {
 	case KindContainer:
@@ -181,12 +171,6 @@ func (c Capabilities) UpgradeCommand(target string) string {
 // binPath 为空时取当前进程的内核二进制路径。**这个兜底只适用于本进程
 // 就是 homed 的情形**（kernelmod 启动路径）；外部工具（homed-upgrade）
 // 必须自己解析并显式传入，否则会把“自己”当成内核。
-//
-// ★ 实测踩到：CLI 同目录没有 homed 时，resolveBinPath 曾兜底到
-//
-//	os.Executable() ⇒ “升级 homed”实际变成“把 CLI 覆盖成新包里的 homed”，
-//	一个 1 字节的假包就能把工具本体换成一段 shell 脚本。
-//	现在 resolveBinPath 找不到就返回空，而 Apply 对空 binPath 直接拒绝。
 //
 // 任何一步探测失败都不会 panic：返回已确定的字段 + Unknown/空值。
 func Detect(binPath, dataDir string) Capabilities {
@@ -383,8 +367,6 @@ func canReplaceBinary(kind InstallKind, binPath string) (bool, string) {
 		return false, "运行在容器内：文件系统随容器销毁还原，必须重拉镜像"
 	case KindSource:
 		// ★ 必须显式拒绝：源码运行环境的“升级”是重新构建，不是换磁盘上的文件。
-		//   旧版本的 Channel() 对 source 返回 unsupported，而 CanWriteBin 却因为
-		//   目录可写而为 true —— 两个判定标准互相矛盾，调用方会拿到“能写但不能升”。
 		return false, "从源码直接运行：升级方式是重新构建，而不是替换二进制"
 	case KindUnknown:
 		return false, "无法确定安装形态：拒绝自动替换（可能破坏包管理器状态）"
@@ -452,12 +434,6 @@ func SystemdActive(unit string) bool {
 //
 // ## ★ 为什么复用 internal/config 而不是自己 sql.Open
 //
-// 旧实现自己 `sql.Open("sqlite3", ...)` + `PRAGMA query_only=1`。问题是
-// cmd/homed-upgrade 用 `CGO_ENABLED=0` 打包，而 go-sqlite3 在无 cgo 时是
-// **stub**：连接能开、查询必然失败并返回 "requires cgo to work" ——
-// 错误被吞掉、函数返回空串 ⇒ 发行包里“自动发现 dataDir”这条路径
-// **从未真正工作过**，而且症状是“无法确定数据目录”，指着完全错误的方向。
-//
 // 复用 ConfigRegistry 的好处：同一套打开/读取语义、随仓库一起演进，
 // 且它本来就处理“库不存在/表不存在”的情形（返回默认值）。
 func DataDirFromConfigDB(dir string) string {
@@ -477,7 +453,7 @@ func DataDirFromConfigDB(dir string) string {
 // pending 标记、备份目录、坏二进制留档全落在 dataDir 下。而"内核实际用的是
 // 哪个 dataDir"只有一个可靠来源：内核启动时的 `-data`（ks.DataDir）。
 //
-// 历史教训（三类都踩过）：
+// 历史教训：
 //
 //	① 从 exe 路径推导 → /usr/bin/data，而生产是 /var/lib/hologram
 //	   ⇒ 备份目录建在只读目录（EROFS），升级必挂
@@ -521,9 +497,7 @@ var (
 //
 // ## ★ 为什么改成注入，而不是让调用方每次传进来
 //
-// `Apply` 需要发进度/结果事件。此前签名收 `*events.Bus`，于是**插件**必须
-// 拿到总线才能触发升级 —— 而插件拿总线正是"安全监控可被绕过"的根源：
-// 一旦把 *Bus 交给插件，它就能 bus.Publish 伪造任意事件。
+// `Apply` 需要发进度/结果事件。
 //
 // 改成内核注入后：
 //

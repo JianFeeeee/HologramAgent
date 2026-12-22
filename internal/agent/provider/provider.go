@@ -1,6 +1,6 @@
 package provider
 
-// Package provider 承载 **provider 的实现层**（用户裁定 2026-11-17「类型层纯化」）。
+// Package provider 承载 **provider 的实现层**。
 //
 // ## 为什么它必须从 internal/agent/api 搬出来
 //
@@ -343,7 +343,7 @@ func parseOpenAICompatibleSSEBody(raw []byte) (*CompletionResponse, bool) {
 			// 12 个并行调用的参数分片会**全部拼进 accs[0]**，其余 11 个
 			// 拿到空串 ⇒ 被 argsLookDropped 判为"丢参数"。
 			//
-			// 线上实证（2026-10-25）：2 小时内 74 次 "has empty arguments"，
+			// 线上实证：2 小时内 74 次 "has empty arguments"，
 			// 每次恰好 12 条（= 同一响应的 12 个并行 tool_call 全部报空），
 			// 模型侧表现为"工具拿不到参数"，用户侧表现为"agent 忘了刚说要做什么"。
 			idx := tc.StreamIndex
@@ -491,10 +491,6 @@ func normalizeStreamToolCall(tc openAIToolCall) ToolCall {
 //
 // 上游 JSON 里 arguments 有三种形态，只有第一种是真丢参数：
 //
-//	"arguments":"{}"        → 零参数工具的正常形态，不是丢失（生产误报 14 次）
-//	"arguments":"{\"a\":1}" → 正常
-//	无 arguments 键 / 空串   → 真的丢了
-//
 // 刻意**不看**解析后的 Arguments map：`parseToolArguments("{}")` 返回的是
 // 非 nil 的空 map，用 len()==0 判定必然误伤零参数工具。
 func argsLookDropped(rawArgs string) bool {
@@ -508,7 +504,6 @@ func argsLookDropped(rawArgs string) bool {
 	if err := json.Unmarshal([]byte(trimmed), &probe); err == nil {
 		return false
 	}
-	// 解析失败（如 arguments 是一段半截 JSON）——参数本身就是坏的，等同于丢失。
 	return true
 }
 
@@ -573,14 +568,6 @@ func parseOpenAICompatibleStreamChunkFull(data string) (StreamChunk, bool) {
 	//   契约：必须与 chunkParseGo 对所有输入产出完全相同的结果。
 	//   保证方式见 codec_chunkfast_c.go 顶部：任一环节「不确定」即**整体回退**
 	//   chunkParseGo，且拼装/归一化两条路径**共用**同一份代码。
-	//
-	//   为什么保留 Go 实现：它既是回退目标，也是黄金对照的参照实现 ——
-	//   没有它，「C 化没坏」就只是感觉而不是证据。
-	//
-	// ★ 开关：chunkFastEnabled 目前为 false —— 实测本架构比原实现**慢**
-	//   （2016ns/20allocs vs 1325ns/13allocs），根因是「5+ 次 cgo 边界
-	//   × 每次 ~200ns」吃掉了收益。详见 codec_chunkfast_c.go 的说明与
-	//   docs/zh/c-core/sse-codec-c.md §六。改造方向已由天花板实验确认可行。
 	if chunkFastEnabled {
 		if ck, handled, decided := chunkParseFast(data); handled && decided {
 			return ck, true
@@ -821,7 +808,7 @@ type ProviderManager struct {
 	mu sync.RWMutex
 	// secretStore 是**变量库**（凭据别名），用于出向装饰。
 	//
-	// ★ 为什么是注入字段而不是 security.Global()（2026-11-04）：
+	// ★ 为什么是注入字段而不是 security.Global()：
 	// 包级单例绕开了内核的统一挂载点（kstate.State.Security）。
 	// 现在由内核装配时调 SetSecretStore 注入；未注入时装饰器零成本跳过。
 	//
@@ -834,12 +821,8 @@ type ProviderManager struct {
 
 	// caps 是**配置层声明**的模态能力（源名 → vision/audio）。
 	//
-	// ★ 为什么不靠 `provider.(ModalProvider)` 断言（2026-10-27 用户指正）：
-	// 是否支持视觉是**配置事实**（core.llm.sources.<name>.vision=true），
-	// 而 adapter 只负责格式转换。用类型断言去"猜"能力，等于让能力声明
-	// 穿过 adapter 与安全装饰器两层——任何一层漏实现方法，能力就静默变成
-	// false（这就是反复出现的"配了视觉却说没有视觉"）。
-	// 断言只保留为**兜底**（配置未声明时的旧路径）。
+	// ★ 为什么不靠 `provider.(ModalProvider)` 断言：是否支持视觉是**配置事实**（core.llm.sources.<name>.vision=true），而 adapter 只负责格式转换。
+	// 用类型断言去"猜"能力，等于让能力声明穿过 adapter 与安全装饰器两层——任何一层漏实现方法，能力就静默变成false（这就是反复出现的"配了视觉却说没有视觉"）。
 	caps map[string]ProviderCaps
 }
 
@@ -1160,10 +1143,6 @@ type rawToolCall struct {
 }
 
 // contextFullMarkers 是上游表达「上下文超限」的报文特征。
-//
-// 形状不统一是实测结论：不同上游/网关把同一件事报成 400、413，或
-// invalid_request_error 里带一句人话。所以判别必须是「状态码 + 报文特征」
-// 组合，且**每次接新上游都要用真报文回归验证**（见 （无自动守护，靠 review）。
 var contextFullMarkers = []string{
 	"context_length_exceeded",
 	"maximum context length",
@@ -1195,8 +1174,6 @@ func classifyProviderError(status int, body string) ErrKind {
 	case status == 413, status == 429, status >= 500:
 		return ErrTransient
 	default:
-		// 400/404 等：报文里没命中上下文特征 ⇒ 判瞬时（沿用旧行为：
-		// 旧代码只区分 401/403 与其余，其余一律重试）。
 		return ErrTransient
 	}
 }

@@ -3,12 +3,6 @@ package mainagent
 // 积压任务的**自动转投**：主 agent 长时间忙时，把排队中的任务改投给内核拉起的
 // 驻留子，并在原队列位置留一条"已转投"提示。
 //
-// 为什么要这个（用户 2026-09-19 提出的实际需求）：
-//   实测主 agent 被一条长任务占住时（当天现场：12 分 8 秒、69 次工具调用），
-//   后来的 QQ 消息全部以 "level insufficient" 排进中断队列干等 —— 同级中断
-//   不能抢占同级运行任务（scheduler.canPreempt），只能等前一个跑完。
-//   而内核明明有驻留子（独立 agent + 独立调度器 + 共享输出通道视图）可以并行干活。
-//
 // 与设计文档 §7 的关系（**这是刻意的例外，必须显式记录**）：
 //   设计原文写「创建/销毁/回收/查看/发送是父可调用的原语；**决策在父的模型手里**——
 //   内核不替父决定」。本特性让**内核**主动创建并使用驻留子，属于对该原则的例外。
@@ -34,11 +28,6 @@ import (
 // 与「显式才是特权」（scheduler.DefaultLevel 的同一条理由）一致。
 const (
 	// defaultOffloadBusyAfter 是「忙多久算长任务」的默认值。
-	//
-	// 2026-10-18 从 5 分钟调成 1 分钟：实测本机正常任务最长 1.2 分钟，
-	// 5 分钟的阈值意味着**永远触发不了** —— 配置开着却一行日志都没有
-	// （这正是"看着有、实际没跑"的典型）。1 分钟能覆盖真实的忙不过来的场景，
-	// 又不至于把正常的一次工具循环误判成长任务。
 	defaultOffloadBusyAfter   = 1 * time.Minute
 	defaultOffloadMinPending  = 3
 	defaultOffloadMaxResident = 2
@@ -80,9 +69,6 @@ func offloadNotice(count int, residentID string) string {
 //   - self 任务是内核内部记账（记忆整理等），与父的记忆面绑定，不能换 agent。
 // sched.OffloadCandidate 见 sched_aliases.go（类型在 standard）。
 
-// drainInboxToQueue 把 io 输入 channel 里**已经到达但尚未被搬运**的输入
-// 搬进就绪队列（非阻塞；取空为止）。
-//
 // 它与 pumpInbox 做的事一样，但**不要求 hasRoom**：pumpInbox 在队列满时
 // 会停下以保留背压，而转投场景恰恰是「队列空/不满、但输入堵在 channel 里」
 // （因为调度器正忙于执行任务、根本回不到 pumpInbox）。
@@ -132,16 +118,10 @@ func (m *Module) offloadPendingTasks(opts OffloadOptions) int {
 		return 0
 	}
 
-	// ② 先把积压从 io 的输入 channel **搬进就绪队列**。
-	//
-	// ！！这是本特性最容易写错的一步（我第一版就错了，写完后线上实测永不触发）：
+	// ！！这是本特性最容易写错的一步：
 	// schedulerLoop 是**同步执行**任务的，所以「正忙」期间它根本不会回到循环顶部
 	// 去调 pumpInbox —— 这时后到的输入全部堆在 io.inputCh（容量 256）里，
 	// **压根没进 sched.queue**。只数 s.queue 会得到 0，转投就永远不触发。
-	//
-	// 仓库里早记过同一个坑：armStop 的注释写着「pending 是还没被 pumpInbox 搬进
-	// 队列的那一段……只数 s.queue 会得到 0（实测），配额随之失效」。
-	// 这里必须在同一层把这件事做对，而不是重犯。
 	m.drainInboxToQueue()
 
 	// ③ 收集可转投的排队任务；不够量就不值得拉起一个 agent。
@@ -181,7 +161,7 @@ func (m *Module) offloadPendingTasks(opts OffloadOptions) int {
 		return 0
 	}
 
-	// ⑤ 在**原队列位置**留下提示（用户要求的那条说明）。
+	// ⑤ 在**原队列位置**留下提示。
 	//
 	// 为什么留在队列里而不是只记日志：队列顺序就是主 agent 接下来要处理的事；
 	// 用户看会话记录时，需要在这里就看到"那几条去哪儿了"，而不是去翻内核日志。
@@ -196,12 +176,8 @@ func (m *Module) offloadPendingTasks(opts OffloadOptions) int {
 
 // forwardInputToResident 把一条输入**原文**投给指定驻留子的队列。
 //
-// ❗必须推**原事件**（DeliverRouted），不能重建：原事件带 ResponseCh，
-// 而 cli / a2a / webui 这些**同步**调用方正阻塞等它。重建事件（如用
-// InjectInputTo）会把 ResponseCh 丢掉 ⇒ 任务被子处理完、调用方却永远收不到回执。
-// 实测：转投生效、子也正常处理（各 ~3s 日志可见），但 HTTP 请求一直挂着不返回。
-// 仓库反复警告同一件事（见 agent.Agent.Stop 对 drainPendingInterrupts 的注释：
-// “带 ResponseCh 的同步注入方会永久挂起”），这里必须走既有的跨 agent 投递原语。
+// ❗必须推**原事件**（DeliverRouted），不能重建：原事件带 ResponseCh，而 cli / a2a / webui 这些**同步**调用方正阻塞等它。
+// 重建事件（如用InjectInputTo）会把 ResponseCh 丢掉 ⇒ 任务被子处理完、调用方却永远收不到回执。
 //
 // 用排队语义（isInterrupt=false）：转投的是"待办工作"，不是"打断子"。
 func (m *Module) forwardInputToResident(residentID string, evt *agentIO.InputEvent) error {
@@ -257,10 +233,10 @@ func (m *Module) ensureOffloadResident(opts OffloadOptions) (string, error) {
 	info, err := m.spawnResidentViaAdmin(map[string]interface{}{
 		"id": id,
 		// 不配 inputch：它是内核的**干活** agent，不接收任何插件的用户输入
-		// （用户要求"不配输入通道"）。它只由父经转投拿到任务。
+		// 。它只由父经转投拿到任务。
 		"input_chs": "",
 		// 全部输出通道：它要能把结果发回 qq/webui 等正确通道
-		// （用户要求"持有全部输出通道"）。nil = 完整授权。
+		// 。nil = 完整授权。
 		"allowed_outputs": "",
 		"temp_path":       m.residentTempPath(id),
 		"offload_owned":   true,
@@ -278,8 +254,8 @@ func (m *Module) ensureOffloadResident(opts OffloadOptions) (string, error) {
 // 拿到一条转投消息时不知道它是"用户正在等回复的请求"，
 // 也不知道自己只有两条路可走（直接办 / 报忙碌）。
 //
-// 用户的定位（2026-09-19 明确）：这不是"内核替父决定"，而是**及时反馈** ——
-// 主 agent 忙时不该让用户干等（实测有 13 分钟的现场）。
+// 用户的定位：这不是"内核替父决定"，而是**及时反馈** ——
+// 主 agent 忙时不该让用户干等。
 // 子的职责是**分诊**（triage）：
 //   - 简单、不需主 agent 介入的 → 直接办完并回复；
 //   - 需要主 agent 介入的 → 立刻回「忙碌中，请稍候」，**不要勉强做**。
@@ -385,8 +361,6 @@ func (m *Module) spawnResidentViaAdmin(arg map[string]interface{}) (string, erro
 
 // offloadTask 返回"积压任务转投"这个周期任务（未启用时返回零值，注册被拒）。
 func offloadTask(a *agent.Agent) agent.PeriodicTask {
-	// ★ 配置**现读**（用户裁定：配置项一律 a.CfgXxx("core.…") 现读，
-	//   不进 AgentConfig）。这些键在 config 注册表里本来就有。
 	cfg := OffloadOptions{
 		Enabled:      a.CfgBool(agent.CfgKeyOffloadEnabled, false),
 		BusyAfter:    a.CfgDuration(agent.CfgKeyOffloadBusy, defaultOffloadBusyAfter),

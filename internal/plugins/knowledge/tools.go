@@ -1,15 +1,8 @@
 package knowledgeplugin
 
-// tools.go —— 知识库工具由**插件自己注册**（用户裁定 2026-11-18）。
+// tools.go —— 知识库工具由**插件自己注册**。
 //
 // ## 为什么不再是内核的 tooldefs.go 两段 + toolcall.go 的 executeKnowledgeTool
-//
-// 用户裁定（§九）：
-//
-//	「knowledge 不应该作为一个内核模块，而是应该作为一个内部插件，
-//	  因为它并不必须依附内核内部接口实现，而是可以通过 sdk 完美实现功能」
-//
-// 所以它连**工具面**也一起搬走：
 //
 //	基座 tooldefs.go   两段 knowledge_* 的渲染  → 删（改为插件注册后从注册表渲染）
 //	基座 toolcall.go   executeKnowledgeTool 128 行 → 删
@@ -86,7 +79,6 @@ func RegisterTools(reg ToolRegistrar, media MediaSource, store *Store) (int, err
 				break
 			}
 			// Name 已是含分类的规范名（"tech/go/并发"），不要再拼 Category
-			//（曾经拼过一次，输出成 "tech/go/tech/go/并发"）。
 			parts = append(parts, fmt.Sprintf("[%s]\n%s", k.Name, truncateRunes(k.Content, 200)))
 		}
 		return strings.Join(parts, "\n---\n"), nil
@@ -260,9 +252,7 @@ func stringSlice(args map[string]interface{}, key string) []string {
 
 // mediaRefsFrom 把块引用（ID 或唯一前缀）解析成知识条目的媒体引用。
 //
-// 与冷上下文写入同一套约定：引用可以是前缀，解析不了的**跳过而不失败**
-// （模型偶尔记错 ID，不该让整次写入失败）。MIME 与字节一并取回 ——
-// 嵌入需要 MIME 判模态，字节随条目落盘（CAS 淘汰后条目仍自带）。
+// 与冷上下文写入同一套约定：引用可以是前缀，解析不了的**跳过而不失败**（模型偶尔记错 ID，不该让整次写入失败）。
 func mediaRefsFrom(src MediaSource, refs []string) []KnowledgeMediaRef {
 	if len(refs) == 0 {
 		return nil

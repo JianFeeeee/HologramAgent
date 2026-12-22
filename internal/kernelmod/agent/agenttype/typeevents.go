@@ -1,6 +1,6 @@
 package agenttype
 
-// typeevents.go —— 内核订阅「类型注册 / 撤销」事件（用户裁定 2026-11-20）。
+// typeevents.go —— 内核订阅「类型注册 / 撤销」事件。
 //
 // eventbus 是内核模块之间的通信通道，与 agent 无关。类型表是内核的，
 // 所以订阅与处理都必须在**内核模块**里，不在任何 agent 类型包。

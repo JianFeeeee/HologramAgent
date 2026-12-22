@@ -11,14 +11,7 @@ const timeLayout = "2006-01-02T15:04:05Z07:00"
 
 // 树形只读视图（供 HTTP/Skill 等外部消费者使用）。
 //
-// 与 TreeIndex 的区别，也是本文件存在的理由：TreeIndex 是**内部导出物**，
-// 面向 .index.json 落盘，每个 IndexItem 带着 top-20 的 TF-IDF 特征向量。
-// 把那个结构直接序列化给外部会有三个问题：
-//  1. 体积：每条几百个浮点数（实测 200 条时 .index.json 已 246KB，且里面
-//     还冗余存了 preview，而正本在 content.md）；
-//  2. 泄漏：Vector 是稀疏特征表，等于把分词/IDF 统计细节对外暴露；
-//  3. 语义错位：外部调用方要的是「有哪些分类、每个分类下有什么」，
-//     而不是一个分词器内部表示。
+// 与 TreeIndex 的区别，也是本文件存在的理由：TreeIndex 是**内部导出物**，面向 .index.json 落盘，每个 IndexItem 带着 top-20 的 TF-IDF 特征向量。
 //
 // 所以这里定义**面向服务**的视图：不带向量，带条目数与可读摘要，
 // 并支持按需只取某棵子树（懒加载），避免一次性吐出整棵树。
@@ -36,7 +29,7 @@ type TreeView struct {
 	TotalCount int `json:"total_count"`
 	// Items 是直接挂在本节点的条目。depth=0 时不填（只给计数）。
 	Items []TreeItemView `json:"items,omitempty"`
-	// Children 是子分类，按名字排序（map 迭代无序，不排序则响应不可复现）。
+	// Children 是子分类，按名字排序。
 	Children []TreeView `json:"children,omitempty"`
 }
 
@@ -108,8 +101,6 @@ func nodeSegment(category, root string) string {
 //
 // 节点 Name 是**本级段名**（如 "go"），Path 是完整路径（如 "tech/go"）。
 // 两者分工：Name 给前端渲染层级标签，Path 给程序定位与再请求。
-// 曾经 Name 直接写全路径，于是 tech 的子节点叫 "tech/go"，前端拿它拼
-// 层级会得到 "tech/tech/go"，且与根节点 "root" 的语义不一致。
 func (s *Store) treeLocked(category string, opt TreeOptions, depth int) *TreeView {
 	previewLimit := opt.PreviewLimit
 	if previewLimit <= 0 {

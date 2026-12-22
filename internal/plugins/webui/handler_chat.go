@@ -51,11 +51,6 @@ type ChatMsg struct {
 
 	// Blocks 是**按时序**的内容块序列：正文段与工具调用交替出现。
 	//
-	// ★ 为何需要它（用户裁定 2026-12-06）：此前渲染固定为「推理卡 + 全部工具卡
-	//   + 正文」，于是工具调用全堆在正文之上、彼此聚成一坨，看不出真实执行顺序
-	//   （agent 实际是 思考→调工具→看结果→再思考→…）。Blocks 记录每段内容
-	//   出现的先后，前端按序渲染即可还原时序。
-	//
 	// 兼容：旧记录没有 Blocks（空），前端回退到 rc+tcs+content 的老渲染。
 	Blocks []ChatBlock `json:"blocks,omitempty"`
 }
@@ -171,9 +166,7 @@ func (h *Handler) subscribeChatEvents() {
 	}
 	// ★ 全通道对话历史改由 **on_input 阶段钩子**捕获（docs §9.2 第 1 行）。
 	//
-	// 此前订阅 `EventRawInput`：那条事件由内核在输入进队列时发到总线，
-	// 而"用户说了什么"是 **agent 的状态**，不是内核事实。现在走 stage ——
-	// 所有通道的输入都会经过 on_input（无论哪个 agent 接手）。
+	// 现在走 stage ——所有通道的输入都会经过 on_input（无论哪个 agent 接手）。
 	//
 	// payload 形状沿用原事件的键（content / source / upload_*），
 	// 下面的解析逻辑一行不改。
@@ -228,9 +221,7 @@ func (h *Handler) subscribeChatEvents() {
 		}
 		return nil
 	})
-	// ★ 工具调用改走 **on_toolcall 阶段**（2026-11-26）：内核执行链握着
-	//   "正在执行哪个工具 + 参数"时触发它。原先订阅 `EventToolCall` 总线事件
-	//   是**老路径** —— 那条事件早已没有任何发布者，订阅方收的永远是空。
+	// ★ 工具调用改走 **on_toolcall 阶段**：内核执行链握着"正在执行哪个工具 + 参数"时触发它。
 	//
 	//   走 stage 的好处与 on_input 同：这里拿到的是执行现场（工具名、参数），
 	//   而且只对**经过本 agent 的**工具生效（不需要自己按 channel 过滤）。
@@ -247,13 +238,11 @@ func (h *Handler) subscribeChatEvents() {
 		}
 		tool := tc0.Name
 		log.Printf("[webui][on_toolcall] agent=%q tool=%q callid=%q", ctx.AgentID, tool, tc0.ID)
-		// 终端视图归并（cmd_run 历史 / terminal_create 归并）：原先订阅
-		// EventToolCall 的那段逻辑搬到这里 —— 数据来源换成 stage ctx。
 		h.termView.OnToolCall(map[string]interface{}{
 			"tool":     tool,
 			"args":     tc0.Arguments,
 			"plugin":   tc0.Plugin,
-			"agent_id": ctx.AgentID, // 终端/命令按 agent 归属（2026-12-06）
+			"agent_id": ctx.AgentID, // 终端/命令按 agent 归属
 		})
 		args := interface{}(tc0.Arguments)
 		tc := ChatToolCall{
@@ -274,9 +263,6 @@ func (h *Handler) subscribeChatEvents() {
 		//   一列孤立的「调用中」块（正是用户看到的现象）。
 		msg := h.pendingAssistantLockedFor(ctx.AgentID)
 		if msg == nil {
-			// 回溯**本轮**的 assistant：遇到 user（本轮输入边界）就停，
-			// 绝不跨过本轮 user 去挂到上一轮的旧 assistant 上（否则工具卡会
-			// 被塞进历史深处的旧消息，当前这轮看起来"没有工具调用"）。
 			for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
 				m := &h.chatHistory[mi]
 				if m.Role == "user" {
@@ -300,7 +286,7 @@ func (h *Handler) subscribeChatEvents() {
 		h.chatMu.Unlock()
 		return nil
 	})
-	// ★ 工具结果回填 **after_toolcall 阶段**（2026-12-06）：on_toolcall 是执行前，
+	// ★ 工具结果回填 **after_toolcall 阶段**：on_toolcall 是执行前，
 	//   拿不到结果；结果只在 after_toolcall 的 ctx.ToolResults 里。按 call_id
 	//   定位同一条卡，写回 result 与终态（ok / error）。这样卡片才会从「调用中」
 	//   收尾为「完成/失败」并显示结果。
@@ -329,9 +315,6 @@ func (h *Handler) subscribeChatEvents() {
 		//   admin_child 这类工具**耗时长**（要创建子 agent），其 after_toolcall
 		//   往往在正文已流式落地之后才回来 ⇒ pending 为空 ⇒ 结果无处回填 ⇒
 		//   卡片永远停在「调用中」。多个同名 admin_child 并行时更糟。
-		//
-		//   在最近 30 条里按 call_id 反查（含已完成消息），命中即回填；无 call_id
-		//   的旧路径退化为"按名字找最后一条仍 running 的卡"。
 		var target *ChatToolCall
 		if tc0.ID != "" {
 			for mi := len(h.chatHistory) - 1; mi >= 0 && mi >= len(h.chatHistory)-30; mi-- {
@@ -475,10 +458,6 @@ const chatSaveThrottle = 3 * time.Second
 const chatSaveMaxDelay = 10 * time.Second
 
 // persistChatLocked 标记聊天记录待写盘（调用方已持 chatMu）。
-//
-// 真正的写盘在 chatPersistLoop 里做，并带节流：原先这里是**每条消息都整段
-// 重写一次记录文件**，而一轮对话会触发多次（用户消息、每个工具事件、收尾消息）——
-// 200 条上限下文件可达数 MB，于是单轮就放大出几十 MB 写。
 func (h *Handler) persistChatLocked() {
 	if h.history == nil {
 		return
@@ -592,20 +571,12 @@ func (h *Handler) addChatMsg(msg ChatMsg) {
 
 // handleChatHistory 返回对话历史，支持分段懒加载。
 //
-// 查询参数（全部可选，省略时保持旧行为=返回全量，向后兼容旧客户端）：
-//   - limit:  返回条数上限（1..maxChatHistory）。带 limit 时默认取「最新的 limit 条」。
-//   - before: 游标，只返回下标 < before 的消息（配合 limit 向上翻页取更早历史）。
-//
 // 响应额外返回 total / offset / has_more，供前端判断是否继续向上加载。
 // 注意：不对 tool_calls / reasoning_content 做任何裁剪——工具调用详情是排查与
 // 上下文还原的关键信息，必须完整下发；瘦身只通过分页控制条数。
 func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	// 默认只给**一页**，不是整段历史。
-	//
-	// 原先缺省值 0 = 不限制，于是任何不带 limit 的客户端每次都会拿到完整聊天记录
-	// （生产实例上 ~5MB；本地 126 条实测 635KB）。WebUI/GUI 都显式带 limit，
-	// 所以把默认收到一页不会影响它们；想整取的调用方显式传 limit=0。
 	limit := parseIntDefault(q.Get("limit"), defaultChatHistoryLimit)
 	if limit < 0 {
 		limit = defaultChatHistoryLimit
@@ -631,10 +602,6 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 	// 这是给「轮询查询数据再更新视图」用的：客户端存下 last_seq，下次带回来，
 	// 只拿新增/变化的部分去 patch 视图，不做整块重建（重建的闪烁消不掉）。
 	// 与 before（向上翻页）互斥，after 优先。
-	//
-	// 返回的是新增里**最旧的一批**（最多 limit 条），last_seq 是这批最后一条 ——
-	// 客户端据此继续追下一批。若改成返回最新一批，被挤掉的旧的那几条就永远
-	// 追不回来了。
 	if raw := strings.TrimSpace(q.Get("after")); raw != "" {
 		after, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || after < 0 {
@@ -718,7 +685,7 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 		ClientMsgID string `json:"client_msg_id"` // 客户端唯一消息 ID（防断线重放/超时重试）
 		// Async 为 true 时「受理即返回」：只把输入投递给 agent 就回 202，
 		// 回复完全靠 SSE 流式渲染。WebUI 前端用这条路径——否则复杂任务的
-		// 同步等待会撞上反向代理的超时（实测 nginx 26s 切 504，而 agent 跑 102s）。
+		// 同步等待会撞上反向代理的超时。
 		// 老客户端（GUI/clawhub 等）不传此字段，保持同步语义。
 		Async bool `json:"async"`
 	}
@@ -950,21 +917,8 @@ func (h *Handler) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 	// 订阅方—— 事件发出来就掉地上。后果是「我的任务被谁打断了」对内对外都
 	// 不可见，排查时只能按时序猜。这里补上对外那一半。
 	//
-	// ★★ 2026-10-13 协议审计：这份字面量清单必须与 internal/events 的事件常量对齐。
-	//    审计发现两处不一致，均已在此修正：
-	//      ① "agent_error" 是**幽灵类型** —— 全仓无任何发布者（events 包无此常量、
-	//         SDK 无此常量、生产日志 0 次），而鸿蒙客户端为它写了处理分支
-	//         （ChatSse.ets:116 显示「本轮处理失败」）⇒ 那是一段不可达代码。
-	//         真正的失败走 `error` 帧（HTTP 层）与 `system` 事件。已删除该字面量。
-	//      ② "system"（插件崩溃通知）被 dynamic_proc.go 发布，注释写明
-	//         「webui/诊断插件可订阅」，却不在本清单里 ⇒ 事件发出来就掉地上、
-	//         客户端永远看不到插件崩溃。已补上。
-	//
-	//    （无自动守护，靠 review）。（两份清单必须互为子集）。
-	// ★ 已删两个死订阅（2026-12-04）：
-	//   "agent_llm_chain" —— 全仓零发布者（events.EventAgentLLMChain 已删）
-	//   "memory_access"   —— events.EventMemoryAccess 早已删除（星图已不存在）
-	//   订阅一个永不发布的事件只会让人以为"这里能收到东西"。
+	// （无自动守护，靠 review）。
+	// （两份清单必须互为子集）。
 	subTypes := []string{"agent_output", "reasoning", "stage", "terminal_output", "scheduler", "system",
 		// update_check / update_progress / update_result：更新子系统的三个事件。
 		//
@@ -1051,11 +1005,6 @@ func (h *Handler) recordFinalReply(ctx *sdk.StageContext) {
 	agentID := ctx.AgentID
 	h.chatMu.Lock()
 	defer h.chatMu.Unlock()
-	// ★ 只回填「最后一条消息**本身就是** assistant」（本轮已在 on_toolcall 建好的
-	//   那张工具卡消息）。若最后一条是 user（本轮无工具、或工具卡没建），必须
-	//   **新建** assistant —— 否则会回溯到很久以前的一条旧 assistant，把本轮
-	//   正文写进那条老消息（用户看到"回复丢失"的真实原因：新回复被塞进历史
-	//   深处的旧消息里，尾部 user 之后依然什么都没有）。
 	var target *ChatMsg
 	if n := len(h.chatHistory); n > 0 {
 		last := &h.chatHistory[n-1]

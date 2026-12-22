@@ -7,14 +7,7 @@ import (
 
 // 块 union 化数据迁移：把媒体字节从旧 CAS 回填进块自身的 data 列。
 //
-// 背景
-// ----
-// media.Store/CAS 淘汰后，媒体字节成为块自己的负载（memory_blocks.data）。
-// 但存量库里 data 为空、payload_digest 仍指向 CAS 的 blob —— 必须一次性
-// 把字节搬进块，否则 CAS 目录一删，BlockData 就取不到字节（图永久丢失）。
-//
 // 为什么不靠 MediaBlockID 重算身份
-// --------------------------------
 // 存量块 ID 是旧式 blk_<ts>_<n>（对话期生成），不是内容派生的
 // blk_media_<sha>。迁移**保留原块 ID**，只把 data 按 payload_digest 回填 ——
 // 边、场景、向量全都挂在原 ID 上，换 ID 会让它们集体悬空。
@@ -56,10 +49,6 @@ func (g *GraphDB) CountBlockDataBackfillCandidates() (int, error) {
 // 冻结布局 blobs/<d[:2]>/<d[2:]>）。
 // 单事务、全成功或全回滚。幂等：只处理 data 为空且 payload_digest 非空的块，
 // 重复运行不会覆盖已回填的字节。
-//
-// 内容在 CAS 里已不存在的块（resolve 返回 false）计入 Missing 并跳过 ——
-// 这是无法补救的既有数据损失（CAS 曾被清理过），不是迁移故障，不该阻断
-// 其余块的回填。
 //
 // ★ 不校验「回填字节的 sha256 == payload_digest」：那是旧 CAS 的不变量，
 // 应由提供 resolve 的一方在读出时校验（homed-media-backfill 的 blobReader
@@ -198,11 +187,6 @@ func (g *GraphDB) SampleFilledBlockIDs(n int) ([]string, error) {
 }
 
 // ensurePayloadDigestColumn 保证 memory_blocks 里有 payload_digest 列。
-//
-// 块 union 化后新库的 CREATE 语句已删掉该列；旧库还有它（存量生产库里
-// 它正是回填 data 的来源）。回填迁移要对两者都能跑：
-//   - 旧库：列在，ALTER 报 "duplicate column" 被忽略 → 正常回填
-//   - 新库：列不在，ALTER 加上它（值为空）→ 查询返回 0 候选，安全空操作
 //
 // SQLite 没有 ALTER ... ADD COLUMN IF NOT EXISTS，靠"错误即忽略"实现幂等。
 func (g *GraphDB) ensurePayloadDigestColumn() error {

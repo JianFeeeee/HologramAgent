@@ -77,12 +77,7 @@ func residentDescriptor() registry.Descriptor {
 				Required: []string{"id"},
 			},
 		},
-		// Initialize 由**类型自己**装配运行时所需的服务（用户裁定：基座不替
-		// 任何类型决定它需要什么）。
-		//
-		// ★ 驻留子有队列 ⇒ 必须有调度器。原先只注册了 Start/Stop，
-		//   于是子 Start 之后 `schedulerLoop` 撞到 nil 调度器（实测 panic：
-		//   `(*scheduler).hasRoom(0x0?)`，被 recover 吞掉后子永远不处理输入）。
+		// ★ 驻留子有队列 ⇒ 必须有调度器。
 		Initialize: func(instance any) error {
 			a, _ := instance.(*agent.Agent)
 			if a == nil {
@@ -90,11 +85,6 @@ func residentDescriptor() registry.Descriptor {
 			}
 			installResidentHooks(a)
 			// ★ 上下文实现在这里装配（**与主 agent 同一路口**）。
-			//
-			// 此前它只在 `RestoreContext` 里有条件地建：`context.json` **已存在**
-			// 才 `OpenContext()`，否则不建。于是**新建**的驻留子 `m.ctx` 恒为 nil，
-			// 第一轮处理输入就撞 `prepareInputTask` 的空指针（实测：创建成功、
-			// state=running、rounds 永远是 0、panic 被 recover 吞掉）。
 			//
 			// 上下文是"跑起来就需要的东西"，不是"恢复时才需要的东西"：
 			// 归属 Initialize（装配期），恢复只负责往里灌历史。
@@ -170,7 +160,7 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 	if len(inputChs) == 0 {
 		return "", fmt.Errorf("resident: create 需要至少一个 input_chs（不划通道它收不到任何输入）")
 	}
-	// ★ 工作目录由**内核**分配并传入（用户裁定 2026-11-19）。
+	// ★ 工作目录由**内核**分配并传入。
 	//   类型只决定"我的图库文件在目录里叫什么"，不决定目录在哪。
 	//   调用方给的 temp_path 只作兼容参数：它若与内核目录不一致，以内核为准。
 	workDir := strings.TrimSpace(strOf(arg, registry.ArgWorkDir))
@@ -183,7 +173,7 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 	tempPath := filepath.Join(workDir, "graph.db")
 	// ★ 七档授权**一个解析点**（`registry.ParseGrantArg`）。
 	//
-	// 手抄键名的后果（本轮实测）：`allowed_plugins` 这类后来才加的参数
+	// 手抄键名的后果：`allowed_plugins` 这类后来才加的参数
 	// 没被任何创建路径读 ⇒ 父声明了、子完全不受限，而创建返回成功。
 	// 参数是模型给的，拼错不会报错，只会**静默不生效** —— 所以只许有一个
 	// 解析点，新增一档只改 grantarg.go。
@@ -211,10 +201,7 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 	//
 	// ★ 用 EnsureInstanceManager（懒初始化）而不是 Instances（只读裸取）。
 	//
-	// 两者差一个 nil：`Instances()` 只返回"已装配的"那份。裸取 + nil 判断
-	// 让"没记住"与"不需要记"长得一样 —— 实测症状是
-	// `admin_child(type=resident, action=create)` 成功、子也能干活，
-	// 但随后 `action=restart` 报「没有创建参数快照（无法重建）」。
+	// 两者差一个 nil：`Instances()` 只返回"已装配的"那份。
 	//
 	// 记录创建参数是**创建动作的一部分**（软重启与持久化都靠它），
 	// 不能因为管理器此刻还没被挂上就静默丢掉。
@@ -329,7 +316,7 @@ func splitComma(s string) []string {
 
 // installResidentHooks 注册**驻留子自己**的七公共面槽位。
 //
-// ## 为什么这必须是驻留子的职责（用户 2026-11-18）
+// ## 为什么这必须是驻留子的职责
 //
 // 基座不假设任何 loop 样式、不假设任何裁剪策略。驻留子的语义是
 //
@@ -353,11 +340,9 @@ func installResidentHooks(a *agent.Agent) {
 	// ★ 驻留子的 OverflowHandler = **自己算水位 → 上报父**（不急裁）。
 	//
 	// 整窗型不做相关性裁剪，撞窗口时交给父决定（压缩 / 回收 / 销毁）——
-	// 丢事件的决定权在父（用户裁定）。
+	// 丢事件的决定权在父。
 	//
 	// ★ 水位怎么算、超了报给谁、只报一次的去重标记放哪 —— **全在这里**。
-	//   改造前这些在基座的 `CheckContextFull` 里（`m.st.onContextFull`
-	//   闭包 + `ctxFullSignaled` 标记），那是基座替类型做策略。
 	if h.OverflowHandler == nil {
 		h.OverflowHandler = func(x *agent.Agent, _ any, req agent.OverflowRequest) (bool, int) {
 			// 内核上报的 contextfull（Force）与本地水位两种来源都收。
@@ -411,8 +396,6 @@ func residentContextFullText(id string) string {
 		"（admin_child action=compress）、回收它（action=reclaim），或销毁（action=destroy）。"
 }
 
-// ★ `residentLoop` 已删除（2026-11-26）。
-//
 // 它曾是"帧推进 + inputch 记账"的统一入口，但**没有任何调用方**——
 // 驱动是 `SchedulerLoop` → `executeNewTask` → `RunInputTask`。
 // 留着它的后果是记账静默消失：处理表恒 0 条，父永远读到「（尚无记录）」，

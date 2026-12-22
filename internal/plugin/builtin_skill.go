@@ -4,13 +4,6 @@ package plugin
 //
 // ## 为什么放在内核（而不是让每个插件自己写）
 //
-// 第一版我让 seq 自己在 Start() 里写盘 + 发事件。那是错的，有两个硬伤：
-//
-//	① 每个内置插件都要重复实现一遍「释放 / 清理 / 幂等」，
-//	   而且**禁用插件后 skill 还留着** —— 模型看得到 skill，点进去工具却不存在
-//	② 内置插件是按需加载的：未 `plugin_start` 时它的工具本就不在，
-//	   skill 却已经出现在索引里，等于对模型说谎
-//
 // 正确的语义：**skill 是插件能力的一部分，生命周期必须与插件同生共死**。
 // 所以由内核在插件启停处统一切换，插件作者一行都不用写。
 //
@@ -66,10 +59,7 @@ func (r *Registry) skillDirOf(skillName string) string {
 
 // skillDirFrom 是 skillDirOf 的**不加锁**版本（纯函数）。
 //
-// ★ 为什么必须拆出来：StopAll 持有 r.mu **写锁**时调用 RemoveBuiltinSkill，
-// 而 skillDirOf 要取 RLock ⇒ 自死锁。实测后果：internal/plugins 的
-// 相关行为 卡在 cleanup 300s 超时，
-// CI 的 go test ./... 与 -race 双双红（2026-10-25）。
+// ★ 为什么必须拆出来：StopAll 持有 r.mu **写锁**时调用 RemoveBuiltinSkill，而 skillDirOf 要取 RLock ⇒ 自死锁。
 //
 // 规则：已持锁的调用路径只能用不加锁版本。
 func skillDirFrom(dataDir, skillName string) string {
@@ -167,10 +157,6 @@ func (r *Registry) removeBuiltinSkillLocked(pluginName string, p sdk.Plugin, dat
 }
 
 // announceSkill 发布 skill_detected，让 skillmgr **当场**接管。
-//
-// 不能只依赖 skillmgr 的启动全扫：它启动早于 plugin-host 层，
-// 首次部署/停止后重启插件时都扫不到（实测：skillmgr 在内核第 4 层装配后
-// 10s 完成扫描，此时插件才刚被加载）。
 func (r *Registry) announceSkill(pluginName, dir string) {
 	r.mu.RLock()
 	bus := r.evBus

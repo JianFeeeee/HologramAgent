@@ -50,7 +50,7 @@ func StopRuntime(a *agent.Agent) {}
 // 调度循环，读写的是自己的那份。
 //
 // 目录路径来自内核（`a.InstanceDir()`），文件名归本类型 ——
-// 与主 agent 同一口径（用户裁定 2026-11-19）。
+// 与主 agent 同一口径。
 func (m *M) OpenContext() {
 	if m == nil || m.A == nil {
 		return

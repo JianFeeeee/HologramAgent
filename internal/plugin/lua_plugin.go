@@ -227,11 +227,6 @@ func replaceSDKStubs(L *lua.LState, t *lua.LTable, plg *luaPlugin) {
 // replaceSDKReal 用真实 SDK 实现替换 sdk 表。
 // 此时 plg.handlers/stages 已存有加载期间注册的 handler。
 // luaSyncUnavailable 是同步注入（文本/媒体）在 Lua 里的统一应答：立即返回明确错误。
-//
-// 为何不可用：Lua 代码只在 Start / 工具 / 阶段 / 输出通道 / 事件回调里执行，
-// 这些路径都持有 plg.mu；而 InjectInputSync 要等本轮回复，本轮回复的处理
-// （以及回复路径上的阶段/工具回调）又需要同一把锁 ⇒ 必然自锁。
-// 与其让插件挂死到超时，不如明确报错：需要同步等待请改用 Go 插件。
 func luaSyncUnavailable(L *lua.LState) int {
 	L.Push(lua.LNil)
 	L.Push(lua.LString("同步注入在 Lua 插件中不可用：它要等本轮回复，而本轮正持有插件锁 ⇒ 必然自锁。请在事件回调/外部入口用 inject_text / inject_interrupt 异步投递；确需同步等待请改用 Go 插件。"))
@@ -239,10 +234,6 @@ func luaSyncUnavailable(L *lua.LState) int {
 }
 
 // luaReg 承载一次 replaceSDKReal 的注册上下文。
-//
-// 抽它出来是为了把原来 600+ 行的单函数按 SDK 子表拆开：各子表注册函数
-// 共享同一组 push/取表助手，且把 L/t/s/plg 作为局部别名注入，使被移动的
-// 代码体可以逐字保留（零改写 = 零行为漂移）。
 type luaReg struct {
 	L   *lua.LState
 	t   *lua.LTable
@@ -1087,9 +1078,7 @@ func parseChannelDef(L *lua.LState, defTbl *lua.LTable, plg *luaPlugin) sdk.Chan
 }
 
 // parseInjectOptions 解析 Lua 侧 options table 为 SDK InjectOptions。
-// 支持的键：no_memory(bool)、context_policy(string)、recall_policy(string)、
-// cleaner_name(string)、priority(string)。
-// 缺省/非表等价于零值（记入记忆 + 不裁剪 + 召回），与旧的三参数注入完全等价。
+// 支持的键：no_memory(bool)、context_policy(string)、recall_policy(string)、cleaner_name(string)、priority(string)。
 func parseInjectOptions(L *lua.LState, idx int) sdk.InjectOptions {
 	opts := sdk.InjectOptions{}
 	tbl, ok := L.Get(idx).(*lua.LTable)

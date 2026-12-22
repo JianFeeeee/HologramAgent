@@ -1,14 +1,12 @@
 // Command homed-graph-migrate 把存量 entities 迁移成块节点（entities 退场第 3 步）。
 //
 // 背景
-// ----
 // entities 是旧形态：只有 name/type/mention_count，没有向量。块节点
 // (memory_blocks) 带 vector/fingerprint/modality，是图节点的正统形态。
 // MigrateLegacyMediaEntities 已经把媒体类实体迁过一次（internal/memory/migrate.go），
 // 本命令处理剩下的文本类实体。
 //
 // 安全设计（与 homed-kb-migrate 同款）
-// --------------------------------------
 //  1. **默认只报告**（-apply 才真迁移）。迁移本身是单事务、全成功或全回滚，
 //     但「迁完召回是否变好」只有跑过才知道。
 //  2. **不删旧表**：迁移只加块与边，entities 原样保留。验证通过后由人工
@@ -133,7 +131,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// ★★ scene_refs 迁移必须与块迁移**同一次**完成（2026-10-04）
+	// ★★ scene_refs 迁移必须与块迁移**同一次**完成
 	//
 	// scene_refs 里的 kind='entity' / 'relation' 指向旧表的行。
 	// 块迁移完成但 scene_refs 没迁 ⇒ 场景式记忆全部指向不存在的对象，
@@ -165,17 +163,6 @@ func main() {
 	fmt.Printf("\n迁移后：%s\n", after)
 
 	// ★ 迁移后必须重建中心向量，否则召回没有区分度。
-	//
-	// 实测（生产快照 1294 实体 / 1391 块）：迁移后不建中心，
-	// 召回分数挤成一团 —— 查询「本机 13010 端口」返回的 8 条
-	// 全在 0.84~0.90，含精确串 13010 的目标块连 top2000 都进不去：
-	//
-	//	1. 0.9006  本机 443 按 SNI 透传到 192.168.2.106:3080
-	//	2. 0.8712  ACP回环调用自身12001
-	//	3. 0.8611  MAR/MDR与ALU不直通必须经CPU内部总线
-	//
-	// 而 RebuildCentroid 此前**只有测试在调用**，生产路径没有调用者
-	// —— ha-c 的中心是手工测试时留下的，生产侧从来没有过。
 	if embedFP != "" {
 		if _, anomalous, err := db.RebuildCentroid(embedFP); err != nil {
 			fmt.Fprintf(os.Stderr, "警告：重建中心失败（召回将无区分度）: %v\n", err)
@@ -220,7 +207,6 @@ type legacyStat struct {
 	// 迁移转换全表（MigrateLegacyTextEntities 按 ORDER BY id 遍历），
 	// 而 Introspect 的 relation_count 是**活跃数**（status='active'），
 	// 两者语义不同：报告必须用这个，否则「预计产出」会少报
-	// （生产库实测 966 vs 980）。
 	RelationsTotal int
 }
 
@@ -235,19 +221,11 @@ func (s legacyStat) String() string {
 // 不新增统计 API：句数与块边数用只读查询补齐。
 func legacyStats(db *memory.GraphDB) (legacyStat, error) {
 	var s legacyStat
-	// ★★ 全部直查旧表，不用 Introspect（2026-10-04）
+	// ★★ 全部直查旧表，不用 Introspect
 	//
 	// Introspect 的 entity_count / relation_count 在读侧切块之后
 	// 数的是**块侧**（块数、活跃块边数）。而本命令的全部意义是
 	// 「旧表还有多少没迁走」⇒ 口径必须是旧表。
-	//
-	// ★ 实测踩到的后果（生产快照）：
-	//
-	//     迁移前：实体 1294，关系 0，块 98，块边 97
-	//
-	//   「关系 0」是假的 —— 旧 relations 表里明明有 980 行
-	//   （active 966 / deleted 14）。而报告照抄这个数，
-	//   于是「预计产出：块 1294，块边 0」。
 	//
 	//   ★★ 那句话会让运维以为「旧关系早迁完了」，从而跳过迁移 ——
 	//      而实际上 980 条关系一条都没迁。这是**诊断误导**，

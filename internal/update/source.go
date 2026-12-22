@@ -12,7 +12,6 @@ package update
 //
 //	Source{Kind: FromRelease}        → 查 GitHub Release → 下载 → 解包
 //	Source{Kind: FromPackage, Path}  → 直接用本地包 → 解包
-//	                        ↓
 //	                  Apply() 同一条路
 
 import (
@@ -27,9 +26,6 @@ type SourceKind string
 
 const (
 	// FromPackage 表示"用户直接给了安装包路径"。
-	//
-	// 为什么保留它：离线机器、内网部署、灰度验证都需要先自己拿到包再升级；
-	// 而且它是**可复现**的（同一个文件升同一台机器）。
 	FromPackage SourceKind = "package"
 
 	// FromRelease 表示"从仓库最新 GitHub Release 自动取包"。
@@ -91,13 +87,6 @@ func (s Source) Resolve(workDir string) (root string, rel *ReleaseInfo, err erro
 		// 重建新二进制，不用下 88MB 整包。
 		//
 		// 差分是**优化**，不是可用性前提：任何一步不可用就退回整包。
-		// 实测量级：改一行逻辑只差 80 字节，1MB 文件小改的补丁占 0.8%。
-		//
-		// 为何先取 info 再决定：delta 是否可用取决于**当前本机 commit**
-		// 能否在 release 资产里找到匹配的 `-from-<commit>.delta`。
-		// 为何传 current 而不是 nil：delta 的匹配需要**本机 commit**
-		// （命名里的 `-from-<commit8>`）。传 nil 会让 CurrentC 为空，
-		// 于是永远匹配不到 delta —— 那会让整条差分路径静默失效。
 		preInfo := CheckRelease(currentVersionForDelta())
 		if preInfo.DeltaURL != "" {
 			if ok, derr := TryDeltaUpgrade(workDir, KernelBinaryPath(), preInfo.Latest, preInfo); ok {

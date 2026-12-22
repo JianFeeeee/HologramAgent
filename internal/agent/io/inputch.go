@@ -47,17 +47,11 @@ type InputChannel struct {
 	Plugin string `json:"plugin,omitempty"`
 	// Owner 是**被划给的 agent id**（"" = 未分配）。
 	//
-	// ★ 与 Orphaned 的组合决定"输入往哪去"（2026-11-17 起）：
+	// ★ 与 Orphaned 的组合决定"输入往哪去"：
 	//
 	//	Owner != ""            ⇒ 路由给那个 agent（驻留子/rtchild 或父）
 	//	Owner == "" && !Orphaned ⇒ **未分配**：本内核（根）兜底处理
 	//	Owner == "" &&  Orphaned ⇒ **悬空**：不归任何人，输入写进 stash
-	//
-	// 为什么需要区分后两者：原先 Owner 清空就是"悬空"，而路由对
-	// Owner=="" 直接 return false ⇒ **输入静默回落给父处理**。
-	// 于是"释放通道"实际等于"悄悄接回父"，而父以为已经放手了 ——
-	// 同一个状态、两种相反的预期，日志里还看不到。用户 2026-11-17 指出
-	// 「释放和挂起语义重复了」，根因就是这里没有"悬空"这个真实状态。
 	Owner string `json:"owner,omitempty"`
 
 	// Orphaned 标记该通道**已悬空**（原持有者已释放，还没决定交给谁）。
@@ -107,10 +101,6 @@ type ChannelRegistry struct {
 	outputTargets map[string]OutputTarget
 
 	// onChange 是**变更钩子**（装配期一次；落盘 + 通知都挂在这里）。
-	//
-	// ★ 为什么钩子挂在登记表而不是让每个调用方自己落盘：划分入口有过好几个
-	//   （rtchild / resident / 基座 / device），各写各的必然漏一处 ——
-	//   漏的后果是"重启回来归属丢了"，而它在运行期完全无症状。
 	onChangeMu sync.Mutex
 	onChange   func()
 }
@@ -160,7 +150,7 @@ func (r *ChannelRegistry) Register(ch InputChannel) error {
 	if ch.Def.Realtime {
 		ch.Capabilities |= CapRT
 	}
-	// ★ 未分配通道挂在 **agent0**（内核内部虚拟 agent）名下（2026-12-07）：
+	// ★ 未分配通道挂在 **agent0**（内核内部虚拟 agent）名下：
 	//   彻底虚拟化后根 agent 看不到没挂给它的通道，"还没分配"由 agent0 持有，
 	//   `input_channels view=all` 与 admin_child 的未分配视图读它的表。
 	if ch.Owner == "" {
@@ -215,7 +205,7 @@ func (r *ChannelRegistry) Lookup(name string) (InputChannel, bool) {
 
 // AssignWithCapability 按**能力位**把 inputch 划给某个 agent。
 //
-// ## 两侧对称校验（docs §8.1.1，用户裁定 2026-11-20）
+// ## 两侧对称校验
 //
 //	通道侧  ch.Capabilities.Supports(cap)   本通道能承载这种流吗
 //	agent 侧 agentCap.Supports(cap)         这个 agent 能承接这种流吗
@@ -285,13 +275,6 @@ func (r *ChannelRegistry) Assign(name, agentID string, capacity int) error {
 
 // Orphan 把一个 inputch 置为**悬空**：原持有者已释放，还没决定交给谁。
 //
-// 与 Assign(name, "", 0) 的差别是**真实存在的行为差异**（2026-11-17 前两者等价，
-// 那是缺陷 —— 用户指出「释放和挂起语义重复了」）：
-//
-//	Assign(name, "", 0)  ⇒ 未分配：Owner 清空、无标记 ⇒ 输入由根 agent 兜底处理
-//	Orphan(name)         ⇒ 悬空：Owner 清空 + Orphaned ⇒ 输入**写进 stash**，
-//	                       谁接回/划拨谁拿到这批活
-//
 // 悬空期间**不丢输入**（写 stash），也不静默让别人处理。
 func (r *ChannelRegistry) Orphan(name string) error {
 	r.mu.Lock()
@@ -320,16 +303,12 @@ func (r *ChannelRegistry) IsOrphaned(name string) bool {
 
 // AssignAndDrainStash 与 Assign 相同，但**同时返回该通道上的暂存任务**。
 //
-// ## 为什么需要它（用户 2026-10-30 要求）
-//
-// 「原本驻留子持有的通道也应该支持**挂起或接回**主 agent」。
+// ## 为什么需要它
 //
 // 挂起 = `Assign(name, "", 0)`（Owner 清空，通道仍登记但无人处理）；
 // 接回 = `AssignAndDrainStash(name, newOwner, 0)`。
 //
-// 接回时必须把暂存任务一并交出：如果只改 Owner 不取暂存，
-// 那批任务会永远躺在通道上 —— 通道看起来"已经接回来了"，
-// 但活没人做，且没有任何报错。**这是本轮最容易埋的静默缺陷。**
+// 接回时必须把暂存任务一并交出：如果只改 Owner 不取暂存，那批任务会永远躺在通道上 —— 通道看起来"已经接回来了"，但活没人做，且没有任何报错。
 func (r *ChannelRegistry) AssignAndDrainStash(name, agentID string, capacity int) ([]*InputEvent, error) {
 	r.mu.Lock()
 	ch, ok := r.channels[name]
@@ -443,8 +422,7 @@ func (r *ChannelRegistry) Count() int {
 // Stash 把若干条输入事件**暂存到指定通道**（驻留子销毁时用）。
 //
 // 与"转回父队列"的区别：这些任务此刻不属于任何 agent —— 子已销毁、父没接手。
-// 挂在通道上，于是"谁接回这条通道，谁就拿到这批活"自动成立，
-// 不需要额外的转交逻辑。这正是用户要求的「暂存在对应通道」。
+// 挂在通道上，于是"谁接回这条通道，谁就拿到这批活"自动成立，不需要额外的转交逻辑。
 //
 // 通道不存在时返回错误而不是静默丢弃：暂存到一条不存在的通道，
 // 等于丢了一条还让人以为存住了。

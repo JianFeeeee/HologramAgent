@@ -45,12 +45,6 @@ func LoadKeyring(dataDir string, current []byte) ([][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("security: 密钥环 current 无效: %w", err)
 		}
-		// ★ 内嵌钥场景：keyring 的 current 是**旧的磁盘钥**，而本进程当前钥是内嵌钥。
-		// 这不是「选错钥」，而是「密钥来源升级了」——必须把 keyring current
-		// 当作**额外解密钥**保留（否则它加的密文全读不出来），而不是拒绝启动。
-		//
-		// 为何不能按旧逻辑 Fatal：内嵌的目的就是防丢；一个"有 keyring 的老机器
-		// 升级到内嵌二进制就再也起不来"的行为，恰好造成它要防的那个后果。
 		if !sameKey(k, current) && EmbeddedKeyPresent() {
 			log.Printf("[security] keyring current differs from the current (embedded) key -- "+
 				"kept as an **additional decrypt key**, old ciphertext still readable: %s", filepath.Join(dataDir, KeyringFileName))

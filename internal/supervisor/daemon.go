@@ -153,7 +153,7 @@ func (d *Daemon) checkAgent(id types.AgentID, agent *agentInstance) {
 	// 为什么不能整段持锁：`AggregateResult` 单次约 55ms（真拨 DNS/TCP），
 	// 持写锁跑它会让 GetAgentStatus（WebUI 每帧都在查）卡住；
 	// 而 agent.health/lastHB/failCount 在锁外写，与 GetAgentStatus 的读
-	// 构成数据竞争（`go test -race` 实测三处 READ/WRITE 告警）。
+	// 构成数据竞争。
 	d.mu.RLock()
 	hbSrc := d.heartbeatSource
 	d.mu.RUnlock()
@@ -248,10 +248,6 @@ func (d *Daemon) handleFailure(id types.AgentID, agent *agentInstance) {
 // exitRestartRequested(42) 优雅退出 → guard 检测到 42 → 用**新二进制**
 // 重新拉起 worker（cmd/homed/guard.go 的 workerRestartRequested 分支）。
 //
-// 但此前**没有任何外部办法触发它** —— restartHandler 只被
-// handleFailure（健康检查失败）调用。于是"热更新"成了一项
-// 只有崩溃时才生效的能力，运维实际只能 systemctl restart。
-//
 // 本方法把那条通道接出来：语义与"健康检查判定需要重建"完全一致，
 // 但由人主动发起。
 //
@@ -293,10 +289,6 @@ func (d *Daemon) restartAgent(id types.AgentID, agent *agentInstance) {
 
 func (d *Daemon) GetAgentStatus(id types.AgentID) (*AgentStatus, error) {
 	// ★ 必须在**同一段读锁**内把要用的字段读出来。
-	//
-	// 原实现是 `RLock → 取指针 → RUnlock → 锁外读 agent.state/health/lastHB`，
-	// 而 checkAgent 会并发写这些字段 —— `go test -race` 实测三处
-	// READ/WRITE 告警。取指针不是快照，指针指向的 struct 是活的。
 	d.mu.RLock()
 	agent, ok := d.agents[id]
 	var state types.AgentState
@@ -354,5 +346,4 @@ func (d *Daemon) RollbackAgent(id types.AgentID, snapID types.SnapshotID) error 
 	return fmt.Errorf("no tracker available for rollback")
 }
 
-// AgentStatus 已迁入内置 SDK，此处保留别名以兼容现有调用方。
 type AgentStatus = sdk.AgentStatus

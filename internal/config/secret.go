@@ -43,8 +43,6 @@ import (
 //
 // ## 为何不能直接 `strings.Contains(key, "token")`
 //
-// 初版就是这么写的，结果把这两个**非敏感**项也加密了：
-//
 //	core.llm.max_tokens                  ← 输出 token 上限
 //	core.agent.context.max_target_tokens ← 上下文预算
 //
@@ -158,9 +156,7 @@ func (r *ConfigRegistry) openFromStorage(key, stored string) (string, error) {
 //
 // ## 可回滚
 //
-// 只改值形态、不改键名与表结构，旧版本二进制读明文项仍然工作
-// （它不认 `enc:v1:` 前缀，会把密文当明文用 —— 那是**功能坏但可见**的
-// 失败，不是静默错值）。所以升级要么配套换二进制，要么备份。
+// 所以升级要么配套换二进制，要么备份。
 //
 // 返回 (加密条数, 错误)。幂等：已加密的项不会被二次加密。
 func (r *ConfigRegistry) EncryptExistingSecrets() (int, error) {
@@ -299,8 +295,6 @@ func (r *ConfigRegistry) RekeySecrets() (int, int, error) {
 // AuditSecrets 统计库里密文的可读性（E-2：备份跨机器恢复的诊断）。
 //
 // 为何需要：备份恢复到另一台机器时，DB 里的密文是**旧机器的密钥**加的。
-// 此前只有读某一条具体配置时才会报错，用户看到的是「某个功能坏了」，
-// 而不是「这份备份与当前密钥不匹配」。这个审计把事实一次性说清楚。
 //
 // 返回 (可解, 不可解)。不可解 > 0 就是密钥不匹配/缺代的硬信号。
 func (r *ConfigRegistry) AuditSecrets() (int, int, error) {
@@ -395,10 +389,7 @@ func (r *ConfigRegistry) DB() *sql.DB { return r.db }
 
 // New相关行为 造一把固定主密钥的配置 codec（供判定标准注入 Registry）。
 //
-// ★ 2026-11-04：从 Reset相关行为 改名并改语义。
-//
-// 原实现调 security.InitConfigCodec 装**包级单例**（已删除）。现在返回
-// 实例，由调用方 `reg.SetCodec(c)` 注入 —— 与生产注入路径一致。
+// 现在返回实例，由调用方 `reg.SetCodec(c)` 注入 —— 与生产注入路径一致。
 //
 // 单独放在非 _test 文件里，是因为 proc 包（另一个包）的端到端判定标准
 // 也需要它 —— 跨包无法直接调 *_test.go 里的辅助函数。

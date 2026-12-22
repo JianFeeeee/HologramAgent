@@ -71,7 +71,6 @@ const DefaultLevel = LevelBackground
 //
 // L4 是“立即打断”能力（panic / 内核事件 / 内核级插件的终止按钮），
 // 只给内核与编译期内置插件；外部插件声明 L4 会被夹到 L3。
-// （实现已迁至 interrupt.go: clampPluginLevel）
 
 func (l Level) String() string {
 	switch l {
@@ -88,8 +87,6 @@ func (l Level) String() string {
 	}
 }
 
-// ParseLevel 已删除。
-//
 // 为何不保留：优先级是**内核内部属性**，不是配置项。
 // 曾一度做成 `core.agent.priority.<channel>`（配置中心可见），
 // 那等于把内核的调度内部属性外化成运维配置，与设计意图相反。
@@ -281,7 +278,6 @@ func (s *Scheduler) SetImmediateLocked(t *Task) bool {
 // ── 中断登记与恢复决策（调度策略，归调度器）──
 //
 // 这些函数决定"能不能打断、排到哪条队列、恢复谁"——全是调度策略。
-// 它们只把"保存现场/恢复现场"这一件事交给 interrupt.go。
 
 func (s *Scheduler) RegisterInterrupt(t *Task) bool {
 	s.mu.Lock()
@@ -303,7 +299,7 @@ func (s *Scheduler) RegisterInterrupt(t *Task) bool {
 				// 抢占判决点：此刻 running 还是真正的受害者，记下来才能回答
 				// 「我的任务被谁打断了」。放在 executeNewTask 里打是错的——
 				// 那时 nextRef 已把 running 换成抢占者自己，日志会写成
-				// "victim = 入侵者自己"（实测过这个错误输出）。
+				// "victim = 入侵者自己"。
 				log.Printf("[agent] preempt: %s from %s (L%d) preempts %s (%s)",
 					DescribeTask(t), SourceOf(t, nil, nil), int(t.Level),
 					DescribeTask(running), SourceOf(running, nil, nil))
@@ -315,8 +311,6 @@ func (s *Scheduler) RegisterInterrupt(t *Task) bool {
 		// 入队而不是抢占：这也是要能看见的（否则「中断明明到了却没生效」无从解释）。
 		// 两种成因分开写：临界区 vs 级别不够/冷却期。
 		// 成因必须分开写，否则「中断明明到了却没生效」无从解释。
-		// 特别地：**空闲时没有受害者可抢**，不该报 "level insufficient"——
-		// 那会让运维以为级别配错了（实测日志里满屏 "vs <nil> (?) — level insufficient"）。
 		reason := "level insufficient"
 		switch {
 		case running == nil:
@@ -526,7 +520,7 @@ type Scheduler struct {
 
 	// cancelBudget 是「停止」剩下的短路配额（见 Agent.RequestStop）。
 	//
-	// 语义（用户明确的设计）：停止 = ①立即结束当前 LLM 推理；②对**停止那一刻
+	// 语义：停止 = ①立即结束当前 LLM 推理；②对**停止那一刻
 	// 已排队**的 x 条消息，后续依次在 pre-action 阶段短路，而不是把它们当
 	// 中断/新输入再跑一遍。配额是快照值：停止之后**新到**的输入不受影响。
 	cancelBudget int
@@ -616,9 +610,7 @@ func (s *Scheduler) TakeQueuedInputs(min int) []OffloadCandidate {
 		}
 		// ❗内核自己造的说明（source=kernel）**不能再被转投**。
 		//
-		// 它本来就是"告知这条信息不用再处理"的通知，而转投又会在队列里留下
-		// 一条新的同款通知 ⇒ 自我循环：每次转投都产生下一轮要转投的东西。
-		// 实测（2026-09-19）：5 秒内连续触发两次，子侧不断收到这类噪音。
+		// 它本来就是"告知这条信息不用再处理"的通知，而转投又会在队列里留下一条新的同款通知 ⇒ 自我循环：每次转投都产生下一轮要转投的东西。
 		if IsKernelNotice(t.Event) {
 			continue
 		}
@@ -743,15 +735,6 @@ func (s *Scheduler) Next() *Task {
 }
 
 // queueLen 返回当前排队任务数（**带锁**）。
-//
-// ★ 2026-10-06 新增：（无自动守护，靠 review） 有 6 处直读 s.queue 取 len。
-//
-//	那在「无并发写者」时安全（测试用 newRootWithoutSchedulerLoop，
-//	刻意不启 schedulerLoop），但**只要有人改成 newRootWith 就变成真竞争**，
-//	而且是「今天绿的、改一次就炸」的那种。
-//
-//	⇒ 生产代码本来就走 takeQueuedInputs/hasRoom 等带锁访问器；
-//	这里补一个对称的只读访问器，让测试不必直读内部字段。
 func (s *Scheduler) QueueLen() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -805,7 +788,7 @@ func (s *Scheduler) NextRef() (*Task, Suspended, NextSelection) {
 
 // armStop 处理一次「停止」指令：登记短路配额并返回**停止那一刻的排队深度**。
 //
-// 语义（用户明确的设计）：停止 = ①立即结束当前 LLM 推理；②对停止那一刻
+// 语义：停止 = ①立即结束当前 LLM 推理；②对停止那一刻
 // 已排队的 x 条消息，后续依次在 pre-action 阶段短路。配额是**快照值**：
 // 停止之后新到的输入不受影响（否则停止会变成一个永远生效的“黑洞”）。
 //
@@ -813,9 +796,6 @@ func (s *Scheduler) NextRef() (*Task, Suspended, NextSelection) {
 func (s *Scheduler) ArmStop(pending int) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// pending 是**还没被 pumpInbox 搬进队列**的那一段（停在输入 channel 里）。
-	// 用户按下停止时，调度器通常正忙于当前任务，其它消息基本都停在 channel；
-	// 只数 s.queue 会得到 0（实测），配额随之失效。
 	queued := len(s.queue) + pending
 	if queued > s.cancelBudget {
 		s.cancelBudget = queued
@@ -890,12 +870,8 @@ func removeTask(list []*Task, target *Task) []*Task {
 
 // rearmPending 在**安全点重新求值**中断队列（设计 §4.3 / §5.2）。
 //
-// 为什么必须有这一步：中断只在 registerInterrupt 里被武装一次，而那一刻运行任务
-// 可能正在临界区（S_TOOL_EXEC / ONNX / CAS）或处于抢占冷却期，于是请求只能入队。
-// 若安全点不再回头看队列，它就永远等不到执行——只能等当前任务**自然结束**，
-// 这违背设计承诺的「临界区期间到达的抢占请求……在临界区结束后的第一个安全点
-// 重新求值」。可复现症状：WebUI 终止按钮连按两次，第二次（落在 2s 冷却窗内）
-// 入队后再也不会被求值，「终止」看起来没反应。
+// 为什么必须有这一步：中断只在 registerInterrupt 里被武装一次，而那一刻运行任务可能正在临界区（S_TOOL_EXEC / ONNX / CAS）或处于抢占冷却期，于是请求只能入队。
+// 若安全点不再回头看队列，它就永远等不到执行——只能等当前任务**自然结束**，这违背设计承诺的「临界区期间到达的抢占请求……在临界区结束后的第一个安全点重新求值」。
 //
 // 判定标准与 registerInterrupt **完全同一套**（canPreempt + 冷却 + 临界区闸门），
 // 因此不会凭空制造设计之外的抢占。
@@ -905,13 +881,6 @@ func removeTask(list []*Task, target *Task) []*Task {
 // 深度上界是**结构推论**（= 中断级数），不是配置项：安全点上的 canSuspend 已提前
 // 拦下超限情况，此处仅在竞态下兜底计数——绝不丢弃帧（帧丢了会丢副作用记录）。
 
-// SourceOf 从任务/帧里取一个**可辨识来源**，用于抢占日志与故障定位。
-//
-// 为什么必须记这个：此前 suspend/resume 只发事件不落日志（见
-// executeNewTask/resumeTask），于是生产上「我的任务被谁打断了」完全不可查——
-// 日志里只有 `interrupt from X` 和 `LLM request cancelled by preemption` 两行，
-// **看不到受害者是谁**。排查时只能按时间猜，把相邻的输入误认成凶手。
-//
 // 取静态注入源（evt.Source）而不是 evt.OutputChannel：前者回答「谁送来的」
 // （qq / homeagent-mail-bridge / timer / child/xxx），后者是回答要投到哪个通道，
 // 两者在多数场景下同名，但前者才是因果链上的那一环。
@@ -1108,8 +1077,6 @@ func (s *Scheduler) WaitSchedulerStopped(timeout time.Duration, name string) {
 		"one residual task may be under-reclaimed (Stop will fill in its terminal state)", name, timeout)
 }
 
-// pumpInbox 把 channel 里**已就绪**的输入搬进就绪队列（非阻塞）。
-//
 // 为什么不直接边收边执行：先把已到达的输入收进队列，选择函数才有意义——
 // M3 起抢占必然要看"队列里还压着什么"，而 channel 不是可枚举的结构。
 //
@@ -1139,9 +1106,6 @@ func (s *Scheduler) WaitSchedulerStopped(timeout time.Duration, name string) {
 // L4——否则同一个 panic 会自我放大成中断风暴，与“内核事件”应有的语义相反。
 
 // executeNewTask 执行一个**新建**任务，并做任务级 panic 隔离（不变量 I6）。
-//
-// 与改造前的差异（有意）：原 eventLoop 在 panic 后重启整个循环，
-// 现在一个任务的 panic 只丢弃该任务，调度器与其它任务不受影响。
 
 // resumeTask 从保存的现场继续一个被抢占的任务。
 //

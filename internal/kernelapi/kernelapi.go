@@ -1,10 +1,6 @@
 // Package kernelapi 是内核能力的**纯接口层**（叶子包）。
 //
-// ## 它解决什么（用户裁定 2026-11-17）
-//
-// > 注意解耦的目的是让其他模块在不 import 实现的前提下通过 import 接口进行调用
-//
-// > 现在内核明明提供了挂载公共类与共享数据的接口，为什么不通过接口解耦而是层层嵌合？
+// ## 它解决什么
 //
 // 在此之前，任何想用记忆/安全/插件/知识能力的模块都必须 import 那一个
 // **实现包**（`internal/memory`、`internal/security`、`internal/plugin`…），
@@ -83,28 +79,27 @@ const (
 	// ★ 它是**语义计算能力**，不是记忆（docs §3.4）。
 	//   记忆（图库/文档/文本日志）归主 agent；而"句 → 向量"
 	//   这个纯计算归内核设施 —— 否则每个类型各建一个 fastText 模型
-	//   （生产实测 50k 词 × 300 维，数百 MB）。
 	//
 	// ★ 与 FacMultimodal 同住 multimodal 模块：稠密空间（provider 为空时禁用）
 	//   与稀疏词嵌入（永远可用）是同一件事的两个档位。
 	FacEmbedder = "memory.embedder"
 	// FacONNX 是内嵌 ONNX 运行时（onnx 模块提供）。
 	FacONNX = "onnx"
-	// FacStageHost 是**阶段管道**（stage-host 模块提供）。
+	// FacStageHost 是**阶段管道**（plugin-host 模块提供，表由 plghost 内建并持有）。
 	//
-	// ★ 它**不含工具注册表**（2026-11-25 拆分）：工具登记归 FacToolReg。
-	//   原先两者住同一个类型，于是"工具表由谁产"永远讲不清。
+	// ★ 它**不含工具注册表**：工具登记归 FacToolReg。
 	FacStageHost = "stagehost"
-	// FacToolReg 是**插件工具登记簿**（tool-reg 模块提供）。
+	// FacToolReg 是**插件工具登记簿**（plugin-host 模块提供，表由 plghost 内建并持有）。
 	//
 	// ★ 分工：本设施只持有"名字 + schema + handler"（一个空容器）；
 	//   **执行**是 device 的能力（`DeviceFace.Execute`）—— 它按名字取本表
 	//   里的 handler 来跑，并叠加设备/插件授权、并发、超时、脱敏。
 	//   两者都属内核，谁也不持有谁。
 	FacToolReg = "tool.reg"
-	// FacPromptSections 是插件声明的系统提示词段（stage-host 模块提供）。
+	// FacPromptSections 是插件声明的系统提示词段（plugin-host 模块提供，
+	// 表由 plghost 内建并持有）。
 	FacPromptSections = "promptsec"
-	// FacPluginRegistry 是插件注册表（stage-host 模块提供）。
+	// FacPluginRegistry 是插件注册表（plugin-host 模块提供）。
 	FacPluginRegistry = "plugin.registry"
 	// FacPluginCatalog 是插件元数据缓存（plugin-host 模块提供）。
 	FacPluginCatalog = "plugin.catalog"
@@ -209,7 +204,6 @@ type GraphMemory interface {
 	// MigrateLegacyMediaEntities 把旧媒体实体迁移成原生块。
 	MigrateLegacyMediaEntities(resolve LegacyMediaResolver) (blocks, entities int, err error)
 
-	// EnterSceneWithHint 走「主动声明 + 被动涌现」两条路得到本轮场景。
 	EnterSceneWithHint(sig model.Situation, declaredKeys []string) (model.TurnScene, error)
 	// DecaySceneRefs 按半衰期衰减场景引用。
 	DecaySceneRefs(halfLife time.Duration, floor float64) (int, error)
@@ -352,7 +346,7 @@ type MultimodalSpace interface {
 
 // ───────────────────────── 事件总线 ─────────────────────────
 
-// EventBus 是内核事件总线的**消费面**（2026-11-17 第⑥次裁定）。
+// EventBus 是内核事件总线的**消费面**。
 //
 // ★ 它是**安全模块注册的代理面**，不是裸总线的形状：
 //
@@ -401,8 +395,6 @@ type EventDispatchSink interface {
 	SetDispatcher(d EventDispatcher)
 }
 
-// ★ 已删 `GraphMemoryOpener`（2026-11-20 用户裁定）。
-//
 // 它曾是"子 agent 自己开图库视图"的装配面（OpenReadOnly / OpenLight /
 // Close / ExportTriples / LightCommon / LightTemp）。按 docs §6.4，子 agent
 // 的图记忆能力**只能**经主 agent 注册的 `graph_*` 槽内工具获得 ——
@@ -439,7 +431,7 @@ type SecurityGate interface {
 	// ScanContentForAgent 做内容审查，返回命中、是否阻断、替换文本。
 	ScanContentForAgent(agentID string, isChild bool, ins model.Inspection, text string) ([]model.Finding, bool, string)
 	// ReleaseOutputs 撤销授权声明（销毁时调，防同名重建继承旧授权）。
-	// ★ 输出/设备通道授权已**整体搬出安全模块**（2026-12-07 用户裁定）：
+	// ★ 输出/设备通道授权已**整体搬出安全模块**：
 	//   表与判定都归 device（与"有哪些通道"同层）。SecurityGate 不再有
 	//   DeclareOutputs / ReleaseOutputs / CheckOutput —— 那会让 security
 	//   反过来持有 device，形成双向耦合。
@@ -454,7 +446,7 @@ type SecurityGate interface {
 	Archive(dataDir, path string) (archived bool, err error)
 	// ClampPriority 把注入方声明的中断级别**收到允许的范围**。
 	//
-	// ★ 这是一个**授权**判定，不是调度判定（用户裁定 2026-11-18）：
+	// ★ 这是一个**授权**判定，不是调度判定：
 	//   L4 是"只有编译期内置插件可声明"的级别；外部插件/普通来源拿到它
 	//   就能抢占全部执行且父无从分辨来源。所以夹取必须发生在**注入路径**
 	//   （闸门这一侧），而不是让每个 agent 在投递时各夹一次 ——
@@ -469,7 +461,7 @@ type SecurityGate interface {
 	Store() SecretStore
 	// ScrubLog 清洗要写进日志的文本（**日志脱敏的唯一入口**）。
 	//
-	// ★ 为什么在安全模块而不是调用方（用户裁定 2026-12-04）：
+	// ★ 为什么在安全模块而不是调用方：
 	//   脱敏是安全职责。调用方各自拼一遍，等于"哪些内容不能落盘"这条
 	//   策略有多个实现者，漂移不会被审计看到。
 	//
@@ -514,7 +506,7 @@ type ToolGrantWriter interface {
 //
 // ★ registry.Instantiate 把 arg 里的授权直接交给它 —— 一处收口，
 //
-//	五个 agent 类型都不参与授权搬运（AgentConfig.AllowedOutputs 已删）。
+//	五个 agent 类型都不参与授权搬运。
 type OutputGrantWriter interface {
 	DeclareOutputs(agentID string, channels []string, isChild bool)
 	ReleaseOutputs(agentID string)
@@ -567,13 +559,13 @@ type PluginHost interface {
 
 	// PluginOfChannel 返回注册某 IO 通道的插件名（未登记 ⇒ ""）。
 	//
-	// ★ IOManager 不再持有插件归属（2026-12-03 用户裁定）：
+	// ★ IOManager 不再持有插件归属：
 	//   "谁注册了这条通道"是 plghost 的事实，要问就经本方法问。
 	PluginOfChannel(channel string) string
 
 	// ChannelDecls 返回**全部通道声明**（device 拉取后自己建 IOManager 的表）。
 	//
-	// ★ 这是 plghost → device 的唯一数据流方向（2026-12-03 用户裁定）：
+	// ★ 这是 plghost → device 的唯一数据流方向：
 	//
 	//	plghost 只记"插件注册了什么"（声明）
 	//	device 经虚拟插件管理器**拉**声明，自己往 IOManager 建表
@@ -691,11 +683,7 @@ type SyncState interface {
 // （只 import stdlib），所以这里不需要再抽一层（多一层只会多一份漂移风险）。
 type IO = agentIO.IOManager
 
-// ★ `ToolHost` 别名已删（2026-11-30）—— 它唯一的使用者是 `device.Runtime`，
-// 而那个类型本身也已删（"内核把数据面推给 agent"那个方向的产物）。
 // 现在 device 持有真实表，基座从 `FacDevice` 拉自己的虚拟视图。
-//
-// 同理已删：`DeviceSurface` / `DeviceMounter`（`MountDevice` 零调用）。
 
 // ───────────────────────── 取用辅助 ─────────────────────────
 
@@ -758,10 +746,10 @@ type PromptSections interface {
 // 安全模块**不能** import `internal/agent/agent`（那是把墙焊到基座上），
 // 而它需要知道"这个 agent 被授权了什么"。所以：
 //
-//	internal/kernelapi/model   AgentFacts / AgentRecord（纯数据）
+//	internal/kernelapi/model   AgentRecord
 //	internal/kernelapi         AgentIndex（只读接口，本类型）
-//	内核（Group 0 之后的装配）  AgentRegistry 实现，Provide(FacAgentIndex, …)
-//	kernelmod/security         Requires(FacAgentIndex)，Runtime 持只读句柄
+//	内核（agent 模块装配）      AgentRegistry 实现，Provide(FacAgentIndex, …)，推注给 security/device
+//	kernelmod/security         经 SetAgentRegistry 持有记录表（运行期判定用）
 //
 // ## 契约（改语义就是改安全行为）
 //
@@ -771,9 +759,6 @@ type PromptSections interface {
 type AgentIndex interface {
 	// Present 报告某 agent 是否有记录（存活或已知）。
 	Present(agentID string) bool
-	// ParentOf 返回某 agent 的父（用户裁定 A：**"谁是子"这个事实留在内核
-	// 唯一来源**，不让调用方声明、也不由消费方猜）。
-	//
 	// ok=false 表示：该 agent 无记录，或它是根实例（没有父）。
 	// 调用方必须把这两种情况归一处理 —— "没有父"与"查不到"在这里是同一种
 	// 拒绝理由：**这个目标不由你管辖**。
@@ -801,7 +786,7 @@ type AgentRegistry interface {
 //	就不会出现"登记表接了、闸门没接"这种半装状态。
 //
 // 语义：nil = 该部署没有记录表（裸 agent / 裁剪版内核）⇒ 调用方跳过登记，
-// 判定侧 fail-open（与改造前逐字一致）。
+// 判定侧 fail-open。
 func AgentRegistryOf(g SecurityGate) AgentRegistry {
 	if g == nil {
 		return nil
@@ -835,15 +820,6 @@ type DeviceFace interface {
 
 	// ── 插件面 ──
 
-	// ★ `Plugins() PluginHost` **已删**（2026-12-03，用户裁定）：
-	//
-	//	「为什么 agent 会直接持有插件管理器本体？」
-	//
-	//	把管理器本体交出去，上层就能拿它做任何事（枚举插件、改授权、启停），
-	//	而 device 面存在的意义就是**只回答它该回答的问题**。
-	//
-	//	需要"这个插件在本实例可见吗" ⇒ `PluginVisible(name)`；
-	//	需要"这条通道是谁注册的" ⇒ 通道的 `Plugin` 字段（device 已经填好）。
 	PluginVisible(name string) bool
 
 	// ── 出站：设备与通道 ──
@@ -878,10 +854,7 @@ type DeviceFace interface {
 	OrphanChannel(name string) error
 	// RestoreChannel 是**回滚专用**：把通道归属恢复到"我改之前的样子"。
 	//
-	// ★ 为什么不能复用 AssignChannel / OrphanChannel：那两个是**授权授予**
-	//   （只能给本人或我的子），而回滚是**撤销我刚做的授予**、恢复到原状
-	//   （原归属可能是任何实例）。用授予语义做回滚必然被身份门禁拒 ——
-	//   真缺陷。
+	// ★ 为什么不能复用 AssignChannel / OrphanChannel：那两个是**授权授予**（只能给本人或我的子），而回滚是**撤销我刚做的授予**、恢复到原状（原归属可能是任何实例）。
 	//
 	// 门禁是精确的：**只有"当前归属是我的子（或我）"才允许恢复** ——
 	//   即"我刚把它划出去"，此刻撤销是正当的。别人持有的通道仍拒。

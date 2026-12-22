@@ -13,12 +13,6 @@ import (
 
 // 拆解产物的落库形态：句子 + 文本块 + 结构边。
 //
-// 为什么不是 entities/relations（本会话最初的错误做法）
-// --------------------------------------------------
-// 三元组在图里的正确形态是【节点】【关系边】【节点】，而节点已从纯文本实体
-// 升级为带 vector/fingerprint/modality 的 memory_blocks（46f833c）。把拆解
-// 结果 Commit 成 entities 是把新产出灌进正在退场的旧形态。
-//
 // 端点 kind 的既有设计（block.go:175 validGraphNodeKind）：
 //
 //	block / entity / sentence / document
@@ -42,7 +36,7 @@ type BlockPayload struct {
 
 // FieldBlock 是一个字段块：**所属主语** + 维度名 + 原样值。
 //
-// ★ Subject 不能省（实测踩出来的）：一句多主语时
+// ★ Subject 不能省：一句多主语时
 // 「admin服务端口8861·billing服务端口8499·oauth服务端口8271」
 // 会拆出三条同维度不同值的字段：
 //
@@ -91,11 +85,6 @@ func (e *Extractor) Blocks(ctx context.Context, record string) (*BlockPayload, e
 // 把记录写回队列下次重试），随机 ID 会让每次重试都产生一批新块，
 // 同一句记忆在库里堆成 N 份。内容派生 ID 配合 PutMemoryBlocks 的
 // ON CONFLICT 语义天然幂等。
-//
-// ★ subject 必须参与 ID 派生：三个服务的端口
-// 「admin服务端口8861·billing服务端口8499」若不含 subject，
-// 「端口=8861」与另一个主语的「端口=8861」会撞成同一个块 ——
-// 那是静默的数据丢失（后者被覆盖，且不会有任何报错）。
 func BlockID(sentence, subject, dimension, value string) string {
 	h := sha256.Sum256([]byte(sentence + "\x00" + subject + "\x00" +
 		dimension + "\x00" + value))
@@ -129,7 +118,7 @@ func (f FieldBlock) ToMemoryBlock(sentence string) memory.MemoryBlock {
 	// ★ 主语必须进文本（不只是进 BlockID）：向量是基于 text_content 算的，
 	// 「billing服务 端口=8499」能被「billing 服务的端口是多少」召回，
 	// 而只有「端口=8499」的那个块召回不到 —— 三个服务的端口同维度时
-	// 光靠维度+值无法区分归属（实测形态见 FieldBlock 的注释）。
+	// 光靠维度+值无法区分归属。
 	//
 	// 分隔符用 '|'（不在维度名/值/主语的字符集里）：维度名已受控词表归一
 	// 不含 '|='，主语是实体名同样不含。而文本只有一个 '=' 时
@@ -209,9 +198,6 @@ func WritePayload(ctx context.Context, g *memory.GraphDB, payload *BlockPayload,
 	//
 	// 之前：先写 sentences 行，再 sentence --contains--> block
 	// 现在：SentenceBlock → 原句块 --contains--> 字段块
-	//
-	// 两者对召回完全等价（召回只看字段块），差别在退场路径：
-	// 前者要保留 sentences 表，后者删掉即可。
 	src := SentenceBlock(payload.Sentence)
 	if err := g.PutMemoryBlocks([]memory.MemoryBlock{src}); err != nil {
 		return 0, fmt.Errorf("distill: put sentence block: %w", err)

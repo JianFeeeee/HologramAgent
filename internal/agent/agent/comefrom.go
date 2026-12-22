@@ -3,13 +3,10 @@ package agent
 // 工具调用帧的**来源标识**（`comefrom`）：让插件能精确判定
 // "这次工具调用是谁发起的"，而不是只看"输入来自哪个通道"。
 //
-// ## 为什么必须加这个（真实故障，2026-10-16 现场实证）
+// ## 为什么必须加这个
 //
 // 现象：驻留子 `dev-br-jianf-NextAgent-fix_abs-path` 自报 running 但**零产出**，
 // 那一轮所有工具被权限策略挡下。它自己的处理表原文：
-//
-//	本轮所有需要的工具都被权限策略挡下了，实测被拒的有：
-//	- cmd_run —— 无法进入工作目录、无法看 git 状态
 //
 // 日志实证（同一时段，09:21:25~09:21:40）：
 //
@@ -18,8 +15,6 @@ package agent
 //	[agent] executing tool: files_ls ...
 //	[proc] qq stage before_toolcall 改写了 1 个字段
 //	（而同一时段父 main 的工具调用**有 result**，驻留子的**零 result**）
-//
-// ## 根因
 //
 // 通道插件的权限门是 `StageScopeGlobal` —— 它对**所有 agent** 的每一轮都生效。
 // 而它手里只有"输入来源"（`Extra["input_source"]`），**没有"执行者是谁"**：
@@ -37,9 +32,6 @@ package agent
 //	comefrom == "user"    该调用代表**用户请求**在系统边界上发起 ⇒ 走用户权限模型
 //	comefrom == "internal" 该调用是 agent 体系内部的（委派/转投/自主续跑）
 //	                       ⇒ 不套"用户白名单"；是否放行由插件按自身策略决定
-//
-// 缺省（键不存在）时插件应**按旧行为**处理（= "user" 语义）：
-// 这条是为了不破坏已发布的插件 —— 它们不认识这个键，行为必须逐字不变。
 //
 // ## 为什么放 Extra 而不是给 StageContext 加具名字段
 //
@@ -86,9 +78,7 @@ func StampComeFrom(extra map[string]interface{}, v string) {
 //	根 agent（无 parentID）⇒ user     它才是用户请求的落点
 //
 // 为什么不去看 `input_source`：来源通道说明"消息从哪来"，不说明"谁在执行"。
-// 父处理 QQ 消息时来源是 qq（user）；把这条工作转投给驻留子后，
-// 驻留子的来源标签**仍是 qq**（转投刻意保留原事件），但执行者变了。
-// 只看来源必然判错 —— 这正是本缺陷的成因。
+// 父处理 QQ 消息时来源是 qq（user）；把这条工作转投给驻留子后，驻留子的来源标签**仍是 qq**（转投刻意保留原事件），但执行者变了。
 func (a *Agent) ComefromForAgent() string {
 	if a == nil {
 		return comeFromUser

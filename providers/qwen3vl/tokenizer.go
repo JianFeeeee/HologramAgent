@@ -7,12 +7,7 @@
 //
 // 与上游（HuggingFace tokenizer.json 的 Rust 实现）对齐时的两处坑：
 //
-//  1. pre_tokenizer 正则里的 `\s+(?!\S)` 是**负向前瞻**，Go 的 RE2 不支持
-//     lookaround。该分支只在「空白一直延伸到串尾」时命中，而此时贪婪的
-//     `\s+` 会匹配完全相同的区间，所以直接删掉该分支即为等价改写。
-//  2. Go 的 `\s` 只覆盖 ASCII，而 Rust regex 的 `\s` 是 Unicode
-//     `\p{White_Space}`。不换成 \p{White_Space} 的话，全角空格、NBSP、
-//     行分隔符等的切分点会与上游不一致。
+// 1. pre_tokenizer 正则里的 `\s+(?!\S)` 是**负向前瞻**，Go 的 RE2 不支持lookaround。
 package qwen3vl
 
 import (
@@ -139,9 +134,6 @@ func (t *Tokenizer) VocabSize() int { return len(t.vocab) }
 // DecodeOne 把单个 token id 反解成文本片段。
 //
 // 生成侧（providers/qwen3vlgen）需要它把 argmax 出来的 id 还原成文本。
-// 本包此前只做正向编码（embedding 侧从不需要解码），词表是 map[string]int，
-// 反向要用它自建的 idToToken 表 —— 不能靠遍历 vocab（那样顺序不确定，
-// 而生成输出必须逐 token 确定）。
 func (t *Tokenizer) DecodeOne(id int) string {
 	if s, ok := t.idToToken[id]; ok {
 		return decodeBytes(s, t.byteEnc)

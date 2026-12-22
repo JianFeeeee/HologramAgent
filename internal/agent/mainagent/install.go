@@ -23,7 +23,7 @@ import (
 // ★ 这些服务（图记忆 / 冷文档 / 文本记忆 / 变更追踪 / 多模态）
 //
 //	**是主 agent 自己的实现**，由 `services.Install` 自己创建并持有，
-//	不再由内核填进 AgentConfig（2026-11-20 迁移）。
+//	不再由内核填进 AgentConfig。
 func installState(m *Module, cfg agent.AgentConfig) {
 	if m == nil || m.a == nil {
 		return
@@ -42,7 +42,7 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	// 类型侧只经基座 syscall 使用。主 agent 的私有服务需要持有它们，
 	// 是因为记忆面（索引器 / 文档库 / 跨模态召回）要传给自己的实现。
 	st.sem = m.a
-	// ★ 服务来源有两条（2026-11-20 起**都不经 AgentConfig**）：
+	// ★ 服务来源有两条：
 	//
 	//	① 显式注入：探针 / 独立工具 / 判定标准用 `InjectServices(...)` 挂上来
 	//	② 生产：由本类型自己装配（`services.Install`）
@@ -82,8 +82,6 @@ func installState(m *Module, cfg agent.AgentConfig) {
 			}
 		}
 	}
-	// ★ 稠密空间的接线（原在基座的 `install_context.go`，随阶段 6 删文件一起丢失）。
-	//
 	// 三处都要接，缺一个就是一类静默降级：
 	//   ctx         L1 事件裁剪/页剔除/冷召回估算的余弦
 	//   indexer     场景召回的相关性排序（缺它退回"时间倒序"，rt 标签霸榜）
@@ -100,14 +98,11 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	}
 
 	// ★ 基座的面：直接问基座要（它是挂载点，不是配置字段）。
-	//   ⚠️ `st.stageHost` 已删（2026-11-30）：它装的是**全量**阶段管道，
-	//   而实例裁剪发生在虚拟面上。需要判"有没有插件面"时用
-	//   `m.hasPluginSurface()`；需要跑阶段时用 `m.a.RunStage(...)`。
 	st.pluginReg = m.a.PluginHost()
 	st.pluginDir = m.a.PluginDirPath()
 	// ★ 人格是**配置项**（`core.agent.personal_prompt`），由基座的配置读面
 	//   `a.Cfg()` 提供 —— 与 DistillInterval / MaxContextSize 等其他配置项
-	//   完全同一形态（用户裁定 2026-12-05）。
+	//   完全同一形态。
 	//
 	//   人格文件 `<DataDir>/personal/personal.md` 优先于配置项（现场改文件
 	//   立刻生效，运维实际用法）。两者都没有 ⇒ 无人格段。

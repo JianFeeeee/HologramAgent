@@ -1,6 +1,6 @@
 package rtchild
 
-// intercept.go —— **rt 自己的**输入分拣（用户裁定 2026-11-20）。
+// intercept.go —— **rt 自己的**输入分拣。
 //
 // ## rt 的语义与另外两类根本不同
 //

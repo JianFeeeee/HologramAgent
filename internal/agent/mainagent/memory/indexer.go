@@ -21,12 +21,8 @@ type Indexer struct {
 	trained  bool
 	recalled map[string]bool // 已通过工具调用显式召回的实体名，自动注入时跳过
 
-	// recalledOrder 记录 recalled 的插入顺序，用于超限时按 FIFO 淘汰。
 	recalledOrder []string
 
-	// 增量同步状态：运行中新增的实体此前要等下一个归档心跳（Indexer.Sync）
-	// 才进向量索引，在那之前只能靠关键词路命中——"刚记住的东西过一会儿才想得
-	// 起来"就是这么来的。这里记下上次同步的实体数，召回前发现数量变了就补一次。
 	lastSyncCount int
 	lastSyncAt    time.Time
 
@@ -55,9 +51,7 @@ const retrainInterval = 30 * time.Second
 
 // maxRecalledEntities 是「已召回实体」去重集的上限。
 //
-// 无上限时它只增不减：进程活得越久，被永久跳过的实体越多，自动注入
-// 越来越「沉默」——一个只在长跑进程里才暴露的隐蔽退化。超限后淘汰最旧的
-// 名字（允许重新注入），而不是丢弃整个集合。
+// 无上限时它只增不减：进程活得越久，被永久跳过的实体越多，自动注入越来越「沉默」——一个只在长跑进程里才暴露的隐蔽退化。
 const maxRecalledEntities = 1024
 
 func NewIndexer(db *GraphDB) *Indexer {
@@ -116,8 +110,6 @@ func (idx *Indexer) Sync() error {
 	}
 
 	if len(names) == 0 {
-		// 没有实体也是一次成功的同步：记下基线，否则 syncIfStale 会在
-		// 「基线还停在旧值」与「本轮无实体」之间反复误判、每 30s 重跑一次。
 		idx.lastSyncCount = 0
 		idx.lastSyncAt = time.Now()
 		return nil
@@ -151,14 +143,7 @@ func (idx *Indexer) syncIfStale() bool {
 	if idx.db == nil {
 		return false
 	}
-	// ★★ 基线改数**块**（2026-10-04）
-	//
-	// 原来数旧表 entities —— 而旧表双写已停，那张表不再增长
-	// ⇒ count 恒为 0 ⇒ expected 恒为 0 ⇒
-	//    **首次 syncIfStale 也判成「无需同步」**
-	// ⇒ 索引永远不建立，而没有任何报错。
-	//
-	// 实测发现。
+	// ★★ 基线改数**块**
 	//
 	// ★ 口径与 Sync 保持一致：Sync 走「无关键词全量召回」，
 	//   实体数被 maxFullRecallEntities 封顶。
@@ -264,12 +249,7 @@ func (idx *Indexer) BuildContextInScene(userInput string, scenes []string) *Inje
 		Relations: nil,
 	}
 	if sceneRecall != nil {
-		// ★ 场景召回按**块向量余弦**排序并设下限（2026-10-27 现场）。
-		//
-		// RecallByScene 的排序是「场景权重 → 时间倒序」，与本轮 query 无关：
-		// 老图库里 `rt 标签 / rtchild / inputch` 这类历史事实常年霸榜，
-		// 每轮都灌同一批无关三元组（实测 1833 字符里九成是它们），
-		// 真正刚聊的内容一句没有 —— 模型"忘事"就是这样产生的。
+		// ★ 场景召回按**块向量余弦**排序并设下限。
 		//
 		// 块里本就存着向量，所以相关性只是一次余弦比较（不建额外索引）。
 		// 措辞零字面重合但语义相近的场景记忆仍然会被召回（既有约定要求。
@@ -357,9 +337,7 @@ func (idx *Indexer) FormatContext(ctx *InjectedContext) string {
 
 	var b strings.Builder
 
-	// 场景记忆排在前面：它们是**带条件的规则**（在什么场面下该怎么做），
-	// 对行为的约束强于“话题相关的实体名”。也正因为带有触发条件，
-	// 它们的正确性不依赖本轮措辞是否命中了字面。
+	// 场景记忆排在前面：它们是**带条件的规则**（在什么场面下该怎么做），对行为的约束强于“话题相关的实体名”。
 	if len(ctx.SceneRelations) > 0 {
 		b.WriteString(fmt.Sprintf("【场景记忆 %s】\n", strings.Join(ctx.Scenes, ", ")))
 		for i, rel := range ctx.SceneRelations {
@@ -430,10 +408,6 @@ func (idx *Indexer) FormatContext(ctx *InjectedContext) string {
 }
 
 // sceneRelevanceFloor 是场景关系的余弦下限。
-//
-// 0.20 的依据：多模态空间下同一段对话内的话题相关短语通常 ≥0.35，
-// 而跨主题（rt 设计 vs 平板闲聊）实测多在 0.1 以下；0.20 夹在中间，
-// 既不会把"换了个说法"的真记忆挡在门外，也不会让长期霸榜的旧事实混进来。
 const sceneRelevanceFloor = 0.20
 
 // rankSceneRelationsByVector 用 query 向量给场景关系打分并截断。
@@ -632,10 +606,6 @@ func buildIndexSummary(entities []Entity) string {
 	b.WriteString(fmt.Sprintf("关联 %d 个记忆实体", len(entities)))
 
 	// 「高频」必须真的按提及次数排。
-	//
-	// 此前取的是 entities[0..2]，也就是 Recall 的返回顺序（旧实现下等于建表
-	// 顺序），却写着"高频"两个字：给模型的暗示是"这几条最重要"，实际是
-	// "这几条建得最早"。名不副实的标签比没有标签更坏——它会稳定地误导。
 	byMentions := make([]Entity, len(entities))
 	copy(byMentions, entities)
 	sort.SliceStable(byMentions, func(i, j int) bool {

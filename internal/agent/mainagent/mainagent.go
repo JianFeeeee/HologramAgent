@@ -1,15 +1,4 @@
-// Package main 是**主 agent 类型模块**（用户裁定 2026-11-17）。
-//
-// ## 用户原话
-//
-// > 「同时每个 agent 都有对应的实例化调用，没有被调用就没有这个 agent 的实例，
-// >    内核启动后自动实例化一个主 agent」
-//
-// > 「有一个 agent 基类，主 agent 与不同子 agent 是这个基类的派生。
-// >    注意是通过组合实现，而非继承。」
-//
-// > 「不是说了采用回调注册的形式吗，agent『基类提供基础字段与阶段，各个子 agent
-// >    （含主 agent）各自挂载各自的回调函数』」
+// Package main 是**主 agent 类型模块**。
 //
 // ## 本包做什么
 //
@@ -54,8 +43,7 @@ func init() {
 //
 // ★ `Construct` 是**唯一**造主 agent 实例的路径（与 admin_child 创建子
 //
-//	agent 同一条路）。此前它是另一个函数 `New` + 第二张类型表
-//	（`agent.typeRegistry`），两张表各登记一份 —— 那正是被删的形态。
+// agent 同一条路）。
 func mainDescriptor() registry.Descriptor {
 	return registry.Descriptor{
 		Meta: registry.Meta{
@@ -76,7 +64,7 @@ func mainDescriptor() registry.Descriptor {
 			if err != nil {
 				return "", err
 			}
-			// ★ 人格不走装配料（2026-12-05）：它是**配置项**
+			// ★ 人格不走装配料：它是**配置项**
 			//   `core.agent.personal_prompt`，与 DistillInterval / MaxContextSize
 			//   等所有配置项同一形态 —— 由本类型经基座的配置读面 `a.Cfg()` 自取
 			//   （见 installState → loadPersonality）。装配点不再往 arg 里塞
@@ -94,9 +82,6 @@ func mainDescriptor() registry.Descriptor {
 			return "", fmt.Errorf("main: 宿主不接受根实例（%T）", host)
 		},
 		// Initialize：与其余三个内置类型**同一条路子**（由 registry.Instantiate 调）。
-		//
-		// ★ 此前它在 `New()` 里自己调 —— 于是主 agent 有两条装配路径
-		//   （New 内手调 + 内核 Instantiate），子 agent 只有一条。
 		Initialize: func(instance any) error {
 			a, _ := instance.(*agent.Agent)
 			if a == nil {
@@ -125,18 +110,13 @@ func New(cfg agent.AgentConfig) (*agent.Agent, error) {
 	carriers.Store(a, pre)
 	h := a.Hooks()
 
-	// ── 已删：Loop 槽位（docs §0.3）──
-	//   基座不认识帧，所以没有"驱动一帧"的槽位。本类型的循环在
-	//   Runtime.Start 里自己起（见 runtime_main.go 的 StartMainRuntime），
-	//   帧推进在本包 task.go。
-
 	// Tool execution is provided by the base/kernel boundary and is not a
 	// registered type callback.
 
 	h.Runtime = agent.RuntimeHooks{
 		Initialize: func(a *agent.Agent) error { return InitRuntime(a) },
-		// ★ 恢复回调：内核把本实例的工作目录交过来（用户裁定 2026-11-19）。
-		//   主 agent 要恢复的是**上下文现场**（上一轮聊到哪、哪些页被剔过）。
+		// ★ 恢复回调：内核把本实例的工作目录交过来。
+		//   主 agent 要恢复的是**上下文现场**。
 		Restore: func(a *agent.Agent, dir string) error { return Wrap(a).RestoreContext(dir) },
 		Start:   func(x *agent.Agent) { Wrap(x).StartMainRuntime() },
 		Stop:    func(x *agent.Agent) { Wrap(x).StopMainRuntime() },
@@ -151,7 +131,7 @@ func New(cfg agent.AgentConfig) (*agent.Agent, error) {
 
 	a.SetHooks(h)
 
-	// ★ **不在这里调 Initialize**（2026-11-25）：
+	// ★ **不在这里调 Initialize**：
 	// 它由 `registry.Instantiate` 统一在 construct 之后调，与其余三个
 	// 内置类型、插件类型同一条路径。主 agent 没有第二条装配路径。
 	return a, nil
@@ -160,7 +140,7 @@ func New(cfg agent.AgentConfig) (*agent.Agent, error) {
 // ── 主 agent 的回调全部来自 standard（组合，不重复实现）──
 
 // 说明：这里不再各写一份实现，直接取 standard 的函数值 —— 那是
-// 「类型模块**组合**标准实现」的落点（用户裁定：组合而非继承）。
+// 「类型模块**组合**标准实现」的落点。
 
 const ComeFrom = "user"
 
@@ -188,11 +168,7 @@ func InitRuntime(a *agent.Agent) error {
 
 	// ── 槽位 5：上下文管理（主 agent = **策略裁剪型**，本包实现）──
 	//
-	// ★ 装在这里而不是 `New`（2026-11-28）：四个内置类型统一在
-	//   `Initialize` 里装上下文钩子。改造前 main 是唯一在 `New()` 里装的，
-	//   于是只跑 `Initialize` 的装配点读到的策略全是 nil —— 那正是本仓
-	//   "机制存在、接线没生效"的形态（判定标准当场抓到 rt/worker 缺失的那批
-	//   是同一类问题）。
+	// ★ 装在这里而不是 `New`：四个内置类型统一在`Initialize` 里装上下文钩子。
 	//
 	// overflow 的三件（阈值 1.25、恢复预算 2、"frame/水页"判定、剔除顺序、
 	// 记账）全是**主 agent 自己的上下文哲学**。驻留子整窗不裁、rt 滑窗、
@@ -212,27 +188,19 @@ func InitRuntime(a *agent.Agent) error {
 	cfg := a.Config()
 	// ★ 内核侧实例管理器（管理本内核下全部子 agent）。
 	//
-	// 装在这里而不是在 `New` 里：它是**主 agent 作为内核宿主**时才需要的东西
-	// （子 agent 自己不是任何实例的宿主）。用户裁定 2026-11-18：
-	// 「创建子 agent 执行在主 agent？不应该在内核吗？」—— 归属是内核，
-	// 而内核在装配图上就是主 agent 这一层。
-	// 上下文实现由**类型**在这里建（路径来自内核分配的实例目录）。
+	// 装在这里而不是在 `New` 里：它是**主 agent 作为内核宿主**时才需要的东西（子 agent 自己不是任何实例的宿主）。
 	mm.OpenContext()
 	// ★ 顺序要紧：调度循环一起来就读 m.sched（`pumpInbox` 先用 `HasRoom`）。
-	//   先装调度器再起循环，否则有一个 nil 窗口（实测 panic）。
+	//   先装调度器再起循环，否则有一个 nil 窗口。
 	mm.InstallScheduler()
-	// ★ 不在这里起运行期：Initialize 只**装配**，Start（Runtime.Start 钩子）
-	//   才起循环与恢复。曾经在这里调 StartMainRuntime，后果是
-	//   `Instantiate` 就恢复了子 agent —— 于是"重启恢复"这件事在装配期
-	//   已经发生，调用方再调一次只会得到"已存在 ⇒ 0 个"（判定标准当场抓到）。
+	// ★ 不在这里起运行期：Initialize 只**装配**，Start（Runtime.Start 钩子）才起循环与恢复。
 	installState(mm, cfg)
-	// NormalizeNilServices 已删：谁注入谁归一（装配侧的事）
 	mm.InjectSecretStore()
 	// ★ 内置工具族的执行面由**本类型**注入（基座不认识任何工具族）。
 	//   装配点不再替所有类型装一份（那会让"加一种类型"要回来改装配点）。
 	mm.InstallBuiltinToolProvider()
 	// ★ 通用扩展槽（docs §6）：**只有被选中为主 agent 的类型才注册**。
-	//   这里交出的是图记忆能力（graph_open/recall/commit/close/export）——
+	//   这里交出的是图记忆能力——
 	//   子 agent 从此不需要认识本包的 GraphDB / LightMemory。
 	if err := a.RegisterExtSlot(mm.graphSlotTools()); err != nil {
 		return fmt.Errorf("main: 注册扩展槽失败: %w", err)

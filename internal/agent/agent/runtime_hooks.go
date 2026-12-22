@@ -2,7 +2,7 @@ package agent
 
 // runtime_hooks.go —— 槽位表的**局部改写**工具。
 //
-// ★ 为什么需要它：`SetHooks` 是**整体覆盖**（装配期语义，用户裁定过）。
+// ★ 为什么需要它：`SetHooks` 是**整体覆盖**。
 // 类型模块在装配点挂完自己的槽位后，运行期要补一个 Runtime 时，
 // 直接 SetHooks 会把已挂的 security/上下文策略全清空。
 //

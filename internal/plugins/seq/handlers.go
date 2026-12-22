@@ -136,11 +136,7 @@ func filepathToSlash(p string) string { return strings.ReplaceAll(p, `\`, "/") }
 // marshalGroups 把 groups 参数（[]interface{}）序列化为 JSON 文本。
 // marshalGroups 把 groups 参数（[]interface{}）序列化为 JSON 文本。
 //
-// ⚠️ name **必须**一起放进文档：Parse 要求 name 非空，而调用方传的 name
-// 在参数顶层。此前这里只包 groups，于是**传参方式完全不可用**
-// （"序列缺少 name"）—— 而下面的 `if seq.Name == ""` 回落分支是死代码。
-// 这是端到端 e2e（真实调用链）抓出来的：直接构造 *Sequence 的单元测试
-// 不经过这条路径，所以只有走完整链路才发现。
+// ⚠️ name **必须**一起放进文档：Parse 要求 name 非空，而调用方传的 name在参数顶层。
 func marshalGroups(name string, raw interface{}) ([]byte, error) {
 	arr, ok := raw.([]interface{})
 	if !ok {
@@ -447,9 +443,6 @@ func renderGroupResult(res GroupResult) string {
 // renderSlot 渲染一个变量槽的值。
 //
 // ⚠️ 截断**必须显式标注**（方案 B：只统计不静默裁剪）。
-// 我此前在这里写了裸 truncate(…, 160) —— 那正是本仓反复吃亏的
-// 「静默降级」：模型拿到 160 字的残缺值却**不知道**后面还有内容，
-// 会基于残缺数据下结论（曾真实发生，端到端 e2e 抓出）。
 //
 // 行为：≤ slotDisplayLimit 时给全；超过时给前段 + 显式的「已截断，共 N 字」。
 // 标注让模型能自己决定是否改用更窄的查询重取。
@@ -464,7 +457,4 @@ func renderSlot(v interface{}) string {
 }
 
 // slotDisplayLimit 是变量槽的单条显示上限。
-//
-// 它**只影响展示**，不影响执行：槽里存的始终是完整值（模型可在本轮内
-// 通过条件表达式读到完整内容）。截断仅为控制**回填文本**的长度。
 const slotDisplayLimit = 160

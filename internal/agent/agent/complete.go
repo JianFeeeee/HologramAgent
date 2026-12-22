@@ -38,7 +38,7 @@ func (a *Agent) CompleteLLMNoRetry(ctx context.Context, req *agentAPI.Completion
 
 // completeLLM 是两条补全入口的唯一实现。
 func (a *Agent) completeLLM(ctx context.Context, req *agentAPI.CompletionRequest, noRetry bool) (*agentAPI.CompletionResponse, error) {
-	// ★ 所有返回都经 `PushLLMFinal` 出去（用户裁定 2026-11-27）：
+	// ★ 所有返回都经 `PushLLMFinal` 出去：
 	//   `on_llm_call` 阶段由**基座**在设施入口触发，携带 agent 标识把响应
 	//   推给插件（webui 这类客户端据此流式展示）。类型不需要、也不该
 	//   自己再触发一次 —— 那条路 rtchild/worker 从不走。

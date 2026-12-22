@@ -4,24 +4,10 @@ package kit
 //
 // ## 为什么从 StageHostType 里拆出来
 //
-// 用户裁定 2026-11-25：
-//
-//	「tool 应该是一个独立的模块，与 stagehost 在内核通过 kstate 协作」
-//	「tool 和 stagehost 耦合是什么意思」
-//
-// 此前 `StageHostType` 一个类型同时是三样东西：
-//
-//	阶段管道     RegisterStage / RunStage / stages
-//	工具登记簿   RegisterTool / tools / toolDefs / ToolDef / ExecuteTool
-//	凭证回填     SetSecretStore / FillMap
-//
 // 它们唯一的共同点是"插件注册进来的东西"，而不是同一种能力：
 //
 //	阶段管道  跑的是"某一轮的前置/后置动作"，不产出工具、不被模型看见
 //	工具登记  ���的是"一个可被模型调用的名字 + schema + 执行体"
-//
-// 结果就是上一轮一次误改（在渲染面拼 `ToolsFor` 造成重名）之后，
-// 想讲清"工具表由谁产"反而讲不清 —— 因为登记簿寄生在阶段管道上。
 //
 // ## 现在的关系
 //
@@ -55,10 +41,6 @@ type ToolRegistry struct {
 	cancelable map[string]bool
 
 	// secretStore 是**变量库**（凭据别名），用于插件工具参数的回填。
-	//
-	// ★ 注入字段而不是包级单例（2026-11-04）：单例在正常装配下"恰好"同一份，
-	//   但测试替身 / 多 Runtime / 热重载任一路径都可能分离，症状是
-	//   "策略生效但回填不生效"，极难定位。
 	secretMu sync.RWMutex
 	secretV  kernelapi.SecretStore
 }
@@ -272,10 +254,7 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 // handler 本身仍是旧签名；它若不消费 ctx，行为与今天逐字一致。
 // callerAgentArgKey 是「本次调用的发起实例」的旁路键（§7.2）。
 //
-// ⚠️ 必须与 `internal/sdk/caller.go` 的 `callerAgentArgKey` **逐字一致**：
-// 那里是**读取方**（插件用 `sdk.CallerAgent(args)` 取），这里是**写入方**。
-// 两侧不一致的症状是"过滤静默失效"—— 插件永远读到空串 ⇒ 按不裁剪处理 ⇒
-// 看起来一切正常（本仓在 XSS 消毒与可见性过滤上都栽过这个形态）。
+// ⚠️ 必须与 `internal/sdk/caller.go` 的 `callerAgentArgKey` **逐字一致**：那里是**读取方**（插件用 `sdk.CallerAgent(args)` 取），这里是**写入方**。
 //
 // ★ 为什么用 args 旁路键而不是加形参：`ToolHandler` 的签名是全仓插件共用的
 //
@@ -308,7 +287,7 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 	if r == nil {
 		return nil, agentIO.ToolNotFound(name)
 	}
-	// ★ 不 catch handler 的 panic（用户裁定 2026-12-04）：
+	// ★ 不 catch handler 的 panic：
 	//   「内置插件永远不崩溃，崩溃就说明没有达到上线标准」。
 	//   捕获 = 插件带着损坏的内部状态继续服务（工具/通道还在表里），
 	//   比崩溃更危险。让它穿出去，在上层响亮报错。
@@ -349,10 +328,6 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 // ── 执行上下文旁路 ──
 
 // executeCtxArgKey 是**内核内部**传递执行上下文的私有键（放在 args map 里旁路传）。
-//
-// ⚠️ 必须与 `internal/plugin/proc` 的 `execCtxArgKey` **逐字一致**：
-// 那两处是同一个约定，任一侧改了另一侧就静默失效（症状是"取消不生效"，
-// 工具照旧跑完 —— 不是功能错误，所以最难发现）。
 const executeCtxArgKey = "\x00kernel.execute_ctx\x00"
 
 // withExecuteCtx 把 ctx 绑定到本次调用上，随 goroutine 走。
@@ -362,10 +337,8 @@ const executeCtxArgKey = "\x00kernel.execute_ctx\x00"
 //
 // ★ 必须**复制**而不是原地写：
 //
-//	调用方（executeToolCallInner）收到的是 taskFrame 上那份 tc.Arguments，
-//	而工具执行在自己的 goroutine 里跑。超时/取消路径下，主 goroutine 会在
-//	goroutine 仍存活时继续读同一份 args —— 原地写就是数据竞争。
-//	-race 下实测复现（且 core 包整体被判红，掩盖其它真正的竞争）。
+// 调用方（executeToolCallInner）收到的是 taskFrame 上那份 tc.Arguments，而工具执行在自己的 goroutine 里跑。
+// 超时/取消路径下，主 goroutine 会在goroutine 仍存活时继续读同一份 args —— 原地写就是数据竞争。
 //
 //	复制后：原 map 只读、新 map 一 goroutine 一份，才真的"天然无并发歧义"。
 //	代价是一次浅拷贝（工具参数本来就在 64KB 预算内，可忽略）。

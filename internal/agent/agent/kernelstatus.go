@@ -30,27 +30,16 @@ func (a *Agent) GetKernelStatus() *KernelStatus {
 	}
 
 	// ★ 传实例真实的启动时刻（a.startedAt）。
-	//   此前传的是 time.Now() ⇒ time.Since(startTime) 恒约等于 0，
-	//   运维页「运行时长」永远显示接近 0。
 	ks := collectKernelStatus(
 		a.startedAt, string(a.id), providerName, sourceCount,
 		ToolRegistryOf(), a.DeviceFaceOf(), a.pluginRegForStatus(),
 	)
 	ks.Usage = a.usageStatusSnapshot()
 
-	// ★ 这里**只读**，不注册任何段（2026-11-20 实测缺陷）。
-	//
-	// 此前这里有两行 `RegisterStatusSection`（"runtime" / "llm"）：
-	//
-	//	a.RegisterStatusSection(StatusSection{Key: "runtime", Payload: NewRuntimeSection()})
-	//	a.RegisterStatusSection(StatusSection{Key: "llm", Payload: NewLLMSection(...)})
+	// ★ 这里**只读**，不注册任何段。
 	//
 	// 而 `GetKernelStatus` 是**高频读路径**（cli /status 15s 轮询、webui 面板、
 	// healthcheck）。后果：
-	//
-	//	· 每读一次就往共享段表**写**一次（读路径改共享状态 ⇒ 竞争面）
-	//	· 每读一次新建两个闭包（`NewRuntimeSection` 每次都分配）
-	//	· 每次写都触发一条告警日志 —— 实测 15s 两条，一天 11520 行
 	//
 	// 段的注册是**装配期动作**，归 `Start()`（与 "security" 段同一处）。
 	// 值的来源（providerName / sourceCount）在读取时现取 —— 所以段里存的是

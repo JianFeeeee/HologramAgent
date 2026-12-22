@@ -5,8 +5,6 @@ package ctx
 // ## 为什么需要它
 //
 // 工具结果进上下文时没有任何长度上限（task.go 直接 `Content: result`）。
-// 实测生产一次 36783 token 的单条结果直接冲破整个对话预算，overflow 判定
-// 「单条超限，裁剪救不了」→ 整轮终止。模型看到的是「对话没反应」。
 //
 // 之前有两条错的路子，这里都不走：
 //
@@ -28,9 +26,6 @@ package ctx
 //
 // 全文存在**事件自己的目录**里（与 Blocks 同一套处置，见 mediaref.go 的
 // 「块存储在事件自身，不维护引用账本」）。所以：
-//
-//	事件在 L1  ⇒ 全文可读
-//	事件被淘汰 ⇒ 全文随事件目录一并删除
 //
 // 刻意**不做**独立的过期时间/清理定时器：那会让「一件事记两处」，
 // 且两处一旦不一致，就会出现「事件还在但全文没了」或反过来的静默错误。
@@ -105,8 +100,6 @@ func (c *RelevanceContext) FindToolResultStore(evtID string) *ToolResultStore {
 	// 事件还没进 L1（同一帧内刚落盘、尚未 append）：查待登记表。
 	//
 	// ★ 不能只看 c.events：落盘发生在 toolMsg 定稿时，而事件 append 在更晚。
-	//   少了这一支，模型拿到句柄立刻去读会得到"未找到"——判定标准
-	//   实测确认的正是这个。
 	if sts, ok := c.pendingToolResults[evtID]; ok && len(sts) > 0 {
 		return &sts[0]
 	}

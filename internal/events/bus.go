@@ -11,16 +11,13 @@ import (
 // EventType / Event / Publisher / Handler 的**声明点**在 kernelapi/model
 // （接口层的共享值模型）。这里做别名：实现包反向依赖值模型，调用点零改动。
 //
-// ★ 为什么必须这样（2026-11-17 第⑥次裁定）：安全模块注册的代理面要成为
+// ★ 为什么必须这样：安全模块注册的代理面要成为
 //
 //	**唯一选择**，而它的契约由 `kernelapi`（叶子包）声明 —— 叶子包不能
 //	import 本实现包，所以事件的值类型必须声明在更底层。
 type EventType = model.EventType
 
 const (
-	// ★ 已删 `EventAgentLLMChain`（"agent_llm_chain"）：全仓零发布者、零订阅者。
-	//   与 EventMemoryAccess 同一标准 —— 留在总线里只会让人以为"LLM 链式调用
-	//   有事件可订"。若将来需要，按当时的发布方/消费方一起加，不要只留常量。
 	EventReasoning EventType = "reasoning"
 	// EventScheduler 是输入调度器的状态变更事件（抢占/挂起/恢复），
 	// 供状态页与诊断订阅（设计文档 §11 O2）。
@@ -28,14 +25,6 @@ const (
 	EventSystem         EventType = "system"
 	EventTerminalOutput EventType = "terminal_output"
 
-	// ★ 已删六个事件类型（2026-11-25，docs §9.5 第 3 条）：
-	//
-	//	EventRawInput    → on_input 阶段钩子（RawMessage / UserID / GroupID / Extra）
-	//	EventAgentOutput → before_output / after_output 阶段 + EmitOutputTo 本身
-	//	EventStage       → 各插件自己在 stage handler 里通知自己的客户端
-	//	EventContentDelta    → 输出通道逐 chunk 调用（payload{"delta": true}）
-	//	EventReasoningDelta  → 同上（payload{"kind": "reasoning"}）
-	//
 	// 判定标准：它们是 agent 状态，不是内核事实。总线只服务**内核模块之间**。
 
 	// skill_detected：clawhubadapter（OpenClaw 兼容层）扫描 skills 目录时
@@ -62,7 +51,7 @@ const (
 	//	plugin_count:  int
 	EventToolsReady EventType = "tools_ready"
 
-	// EventPluginsChanged 是**插件可见面发生变化**的事件（用户裁定 2026-11-27）。
+	// EventPluginsChanged 是**插件可见面发生变化**的事件。
 	//
 	// 语义：某实例"能用哪些插件/工具"这张表变了，订阅者应当**重新拉取**自己的
 	// 虚拟插件管理器。**不是**"插件内容变了"——内容变化（重载/升级）也走这里，
@@ -101,11 +90,6 @@ const (
 	//	reason:    string，"plugins" | "channels" | "grant"
 	//	plugin:    string，引发变化的插件名（可空）
 	EventDevicesChanged EventType = "devices_changed"
-
-	// ★ 已删 `EventMemoryAccess`（"memory_access"）：它描述的消费方是星图前端
-	//   （按真实块 ID 高亮），而星图已不存在。全仓零发布者、零订阅者 ——
-	//   留在总线里只会让下一个人以为「图记忆读写有事件可订」。
-	//   图记忆的读写事实走槽内工具（graph_recall / graph_commit）的结果。
 
 	// ── 更新子系统（internal/update）的事件 ──
 	//
@@ -205,12 +189,9 @@ type Bus struct {
 	mu   sync.RWMutex
 	subs map[EventType][]Handler
 
-	// dispatch 是**投递驱动者**（可 nil = 当场同步投递，即改造前的行为）。
+	// dispatch 是**投递驱动者**。
 	//
-	// ★ 用户裁定（2026-11-17 第⑤次）：「publish，订阅这些现在这样就行，
-	//   只不过 eventbus 的路由过程由 eventloop 推动了」。
-	//   ⇒ 总线的 API 面（Publish/Subscribe/闸门/订阅表）一律不动；
-	//     只有「这条事件投给谁、按什么顺序投」这一步交给事件循环来推动。
+	// ⇒ 总线的 API 面（Publish/Subscribe/闸门/订阅表）一律不动；只有「这条事件投给谁、按什么顺序投」这一步交给事件循环来推动。
 	//
 	// 为什么是"驱动者"而不是"异步化 Publish"：
 	//
@@ -226,15 +207,13 @@ type Bus struct {
 	// ★ 放在总线上而不是适配层：在此之前，策略只存在于
 	// internal/sdk/events.go 那一条路径，而 s.EventBus() 和 s.Subscribe()
 	// 拿的是裸总线 —— 任何插件都能绕过它发任意事件（含伪造内核事件）。
-	//
-	// 现在：Publish / Subscribe 本身先问 guard，绕不过去。
 	guard Guard
 }
 
 // Dispatcher 是**投递驱动者**的契约（由事件循环实现）。
 //
 // 语义：把一次已过闸、已脱敏的投递"推动"出去。
-// 实现可以是异步队列，也可以是当场同步（后者即改造前的行为）。
+// 实现可以是异步队列，也可以是当场同步。
 //
 // ★ 它**不**负责授权与脱敏：那两步已在 publishAs 里完成，传进来的
 // handlers/evt 已经是"可以被看见的东西"。把闸门放进 Dispatcher 会让
@@ -243,7 +222,7 @@ type Dispatcher = model.Dispatcher
 
 // SetDispatcher 注入投递驱动者（由事件循环在启动时调用一次）。
 //
-// 传 nil 恢复"当场同步投递"（改造前的行为，单测/独立工具用）。
+// 传 nil 恢复"当场同步投递"。
 func (b *Bus) SetDispatcher(d Dispatcher) {
 	b.mu.Lock()
 	b.dispatch = d
@@ -334,7 +313,7 @@ func (b *Bus) publishAs(p Publisher, evt *Event) error {
 	copy(typeHandlers, b.subs[evt.Type])
 	b.mu.RUnlock()
 
-	// 两轮全部订阅者合成一批（顺序：通配在前、类型在后，与改造前一致）。
+	// 两轮全部订阅者合成一批。
 	handlers := make([]Handler, 0, len(allHandlers)+len(typeHandlers))
 	handlers = append(handlers, allHandlers...)
 	handlers = append(handlers, typeHandlers...)

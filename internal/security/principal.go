@@ -2,11 +2,9 @@ package security
 
 // 主体（principal）授权模型：**声明式**能力授予。
 //
-// ## 为什么需要它（用户 2026-10-26 指出的现状）
+// ## 为什么需要它
 //
-// QQ 插件现在用 stage 管道自己实现了一套权限模型（`beforeToolcall`）：
-// 判身份 → 查用户白名单 → 查"硬私有"工具 → 内部委派放行 → 写拒绝消息。
-// 那是**在插件里执行安全策略**，后果实测有三类：
+// QQ 插件现在用 stage 管道自己实现了一套权限模型（`beforeToolcall`）：判身份 → 查用户白名单 → 查"硬私有"工具 → 内部委派放行 → 写拒绝消息。
 //
 //	① 每个插件各写一套，判定必然漂移（QQ 拦了、其他入口没拦）
 //	② 策略与被约束者在同一个进程里 —— 插件崩了/被替换，策略就没了
@@ -31,17 +29,7 @@ import (
 
 // PrincipalKind 是主体**类别**。内核侧固定枚举，不接受自由字符串。
 //
-// ## 为什么必须是枚举而不是 string（2026-10-31 收敛）
-//
-// 原先 `Principal.Kind` 是裸 `string`，而实际填充点只有一处：
-// `agent/core/security_profile.go` 里写死的 `Kind: "resident"`。
-// 那意味着：
-//
-//	① **判定逻辑散在两侧**：`IsInternal()` 在 security 里靠字符串比较，
-//	   而“我该算哪一类”由调用方（agent）决定 —— 调用方说自己是内部，
-//	   就享受内部主体的豁免（不过 HardPrivateTools）。那是提权口子。
-//	② **拼错不报错**：写成 "residnet" ⇒ IsInternal 为 false ⇒
-//	   静默升级成用户主体语义（反方向）或静默降级。
+// ## 为什么必须是枚举而不是 string
 //
 // 收敛后：类别由**security 自己根据可信事实决定**（谁在调、有没有父），
 // 调用方只能传事实，不能传结论。
@@ -79,10 +67,6 @@ type Principal struct {
 }
 
 // IsInternal 报告是否内部主体（内核自身或内核派出的子执行体）。
-//
-// 语义：内部主体**不受** HardPrivateTools 限制 —— 那条规则防的是
-// “用户偷看私人数据”，而内部委派本就有完整权限（QQ 的实测教训：
-// 再拦一次等于“机器人自己派出去的活被自己拦住”）。
 func (p Principal) IsInternal() bool {
 	return p.Kind == KindInternal || p.Kind == KindSubAgent
 }
@@ -115,10 +99,6 @@ type PrincipalPolicy struct {
 }
 
 // principalRegistry 持有**部署级**主体策略（进程级，内核持有）。
-//
-// ★ 2026-11-18（§3.2.2）：`byID` 表**已删** —— 按 ID 的声明（父为子声明的
-//
-//	工具策略）现在住在 `AgentRecord.Facts`，与输出授权、长期档位同一条记录。
 //
 // `byTag` 保留：它是**部署级**声明（插件事先声明 "external" 这类标签的策略），
 // 生命周期不跟随任何具体执行体 —— 撤销只能由声明方自己做，所以它不该跟着
@@ -194,13 +174,12 @@ func (r *Runtime) CheckToolFor(p Principal, tool string) Decision {
 	if r == nil {
 		return allowed()
 	}
-	// 用进程级档位（旧路径）。per-agent 视图走 checkToolForWithProfile。
 	return r.checkToolForWithProfile(p, r.ActiveProfile(), tool)
 }
 
 // checkToolForWithProfile 是**主体判定 + 指定档位**的组合实现。
 //
-// ★ 为什么必须与档位一起传（2026-10-31）：
+// ★ 为什么必须与档位一起传：
 // per-agent 视图的档位是**它自己的**（session/longtime）。若这里回头
 // 调 `r.CheckTool(tool)`（读进程级 active），per-agent 的档位就被丢了 ——
 // 表现为「档位设了但不生效」，而全局 active 恰好为空时看不出问题。
@@ -219,7 +198,7 @@ func (r *Runtime) checkToolForWithProfile(p Principal, profileName, tool string)
 
 	// ② 硬私有：任何**非内部**主体都不能用。
 	// 内部执行体（父的委派）本就有完整权限 —— 再拦一次等于
-	// "机器人自己派出去的活被自己拦住"（QQ 的实测教训）。
+	// "机器人自己派出去的活被自己拦住"。
 	for _, pol := range pols {
 		if p.IsInternal() {
 			break

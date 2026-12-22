@@ -18,11 +18,6 @@ func randomSecret(n int) string {
 }
 
 // must 让失败真正停下来。
-//
-// 这里曾经把所有 db.Exec 的返回值丢掉，配合 CGO_ENABLED=0 构建（go-sqlite3
-// 退化成静态桩），得到的是一个**完全静默的空操作**：打印凭据、退出码 0、
-// config.db 里一个字节都没写。调用方（安装脚本）无法区分成败，用户装完
-// 照着 credentials.txt 登录必然失败。
 func must(err error) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "initconfig: %v\n", err)

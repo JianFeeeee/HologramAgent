@@ -4,19 +4,6 @@ package provider
 
 // codec_streamchunk_c.go —— SSE 分块解析的 C 化「结构导航」层（Go 侧绑定）
 //
-// ============================ 为什么是「导航」而不是「全量编解码」 ============================
-// 接线前实测出两条 wire 语义（docs/zh/c-core/sse-codec-c.md §5），它们让
-// 「整条 parseOpenAICompatibleStreamChunkFull 全 C 化」不成立：
-//
-//	§5.1 重复键是**字段级合并**：`{"choices":[{content:a}],"choices":[{reasoning:r}]}`
-//	     → content="a" **且** reasoning="r"。json.Unmarshal 的 object() 收尾时做
-//	     `v.SetIndex(i, subv.v)`，而 subv 拿到的是**已存在元素的指针**，
-//	     所以第二次是叠加而非替换。正确实现要维护「本次哪些字段出现过」的表。
-//	§5.2 stringifyContent 的 default 分支 = `json.Marshal(interface{})`，
-//	     即**重新序列化**：`{"b":1,"a":2}` → `{"a":2,"b":1}`（键排序）、
-//	     `1e2` → `100`、`<` → `\u003c`、大 int 先舍入成 float64。
-//	     逐值一致要求复刻 Ryu 最短浮点 + map 键排序 + HTML 转义 + int 舍入。
-//
 // 而这两条**只在取值阶段**才需要。故本层只做**结构导航**：
 //
 //	C：把 JSON 定位到「哪个值在哪里」——零分配、零解码，并直接给出两个热分支的结果
@@ -25,14 +12,7 @@ package provider
 // ⇒ 类型检查的等价性靠「用**相同的 Go 类型** unmarshal **相同形状的子树**」保证，
 // 而不靠 C 重新实现一遍类型规则。这是本设计同时拿到速度与正确性的关键。
 //
-// 代价如实记录：命中字段仍要一次小 Unmarshal（原来是对整块做）。收益是免除
-// json.Unmarshal 对整块的**反射建树**——那正是每块 12~21 allocs 的主因。
-//
-// ★ 键匹配**大小写敏感**（与 ha_json_scan.h 的 ha_json_key_eq 相反，两者用途不同）
-//   `content` 是 map[string]interface{}，取 `m["text"]` 走 map key 语义
-//   ⇒ 大小写敏感。实测 `{"TEXT":"up"}` 取不到 `text`。
-//   struct 字段（choices/delta/usage）是大小写**不**敏感 —— 那一跳交给
-//   encoding/json，天然正确。
+// ★ 键匹配**大小写敏感**（与 ha_json_scan.h 的 ha_json_key_eq 相反，两者用途不同）`content` 是 map[string]interface{}，取 `m["text"]` 走 map key 语义⇒ 大小写敏感。
 //
 // ★ C 实现放在 csrc/ha_sse.c 而**不是**本文件的 cgo 前言里：
 //   前言里的 C 代码会逃出全部 C 门禁（告警 / ASan+UBSan / arm64 交叉 / 模糊测试），
@@ -44,7 +24,7 @@ package provider
 #include "ha_sse.h"
 
 // C 结构体一律不跨越语言边界（cgo 禁止「Go 指针指向的 Go 指针」，
-// 实测会 panic），故所有 span 传递都拆成 (指针, 长度) 标量。
+// 会 panic），故所有 span 传递都拆成 (指针, 长度) 标量。
 static int go_obj_find(const char *p, size_t n, const char *key, int keylen,
                        char **vp, size_t *vlen, int *dup) {
     ha_span obj, out;
@@ -129,9 +109,7 @@ import "C"
 
 import "unsafe"
 
-// ---------------------------------------------------------------------
 // span 表示
-// ---------------------------------------------------------------------
 
 // strSpan 是 JSON 里一段字节，指向**原缓冲**（零拷贝）。
 type strSpan struct {
@@ -144,8 +122,6 @@ func (s strSpan) valid() bool { return s.p != nil && s.n > 0 }
 // bytes 把 span 变成 Go 字节切片（此处才产生一次拷贝）。
 //
 // ★ 用途：把「已定位的原始子树」交给 json.Unmarshal —— 用同一 Go 类型
-//
-//	unmarshal 同一形状，是本层保证「类型检查语义与原实现一致」的手段。
 func (s strSpan) bytes() []byte {
 	if s.p == nil || s.n == 0 {
 		return nil
@@ -169,20 +145,15 @@ func (s strSpan) firstByte() byte {
 	return *(*byte)(unsafe.Pointer(s.p))
 }
 
-// ---------------------------------------------------------------------
 // 定位
-// ---------------------------------------------------------------------
 
-// ---------------------------------------------------------------------
 // 取值（C 可判定的热分支）
-// ---------------------------------------------------------------------
 
 // decBuf 是解码/反转义用的可写缓冲。
 //
 // ★ 尺寸必须按输入长度定：C 侧要求 cap >= len*3+4（最坏每字节一个 U+FFFD），
 //
-//	不足时它会返回 0 让调用方回退 Go（宁可慢也不截断）。
-//	每次调用 1 次分配（原来整块 Unmarshal 是 12~21 次）—— 这是主要的节省点。
+// 不足时它会返回 0 让调用方回退 Go（宁可慢也不截断）。
 func decBuf(n int) []byte { return make([]byte, n*3+8) }
 
 // stringifyC 对应 Go stringifyContent 的**C 可判定分支**
@@ -201,9 +172,7 @@ func stringifyC(val strSpan) (string, bool) {
 	return string(buf[:int(outLen)]), true
 }
 
-// ---------------------------------------------------------------------
 // 顶层 helper：大小写不敏感（struct 字段语义）与根对象校验
-// ---------------------------------------------------------------------
 
 // C_size 把 Go int 转成 C.size_t（零拷贝 span 的长度）。
 func C_size(n int) C.size_t { return C.size_t(n) }
@@ -253,9 +222,7 @@ func sseRootObject(doc strSpan) bool {
 	return C.go_root_object(doc.p, doc.n) == 1
 }
 
-// ---------------------------------------------------------------------
 // 批量定位（第三刀的重做：一次 cgo 调用代替 5+ 次）
-// ---------------------------------------------------------------------
 
 // chunkLocateResult 是 C 侧 ha_chunk_out 的 Go 视图。
 type chunkLocateResult struct {
@@ -317,8 +284,6 @@ func locateChunkBatch(data string) chunkLocateResult {
 
 	var co C.ha_chunk_out
 	// ★ 单块缓冲：整块解码输出（content+reasoning+finish）都写这一块。
-	//   尺寸按输入上界（每字节最坏 3 字节 U+FFFD）——1 次分配，
-	//   替代原来「每个字段一次 decBuf」的多次分配。
 	sbuf := make([]byte, len(data)*3+16)
 	var used C.size_t
 

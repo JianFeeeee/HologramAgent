@@ -58,13 +58,7 @@ type Guard interface {
 
 	// ScrubInbound 对**入向**载荷做清洗（投递给订阅者之前）。
 	//
-	// ## 为什么入向必须在总线上做（用户 2026-10-29 指正）
-	//
-	// 原先入向清洗在 `internal/sdk/events.go` 的订阅回调里手工做（scrubIn），
-	// 而那条路径只盖住了 `s.Events().Subscribe` —— 其余路径
-	//（`s.EventBus()`、`s.Subscribe`、内核模块自己的 Subscribe）
-	// 拿到的都是**原始载荷**。同一个事件，订阅者看到的脏净程度取决于
-	// 它当初用的是哪个入口 —— 策略存在两份口径，迟早漂移。
+	// ## 为什么入向必须在总线上做
 	//
 	// 安全模块既然持有总线、而**投递本身就在总线内部**，
 	// 入向清洗就该在那里做一次，而不是让每个适配层各做一遍。
@@ -80,9 +74,6 @@ type Guard interface {
 }
 
 // DeniedError 表示事件操作被闸门拒绝。
-//
-// ★ 为什么返回 error 而不是静默丢弃：静默丢弃会让插件以为
-// "发了、没反应"，那是最难排查的一类故障。
 type DeniedError struct {
 	Publisher string
 	EventType string

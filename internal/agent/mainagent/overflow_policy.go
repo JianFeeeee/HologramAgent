@@ -1,5 +1,3 @@
-// overflow.go —— **主 agent 的上下文超页策略**（原本住在 `standard`，那是错的）。
-//
 // ## 为什么它必须住 mainagent
 //
 // 这个文件里没有一件东西是"多个类型共用的标准实现"：
@@ -105,10 +103,6 @@ func HasOversizedFrame(a *agent.Agent) bool {
 
 // SingleEventFitsBudget 报告「单条事件是否就装不进预算」。
 //
-// 为什么单独判：保护条数收紧到 1 条仍可能装不下 —— 当单条事件本身就大于
-// ContextTokens 预算时（实测 T10c：工具回灌型事件可达 40026 token 而预算
-// 只有 10667），裁剪在**任何**保护数下都无解。
-//
 // 此时正确做法不是继续收紧（收紧也没用），而是让调用方知道「裁剪帮不上忙」，
 // 由超页处理走终止路径并报出真实原因，而不是反复裁剪直到预算耗尽。
 func SingleEventFitsBudget(a *agent.Agent) bool {
@@ -129,10 +123,7 @@ func SingleEventFitsBudget(a *agent.Agent) bool {
 // EnforceOverflowStandard is the **standard overflow strategy** for the
 // strategic-pruning type (main agent; resident children compose it too).
 //
-// ## Why this lives in `standard` rather than in the base (user 2026-11-18)
-//
-// > "Overflow shouldn't contain concrete logic — it should be a predefined hook,
-// >  and each sub-agent registers that hook to define its own overflow behaviour."
+// ## Why this lives in `standard` rather than in the base
 //
 // So the base now only exposes **facts and primitives**:
 //
@@ -164,8 +155,6 @@ func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 	}
 	query, force := req.Query, req.Force
 
-	// ★ 空中断被打断后**在任务边界**做的那次裁剪。
-	//
 	// 它不走水位判定：它本身就是"上一次判定已经决定要裁"的落实。
 	// 相关性基准在这里推导（最后一条真实用户输入）—— 这是主 agent 的
 	// 策略知识，基座不替它猜（投空中断时 Query 留空）。
@@ -185,7 +174,7 @@ func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 	checked := led.Check()
 	// Diagnostic trace: this predicate runs at every injection point and rarely
 	// fires in production. Without this line "did not fire" and "did not run" are
-	// indistinguishable (the 2026-10-01 T10 incident took 10 tool rounds to pin down).
+	// indistinguishable .
 	if checked%20 == 0 {
 		log.Printf("[agent] overflow check #%d: ratio=%.2f window=%d events=%d "+
 			"(threshold=%.2f force=%v)",
@@ -194,14 +183,6 @@ func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 
 	// Decision point: local water line OR upstream explicitly reported OR
 	// **a single frame itself busts the budget**.
-	//
-	// ★ The third condition was added 2026-11-16. The original predicate was only
-	// "global water line >= 1.25×window", yet page-level design targets exactly the
-	// "single frame busts the window" disease — it can happen while the global water
-	// line is far from the limit (all other events are small, this one is a giant
-	// 468-tool-call frame). That predicate kept the page-eviction tier from ever
-	// running, dragging the病灶 to when the global size also overflowed — at which
-	// point the only remedy left is whole-frame archiving (irreversible).
 	//
 	// Single-frame bust is "this frame has a water page"; global overflow is
 	// "what should have been forgotten was not". Two diseases; if either holds we
@@ -269,7 +250,7 @@ func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 // recoverable state. In that case save the scene and terminate explicitly, never
 // trigger an interrupt again.
 func handleContextOverflow(a *agent.Agent, query string, ratio float64, led *OverflowLedger) int {
-	// ★ Page-based: try the **lightest tier** first — page-level eviction (P5, 2026-10-29).
+	// ★ Page-based: try the **lightest tier** first — page-level eviction .
 	//
 	// Eviction is a mark (InactivePages), not a delete and not a cross-layer migration:
 	//   · the data stays in place and can be restored at any time (clearing InactivePages
@@ -299,9 +280,6 @@ func handleContextOverflow(a *agent.Agent, query string, ratio float64, led *Ove
 		return 0
 	}
 
-	// ★ Raise the air interrupt only; **do not prune here** (2026-10-25, per the
-	// original design).
-	//
 	// The original design: an L4 air interrupt preempts the current task so that
 	// semantic relevance pruning can happen at the task boundary. Previously this
 	// pruned by query first and then raised, turning the interrupt into a receipt for

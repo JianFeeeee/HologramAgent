@@ -2,7 +2,7 @@ package sdk
 
 // SecurityAPI 的内核实现：把插件声明的安全档位登记到进程级 security.Runtime。
 //
-// ## 分工（用户裁定 2026-10-26 / 2026-10-29）
+// ## 分工
 //
 //	插件：DeclareProfile / DeclareProfiles      （只声明，不判定）
 //	内核：Runtime.CheckTool / ActivateProfile   （只执行，不信任插件）
@@ -43,9 +43,6 @@ type securityImpl struct {
 	// pluginName 是内核注入的**真实**插件名，不来自插件自述。
 	pluginName string
 	// rt 是内核注入的安全运行时（可 nil）。
-	//
-	// ★ 2026-11-04：改用注入而不是 `RuntimeGlobal()` 包级单例 ——
-	// 那个单例绕开了内核统一挂载点（kstate.State.Security）。
 	rt *internalSecurity.Runtime
 }
 

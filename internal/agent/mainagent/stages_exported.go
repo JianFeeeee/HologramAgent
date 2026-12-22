@@ -1,11 +1,6 @@
 package mainagent
 
-// stages_exported.go —— 基座对外暴露的**阶段**（用户裁定 2026-11-17）。
-//
-// ## 用户原话
-//
-// > 「agent『基类提供基础字段与阶段，各个子 agent（含主 agent）
-// >    各自挂载各自的回调函数』」
+// stages_exported.go —— 基座对外暴露的**阶段**。
 //
 // 所以基座的公共面分两半：
 //
@@ -17,11 +12,6 @@ package mainagent
 // 之上实现，再挂进槽位。基座不认识它们 —— 这就是"组合而非继承"的落点。
 //
 // ## 为什么必须导出
-//
-// 在此之前 `runTaskSteps` / `runToolBatch` / `pruneByQuery` 都是私有方法，
-// 于是 `internal/agent/standard` 想实现 Loop 槽位就只能 import agent 的
-// **私有实现**（不可能），或者搬进 agent（那就不是 standard 了）。
-// 导出这几个阶段，standard 才能：
 //
 //	standard.Loop(a, f) → m.RunTaskSteps(f) → 逐 step 推进
 //
@@ -41,7 +31,7 @@ func (m *Module) PruneContext(query string, protected int) int {
 		return 0
 	}
 	// ★ 这里是**真正执行裁剪**（不是把活再交给钩子）：钩子实现调本方法，
-	//   本方法若回头调钩子就成了无限递归（实测栈溢出）。
+	//   本方法若回头调钩子就成了无限递归。
 	if protected >= 0 {
 		return m.ctx.PruneWithProtected(query, m.ContextTopKForProtected(protected), m.st.coldcontextStore, protected)
 	}

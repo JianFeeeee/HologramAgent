@@ -4,10 +4,6 @@ package device
 //
 // # 它持有设施，不持有宿主
 //
-// 改造前它是个空结构，靠调用方每次传 `BatchOpts.Host`（就是个 `any`，
-// 实际装的是 `*Agent`），再回调 15 个方法 —— 那是**反向依赖**：
-// 内核设施向基座索取自己的能力。
-//
 // 现在：需要的设施在装配期注入，执行时只收「我是谁」（agentID）。
 //
 //	security   → 工具授权 / 路径 / 网络 / 产出物审查
@@ -19,7 +15,7 @@ package device
 // # per-agent 状态仍然没有
 //
 // Executor 服务全部实例：任何 per-agent 字段都会让"主 agent 的设置泄漏给子"
-// （本仓在安全档位上踩过这个形态）。取消登记按 agentID 分桶，见 cancel.go。
+// 。取消登记按 agentID 分桶，见 cancel.go。
 
 import (
 	"context"
@@ -99,13 +95,7 @@ func (s ExecScope) gateStore() kernelapi.SecretStore {
 //
 // ★ 为什么 scope 由调用方给、而不是执行链自己派生：
 //
-//	面即边界。执行链是**进程级**设施，它不知道该实例的授权事实该怎么裁；
-//	自派生一份视图的后果实测过 —— `VirtualIO(agentID, !isChild, nil)` 少了
-//	`SetAllowedFunc`，视图退回"空副本 = 完整授权"，于是"未授权"与"未限制"
-//	同形，门禁静默失效（子实例点名调 devicedetect 照样执行成功）。
-//	传进来的视图已经过 device 的闸门接线，能执行什么与看得见什么是同一件事。
-//
-// scope 为 nil（无内核的判定标准/独立工具）⇒ 不做设备工具裁剪，与改造前一致。
+// 面即边界。
 func (x *Executor) Execute(ctx context.Context, h AgentHandle,
 	scope ExecScope, calls []agentAPI.ToolCall) []agentAPI.BatchResult {
 	if x == nil || x.deps == nil {

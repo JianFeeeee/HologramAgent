@@ -2,12 +2,9 @@ package registry
 
 // tools.go —— **工具注册表**（与类型注册表并列的第二张表）。
 //
-// ## 为什么需要它（用户 2026-11-18 质问）
+// ## 为什么需要它
 //
-// > 「为什么还是有硬编码的 rt，现有的回调注册式接口还不够用吗？」
-//
-// 答：接口够用，是我**没把它用在这些地方**。上一轮只把「子 agent 类型」
-// 注册掉了，工具名/schema/归属/分派仍然是手抄字面量，于是残留：
+// 答：接口够用，是我**没把它用在这些地方**。
 //
 //	tooldefs.go      spawn_child / child_result / notify_parent / inputch_note
 //	toolcall.go      同名四个分支
@@ -68,8 +65,7 @@ type ToolCtx struct {
 	// 内置工具注册者拿到的是 `*agent.Agent`。
 	Host any
 	// Channel 是本次工具调用的输出通道名（spawn_child 需要它授权子）。
-	Channel string
-	// TurnScenes 是本轮场景标签（记忆族工具用，其余忽略）。
+	Channel    string
 	TurnScenes []string
 }
 
@@ -105,7 +101,7 @@ type Tool struct {
 	//   归属（`Owner`）只用于溯源与"创建参数划定暴露范围"，**不**表示
 	//   "由主 agent 的 agentloop 执行"。
 	//
-	//   缺这个标记的后果（实测）：主 agent 的 `ownsTool` 按 Owner 命中
+	//   缺这个标记的后果：主 agent 的 `ownsTool` 按 Owner 命中
 	//   自己 ⇒ 判成"类型私有" ⇒ 落进私有族分岔 ⇒ 那里没有槽工具的分支
 	//   ⇒ 报「归属声明缺失（DeclareOwnership 未登记）」，槽工具永远执行不了。
 	Slot       bool

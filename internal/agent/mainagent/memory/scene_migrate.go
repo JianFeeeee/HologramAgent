@@ -18,7 +18,7 @@ import (
 // 旧表退场后行号不存在 ⇒ scene 会指向虚无 ⇒ 场景式记忆整体失效。
 // ⇒ 迁移不是优化，是「旧表能不能删」的前置条件之一。
 //
-// ★ 迁移映射（生产快照实测，三项都是 100%）
+// ★ 迁移映射
 //
 //	kind='entity'   450 条 → 'block'  ref_id 清空，ref_text = blk_ent_<entityID>_<hash>
 //	kind='relation' 268 条 → 'edge'   ref_id 换成 memory_block_edges.id
@@ -31,8 +31,7 @@ import (
 //
 // ★ 注意 Commit 新写的块（blk_ent_<hash24>）反解不出 entityID，
 //
-//	但它们**本来就没有 scene_refs 引用**（引用是迁移期建的），
-//	所以不影响完整性。实测「引用了非迁移块的 scene_refs = 0 条」。
+// 但它们**本来就没有 scene_refs 引用**（引用是迁移期建的），所以不影响完整性。
 //
 // ★ 幂等
 //
@@ -124,8 +123,6 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 			continue
 		}
 		// ★ 必须去重：scene_refs 有 UNIQUE(scene_id, kind, ref_id, ref_text)。
-		//   两个旧引用可能映射到**同一个块**（生产快照实测 0 例，
-		//   但那是巧合不是保证）⇒ 直接 UPDATE 会撞约束让整个迁移回滚。
 		//
 		//   相关行为迁移映射完整 造的就是这种情形
 		//   （两条 entity 引用都指向 blkA）—— 首次实现直接撞了约束。
@@ -133,8 +130,6 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 			SET kind = 'block', ref_text = ?, ref_id = 0
 			WHERE id = ?`, r.blockI, r.rowID)
 		if err != nil {
-			// 撞 UNIQUE ⇒ 该块已被另一条引用占用，删掉这条重复引用
-			// （它与已存在的那条指向同一个块，信息不丢失）。
 			if isUniqueViolation(err) {
 				if _, derr := tx.Exec(`DELETE FROM scene_refs WHERE id = ?`,
 					r.rowID); derr != nil {
@@ -271,9 +266,6 @@ func sceneRefDanglingDB(db *sql.DB) (blockDangling, edgeDangling int, err error)
 }
 
 // isUniqueViolation 判断错误是否为 SQLite UNIQUE 约束冲突。
-//
-// 用于「映射到同一块的重复引用」：撞约束时改为删除重复行
-// （它与已存在的那条指向同一个块，信息不丢失）。
 func isUniqueViolation(err error) bool {
 	if err == nil {
 		return false

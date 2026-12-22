@@ -41,12 +41,7 @@ func (m *Module) buildMemoryContext(input string, maxTokens int, scenes []string
 
 	// ★ L2（冷上下文）相似度预填充：**必须在这里做**，不能只在上层 buildSystemPrompt。
 	//
-	// 设计里 prune 与 recall 是一对：工具声明 ContextPolicy=prune + RecallPolicy=auto
-	// 时，工具输出既触发裁剪也触发预填充（memoryPass → recallTextFor → 本函数）。
-	// 而此前 L2 那一路只写在 buildSystemPrompt 里、且 query 是**注入文本**
-	// （QQ 是"来自「X」的私聊消息(message_id=…)，先用 qq_get_message 取正文"），
-	// 跟用户真实说的话毫不相似 ⇒ 冷上下文预填充等于没有
-	//（2026-10-27 现场：头天晚上讲的冷笑话第二天早上完全唤不回）。
+	// 设计里 prune 与 recall 是一对：工具声明 ContextPolicy=prune + RecallPolicy=auto时，工具输出既触发裁剪也触发预填充（memoryPass → recallTextFor → 本函数）。
 	//
 	// 放进本函数后：输入路用输入文本、工具路用工具正文，两条路都能召回 L2 摘要。
 	if m.st.coldcontextStore != nil {
@@ -132,14 +127,6 @@ func (m *Module) recallText(query, trigger string, maxTokens int, scenes []strin
 
 // expandPromptVars 展开自定义提示词（人格卡）里的版本占位符。
 //
-// 为什么需要：人格卡是**配置项**，一旦写死版本号就会随内核发版而说谎 ——
-// 实测线上人格卡写着 "HΔ-Kernel v1.0.3 型号"，内核早已 1.3.x，agent 向用户
-// 自报版本时就照抄 1.0.3。占位符让这类文本永远跟随真实构建：
-//
-//	{{kernel_version}}  → 内核版本（如 1.3.5）
-//	{{kernel_commit}}   → 构建 commit
-//	{{sdk_version}}     → 所兼容的 SDK 版本（如 1.3.0）
-//
 // 未知占位符**原样保留**：写错了要看得见，而不是被静默换成空串。
 func expandPromptVars(s string) string {
 	if !strings.Contains(s, "{{") {
@@ -153,14 +140,6 @@ func expandPromptVars(s string) string {
 }
 
 // appendPromptBlock 把一个「整块」提示词接到已拼好的提示词后面。
-//
-// 为什么不能直接 `prompt += "\n\n" + block`：块自己常常以换行结尾
-// （人格块是 "【人格设定】\n%s\n"、自定义 system_prompt 一般也有尾部换行），
-// 直接拼就会得到 3~4 个连续换行 —— 实测一轮请求里出现 3 处：
-//
-//	…别包装成"稍等我看一下"。\n\n\n【人格设定】     ← 多一个空行
-//	…/mascot.webp 直接能看。\n\n\n\n【场景记忆】   ← 多两个空行
-//	…能否同轮发出。\n\n\n【输出规则】              ← 多一个空行
 //
 // 空行本身不致命，但会推高 token、也让「提示词到底长什么样」难以肉眼核对。
 // 这里统一 trim 掉块两端空白再拼两个换行。
@@ -177,18 +156,12 @@ func appendPromptBlock(prompt, block string) string {
 
 // buildSystemPrompt 生成发给 LLM 的 system prompt。
 //
-// ★ 2026-11-04 起**不再自己拼块**：所有内容（内核的十几块 + 插件声明的段）
-// 统一由 renderSystemPrompt 按 Order 排序渲染。本函数只负责把当轮上下文
-// （memContext）递进去。
-//
-// 为什么要统一（用户裁定）：
+// 为什么要统一：
 //
 //	「把现在内核所有 systemprompt 的相关注入都接入到这个统一的
 //	  systemprompt 管理器上」
 //
-// 此前两套并存（内核硬拼 + 插件声明），后果是**顺序不可控**：插件段只能
-// 整块插在某个固定位置；内核那十几块的相对顺序由函数体书写顺序决定，
-// 改顺序得挪代码。现在顺序由 Order 常量决定，内核只是"另一个声明者"。
+// 现在顺序由 Order 常量决定，内核只是"另一个声明者"。
 //
 // userInput 参数保留：它是部分内核块（如记忆上下文的相关性）的输入，
 // 由调用方在 buildMemoryContext 里使用后传入，渲染层不需要它。
@@ -247,7 +220,7 @@ func (m *Module) BuildToolCatalog() string {
 		if pluginDesc[plg] == "" {
 			desc, _ := fn["description"].(string)
 			// 按**字符**截断，不是字节：中文占 3 字节，字节切会落在多字节
-			// 字符中间产生非法 UTF-8（同 skillmgr 的那个真实缺陷）。
+			// 字符中间产生非法 UTF-8。
 			if r := []rune(desc); len(r) > 60 {
 				desc = string(r[:60]) + "..."
 			}
@@ -257,7 +230,7 @@ func (m *Module) BuildToolCatalog() string {
 	var sb strings.Builder
 	sb.WriteString("\n\n[Available tool capabilities]\n")
 	sb.WriteString("Grouped per plugin; call get_plugin_tools(\"{plugin}\") for full definitions.\n")
-	// ★ 说明"按需插件"这回事（2026-10-22）。
+	// ★ 说明"按需插件"这回事。
 	//
 	// 插件有两种启动形态（SDK autostart.go）：
 	//   常驻（auto_start 缺省/true）—— 工具一开始就在清单里
@@ -280,12 +253,6 @@ func (m *Module) BuildToolCatalog() string {
 }
 
 // toolDef 构造一个 OpenAI function-call 工具 schema。
-//
-// 存在的理由：这张工具表里每一条原本都是 4 层嵌套的
-// map[string]interface{} 字面量（约 20 行/条）；本助手把它压成一次调用，
-// 只消除重复、不改变 schema 形状——properties 原样保留（空表仍序列化为 {}），
-// required 为空则整个键省略。
-// toolDefOptions 是内置工具的**声明项**。
 //
 // ★ 形态照 SDK 的 NoMemory：声明是**类型**（不是塞进 required 的字符串），
 // 内核只做一次聚合并缓存，不在查询时重扫工具表。
@@ -323,10 +290,6 @@ type toolDefOptions struct {
 	// parallel 声明该工具可被并发执行（已核实只读、无共享写）。
 	parallel bool
 	// timeout 声明该工具单次执行的最长时间（如 "3m"）。
-	//
-	// ★ 为什么需要（2026-10-17 生产实测）：内核原本把所有工具一刀切 60s，
-	// 而 output_send__* 是**投递到子 pipeline** 的长任务，天然可能超过 60s
-	// （实测两次 60s 超时）。留空 = 用内核默认 60s，行为不变。
 	timeout string
 
 	// noMemory 声明该工具的**输出**不参与记忆计算（向量化/关键词/蒸馏），
@@ -486,8 +449,6 @@ func (m *Module) collectPrivateNames(raw []interface{}) []string {
 // BuildToolDefs 渲染本 agent 的完整工具表（主 agent 的装配面）。
 func (m *Module) BuildToolDefs() []interface{} {
 	raw := m.buildToolDefs()
-	// ★ 声明本轮真正渲染出来的私有工具（幂等）：分岔判定标准按 Owner 走，
-	//   而前缀表写错不该让工具静默失效 —— 声明只认"真实存在的名字"。
 	m.DeclarePrivateTools(m.collectPrivateNames(raw))
 	return raw
 }
@@ -496,7 +457,7 @@ func (m *Module) BuildToolDefs() []interface{} {
 func (m *Module) buildToolDefs() []interface{} {
 	var tools []interface{}
 
-	// ★ **公有面由基座给**（用户裁定 2026-11-25）：
+	// ★ **公有面由基座给**：
 	//   「基座给类型提供的是直接过滤后的清单，类型需要自己再按 deny 等过滤」。
 	//
 	// 公有 = 内核族声明 + IO 设备工具 + 插件工具（stageHost 登记簿）+
@@ -508,19 +469,14 @@ func (m *Module) buildToolDefs() []interface{} {
 	// ★ **槽内工具不在这里渲染**（基座在 `PublicToolDefs()` 的 registry 段里
 	//   已经把它们渲染了 —— 槽工具与插件工具登记在**同一张表**）。
 	//
-	// 教训（2026-11-25 实测）：曾在这里按 `ToolsFor(SideAny)` 再拼一遍，
+	// 教训：曾在这里按 `ToolsFor(SideAny)` 再拼一遍，
 	// 于是每个工具名在发出的请求里出现两次 ⇒ 上游硬拒整轮请求：
 	//
 	//	Tool names must be unique.
 	//
 	// 现场：新内核连「你好」都答不出来，而旧内核正常。
 
-	// ★ 记忆族（stablemem_recall / commit / introspect）：**声明在本类型**。
-	//
-	// 用户裁定（2026-11-19）：渲染归类型。它们读的是本类型的私有状态
-	// （图记忆 + 索引器），执行体也在这个包里 —— 声明留在 internal/memory
-	// 就是"schema 一个包、执行体另一个包"，门控与可用性会各自漂移。
-	// 那一份现在只服务**插件只读展示**（webui/cli 的 /memory tools）。
+	// ★ 记忆族：**声明在本类型**。
 	if m.st.indexer != nil {
 		tools = append(tools, memoryToolDefs()...)
 	}
@@ -529,7 +485,6 @@ func (m *Module) buildToolDefs() []interface{} {
 	//
 	// ★ 只在**真的存在**落盘结果时才暴露：
 	//   · 绝大多数会话没有超长结果，无条件暴露等于每轮多付一份 schema 开销
-	//     （本仓已有"175 个工具占满上下文"的实测教训）；
 	//   · 没有句柄时这个工具对模型毫无用处，给了只会诱导它乱猜 event_id。
 	if m.HasStoredToolResults() {
 		tools = append(tools, toolDef("toolresult_read",
@@ -630,7 +585,7 @@ func (m *Module) buildToolDefs() []interface{} {
 		}, []string{"name"}, parallelOpts()))
 	}
 
-	// ★★ **注册表驱动的工具**（用户 2026-11-18 质问的修法）。
+	// ★★ **注册表驱动的工具**。
 	//
 	// 这里不再写任何 `if isChild` + 工具名字面量：
 	// 每条工具的 schema/侧别/归属/执行体都在 registry 里登记过，
@@ -638,26 +593,15 @@ func (m *Module) buildToolDefs() []interface{} {
 	//
 	// 于是加一类子 agent、或换一组管理动作，**不需要回来改这里**。
 	//
-	// ★ 通道类工具（output_list_channels / input_channels）也在注册表里
-	//   （`DeclaredOnly` + `OutputGate` 标记）—— **不再**由
-	//   `agent.OutputToolDefs()` 二次渲染。两处渲染就是两份事实来源，
-	//   实测后果是同一个工具名出现两次、上游硬拒绝整轮请求
-	//   （`Tool names must be unique`）。
-	// ★★ 2026-10-06：多模态工具已**移出内核**，改为内置插件 multimodal。
+	// ★ 通道类工具（output_list_channels / input_channels）也在注册表里（`DeclaredOnly` + `OutputGate` 标记）—— **不再**由`agent.OutputToolDefs()` 二次渲染。
+	// （`Tool names must be unique`）。
 	//
-	// 移出理由（README 第一原则）：内核职责限定 LLM 编排/记忆/知识检索，
-	// 而「读本地文件」是 IO —— 三个工具读文件却住在内核进程内，
-	// 无沙箱、无能力面、无审计，正是 capability.go 那套权限梯度要防的事。
-	//
-	// 留在这里的是**待退场**的部分：下面这一大块 pendingMedia 只服务于
-	// 那三个工具的工具面。input 通路（processInput 直接把 media block
-	// 拼进本轮请求）**不依赖它**，所以可安全移除。
-	// 退场顺序见 docs 或本次提交的说明；先确保插件侧能力等价。
+	// 留在这里的是**待退场**的部分：下面这一大块 pendingMedia 只服务于那三个工具的工具面。
 	//
 	// ⇒ describe_image / transcribe_audio / ocr_image 现在由插件注册，
 	//   不再出现在这里。pendingMedia 的清理在本次一并处理。
 
-	// ★ **不再过滤**（用户裁定 2026-11-25）：
+	// ★ **不再过滤**：
 	//   「基座给类型提供的是直接过滤后的清单」—— 类型拿到就是最终的，
 	//   不对它再判一次 allow/deny（那已经是基座在 `PublicToolDefs()` 里做的）。
 	//
@@ -684,12 +628,6 @@ var builtinDefs = &builtinDefRegistry{byName: map[string]sdk.BuiltinToolDef{}}
 // 由每个 toolDefWith(..., parallelOpts()) 调用点在 init 里调用 ——
 // 不依赖运行时路径。
 //
-// ⚠️ 曾经让 toolDefWith 在**被调用时**顺带登记，结果聚合表是空的：
-// 那些工具都在 `if m.st.knowledge != nil` 之类的条件分支里，测试环境根本不
-// 走进去 ⇒ 声明静默丢失，而工具表里它们明明带着 parallelOpts()。
-// 症状是"判定标准全绿但并发能力为零"—— 判定标准查的是同一张空表，自证。
-// declareNoMemoryTool 在**工具定义处**登记"输出不进记忆计算"声明。
-//
 // 与 declareParallelTool 同构：声明是静态的，在 init 期聚合一次，
 // 运行期只查表。落在工具自己的结构体上，内核里不出现任何工具名硬编码。
 func declareNoMemoryTool(name string) {
@@ -711,8 +649,6 @@ func noMemoryOf(name string) bool {
 
 func declareParallelTool(name string) {
 	builtinDefs.mu.Lock()
-	// ★ 按字段合并而非整体覆盖：同一工具可能同时声明 noMemory 与 parallel，
-	//   覆盖会让后登记的那项静默丢失（声明丢一个是最难察觉的一类问题）。
 	d := builtinDefs.byName[name]
 	d.Name = name
 	d.ParallelSafe = true

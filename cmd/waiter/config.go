@@ -30,10 +30,7 @@ type Config struct {
 	// ★ 不是"追加"而是"替换"：写了就以它为准，避免"以为加了 find、
 	//   结果还留着 python3 -c 任意执行"这类误判。
 	//
-	// 为什么需要它：白名单原本是源码里硬编码的正则（18 个命令），
-	// 而 waiter.yaml 里没有任何键能改它 ⇒ find / grep / sed / sort / tr
-	// 这些排查问题最常用的**只读**命令一律被拒，实测报错：
-	//     device_ctl_cmdrun  device_id:waiter-fnnas  error: command not in whitelist
+	// device_ctl_cmdrun  device_id:waiter-fnnas  error: command not in whitelist
 	DeviceCmdAllowlist []string `yaml:"device_cmd_allowlist,omitempty"`
 }
 

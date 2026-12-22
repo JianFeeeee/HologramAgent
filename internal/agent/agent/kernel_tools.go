@@ -2,7 +2,7 @@ package agent
 
 // kernel_tools.go —— **内核设施类工具**的执行体（不属于任何 agent 类型）。
 //
-// ## 归属判定标准（用户裁定 2026-11-19）
+// ## 归属判定标准
 //
 // 「这个工具读的是不是某个类型的私有状态？」
 //
@@ -160,12 +160,7 @@ func (a *Agent) ExecutePluginReload() string {
 // ★ 为什么 ③ 要经 `cfg.ToolDefs` 而不是调类型的 `BuildToolDefs`：
 //
 //	基座不认识任何类型的渲染函数（渲染归类型）。而 `ToolDefs` 面本来就是
-//	类型为 `api.ToolHost` 契约注册的 —— 这里正好复用，不新增接线。
-//
-// ★ 原实现（在 mainagent 里）只收 ①②，漏掉了内核内置工具 ⇒
-//
-//	agent 能调 `stablemem_recall`，却调 `get_plugin_tools("")` 看不到它，
-//	"工具不见了"时无处可查。现在三处合并，单一事实。
+//	类型注册的只读面 —— 这里正好复用，不新增接线。
 func (a *Agent) ExecuteGetPluginTools(pluginName string) string {
 	type item struct{ name, plugin, desc string }
 	var items []item

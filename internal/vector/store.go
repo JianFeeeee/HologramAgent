@@ -63,11 +63,6 @@ var ErrNotSupported = fmt.Errorf("vectorizer does not support image embedding")
 // 内核侧的判断无需改变。
 var ErrModalityUnsupported = embedding.ErrUnsupportedModality
 
-// 注：曾经这里还有一个可选的 VideoEmbedder 接口（用类型断言探测视频能力）。
-// 已删除：那让核心为每一个新模态长出一套模型专属方法，正是“核心适配模型”的
-// 坏味道。模态能力现在是数据（embedding.Info.Modalities），输入是不透明的
-// Data+MIME（见 pkg/embedding）。
-
 // Vector 是带权特征映射：feature → weight
 type Vector map[string]float64
 
@@ -81,7 +76,6 @@ type Store struct {
 	// minScore 是候选分数下限。**必须按向量空间标定**：
 	// 词向量/多模态余弦通常在 0.3~0.9，而 TF-IDF 余弦只有 0.0~0.2 ——
 	// 用同一个阈值会把词法路的大量有效候选静默砍掉
-	// （实测：知识库自检索 MRR 0.307 → 0.193 就是这么掉的）。
 	minScore float64
 }
 
@@ -264,10 +258,7 @@ func (v *TFIDFVectorizer) Train(docs []string) {
 
 // AddDoc 把一篇新文档计入 DF 统计（增量）。
 //
-// 存在的理由：Train 是全量重训，而知识库的 Add 是逐条发生的。此前 Add 只把
-// 文本追进一个 summaries 切片、不更新 DF，于是**新引入的词 df=0**，
-// 而 Vectorize 会跳过 df<=0 的特征 —— 运行时新增的知识当场搜不到，
-// 重启（重新 Train）后才恢复。这不是优化项，是功能缺陷。
+// 存在的理由：Train 是全量重训，而知识库的 Add 是逐条发生的。
 //
 // 注意：document 是**文档级去重**的（同一词在同篇里多次出现只记 1 次 df），
 // 与 Train 里那份 seen 表的语义必须一致，否则 IDF 会随写入路径不同而漂移。
@@ -277,8 +268,6 @@ func (v *TFIDFVectorizer) AddDoc(doc string) {
 	v.addDocLocked(doc, nil)
 }
 
-// RemoveDoc 把一篇文档从 DF 统计中移出（AddDoc 的逆操作）。
-//
 // totalDocs 可能减到 0；此后 Vectorize 会走 totalDocs < 3 的退化分支
 // （直接给 tf，不乘 IDF），这是可接受的行为 —— 库里都没东西了，
 // IDF 本来也无从谈起。采用**下界守卫**：减到 0 后即使 RemoveDoc 被多调
@@ -291,8 +280,6 @@ func (v *TFIDFVectorizer) RemoveDoc(doc string) {
 		if v.docFreq[f] > 0 {
 			v.docFreq[f]--
 			if v.docFreq[f] == 0 {
-				// 删掉零频条目：否则 DF 表会被"曾经出现过一次"的词永久撑大，
-				// 而这正是 summaries 只增不减之外的第二处泄漏。
 				delete(v.docFreq, f)
 			}
 		}

@@ -218,8 +218,6 @@ func (t *TokenUsage) Add(u TokenUsage) {
 	t.CacheRead += u.CacheRead
 	t.CacheMiss += u.CacheMiss
 	t.ReasoningTokens += u.ReasoningTokens
-	// CacheReported 是「上游报过缓存」的标记，用或而非加：
-	// 一轮里只要有一帧报了，本轮就算有缓存数据可算。
 	t.CacheReported = t.CacheReported || u.CacheReported
 }
 
@@ -240,11 +238,8 @@ func (t TokenUsage) IsZero() bool {
 // 不允许任何一方自己再算一遍 —— 两套实现迟早会漂移，
 // 而漂移的表现是「同一份上游数据，配不配适配器给出不同命中率」。
 //
-// 为何必须补：OpenAI v2 只在 `prompt_tokens_details.cached_tokens` 里
-// 给**命中侧**，不给未命中数。留 0 的后果不是"少一点"，而是：
-// 命中率 = CacheRead/(CacheRead+0) = **恒 100%**。
-// 2026-09-30 跑分实测（llmsproxy + AUTO，7 个任务）就报出了 100%，
-// 而真实值约 53% —— 结构性假绿，且不会让任何地方报错。
+// 为何必须补：OpenAI v2 只在 `prompt_tokens_details.cached_tokens` 里给**命中侧**，不给未命中数。
+// 留 0 的后果不是"少一点"，而是：命中率 = CacheRead/(CacheRead+0) = **恒 100%**。
 //
 // 补的依据是 `Prompt`（上游给的输入总数，权威）：
 // 未命中输入 = 输入总数 - 命中数。DeepSeek 那种**两边都给**的上游

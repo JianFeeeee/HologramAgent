@@ -2,7 +2,7 @@ package agent
 
 // composition.go —— 类型模块**组合基座**时的句柄读入口。
 //
-// ## 形态（用户裁定 2026-11-17 / 2026-11-19）
+// ## 形态
 //
 // 类型 `type M struct{ A *agent.Agent }`，需要基座什么就直接调 `m.A.Xxx()`。
 // 这里只有**字段读入口**：没有 `Host` 接口、没有 `a.X → h.X` 的映射层。
@@ -29,8 +29,6 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 )
 
-// ★ 2026-12-04 删除 `IO()`。
-//
 // 它把**本实例的 IOManager 本体**交出去，是父子全量句柄清除之后最后一条
 // 残留旁路：调用方拿到它就能 `ListChannels()` / `GetAllTools()` /
 // `ToolDefOf()` —— 全是**全局**表，绕开实例的设备面（授权在渲染面生效、
@@ -43,8 +41,6 @@ import (
 //	ChannelDefOf()     可见入站通道的策略
 //	PendingInputCount() 待处理条数
 //	IOView()           虚视图（诊断/渲染用）
-//
-// ★ 2026-11-25 删除 `Provider()` / `SetProvider()` / `ProviderManager()`。
 //
 // 三个都是**裸句柄访问器**，零生产调用，但它们的存在本身就是后门：
 // 类型只要写一句 `Config().ProviderManager().List()` 就能自己排源、自己
@@ -349,12 +345,6 @@ func (a *Agent) SetCtx(ctx context.Context, cancel context.CancelFunc) {
 
 // InstanceDir 返回**内核分配给本实例的工作数据目录**。
 //
-// ## 用户裁定（2026-11-19）
-//
-// > 「内核持有的 agent 表里就有 agent 的工作数据目录」
-// > 「agent 初始化包括运行时的数据目录是内核传入的参数，相当于目录是内核
-// >    统一管理的」
-//
 // 所以路径**不是**类型自己拼的，也不是配置里塞进来的字符串：
 // 内核登记实例时派生（`InstanceManager.WorkDirOf`），落进 `AgentRecord.WorkDir`，
 // 再经 `AgentConfig.WorkDir` 交给实例。类型只做 `filepath.Join(a.InstanceDir(), "x")`。
@@ -371,10 +361,6 @@ func (a *Agent) InstanceDir() string {
 }
 
 // RestoreInstance 由**内核**调用：把本实例的工作目录交给它自己挂的恢复回调。
-//
-// ## 用户裁定（2026-11-19）
-//
-// > 「恢复也是基座提供挂点每个 agent 自己挂自己的恢复回调函数……由内核驱动恢复」
 //
 // 内核只知道三件事：这个实例存在、它是谁（type/id）、它的目录在哪。
 // 目录里有什么、怎么读回来，全在 `Hooks.Runtime.Restore` 里（类型自己挂）。

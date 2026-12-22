@@ -1,12 +1,6 @@
 package mainagent
 
-// toolroute.go —— 工具执行的**分岔点**（用户裁定 2026-11-19）。
-//
-// ## 用户原话
-//
-// > 「本身不就应该是具体类型的 agentloop 过滤自己定义的工具后，把剩余的工具
-// >    丢给基座，由基座给内核嘛，然后基座再把执行结果返给 agentloop，
-// >    agentloop 按照工具结果与对应的标记进行处理，比如 nomemory 等标记」
+// toolroute.go —— 工具执行的**分岔点**。
 //
 // ## 分岔标准
 //
@@ -15,9 +9,8 @@ package mainagent
 //	是  ⇒ 本类型执行（它持有图记忆 / 冷文档 / 社交库 / 人格库 / 实例管理器）
 //	否  ⇒ 基座 → 内核执行设施（插件工具 / 设备工具 / 内核设施类工具）
 //
-// ★ 判定标准是**登记的 Owner**，不是名字前缀。前缀表是本仓反复踩过的形态：
-//   `stablemem_` 改名成 `memory_` 时两处不同步，整族工具静默失效。
-//   现在"谁的工具"由登记时的 `registry.Tool.Owner` 说了算。
+// ★ 判定标准是**登记的 Owner**，不是名字前缀。
+// 现在"谁的工具"由登记时的 `registry.Tool.Owner` 说了算。
 //
 // ## 为什么返回值形状要一致
 //
@@ -43,7 +36,7 @@ func (m *Module) executeOrDelegateTool(tc agentAPI.ToolCall, channel string, tur
 // 单条提交（不是批）：本函数是 agentloop 状态机里的**一个工具一步**，
 // 批语义在 `runToolBatch` 那一层（并发判定标准看的是整批）。
 func (m *Module) delegateToKernel(tc agentAPI.ToolCall, channel string, turnScenes []string) toolOutcome {
-	// ★ 通道与场景不再随执行传递（2026-11-27）：
+	// ★ 通道与场景不再随执行传递：
 	//   通道在工具阶段曾是"该不该发到我这"的依据，而它需要调用方代传 ——
 	//   与之相反的是核心原则「内核不自动转发回复到输出通道」。
 	//   场景是主 agent 私有的数据结构，内核执行链不该知道。

@@ -14,7 +14,7 @@
 //	S1  不提供"取回明文"的任何接口 —— 只能**替代引用**。
 //	    一旦有取回路径，LLM 就能把明文写回上下文，整层作废。
 //	S3  别名必须 HMAC 派生，**不能裸哈希**：别名会进上下文/日志/记忆，
-//	    裸哈希对弱口令可被字典枚举（实测 hunter2 当场命中）。
+//	    裸哈希对弱口令可被字典枚举。
 //	    也**不加 salt** —— 加了就失去合并能力（确定性是特性）。
 //	S10 变量系统**全局唯一**：主 / 子 / 驻留子 agent 同一套。
 //
@@ -50,7 +50,6 @@ const AliasPrefix = "sec_"
 // aliasHexLen 是别名里哈希的十六进制长度（8 字节）。
 //
 // 为何选 8 字节：碰撞概率对本场景可忽略，且别名会进上下文，短才省预算。
-// 实测别名形如 `sec_3718c87a11e9478b`（20 字符）。
 const aliasHexLen = 16
 
 // refPattern 匹配文本里的变量引用 `@{sec_xxx}`。
@@ -106,18 +105,7 @@ type Store struct {
 
 	// codec 是加解密执行者（**唯一**的 AES-GCM 实现）。
 	//
-	// ★ 2026-11-04（T3.2）：此前 Store 自带一份 seal/open 实现，
-	// 与 Codec 是**两套重复的 AES-256-GCM**（算法、nonce 布局、密钥环
-	// 逻辑全都一样，只是 Codec 多了 enc:v1: 前缀与域隔离）。
-	//
-	// 用户裁定：
-	//
-	//	> store也应该调用security的加密能力！
-	//
 	// 现在 Store 只做"我用哪个域、我的密钥环是什么"，加解密一律委托。
-	// 这让"加密算法只有一处实现"，也修掉一个真实隐患：
-	// 两套实现曾在 nonce 布局上各自演化（一处前置、一处也前置但无前缀），
-	// 任何一侧改动都不会被另一侧的判定标准发现。
 	codec   *Codec
 	codecMu sync.Mutex // 保护 codec 的惰性重建（keys 环在轮换时会变）
 
@@ -168,11 +156,7 @@ func New(opt Options) *Store {
 	}
 	// 建初始密钥环：当前钥在头，历史钥在后。
 	//
-	// ★ KeyFn 的错误**必须留住**（2026-11-17 实测缺陷）：
-	// 原先写成 `if k, err := opt.KeyFn(); err == nil && len(k) == 32`，
-	// 错误被整个吞掉 ⇒ 钥环空 ⇒ `Fill` 里 `if len(s.keys) == 0 { return text, 0, nil }`
-	// ⇒ 变量库"看起来正常、实际解不出任何凭据"，且**零日志零报错**。
-	// 这正是本仓反复禁止的静默降级。现在把原因留到 Load 里响亮报出。
+	// 现在把原因留到 Load 里响亮报出。
 	if opt.KeyFn != nil {
 		k, err := opt.KeyFn()
 		switch {
@@ -272,7 +256,6 @@ func (s *Store) saveLocked() error {
 // Alias 由明文派生**确定性**别名。
 //
 // ★ 必须是 HMAC：别名会进上下文/日志/记忆。裸 SHA256 对弱口令可被字典枚举
-// （实测：明文 hunter2 → 裸哈希前 8 字节作别名，5 个常见弱口令里当场命中）。
 //
 // ★ 必须不加 salt：加了同一明文会得到不同别名 ⇒ 失去"同变量合并"。
 // 这里"确定性"是**特性**，安全靠 HMAC 的密钥而不是 salt。
@@ -331,9 +314,7 @@ func (s *Store) keysForDecrypt() [][]byte {
 
 // openWithRing 用密钥环解开一条密文：依次尝试，返回第一个成功的明文。
 //
-// ★ 为何不是“记录每条密文属于哪一代”：那需要**改 Entry 结构**（加世代字段），
-// 而密文本身已经能被正确的那把钥唯一解开（AES-GCM 带认证）。
-// ★ 2026-11-04（T3.2）：`openWithRing` / `seal` / `open` 已删除。
+// ★ 为何不是“记录每条密文属于哪一代”：那需要**改 Entry 结构**（加世代字段），而密文本身已经能被正确的那把钥唯一解开（AES-GCM 带认证）。
 //
 // 它们是 Store 自带的 AES-GCM 实现，与 Codec 完全重复（算法、nonce 布局、
 // 密钥环逻辑一致，只是 Codec 多了 enc:v1: 前缀与域隔离）。
@@ -441,19 +422,11 @@ func (s *Store) sealWithRing(plain string) (string, error) {
 	return c.Seal(plain)
 }
 
-// openWithStoreRing 解开一条条目密文，**兼容旧格式**。
-//
 // 返回 (明文, 是否需要迁移回写)。
 //
 // 两种格式：
 //
-//	enc:v1:...  → 新格式，Codec.Open
-//	裸 base64   → 旧格式（T3.2 之前写的），Codec.OpenLegacy
-//
-// ★ 为什么必须区分：`Codec.Open` 对无前缀输入**原样返回明文**
-// （那是给 config 的"存量明文兼容"用的）。而 Store 的旧密文恰好也
-// 无前缀 —— 直接交给 Open 会把密文当明文返回，症状是"凭据回填出一个
-// base64 串"，看起来像数据损坏，实际是格式误判。
+// ★ 为什么必须区分：`Codec.Open` 对无前缀输入**原样返回明文**（那是给 config 的"存量明文兼容"用的）。
 func (s *Store) openWithStoreRing(sealed string) (plain string, needsMigrate bool, err error) {
 	c := s.codecOf()
 	if !c.Enabled() {
@@ -463,7 +436,6 @@ func (s *Store) openWithStoreRing(sealed string) (plain string, needsMigrate boo
 		p, oerr := c.Open(sealed)
 		return p, false, oerr
 	}
-	// 无前缀：只可能是旧格式密文（Store 从不存明文）。
 	p, oerr := c.OpenLegacy(sealed)
 	if oerr != nil {
 		return "", false, oerr
@@ -530,7 +502,7 @@ func (s *Store) Replace(text, where string, detect []Pattern) (string, []Evt) {
 	for _, p := range detect {
 		// ★ 前置过滤：不含该模式必含的字面量就直接跳过正则。
 		//
-		// 性能理由（实测）：本文件所有模式都以 `\b` 开头，而 Go 的 RE2
+		// 性能理由：本文件所有模式都以 `\b` 开头，而 Go 的 RE2
 		// 对 `\b` 要逐 rune 做 Unicode 词边界判定 —— 50KB 文本上单条
 		// 660µs，9 条合计 ~6ms。而绝大多数文本根本不含凭据前缀，
 		// 用 strings.Contains 一挡，常态路径从毫秒级降到微秒级。
@@ -565,8 +537,6 @@ func (s *Store) Replace(text, where string, detect []Pattern) (string, []Evt) {
 //
 // 返回 merged=true 表示这是**合并到已有别名**（同变量合并能力）。
 func (s *Store) Put(alias, plain, source, note string) (merged bool, err error) {
-	// ★ 2026-11-04（T3.2）：写入走 Codec（带 enc:v1: 前缀），
-	// 不再自建 seal。旧条目仍按旧格式可读（见 openWithStoreRing）。
 	sealed, err := s.sealWithRing(plain)
 	if err != nil {
 		return false, err
@@ -604,7 +574,7 @@ func (s *Store) Submit(plain, note string) (string, error) {
 	return alias, nil
 }
 
-// Forget 由 agent **主动删除**一条变量（用户要求：不自动淘汰，但可主动删）。
+// Forget 由 agent **主动删除**一条变量。
 func (s *Store) Forget(alias string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -615,27 +585,13 @@ func (s *Store) Forget(alias string) error {
 	return s.saveLocked()
 }
 
-// migrateEntry 把一条旧格式条目就地升级为新格式（惰性迁移）。
-//
 // ## 为什么需要惰性迁移
 //
-// T3.2 之前 Store 写入的是**裸 base64**（无前缀）。切到 Codec 之后新写入
-// 带 `enc:v1:` 前缀，但磁盘上已有的条目仍是旧格式。
+// T3.2 之前 Store 写入的是**裸 base64**（无前缀）。
 //
 // 三条路可选：
 //
-//	① 不做迁移 —— 旧格式永远可读（openWithStoreRing 兼容），
-//	   代价是"两种格式永久共存"，判定标准永不能要求"落盘都是新格式"
-//	② 启动时全量迁移 —— 有停机风险（21G 数据目录的教训：迁移窗口越长越危险）
-//	③ 惰性迁移 —— 读到旧的就地升级，零停机、零额外扫描
-//
 // 选 ③。这是本仓已在用的手法（Codec.Rekey 同样是"用到了才升级"）。
-//
-// ## 为什么失败不报错
-//
-// 迁移失败只影响"下次读时还要再解一次旧格式"，不影响本次读取（明文已经
-// 在前一步拿到了）。为一处升级失败让整个回填失败，是把可恢复的降级变成
-// 不可恢复的中断。
 func (s *Store) migrateEntry(alias, sealed string, plain string) {
 	newSealed, err := s.sealWithRing(plain)
 	if err != nil {
@@ -694,7 +650,6 @@ func (s *Store) Fill(text string) (string, int, []string) {
 			return m
 		}
 		if needsMigrate {
-			// 惰性迁移：读到旧格式就地升级（失败静默，下次再试）。
 			s.migrateEntry(alias, e.Sealed, plain)
 		}
 		n++
@@ -769,9 +724,6 @@ func (s *Store) Count() int {
 
 // splitKeyValue 把 `key=value` / `key = "value"` 拆成前缀与值，
 // 使替换后保留键名（否则人看不出发生了什么）。
-//
-// ★ 键名后常带空格，所以必须 trim 后再判；初版把"含空格"当成
-// "不像键名"就放弃拆分，导致 `api_key = "xxx"` 整段被当 secret（键名丢失）。
 func splitKeyValue(hit string) (secret, prefix string) {
 	for _, sep := range []string{"=", ":"} {
 		i := strings.Index(hit, sep)

@@ -126,8 +126,6 @@ func (h *coreHandler) handleInject(method string, params json.RawMessage) (inter
 
 	// ---- 多模态注入 ----
 	//
-	// 之前这里是桩：返回“待共享段二进制通道落地”。后果是**子进程插件调
-	// SetToolBlocks 必然失败**（模板只 log 一行），只有内置插件能用。
 	// 现在媒体块经共享内存传递，该能力对两种插件形态等价。
 	case MethodIOSetToolBlocks:
 		var p injectMediaParams

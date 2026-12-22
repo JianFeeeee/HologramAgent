@@ -10,18 +10,7 @@ import (
 
 // gzip 中间件：给可压缩的响应加 Content-Encoding: gzip。
 //
-// ★ 为什么必须有（生产实例实测，非估算）：
-//
-//	首屏 API 合计 792,933 B，而服务端此前**完全没有** Content-Encoding
-//	（直连与经 nginx 两条路径都验过：头里没有该字段，wire 尺寸 == 原始
-//	尺寸）。实测同一份数据 gzip -9 后：
-//
-//	  /api/v1/chat/history?limit=40   554,764 → 174,594  (-69%)
-//	  /api/v1/kernel                  152,667 →  37,697  (-75%)
-//
-//	这些响应是**高度重复的 JSON**（同一批 key 名反复出现、中文实体名、
-//	时间戳），压缩比自然地高。经公网入口（frp + 移动网络）时，793KB 的
-//	首屏与 53MB/h 的空闲轮询都是实打实的流量钱。
+// ★ 为什么必须有：
 //
 // 放在哪一层：
 //
@@ -87,11 +76,7 @@ var gzipPool = sync.Pool{
 	New: func() any { return gzip.NewWriter(io.Discard) },
 }
 
-// gzip 响应的三个状态。写成枚举而不是几个 bool —— 上一版用
-// passthrough/decided/buffering/allowBuf 四个 bool 交叉表示，
-// 出现了「小响应内容被写成空」和「已压缩类型仍被压」两个 bug，
-// 根因就是「到底该不该压」在 Write / WriteHeader / 收尾三处各判一次、
-// 判定标准还不一致。**单一判定标准在单一处求值**是这里的硬要求。
+// gzip 响应的三个状态。
 type gzipMode int
 
 const (
@@ -130,9 +115,7 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 		g.commit(gzipPassThrough)
 		return
 	}
-	// 可压，但**先不发头**：Content-Length 一旦发出就不能改，
-	// 得先知道最终写多少字节才能决定压不压（小响应压了反而变大）。
-	// 真正的 commit 发生在首次 Write 越过阈值、或 handler 返回时。
+	// 可压，但**先不发头**：Content-Length 一旦发出就不能改，得先知道最终写多少字节才能决定压不压（小响应压了反而变大）。
 }
 
 func (g *gzipResponseWriter) Write(p []byte) (int, error) {
@@ -143,7 +126,7 @@ func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 
 	case gzipStreaming:
 		// 已开压：直接喂进 gzip 流。注意此时若下游还没 WriteHeader 过，
-		// startCompress 已经替我们发过了（见 commit）。
+		// startCompress 已经替我们发过了。
 		if g.gz == nil {
 			return g.ResponseWriter.Write(p)
 		}
@@ -200,7 +183,6 @@ func (g *gzipResponseWriter) startCompress() {
 	g.commit(gzipStreaming)
 }
 
-// commit 定模式并发头（幂等）。
 func (g *gzipResponseWriter) commit(mode gzipMode) {
 	if g.wroteHeader {
 		g.mode = mode

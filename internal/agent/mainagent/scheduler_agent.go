@@ -36,9 +36,7 @@ func (m *Module) SchedulerStatus() sdk.SchedulerStatus {
 		Resumed:           snap.Stats.Resumed,
 		Backpressure:      snap.Stats.Backpressure,
 	}
-	// Preempted 是「各级抢占成功次数之和」，**不是** Suspended：受害者可能在
-	// 让位信号生效前就自行结束，此时有抢占而没有挂起（见 PreemptsByLevel 注释）。
-	// 此前这里直接拿 Suspended 顶替，导致 DTO 里 preempted 与 preempts_by_level 自相矛盾。
+	// Preempted 是「各级抢占成功次数之和」，**不是** Suspended：受害者可能在让位信号生效前就自行结束，此时有抢占而没有挂起（见 PreemptsByLevel 注释）。
 	for lv := sched.LevelBackground; lv <= sched.LevelCritical; lv++ {
 		out.Preempted += snap.Stats.PreemptsByLevel[lv]
 	}
@@ -96,7 +94,7 @@ func (m *Module) DumpScheduler() sched.SchedulerSnapshot {
 // ★ **调度器实例从 agent 上取**（`a.Scheduler()`，由类型用 `SetScheduler`
 //
 //	交出来），不是从本 Module 的字段取 —— 这样驻留子用同一份驱动代码、
-//	但跑的是**它自己那份**调度器实例（用户裁定：各自持有，不共享实例）。
+//	但跑的是**它自己那份**调度器实例。
 func (m *Module) SchedulerLoop() {
 	defer func() {
 		if r := recover(); r != nil {
@@ -107,21 +105,10 @@ func (m *Module) SchedulerLoop() {
 	}()
 
 	for {
-		// ★★ 退出检查必须在**取任务之前**（2026-10-18 修）。
-		//
-		// 原实现只在"队列空"分支里 select ctx.Done：
-		//
-		//	if kind == sched.NextNone {
-		//		select { ... case <-m.a.Ctx().Done(): return }
-		//	}
+		// ★★ 退出检查必须在**取任务之前**。
 		//
 		// 于是只要队列里有任务，循环就**永远不会看 ctx.Done** ——
 		// 一直取、一直执行，直到队列被取空才可能退出。
-		//
-		// 这就是"cancel 了却停不下来"的根因：销毁流程调 child.cancel()
-		// 之后，子仍把队列里的任务全取走执行，而那些任务的结果随销毁丢失。
-		// （之前我为此加了一个 freeze 标志绕过 —— 那是把一个状态机的
-		//   缺陷用另一个状态掩盖；正确的修法是在这里尊重 ctx。）
 		select {
 		case <-m.a.Ctx().Done():
 			return
@@ -156,8 +143,6 @@ func (m *Module) SchedulerLoop() {
 	}
 }
 
-// pumpInbox 把 channel 里**已就绪**的输入搬进就绪队列（非阻塞）。
-//
 // 为什么不直接边收边执行：先把已到达的输入收进队列，选择函数才有意义——
 // M3 起抢占必然要看"队列里还压着什么"，而 channel 不是可枚举的结构。
 //
@@ -213,9 +198,6 @@ func (m *Module) reportTaskPanic(t *sched.Task, r interface{}) {
 }
 
 // executeNewTask 执行一个**新建**任务，并做任务级 panic 隔离（不变量 I6）。
-//
-// 与改造前的差异（有意）：原 eventLoop 在 panic 后重启整个循环，
-// 现在一个任务的 panic 只丢弃该任务，调度器与其它任务不受影响。
 func (m *Module) executeNewTask(t *sched.Task) {
 	var f *TaskFrame
 	var out Outcome = outcomeDone
@@ -237,9 +219,6 @@ func (m *Module) executeNewTask(t *sched.Task) {
 	}()
 
 	if out == outcomeSuspended && f != nil {
-		// 挂起必须落日志：此前只发事件不落盘，导致生产日志里
-		// 「谁把谁挤下去了」完全查不到（只有 interrupt from / cancelled 两行）。
-		// 曾因此把时间上相邻的输入误判成凶手。
 		log.Printf("[agent] suspend: %s (%s) yields to an interrupt; suspendStack=%d",
 			sched.DescribeTask(t), sched.SourceOf(t, f, frameEventOf), m.sched.SuspendDepth())
 		m.sched.Suspend(t, f)

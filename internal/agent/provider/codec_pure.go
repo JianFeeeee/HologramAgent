@@ -16,10 +16,7 @@ package provider
 // （CGO_ENABLED=0 下整包构建失败，见 codec_cgo.go 顶部）。
 //
 // ★ 零分配：本文件刻意不用 `len([]rune(s))` / `[]rune(s)`。
-//   `[]rune(s)` 会分配 4×len 字节的临时切片（1KB 字符串就是 4KB 垃圾），
-//   而 rune 计数与「前 keep 个 rune 的字节边界」都能用
-//   utf8.RuneCountInString / utf8.DecodeRuneInString 游走完成，零分配。
-//   实测这曾使纯 Go 的 TruncateByTokens 在 1KB 中文上分配 4208 B/2 allocs。
+// `[]rune(s)` 会分配 4×len 字节的临时切片（1KB 字符串就是 4KB 垃圾），而 rune 计数与「前 keep 个 rune 的字节边界」都能用utf8.RuneCountInString / utf8.DecodeRuneInString 游走完成，零分配。
 
 import (
 	"strings"
@@ -30,7 +27,6 @@ import (
 //
 // 32768 是个保守值，但它属于**静默降级**：模型名写 AUTO（网关自己选上游）时
 // 匹配不到任何分支，内核就会拿着一份比真实小得多的窗口去算全部预算
-// （实测：deepseek-v4.1-flash 能吞 990,034 token，而预算按 32768 算）。
 // 兜底值本身不猜大：猜大会让请求直接撞上游 400。
 const defaultInferredContextWindow = 32768
 
@@ -89,18 +85,6 @@ func modelContextWindowPure(model string) int {
 
 // estimateTokensPure 粗略估算 token 数。
 //
-// 公式（2026-09-30 用真实 tokenizer 实测校准，样本含英/中/俄/日文、
-// base64/hex/UUID、emoji 共 8 类）：取 min(字节数, 2×rune数)。
-//
-// 为何是这个形状：
-//   - tokens ≤ 字节数恒成立（每个 token 至少覆盖 1 字节），
-//     所以字节项是数学上界，对 base64/hex/UUID 这类高熵工具结果
-//     （实测 1.3–1.7 字节/token）不会低估；
-//   - 2×rune 项是实测校准：CJK ≈0.6 token/字、emoji 恰 2 token/rune，
-//     纯按字节会把 CJK 过估到 5×，取 min 后与旧公式持平；
-//   - 旧公式 runeCount×2 对英文散文过估 7×（实测 0.28 token/字符），
-//     高熵 ASCII 过估 2.8× ⇒ 全部降到 1.4–3.5×。
-//
 // 已知失效模式（如实记录）：byte-fallback 型 tokenizer 对 CJK 可达 3 token/字
 // ⇒ 2×rune 项低估 1.5×。这是旧公式同款风险（旧公式也是 2×rune），
 // 且预算路径另有 0.8 系数兜底（ContextTokens = 0.8×窗口）。
@@ -117,7 +101,7 @@ func estimateTokensPure(text string) int {
 	}
 	t := len(text) // 数学上界：tokens ≤ bytes
 	if r := runeCount * 2; r < t {
-		t = r // 实测校准（CJK/emoji）
+		t = r // 校准（CJK/emoji）
 	}
 	if t < 1 {
 		return 1

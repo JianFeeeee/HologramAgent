@@ -1,6 +1,6 @@
 package agent
 
-// returnpending.go —— **任务退回**的基座原语（用户裁定 2026-11-27）。
+// returnpending.go —— **任务退回**的基座原语。
 //
 // # 语义（一句话）
 //
@@ -17,9 +17,6 @@ package agent
 //	resident/resident.go     子→父退（AcquireResidual → 逐条归位通道）
 //	rtchild                  自己一套
 //	软重启 RecreateChild     丢弃（换了实现，任务没有意义）
-//
-// 三套实现各写一遍路由，必然漂移（本仓已有实测教训：同一个 ID 抹除流程
-// 在单数/复数函数里漏了一处，残留单调累积）。
 //
 // # 两个流向
 //
@@ -51,7 +48,6 @@ type ReturnTarget struct {
 	//
 	// ★ 为什么默认是"逐条归位"而不是"统一塞一个通道"：一个实例可能同时
 	//   收 qq 和 webui 的消息，混存会导致接回 qq 的人拿到本该给 webui 的活。
-	//   （这条理由来自 resident 的 stash 实现，是实测教训。）
 	Channel string
 
 	// AgentID 是转投目标实例。非空 ⇒ 退给那个 agent。
@@ -91,7 +87,6 @@ func (a *Agent) ReturnPending(events []*agentIO.InputEvent, target ReturnTarget)
 			}
 			// ★ 推**原事件**（不重建）：原事件带 ResponseCh，cli/a2a 这类
 			//   同步调用方正阻塞等它。重建事件会让子处理完、调用方却永久挂起
-			//   （本仓实测过的坑，offload 的注释里写着）。
 			if !a.RouteInputTo(target.AgentID, evt) {
 				// 目标不可用：给同步调用方终态，否则它会永久挂起。
 				a.EmitSkippedReply(evt, "return_target_unavailable")
@@ -141,9 +136,7 @@ func (a *Agent) returnToChannels(events []*agentIO.InputEvent, channel string) (
 			a.EmitSkippedReply(evt, "return_no_channel")
 			continue
 		}
-		// ★ 退回经面（`ReturnEvents`）：它按本实例的算定输入表判可见性，
-		//   再交给登记表 stash。原先这里直连 `ChannelRegistry().Stash`，
-		//   于是"往我一个看不见的通道里退货"也能成功。
+		// ★ 退回经面（`ReturnEvents`）：它按本实例的算定输入表判可见性，再交给登记表 stash。
 		if m, _ := df.ReturnEvents([]*agentIO.InputEvent{evt}, ch); m == 0 {
 			failed++
 			a.EmitSkippedReply(evt, "return_channel_gone")

@@ -2,9 +2,7 @@ package main
 
 // runtime.go —— **运行期起点**（装配完成后才执行）。
 //
-// ## 为什么单独一个文件（用户裁定 2026-11-17）
-//
-// > 「装配是装配，事件循环是事件循环，本来就是不相干的两件事」
+// ## 为什么单独一个文件
 //
 // 在此之前，运行期的起点散落在**装配点**里：`agent.Start()`、supervisor 心跳、
 // 日志管理器的 goroutine、定时任务、事件投递的订阅者启动……它们和 `Init`
@@ -49,7 +47,6 @@ func startRuntime(ks *kstate.State, logDir string, ctx context.Context,
 	sink, _ := ks.Require(kernelapi.FacEventDispatch)
 	dispatchSink, _ := sink.(kernelapi.EventDispatchSink)
 	if err := loop.InstallDispatcher(dispatchSink); err != nil {
-		// 装配缺陷：security 负责提供注入点，缺了就是顺序或声明错了。
 		return nil, err
 	}
 
@@ -64,13 +61,9 @@ func startRuntime(ks *kstate.State, logDir string, ctx context.Context,
 		loop.StartOutputConsumer("memory-candidate", ioOutputSource{iom: iom}, outputConsumer)
 	}
 
-	// ②b **输出通道分发器**（2026-11-25 补）。
+	// ②b **输出通道分发器**。
 	//
-	// ★ 为什么必须有：`EmitOutputTo` 只是把事件塞进 `outputCh`。这条链路上
-	//   此前**没有任何消费者** —— 于是 docs §9.2「输出通道调用本身就是
-	//   流式载体」在实践里不成立：事件进队列后原地蒸发，插件的通道 handler
-	//   （cli 的终端输出、webui 的 SSE、memory-candidate 之外的每一条通道）
-	//   一次都不会被调。
+	// ★ 为什么必须有：`EmitOutputTo` 只是把事件塞进 `outputCh`。
 	//
 	// ★ 为什么在 iom 上而不是在这里：分发读的是 iom 自己的 device 表与
 	//   自己的队列，是 IO 面的实现；循环只提供"随它生灭"的载体。

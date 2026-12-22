@@ -7,15 +7,7 @@ import (
 	"time"
 )
 
-// 跨进程锁：锁仲裁回归内核（§3.7 已裁定，实验 3 + 实验 9 支撑）。
-//
-// 为什么不用 robust pthread_mutex：
-//   - PTHREAD_PROCESS_SHARED + ROBUST 属性 Go 标准库无等价物，引入它意味着
-//     **为了一把锁保留 cgo**——与"C 整体退场"的目标冲突。
-//   - 锁仲裁回内核后，持锁进程崩溃由 cmd.Wait()/stdio EOF 检测，内核代为释放；
-//     实验 9 实测无死锁、**无需 EOWNERDEAD 处理**。
-//   - 成本：一次 RPC 往返 19.4 µs（实验 3，20000 次测得）。stage handler 的加锁
-//     频率很低（每次 stage 一两次，不是每字段一次），微秒级往返可忽略。
+// 为什么不用 robust pthread_mutex：- PTHREAD_PROCESS_SHARED + ROBUST 属性 Go 标准库无等价物，引入它意味着**为了一把锁保留 cgo**——与"C 整体退场"的目标冲突。
 //
 // 于是整个新架构可做到**完全无 cgo**。
 
@@ -31,7 +23,6 @@ const lockWaitTimeout = 30 * time.Second
 // 一次 RunStage 对应一个 stageLock 实例：同阶段并发扇出的所有插件
 // （含跨进程的）在此排队，语义等价于今日内置插件共享
 // *StageContext 的 sync.RWMutex——这正是"保留并发扇出原始设计"
-// （§0.2 第 1 条：并发扇出是原始设计，不是缺陷）。
 type stageLock struct {
 	mu sync.Mutex
 
@@ -41,7 +32,7 @@ type stageLock struct {
 	held    bool
 	// depth 是**重入深度**：同一插件嵌套进入同一临界区的次数。
 	//
-	// 为什么需要它（2026-10-07 修）：见 Acquire 的注释 —— 同一插件
+	// 为什么需要它：见 Acquire 的注释 —— 同一插件
 	// 可在同一 stage 注册多个 handler（内核 RegisterStageFor 用 append），
 	// 它们并发扇出各发一次 stage.lock，第二个进来时就是同插件重入。
 	depth int
@@ -51,9 +42,9 @@ func newStageLock() *stageLock { return &stageLock{} }
 
 // Acquire 为 plugin 申请写锁，带超时。
 //
-// # 同插件重入：直接通过（2026-10-07 改）
+// # 同插件重入：直接通过
 //
-// 三个版本的设计与代价（都实测过）：
+// 三个版本的设计与代价：
 //
 //  1. 重入即报错 —— 生产 93 条 qq 报错，第二个 handler 永不执行
 //     （对 qq 而言那是权限门失效）。

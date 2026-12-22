@@ -23,26 +23,10 @@ import (
 )
 
 // ToolResultItem 是一条工具调用结果。
-//
-// ★ 2026-10-29 补 CallID：此前只有 Name + Output，于是**同名工具的多次调用
-// 无法配对**（两个 qq_get_history 分不清谁是谁），而配对是渲染正确性的前提：
-// assistant(tool_calls=[c1..cn]) 后面必须紧跟配对齐全的 tool 消息，
-// 否则上游直接 400（insufficient tool messages）。
-//
-// 生产数据实证（改动前）：tool_results 的键只有 ["name","output"]，
-// 参数完全没有留存 —— 这意味着回灌后无法重建"当时到底调了什么"。
-// ToolResultItem 见 aliases.go（本包别名）。
 
 // ToolCallItem 是一次工具调用的**完整记录**（含参数）。
 //
-// ★ 为什么必须记录参数（2026-10-29 还技术债）
-//
-// 此前事件里只有 `ToolsUsed []string`（工具名列表）。后果：
-//
-//	· 回灌后无法知道"当时用**什么参数**调用的"，只能看到结果
-//	· 页化（段页式）无法实现 —— 「toolcall 与其 result 配对成一页」
-//	  要求 call 侧有完整内容，只有名字的话那页是半空的
-//	· 审计/复盘时"这个工具为什么返回这个"无从追溯
+// ★ 为什么必须记录参数
 //
 // 参数本身是模型给出的，正常是别名（sec_xxx），但仍可能被直接传明文
 // （插件工具），所以落盘前必须过 scrubEventSecrets（与 Input/Response 同一条闸）。
@@ -68,11 +52,7 @@ type RelevanceContext struct {
 
 	// secretStore 是**变量库**（凭据别名），用于事件落进 L1 前的脱敏。
 	//
-	// ★ 为什么是注入字段而不是读 security.Global()（2026-11-04）：
-	// 包级单例绕开了统一挂载点 —— 本 Context 属于哪个 agent 就该用哪个
-	// agent 的变量库。单例在正常装配下"恰好"是同一份，但测试替身、
-	// 多 Runtime、热重载任一路径都可能分离，症状是"策略生效但脱敏不生效"
-	// （或反之），极难定位。
+	// ★ 为什么是注入字段而不是读 security.Global()：包级单例绕开了统一挂载点 —— 本 Context 属于哪个 agent 就该用哪个agent 的变量库。
 	//
 	// nil 合法：未启用安全模块时脱敏零成本跳过。
 	secretStore      kernelapi.SecretStore
@@ -92,13 +72,6 @@ type RelevanceContext struct {
 
 // effectiveProtectedCount 返回本次裁剪**实际**保护多少条。
 //
-// ★ 为什么不能固定用 protectedCount（T10c 实测踩出来的自相矛盾）：
-// 保护条数 × 单条事件平均 token 可能**超过整个 ContextTokens 预算**——
-// 实测 HA 在 50k 窗口下单条事件约 5800 token（工具回灌型），而预算约 40000，
-// 于是「钉住 10 条」本身就装不下。后果是裁剪无解：每次只能裁掉零星1-2 条
-// 就撞到 protected 下限，积累量仍超页 ⇒ 每轮触发两次超页 ⇒ 两轮后恢复预算
-// 耗尽 ⇒ 任务直接终止（实测轮5/6 的 prompt=0）。召回率因此从 44% 掉到 22%。
-//
 // 现在的规则：**保护上限仍由配置给，但不得超过预算能容纳的条数**。
 // budgetCap = (ContextTokens 预算) / (单条平均 token)。取min(配置值, budgetCap)。
 // 于是：
@@ -110,12 +83,6 @@ type RelevanceContext struct {
 // 而 Prune 的 protected 切片是 `events[len-protected:]` —— 0 值会切出空切片
 // 后仍走 keep 逻辑，虽不panic，但等于放弃了近处保护的意义。
 
-// ──────────────────────────────────────────────
-// 段页式淘汰（P5，2026-10-29）
-// ──────────────────────────────────────────────
-
-// pageSimilarity 计算某一页与本轮输入的相似度。
-//
 // 页的相似度取**页内各侧的最大值**：call 侧里往往带着关键实体
 // （文件路径、命令、代码），而 result 侧是回显 —— 只看一侧会漏。
 func (c *RelevanceContext) PageSimilarity(e *ContextEvent, page int,
@@ -213,8 +180,6 @@ func (c *RelevanceContext) PageCount(e *ContextEvent) int {
 //
 // ⚠️ 调用方**必须已持 c.mu**（它内部会 save/computeVector）。
 //
-// ## 用户裁定的规则
-//
 //	召回时对段内每个页计算相似度，单条段超限时，
 //	按相似度"剔除"相似度最低的页（toolcall 与其 result），
 //	实际标注为 inactive，不渲染为消息
@@ -281,9 +246,7 @@ func (c *RelevanceContext) EvictPagesLocked(e *ContextEvent, budgetTokens int, q
 	return evicted
 }
 
-// ──────────────────────────────────────────────
-// 召回期的「先估算、再剔除」（用户裁定，2026-10-29）
-// ──────────────────────────────────────────────
+// 召回期的「先估算、再剔除」
 
 // estimateColdEventTokens 估算一条 coldcontext（L2）记录回灌成事件后占多少 token。
 //
@@ -324,8 +287,6 @@ func EstimateColdEventTokens(d *model.ColdDoc) int {
 }
 
 // planColdRecall 估算整批 coldcontext 召回的 token，超预算则按页相似度剔除。
-//
-// ## 用户裁定的算法（逐字）
 //
 //	召回过程中要先估算召回后的 token，如果整段召回不超预算，则直接召回，
 //	若超了则对段内每一页算相似度，将最不相似的几个页标记为 inactive，
@@ -475,11 +436,6 @@ func ColdToolResult(ev *model.ColdEvent, tc *model.ToolCallItem) (string, bool) 
 // coldPageSimilarity 算 coldcontext 某一页与查询的相似度（页内两侧取最大值）。
 //
 // ★ 页由 (eventIdx, pageSeq) 唯一确定，**不能只用 pageSeq**。
-//
-//	第一版只传 page 序号、遍历所有事件取最大值，于是同一文档里
-//	多个事件的"第 2 页"被混成一个分数（跨事件串味）。实测：
-//	6 个工具页拿到完全相同的 0.5774 —— 那是第 1 页 llm_round 的分数
-//	反复覆盖的结果，页与页之间完全没有区分度，剔除变成随机。
 func ColdPageSimilarity(c *RelevanceContext, d *model.ColdDoc, eventIdx, page int,
 	queryDense []float64, queryFP string, queryVec map[string]float64) float64 {
 
@@ -653,7 +609,7 @@ func TextForVector(evt *ContextEvent, toolDefLookup func(name string) *sdk.ToolD
 		text = evt.Input
 	}
 
-	// ★ 思维链参与 L1 相关性打分（2026-11-11 用户裁定）。
+	// ★ 思维链参与 L1 相关性打分。
 	//
 	// 为何应当包含：L1 裁剪是拿**当前输入**给每条历史事件打分，决定哪些
 	// 留在窗口里。而关键线索常只在思考里：
@@ -664,9 +620,6 @@ func TextForVector(evt *ContextEvent, toolDefLookup func(name string) *sdk.ToolD
 	// 思考内容正是“为什么这条历史相关”的真实依据。
 	//
 	// ★ 边界（为何这与“思维链不进长期记忆”不矛盾）：
-	//
-	//	L1 向量 = 本轮窗口内的取舍打分（临时坐标，Prune 后重算）
-	//	L2/L3  = 长期记忆（coldcontext 只取 Input/Response，见 coldcontext 注释）
 	//
 	// 所以思维链可以参与前者，但**不**进后者。冷化时它随事件一起
 	// 离开 L1，不会被制成文本块、不被蒸馏成三元组。
@@ -837,11 +790,7 @@ func (c *RelevanceContext) Save() error {
 
 // Append 追加一条事件。
 //
-// ★ 这里是**持久化记忆的唯一咽喉**：全部 5 处写 context 的调用都经过它
-// （另一处 InsertByTimestamp 同样处理）。所以明文拦截放在这里，
-// 而不是在每个调用点 —— 逐个补必漏（实测踩到：只拦了 f.Msgs，
-// 而 f.CleanInput / f.ToolResults / f.Response 都是独立副本）。
-// snapshotEvents 返回当前事件的浅拷贝（诊断用；调用方不得修改元素）。
+// ★ 这里是**持久化记忆的唯一咽喉**：全部 5 处写 context 的调用都经过它（另一处 InsertByTimestamp 同样处理）。
 func (c *RelevanceContext) SnapshotEvents() []*ContextEvent {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -962,12 +911,7 @@ func (c *RelevanceContext) PruneWithProtected(currentInput string, topK int, col
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// ★ 每次 Prune 都重置剔除标记（用户裁定，2026-10-29）。
-	//
-	// 为什么必须重置：InactivePages 是"本次渲染在有限窗口里少渲染几页"的
-	// 临时决定，它依赖当时的**会话窗口状态**（哪些帧在做、查询是什么、
-	// 预算还剩多少）。Prune 之后这些都变了 —— 沿用旧标记就是把
-	// 上一轮的预算压力带到这一轮，于是某个帧"永久性"缺几页。
+	// ★ 每次 Prune 都重置剔除标记。
 	//
 	// 放在函数最前面（包括提前返回的那条路径之前）：只要 Prune 被调用，
 	// 就说明窗口被重新规划过，旧标记一律失效。
@@ -1043,15 +987,8 @@ func (c *RelevanceContext) PruneWithProtected(currentInput string, topK int, col
 	archived := 0
 	// ★ 回填事件（NoMemory）**照常归档** —— 这是数据不丢的关键。
 	//
-	// 曾经在这里跳过它们（理由是"防自激"），那是错的：
-	// coldcontext_query 的 Consume 已经把 L2 副本删掉了，L1 是唯一副本。
-	// 跳过归档 = 裁掉即丢失（L1、L2、L3 三层都不在）。
-	//
 	// 自激的入口不在"归档"这一侧，而在"重新计算向量"那一侧 ——
 	// 那已经由 textForVector 里 `if evt.NoMemory { return "" }` 挡住。
-	//
-	// （2026-11-04：这里原先是一个**空 if 块**，条件与下面的 if 完全相同。
-	//   空块只有注释、没有语句 ⇒ staticcheck SA9003。注释移到真实分支上方。）
 	if coldcontextStore != nil && len(archive) > 0 {
 		entries := make([]model.ContextEntry, len(archive))
 		for i, s := range archive {
@@ -1060,13 +997,12 @@ func (c *RelevanceContext) PruneWithProtected(currentInput string, topK int, col
 				Source:    s.event.Source,
 				Content:   s.event.Input,
 				Response:  s.event.Response,
-				// ★ NoMemory 声明必须一路带到 L2（2026-11-15）。
+				// ★ NoMemory 声明必须一路带到 L2。
 				//   声明说的是「不参与记忆计算」，而 L3 蒸馏会拿 L2 的原文
 				//   重新跑一遍三元组抽取。声明在 L2 边界断掉 ⇒ 同一段内容
 				//   第一次蒸馏被挡、第二次被放行 ⇒ 声明等于失效。
 				NoMemory: s.event.NoMemory,
-				// ★ 思考内容必须随事件进 L2（2026-11-11 用户裁定）。
-				// 漏了它，事件一旦被裁下，思维链就永久丢失。
+				// ★ 思考内容必须随事件进 L2。
 				ReasoningContent: s.event.ReasoningContent,
 				ToolResults:      convertToolResults(s.event.ToolResults),
 				ToolCalls:        toolCallItemsToDoc(s.event.ToolCalls),
@@ -1086,9 +1022,7 @@ func (c *RelevanceContext) PruneWithProtected(currentInput string, topK int, col
 			}
 			// 超长工具结果全文同样**跟随事件**离开 L1，不单独过期。
 			//
-			// 与 Blocks 一致：块迁移到 L2（块本身进 doc），而全文是纯现场
-			// 物料、不进 doc，所以这里直接删目录。删除失败只在日志留痕
-			// （readToolResultBody 会答复"已随事件淘汰"），不会静默成功。
+			// 与 Blocks 一致：块迁移到 L2（块本身进 doc），而全文是纯现场物料、不进 doc，所以这里直接删目录。
 			for _, s := range archive {
 				if s.event != nil && s.event.ID != "" && len(s.event.ToolResultStores) > 0 {
 					c.purgeToolResultDir(s.event.ID)
@@ -1149,8 +1083,6 @@ func (c *RelevanceContext) Blocks() []model.MemoryBlock {
 	return out
 }
 
-// TrimKeepRecent 只保留最近 n 条事件，丢弃更旧的（返回丢弃条数）。
-//
 // 这是**压缩上下文**（保留语义）的机械原语：不归档、不写任何记忆，直接丢弃旧事件。
 // 用于轻量内核（驻留子）：它没有 doc 记忆与记忆整理流水线，压缩只能是"保留最近的"。
 func (c *RelevanceContext) TrimKeepRecent(n int) int {
@@ -1218,11 +1150,7 @@ func toolCallItemsToDoc(in []ToolCallItem) []model.ToolCallItem {
 
 // convertToolResults 把 L1 的工具结果转成 L2 类型。
 //
-// ★ CallID 必须搬（2026-10-29 修）。
-//
-// 此前只搬 Name/Output，于是**归档一次就永久丢掉配对键**：
-// 召回回填后 ToolResults 的 CallID 全空，页化与配对校验都失效
-// 。
+// ★ CallID 必须搬。
 //
 // 这类错误的共同点是「加字段时只改结构、不改搬运函数」——
 // 结构体里字段看起来都在，真跑一遍才发现在某一段路上被丢了。
@@ -1312,8 +1240,6 @@ func (c *RelevanceContext) ReadToolResultBody(evtID string, st *ToolResultStore,
 	p := filepath.Join(filepath.Dir(c.savePath), toolResultDirName, evtID, st.File)
 	f, err := os.Open(p)
 	if err != nil {
-		// 事件已被淘汰时走到这里。给**明确**答复而不是静默空串：
-		// 模型应当知道"这份结果已不可读"，而不是以为结果是空的。
 		if os.IsNotExist(err) {
 			return "", true, fmt.Errorf("toolresult: 该结果已随事件淘汰（%s）", st.File)
 		}
@@ -1351,8 +1277,6 @@ func (c *RelevanceContext) purgeToolResultDir(evtID string) {
 	}
 	p := filepath.Join(filepath.Dir(c.savePath), toolResultDirName, evtID)
 	if err := os.RemoveAll(p); err != nil {
-		// 删不掉不影响正确性（readToolResultBody 会给"已淘汰"），但要留痕，
-		// 否则残留会无声地占满磁盘。
 		log.Printf("[agent] purge toolresult dir %s: %v", p, err)
 	}
 }
@@ -1384,12 +1308,7 @@ func (c *RelevanceContext) PlanCompaction(keepRecent int) CompactPlan {
 //   - 被压掉的 N 条不再存在于上下文（它们的**语义**留在摘要里）
 //   - 摘要作为一条 system 事件排在保留段的**前面**，子下一轮就能看到
 //
-// 为什么按"时间戳 + 事件指针"定位而不是按下标：
-// 摘要生成期间（可能几十秒）上下文可能被 Append 追加新事件，下标会移。
-// 这里用"Old 末尾那条事件"作为锚点：找到它当前的位置，删掉它之前的、
-// 属于本次压缩的那些事件。
-//
-// 返回实际删掉的事件数。
+// 为什么按"时间戳 + 事件指针"定位而不是按下标：摘要生成期间（可能几十秒）上下文可能被 Append 追加新事件，下标会移。
 func (c *RelevanceContext) ApplyCompaction(plan CompactPlan, summary string) int {
 	if len(plan.Old) == 0 {
 		return 0
@@ -1400,7 +1319,7 @@ func (c *RelevanceContext) ApplyCompaction(plan CompactPlan, summary string) int
 	}
 
 	// ★ 这里**不能**用 defer Unlock：本函数在中途（向量计算前）必须主动解锁，
-	// 而 defer 会在返回时再解一次 ⇒ "unlock of unlocked mutex"（实测 fatal）。
+	// 而 defer 会在返回时再解一次 ⇒ "unlock of unlocked mutex"。
 	c.mu.Lock()
 
 	kept := make([]*ContextEvent, 0, len(c.events)+1)
@@ -1427,7 +1346,7 @@ func (c *RelevanceContext) ApplyCompaction(plan CompactPlan, summary string) int
 	c.dirty = true
 	// 把要算向量的那条事件带出锁外 —— 不能在这里算：
 	// c.mu 是**不可重入**的 sync.Mutex，而 computeVector 依赖 c.toolDefLookup
-	// 等字段（读锁内状态），在锁内再进出会死锁（实测 panic）。
+	// 等字段（读锁内状态），在锁内再进出会死锁。
 	// 向量计算还会调嵌入模型，持锁会拖住所有读者。
 	var toVector *ContextEvent
 	if inserted {
@@ -1499,8 +1418,6 @@ const compactionToolResultMaxRunes = 400
 // vectorize / vectorizeClean 是**空安全的**词向量入口。
 //
 // ★ 为什么需要它们：共享词嵌入是可选装配（未注入时 `c.embedder == nil`）。
-// 直接 `c.embedder.Vectorize(...)` 会 panic（实测：独立构造场景不注入 embedder
-// 就撞 nil pointer）。空安全在这里收一处，而不是让 6 个调用点各判一次。
 func (c *RelevanceContext) Vectorize(text string) map[string]float64 {
 	return c.VectorizeBatch([]string{text})[0]
 }
@@ -1512,7 +1429,7 @@ func (c *RelevanceContext) VectorizeClean(text string) map[string]float64 {
 
 // VectorizeBatch 一次算多句的稀疏向量（docs §3.4：批量是形状不是优化）。
 //
-// ★ 这是本包**唯一**与语义计算打交道的入口（用户裁定 2026-11-20）：
+// ★ 这是本包**唯一**与语义计算打交道的入口：
 // 上层把候选文本收集起来、一次 call 拿到全部向量，再在自己这边做打分与
 // 排序。逐条 in-loop 调用会把"计算"混进"业务循环"里，批量接口就被浪费了。
 func (c *RelevanceContext) VectorizeBatch(texts []string) []map[string]float64 {

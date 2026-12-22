@@ -49,8 +49,6 @@ var (
 	// 为何用包级变量而不是给 GetJieba() 加参数：它是**全局单例**
 	// （jiebaOnce），调用方散布在 memory/indexer/knowledge 多处，
 	// 加参数会让每个调用点都要传一遍 dataDir，而那些地方未必拿得到。
-	//
-	// 未设置时为空 ⇒ 只查系统目录与内嵌词库（与旧行为一致）。
 	jiebaDataDirMu sync.RWMutex
 	jiebaDataDir   string
 )
@@ -96,9 +94,6 @@ func GetJieba() *gojieba.Jieba {
 
 func jiebaDictDir() string {
 	// 首选外置词库（DataDir 与系统目录）→ 退回内嵌词库落盘。
-	//
-	// 以前这里只猜 GOMODCACHE/GOPATH/~/go/pkg/mod，部署机上通常没有 Go 模块缓存，
-	// 于是分词与关键词提取会**静默退回空列表**（详见 jieba_embed.go 的说明）。
 	if dir, err := jiebalib.MaterializeDict(jiebaDataDirValue()); err == nil && dir != "" {
 		return dir
 	}

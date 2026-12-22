@@ -12,22 +12,14 @@ import (
 
 // 块节点的向量召回。
 //
-// 为什么需要它：entities 是旧形态且正在退场，而 memory_blocks 才是带
-// vector+fingerprint 的节点载体（46f833c 引入）。此前唯一有向量的只有
-// memory_blocks，但**没有任何召回路径读它** —— BlocksForNode 只能按
-// 端点反查，必须先知道 nodeID。于是「问一个具体问题」时只能退到
-// entities 的 jieba+LIKE，实测跨维度定位 0/5。
+// 为什么需要它：entities 是旧形态且正在退场，而 memory_blocks 才是带vector+fingerprint 的节点载体（46f833c 引入）。
 //
 // 本文件补的就是这条缺失的路径：query 向量 → 块向量 → 按余弦排序。
 //
 // 与 vector.Store 的分工：Store 是内存倒排索引（L0/L1 用），块向量存在
 // SQLite（graph.db），生命周期与图一致、可跨进程重启、可被备份脚本覆盖。
 //
-// 全表扫描的代价（**已量化，不是估算**）：生产库迁移后约 1277 块 × 2048 维
-// = 21 MB 读入 + 2.6M 次乘加，每次 memory_recall 一次。当前可接受；
-// 块数上到万级时需要换方案（候选：把向量搬进 vector.Store 的内存倒排，
-// 或按 modality/scene 预筛减少扫描量）。在此之前不做优化 —— 没有真实
-// 规模数据时优化是猜，本会话已经因此浪费过几轮。
+// 全表扫描的代价（**已量化，不是估算**）：生产库迁移后约 1277 块 × 2048 维= 21 MB 读入 + 2.6M 次乘加，每次 memory_recall 一次。
 
 // BlockHit 是一条块召回的候选及相似度。
 
@@ -35,8 +27,7 @@ import (
 
 // RecallBlocks 按向量相似度召回块节点。
 //
-// 返回的 hit 已按 Score 降序。库里没有任何块的向量时返回空切片而非错误
-// ——「还没回填」是正常状态，不是故障。
+// 返回的 hit 已按 Score 降序。
 func (g *GraphDB) RecallBlocks(q BlockRecallQuery) ([]BlockHit, error) {
 	if len(q.Vector) == 0 {
 		return nil, fmt.Errorf("recall blocks: empty query vector")
@@ -65,7 +56,7 @@ func (g *GraphDB) RecallBlocks(q BlockRecallQuery) ([]BlockHit, error) {
 	defer g.mu.RUnlock()
 
 	// 模态过滤下沉到 SQL：文本块动辄数千，把它们读进来再丢弃是白花
-	// 向量反序列化与余弦计算的钱（实测 3639 文本块 vs 112 图像块）。
+	// 向量反序列化与余弦计算的钱。
 	query := `SELECT ` + blockColumns + `
 		FROM memory_blocks
 		WHERE vector IS NOT NULL AND vector != '' AND vector != 'null'`
@@ -139,7 +130,7 @@ func (g *GraphDB) RecallBlocks(q BlockRecallQuery) ([]BlockHit, error) {
 		hits = hits[:topK]
 	}
 
-	// ★ 记录召回时间（P6，2026-10-29）。
+	// ★ 记录召回时间。
 	//
 	// 为什么必须记：回收判定看的是"这块记忆还有没有用"，而"被召回"
 	// 是有用的**唯一实证信号** —— 创建时间只说明它什么时候写进来。
@@ -191,11 +182,6 @@ func (g *GraphDB) markRecalled(ids []string) {
 func (g *GraphDB) RecallBlocksWithArbitration(q BlockRecallQuery) ([]BlockHit, ArbitrationResult, error) {
 	// ★ 仲裁前必须拿到**未截断**的全量候选。
 	//
-	// 实测故障形态（真实 chineseclip + 真库 188 块）：查询「值班室分机号
-	// 是多少」，旧号 4379 以 0.8127 排 top1，新号 4324 那条**进不了
-	// top8**。正确记录在召回阶段就被挤掉了 —— 事后仲裁无从挽回，
-	// 因为被判取代的旧值和新值都不在候选里。
-	//
 	// 所以顺序是：全量打分（TopK 放大）→ 仲裁 → 按调用方的 TopK 截断。
 	//
 	// 为什么 RecallBlocks 本身不仲裁：它是通用召回接口，
@@ -219,7 +205,7 @@ func (g *GraphDB) RecallBlocksWithArbitration(q BlockRecallQuery) ([]BlockHit, A
 // largeTopK 是仲裁前的候选上限。
 //
 // ★ 为什么要有上限而不是真·全量：仲裁是 O(n²)，候选数若等于库里全部
-// 带向量的块（实测 188，回填后可能上万），比较次数会到亿级。
+// 带向量的块，比较次数会到亿级。
 // 这个值远大于正常 TopK（默认 10 / 生产 5~20），实际效果是「足够全」，
 // 同时给出一个确定的性能上界。
 const largeTopK = 2000

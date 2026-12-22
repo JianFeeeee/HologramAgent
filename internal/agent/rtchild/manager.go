@@ -11,7 +11,7 @@ import (
 // ★ 这里**没有**"父侧留档"：已回收实例的上下文交接走**父子通信协议**
 //
 //	（`CallParent(handover)`）—— 父收到就是一条正常上报，不再需要父侧
-//	另存一张表（`rtArchiveState` 已删）。
+//	另存一张表。
 type M struct {
 	A *agent.Agent
 

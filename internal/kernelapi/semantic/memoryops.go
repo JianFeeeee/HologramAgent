@@ -4,17 +4,7 @@ package semantic
 //
 // ## 为什么住在这里
 //
-// 用户裁定（2026-12-05）：「内核提供的是存算子，是纯计算能力，通过基座
-// 暴露给类型，任何类型都可以使用」。
-//
-// 此前这些住在 `internal/agent/mainagent/memory`（带 SQLite 的记忆实现包），
-// 于是装配点为了拿到它们必须 import mainagent —— 把"内核能力"绑成了
-// "某个 agent 类型的私有物"。搬家后职责分明：
-//
-//	内核（本包）  纯计算：块 ID 派生 / 排序模式 / 情景签名 / 实体名判定 / 场景归一
-//	mainagent     基于这些能力实现**图记忆的存储与召回策略**（它的私有物）
-//
-// 与 `pure_compute.go` 已确立的方向一致（CleanText/Tokenize 早前已搬入）。
+// 与 `pure_compute.go` 已确立的方向一致。
 
 import (
 	"crypto/sha256"
@@ -231,8 +221,6 @@ func IsNoiseEntity(name string) bool {
 }
 
 // IsValidEntityName 判名字能否落库（长度 2~50 + 至少一个有效字符）。
-//
-// ★ 纯数字串是合法实体值（端口/分机/编号）：此前拒掉导致 commit 静默丢弃。
 func IsValidEntityName(name string) bool {
 	if name == "" {
 		return false
@@ -253,8 +241,6 @@ func IsValidEntityName(name string) bool {
 
 // ───────────────────────── artifacts.Norm 归属判定 ─────────────────────────
 
-// ArtifactsNorm 返回归一化判定（`internal/artifacts.Norm` 的实现）。
-//
 // 基座（`agent/distill.go` 的 `coldDocToTriples`）要判"这个名字能不能落库"
 // 与"这个名字是不是噪声"，而判定属于内核纯计算能力 —— 任何类型共用同一份。
 //

@@ -74,7 +74,7 @@ func (h *Handler) handleKernelUpdateApply(w http.ResponseWriter, r *http.Request
 	// ★ 安装形态闸门：先判断“本机能不能自己升”，再决定要不要下载 880MB。
 	//
 	// deb/rpm 形态下文件归包管理器所有，直接替换会让 dpkg/rpm 数据库与
-	// 实际内容不一致（下次 apt upgrade 覆盖回旧版，或 dpkg 拒绝后续升级）。
+	// 实际内容不一致。
 	// 此时必须明确告知走包管理器，**而不是**先下载再在 Apply 里失败。
 	//
 	// 容器同理：文件系统随销毁还原，自替换毫无意义。
@@ -110,10 +110,6 @@ func (h *Handler) handleKernelUpdateApply(w http.ResponseWriter, r *http.Request
 
 	// ★ 不再自己取总线：进度事件由 internal/update 以**内核身份**发出
 	// （内核在启动时 SetEventBus 注入了总线）。
-	//
-	// 之前这里从 sdk 拿 *events.Bus 再传给 Apply —— 那既是"安全监控可被
-	// 绕过"的根源（插件持有裸总线就能伪造任意事件），也让插件依赖了
-	// 一个它本不该有的能力。
 	out, err := update.Apply(root, binPath, newDG, dataDir, nil)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -125,7 +121,7 @@ func (h *Handler) handleKernelUpdateApply(w http.ResponseWriter, r *http.Request
 		"from":    out.From.Version,
 		"to":      out.To.Version,
 		"backup":  out.BackupDir,
-		"message": "新内核已就位，正在重启。新版本启动后由第 0 层 update 模块确认；无法启动会自动回滚。",
+		"message": "新内核已就位，正在重启。新版本启动后由 update 模块确认；无法启动会自动回滚。",
 	}
 	if rel != nil {
 		res["release"] = rel.Latest
@@ -165,11 +161,7 @@ func currentKernelVersion() *update.BinVersion {
 
 // dataDirOf 返回内核**真实**的数据目录（ks.DataDir，来自 `-data`）。
 //
-// ★ 取注入值，不做任何推导：pending 标记落在哪，第 0 层 update 模块就从
-// 哪读；两边一漂移，升级失败时就**静默不回滚**。而“猜一个看起来合理的
-// 路径”（曾用过 env → exe 同级 data）会让 Apply 的空值守卫变成死代码——
-// 实测生产是 `--data /var/lib/hologram`，而 exe 推导得 /usr/bin/data
-// （只读目录，建备份必 EROFS）。
+// ★ 取注入值，不做任何推导：pending 标记落在哪，update 模块就从哪读；两边一漂移，升级失败时就**静默不回滚**。
 //
 // 拿不到就返回空串，由 Apply 拒绝升级并报错。
 func dataDirOf(binPath string) string {

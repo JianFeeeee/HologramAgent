@@ -5,10 +5,7 @@
 // （见 core 的 batchRunnable），序列的全部语义——分组、具名槽、条件、
 // 调用图——都在本包内自建，不要求内核开任何新接口。
 //
-// 能力边界与设计文档 docs/zh/toolcall-contract-and-sequence-design.md §7/§8
-// 对应。核心不变量：
-//  1. 存的是**解析后的 AST**，执行期不再碰原始文本
-//  2. 一切静默降级都视为缺陷：格式错、槽未声明、目标不存在都必须**报错**
+// 能力边界与设计文档 docs/zh/toolcall-contract-and-sequence-design.md §7/§8对应。
 package seq
 
 import (
@@ -27,11 +24,6 @@ type Sequence struct {
 	Groups      []Group `json:"groups"`
 
 	// Boot 标记该序列在**系统就绪时自动执行一次**（每次进程启动一次）。
-	//
-	// 这是序列最核心的用途之一（用户原话："seq 最核心的是定时复用，
-	// 比如开机执行一段序列"）。单次任务里编序列往往不划算 —— 先 create
-	// 再 run 比直接调工具多两步；真正省事的是**同一套流程反复跑**，
-	// 而开机是最典型的周期性触发点。
 	//
 	// 执行时机：订阅 agent_ready 事件（内核在 kernel assembly → 插件调度
 	// → agent.Start() 之后发布），因此执行时工具已全部注册、agent 已能
@@ -82,7 +74,7 @@ func (g Group) missingPolicy() string {
 	return g.Missing
 }
 
-// 合法取值表（错误文案要列出合法值，而不是当默认值蒙过去）。
+// 合法取值表。
 var (
 	validMissing = []string{"fail", "skip", "degrade"}
 	validOnError = []string{"abort", "continue", "retry"}
@@ -239,9 +231,6 @@ func buildGroup(rg rawGroup) (Group, error) {
 // splitToolList 把 `;` 分隔的 tools 字符串解析为若干工具调用。
 //
 // ⚠️ `;` **仅在 brace/bracket 深度为 0 且不在字符串内**时才是分隔符。
-// 这一点是必需的、不是装饰：线上实测模型写出的 command 参数里**大量**含分号
-// （见 core/（无自动守护，靠 review） 里取自日志原文的 fixture），裸切分会把
-// 一条命令切成六个工具。被 `{…}` 包裹后，命令里的分号在字符串内 ⇒ 天然无歧义。
 func splitToolList(s string) ([]ToolCall, error) {
 	if strings.TrimSpace(s) == "" {
 		return nil, fmt.Errorf("没有工具——需要至少一个 `{\"tool\":\"...\",\"args\":{...}} ;` 形式的工具")
@@ -409,7 +398,7 @@ func trunc(s string, n int) string {
 
 // friendlyJSONError 把 encoding/json 的原始报错翻译成**模型可执行**的话。
 //
-// 为什么必须翻译（真机实跑证据）：模型把 group 的 `in` 传成字符串 "{}"
+// 为什么必须翻译：模型把 group 的 `in` 传成字符串 "{}"
 // 时，原始报错是
 //
 //	json: cannot unmarshal string into Go struct field rawSeq.groups.0.in

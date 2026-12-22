@@ -11,10 +11,6 @@ import (
 )
 
 // toolRunner 是执行引擎对「执行一个工具」的依赖。
-//
-// ⚠️ 它**必须**接收 args：插值是本阶段的核心能力之一，若接口不给出实际
-// 收到的参数，插值就无法被任何判定标准观察（我第一版写成 call(name) 时，
-// 插值判定标准就成了摆设——它永远"通过"）。
 type toolRunner interface {
 	call(name string, args map[string]interface{}) (string, error)
 	// parallelSafe 报告工具是否**声明**可并发。
@@ -72,14 +68,8 @@ type ToolRun struct {
 
 // execGroup 执行一组工具。
 //
-// 三个不变量（各自有（无自动守护，靠 review）
-//  1. **组内并行、组间串行**：parallel=true 时各工具并发跑。
-//  2. **合并按声明顺序**：结果写入各自槽位的"暂存区"，
-//     组屏障处按 tools 数组顺序**一次性**合并。
-//     并行下完成顺序不确定；若按完成顺序合并，同样的输入会产出不同的
-//     序列输出 —— 整条流程不可复现。
-//     顺序合并同时解决了并发写 map 的问题：**执行期不写共享 map**。
-//  3. **条件求值失败必须报错**，不得降级成"条件为假"。
+// 三个不变量（各自有（无自动守护，靠 review）1. **组内并行、组间串行**：parallel=true 时各工具并发跑。
+// 2. **合并按声明顺序**：结果写入各自槽位的"暂存区"，组屏障处按 tools 数组顺序**一次性**合并。
 func execGroup(g Group, args map[string]interface{}, runner toolRunner) (GroupResult, error) {
 	res := GroupResult{Group: g.Name, Slots: map[string]interface{}{}}
 

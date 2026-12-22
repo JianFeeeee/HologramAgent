@@ -1,12 +1,8 @@
 package skillmgr
 
-// SKILL.md 的章节切分（2026-11-04）。
+// SKILL.md 的章节切分。
 //
 // ## 为什么需要
-//
-// skill_info 此前**整份返回** SKILL.md。生产实测最坏的一例：
-//
-//	commondev-discipline  v2.3.0  982 行 / 31925 字节 ≈ 10600 token
 //
 // 模型为了查一次「怎么开 PR」（§14，约 30 行）要把 hmap 插件开发纪律
 // （§32–§41，320 行）和红牌（11 行）一起读进上下文 —— 三块互不相关
@@ -175,10 +171,7 @@ func renderTOC(sections []skillSection, maxLevel int) string {
 
 // 长文档判定与目录预览行的取值。
 //
-// 依据：生产上 26 个随包 skill 的行数分布，绝大多数在 20–250 行之间，
-// 其中 <=200 行的占了大部分。200 行约 2000 token，一次读完仍算合理；
-// 超过它才值得加一层目录（实测 commondev-discipline 982 行 ≈ 10600 token，
-// 是唯一明显"必须按需读"的一份）。
+// 依据：生产上 26 个随包 skill 的行数分布，绝大多数在 20–250 行之间，其中 <=200 行的占了大部分。
 const (
 	shortSkillLines = 200 // <= 此行数直接返回全文
 	tocHeadLines    = 30  // 长文档先给开头多少行

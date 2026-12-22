@@ -11,11 +11,9 @@ package sdk
 //
 // 所以这个实现只是把调用转发给注入的 Store。**没有第二份存储**。
 //
-// ## 注入而不是读单例（2026-11-04）
+// ## 注入而不是读单例
 //
-// 此前读 `security.Global()` 包级单例。那个单例绕开了内核的统一挂载点
-// （kstate.State.Security），已删除。现在由 plugin.Registry 从
-// ks.Security 取出 Store 传进来 —— 单一事实来源、单一注入路径。
+// 现在由 plugin.Registry 从ks.Security 取出 Store 传进来 —— 单一事实来源、单一注入路径。
 //
 // ## 未启用时的行为
 //
@@ -35,10 +33,6 @@ import (
 type secretsImpl struct {
 	store *internalSecurity.Store
 	// codec 是配置落盘加密器（插件经 s.Secrets().Encrypt/Decrypt 使用）。
-	//
-	// ★ 2026-11-04（T3.2）：此前读 security.ConfigCodec() 包级单例。
-	// 与 store 同理 —— 本插件的加密能力应当来自**它的内核实例**，
-	// 而不是"最后谁调了 InitConfigCodec"。
 	codec *internalSecurity.Codec
 }
 
@@ -50,11 +44,6 @@ func NewSecretsAPI(store *internalSecurity.Store, codec *internalSecurity.Codec)
 func (s *secretsImpl) Available() bool { return s.store != nil }
 
 // AvailableForRPC 是 proc 桥用来**明确报告**可用性的入口。
-//
-// ★ 为什么不能靠 List 推断：未启用时 List 返回空列表（**不报错**），
-// 于是"库是空的"与"库不存在"在 RPC 层长得一样 —— 实测踩到：
-// 插件的 Available() 误判为 true，接着 Store 才失败，错误信息变成
-// "存储失败"而不是"能力不可用"，排查时方向完全错。
 func (s *secretsImpl) AvailableForRPC() bool { return s.Available() }
 
 func (s *secretsImpl) Store(value, note string) (string, error) {

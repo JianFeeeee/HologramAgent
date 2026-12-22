@@ -11,8 +11,6 @@ package agent
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
-	"log"
-	"runtime/debug"
 
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
@@ -21,7 +19,7 @@ import (
 
 // RunStage 执行一个阶段（返回阶段是否产生了响应）。
 //
-// ## 分层调度（用户裁定 2026-11-19）
+// ## 分层调度
 //
 // SDK 的 7 个 stage 分属 4 个层（见 stagehooks.go 的 stageLayers）：
 //
@@ -47,9 +45,6 @@ func (a *Agent) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 	if a == nil || ctx == nil {
 		return false
 	}
-	// ★ 分层调度：先判**这个 stage 属于哪一层**，再决定能不能由 agentloop 发起
-	//   （2026-11-26 补齐 —— 此前只判了"是不是工具层"，"4 层"是注释里的
-	//   承诺而实现里没有落点：未登记的 stage 会被静默当成 agentloop 阶段跑掉）。
 	layer, known := a.stageLayerOf(stage)
 	if !known {
 		// 未登记的 stage ⇒ 不是 SDK 定义的 7 个之一。响亮记下并拒绝：
@@ -91,7 +86,7 @@ func (a *Agent) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 //	（内核工具链驱动）。插件面不该因为有两条入口就各写一份 —— 那会让
 //	"插件在工具阶段收不到事件"只在其中一条路上发生。
 //
-// # 为什么必须走面（2026-11-30）
+// # 为什么必须走面
 //
 // device 向下持有三样东西，并按 agentID 派生虚拟视图：
 //
@@ -99,22 +94,12 @@ func (a *Agent) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 //	stages   → VirtualStageHost(agentID, allowed) → 按插件表裁的阶段
 //	io/tools → VirtualDevice(agentID, …)          → DeviceView
 //
-// 而基座此前直接调 `a.stageHost.RunStage`（**全量**）—— `VirtualStageHost`
-// 零调用方。后果与插件工具那条旁路完全同型：
-//
-//	禁了 cli ⇒ 它的工具看不见了（渲染面裁了）
-//	         ⇒ 但它的 on_input / before_toolcall 钩子**照样跑**（阶段面没裁）
-//
 // 现在：有面走面（`DeviceView.RunStage` → `VirtualStageHost.RunStageFiltered`，
 // 过滤发生在 real 的同一把锁内）；无面（独立使用 / 裁剪版内核）才退回全量。
 func (a *Agent) runPluginStages(stage sdk.Stage, ctx *sdk.StageContext) {
-	// ★ panic 隔离覆盖两条路径：插件 handler 崩了不该带走本实例的循环。
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("[agent] stage %q plugin panic: %v\n%s", stage, r, debug.Stack())
-		}
-	}()
-
+	// ★ 不隔离 panic：插件 handler 崩了就该穿透到进程
+	//   边界，而不是被这里吃成一条日志。stage handler 在 kit 的独立 goroutine
+	//   里跑，这里的 recover 本来也拦不到 —— 留着只是假防护。
 	if df := a.DeviceFaceOf(); df != nil {
 		df.RunStage(stage, ctx)
 		return
@@ -124,7 +109,7 @@ func (a *Agent) runPluginStages(stage sdk.Stage, ctx *sdk.StageContext) {
 	//
 	// ★ 兜底也**不问父**：经 `StageHostOf()` 直接取内核设施。
 	//   基座不再持有 stageHost 字段 —— 那个字段是"父子传全量句柄"的载体，
-	//   而它一旦存在就必然有人从旁路用它（本轮实测三次）。
+	//   而它一旦存在就必然有人从旁路用它。
 	if host := StageHostOf(); host != nil {
 		host.RunStage(stage, ctx)
 	}
@@ -149,9 +134,7 @@ func (a *Agent) RunKernelDrivenStage(stage sdk.Stage, ctx *sdk.StageContext) boo
 	}
 	// ★ 与 `RunStage` 同一套分层判断，方向相反：这里只接受 **LayerTool**。
 	//
-	// 用层（而不是 `DriverOfStage`）作判定标准的理由：层是**声明**，driver 是
-	// 从层推出来的派生结论。判层不会出现"两者不一致时信谁"的问题；
-	// 而未登记的 stage 会在这里被明确拒绝，而不是被当作"非 tool 层"放过去。
+	// 用层（而不是 `DriverOfStage`）作判定标准的理由：层是**声明**，driver 是从层推出来的派生结论。
 	layer, known := a.stageLayerOf(stage)
 	if !known {
 		a.Logf("stage %q is not a declared stage (SDK has 7); kernel-driven entry refuses it", stage)
@@ -175,7 +158,7 @@ func (a *Agent) RunKernelDrivenStage(stage sdk.Stage, ctx *sdk.StageContext) boo
 
 // stampStageIdentity 把**本次阶段属于哪个 agent**写进 ctx。
 //
-// ★ 为什么由基座填，而不是让调用点/类型各自填（用户裁定 2026-11-27）：
+// ★ 为什么由基座填，而不是让调用点/类型各自填：
 //
 //	同一个内核里**多个 agent 并发跑**（主 agent、驻留子、rt 子、工作式子）。
 //	插件收到一次阶段调用时，靠 ctx 里现有的字段（LLMText / ToolCalls /
@@ -222,10 +205,8 @@ func StageHostOf() *kit.StageHostType {
 	return nil
 }
 
-// ★ `ToolRegistry()` / `MountToolRegistry()` / `a.toolReg` 已删（2026-11-30）。
-//
 // 它们是"父子之间传全量工具表"的那条路：子握着父的全量表 ⇒ 任何一处
-// 顺手用它，实例授权就静默失效（本轮实测三次：工具表 / 阶段 / 并发判定）。
+// 顺手用它，实例授权就静默失效。
 //
 // 现在基座只有一个来源 —— **虚拟设备面**（`DeviceFace.PluginTools()` 等）。
 // 无面时的兜底是 `ToolRegistryOf()`（直接问内核设施，**不经父**）。

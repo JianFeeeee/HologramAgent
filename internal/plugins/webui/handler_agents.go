@@ -31,11 +31,6 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"uptime": time.Since(h.startTime).Round(time.Second).String(),
 		"agents": agentCount,
 		// 内核版本取 internal/meta（-ldflags 注入点）。
-		//
-		// 此前这里给的是 `sdk.SDKVersion`，那条链最终指向 **SDK 仓
-		// meta.Version 的硬编码值**，与构建时注入的内核版本无关——
-		// 两仲版本号碰巧相等时看不出问题，一旦不等就报错。
-		// SDK 版本另用 sdk_version 字段并行暴露。
 		"version":     meta.Version,
 		"commit":      meta.Commit,
 		"build_time":  meta.BuildTime,
@@ -54,7 +49,7 @@ func (h *Handler) handleKernel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ks := h.status.GetKernelStatus()
-	// ★ 补 knowledge 段（2026-12-06）：
+	// ★ 补 knowledge 段：
 	//   knowledge 是**独立插件进程**。它在自己进程里 s.Status().RegisterSection
 	//   注册的段落在它自己的进程内全局表里；主内核 GetKernelStatus 的
 	//   CollectPluginStatusSections() 只看得到同进程的段 ⇒ /kernel 里根本没有
@@ -85,8 +80,6 @@ func (h *Handler) handleKernel(w http.ResponseWriter, r *http.Request) {
 
 // 人格设定：配置项键，以及「首启向导已经问过」的一次性标记。
 //
-// 为什么需要向导：人格曾经只有 <dataDir>/personal/personal.md 一个来源且无人维护，
-// 里面写死的旧版本号反过来让实例自述旧版本（v1.2.0 压测发现）。
 // 现在人格是配置项（默认模板不含任何版本号），首启问一次，之后不再打扰。
 // handlePersona 是首启人格向导的后端（与内核 persona_set 工具共用 internal/config 的实现）。
 //
@@ -260,7 +253,7 @@ func (h *Handler) handleRollback(w http.ResponseWriter, r *http.Request, agentID
 
 // handleAgentAction 处理 start/stop/restart。
 //
-// ★ restart 是**热更新入口**（此前是 501 桩）：
+// ★ restart 是**热更新入口**：
 // 换掉 /usr/local/bin/homed 之后调它，worker 会以退出码 42 优雅退出，
 // guard 随即用**新二进制**重新拉起 —— 不必 systemctl restart，
 // 也不打断 guard（双进程架构的父进程）。

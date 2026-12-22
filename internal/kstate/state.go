@@ -2,21 +2,6 @@ package kstate
 
 // state.go —— 内核的**统一挂载点**：纯共享数据 + 能力挂载表。
 //
-// ## 用户裁定（2026-11-17，逐条对应）
-//
-// > 「kstate 为什么要分类，它只是一个共享挂载点为什么要持有模块知识？」
-//
-// > 「以及我反复强调了 kstate 不持有模块知识，之前的实现是错误的你听不懂吗？」
-//
-// > 「现在内核明明提供了挂载公共类与共享数据的接口，为什么不通过接口解耦而是层层嵌合？」
-//
-// 上一版这里躺着 **23 个具体类型字段**：`Memory *MemoryBundle`（内含
-// `*memory.GraphDB` / `*Indexer` / `*social.SocialStore` / `*pipeline.Distiller`）、
-// `Security *security.Runtime`、`PluginRegistry *plugin.Registry`、
-// `DocStore *coldcontext.Store`、`Knowledge *knowledge.Store`、
-// `LLMManager *api.ProviderManager`、`LuaVM *lua.VM`… 连打包类型
-// `MemoryBundle` 本身都是模块产物。
-//
 // 后果：本包必须 import 十九个实现包 ⇒ 它不再是叶子，任何"想被挂上来"的
 // 模块都不能反向 import 它；而消费方读字段就等于**编译期依赖实现**。
 // 那正是"层层嵌合"的根。
@@ -47,7 +32,6 @@ package kstate
 //
 // deps 表必须加锁：它是全部模块共同读写的**同一张表**，装配期写入与运行期
 // 读取必然跨 goroutine（且同层模块并行 Provide）。Closers/Quiescers 同理
-// （它们是共享可变切片，`append` 无锁会丢元素 —— 实测过）。
 
 import (
 	"context"

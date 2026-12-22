@@ -2,13 +2,10 @@ package knowledgeplugin
 
 // http.go —— 知识库的**读写 HTTP 面**（原 kbtree 的 5 条只读路由 + 写面）。
 //
-// ## 为什么合进插件（用户裁定 §九）
+// ## 为什么合进插件
 //
 // 「kbtree（531 行）**合入**本插件」＋「webui / proc 改走 HTTP 面
 //  （配置读 `s.Config()` 的 listen_addr/token；大正文走临时文件传路径）」
-//
-// kbtree 曾经是**独立插件**，靠 `s.Knowledge()` 反向问内核。降为内部插件后
-// 那个反向依赖必须消失：本文件直接用自己持有的 `*Store`。
 //
 // ## 读 vs 写：两种暴露面
 //

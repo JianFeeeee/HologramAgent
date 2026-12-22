@@ -23,8 +23,6 @@ func init() {
 	plugin.RegisterFactory("webui", func(name string, config map[string]interface{}) (sdk.Plugin, error) {
 		// ★ 监听地址覆盖从**内核注入的配置**读（§7.6），不再写包级全局。
 		//
-		// 改造前：stagehost 调 `webui.SetListenOverride(addr)` ⇒ 内核模块必须
-		// import 这个插件（分层倒挂），且多实例互相污染。
 		// 现在：plghost 把 `kernel.webui_addr` 注进 factory cfg，插件自己读。
 		addr, _ := config[plugin.KernelCfgWebUIAddr].(string)
 		return NewWithOverride(name, addr), nil
@@ -86,10 +84,6 @@ var uploadsDir string
 //
 // # 为什么从包级全局改成实例字段
 //
-// 改造前是 `var listenOverride string` + `SetListenOverride()`：
-// 内核模块（stagehost）必须 import 本插件才能写它 —— 那是分层倒挂；
-// 而且多实例下后创建的那个会把前一个的值顶掉（互相污染）。
-//
 // 现在由 plghost 在装配期把 `kernel.webui_addr` 注进工厂 cfg，
 // 插件从自己的配置里读 —— 内核模块对 internal/plugins 的 import 归零。
 func (p *Plugin) resolveAddr(setting string) string {
@@ -99,9 +93,6 @@ func (p *Plugin) resolveAddr(setting string) string {
 // resolveListenAddr 是纯判定（优先级：覆盖值 > 插件设置 > 内置默认）。
 //
 // ★ 抽成纯函数是为了能被单测直接钉住优先级；生产路径经
-//
-//	`(*Plugin).resolveAddr` 调它（判定标准必须走生产路径，否则删掉那条
-//	调用它仍然绿 —— 本仓踩过这种假判定标准）。
 func resolveListenAddr(setting, override string) string {
 	addr := ":8080"
 	if setting != "" {
@@ -218,10 +209,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	s.RegisterOutputChannel("webui", 7, "Web 控制台（支持文字/图片/文件，图片内联展示、文件可下载）", sdk.ChannelDef{}, func(args map[string]interface{}) (interface{}, error) {
 		// ★ 本 handler 只处理**完整输出**（`output_send__webui` 工具发来的
 		//   payload/type）。
-		//
-		// 此前这里还接 `delta`/`reset` 两个键——那是**臆造**：输出通道是
-		// `output_send__<name>` 工具的执行后端，SDK 契约只有
-		// {payload, type, meta}。流式增量改走 `on_llm_call` 阶段（见下方注册）。
 
 		payload, _ := args["payload"].(string)
 		rawType, _ := args["type"].(string)
@@ -303,16 +290,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	// ★ 阶段进度**由 stage 处理器自己推**（docs §9.1：类型 → StageHost → 插件
 	//   stage handler；插件拿到 ctx 之后怎么办是插件自己的事）。
-	//
-	//   此前是 `s.Publish(EventStage)` 发到内核总线、webui 再订阅回来 ——
-	//   同一件事走两圈，而且"当前有哪些浏览器连着"是插件自己的状态，
-	//   不该借内核总线表达（用户裁定 2026-11-25）。
-	// ★ 全部 8 个阶段都要消费（2026-11-27 补齐）。
-	//
-	// 此前只注册了 5 个，缺 `post_action` / `after_toolcall` / `after_output`
-	// —— 前端于是**看不到"工具跑完了"和"这一轮结束了"**，进度条与工具卡片
-	// 的状态永远停在"进行中"。clash 与 cli 的对照实验抓到过同一形态的缺失
-	// （cli 因删统一广播少了 4 个阶段）。
 	pushPhase := func(phase, msg string) func(*sdk.StageContext) error {
 		return func(ctx *sdk.StageContext) error {
 			frame := map[string]interface{}{"phase": phase, "message": msg}
@@ -345,20 +322,10 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	})
 	s.RegisterStage(sdk.StageBeforeOutput, pushPhase("before_output", "output"))
 	s.RegisterStage(sdk.StageAfterOutput, func(ctx *sdk.StageContext) error {
-		// ★ agent 的**普通文本回复**只经 LLM 流式增量出现在前端，后端此前
-		//   没有任何落库路径（RecordChannelOutput 只覆盖 output_send__webui
-		//   工具的输出）。于是刷新/重连后助手回复全丢，历史里只剩用户消息。
-		//   after_output 阶段带最终正文（ctx.FinalText）与 agent 身份，这里
-		//   把它落进聊天历史（若该 agent 最近一条 assistant 正文已非空则不重复写）。
 		p.handler.recordFinalReply(ctx)
 		return pushPhase("after_output", "done")(ctx)
 	})
-	// ★ 流式增量的**唯一载体**（用户裁定 2026-11-27）。
-	//
-	// 此前 webui 靠输出通道的 `delta:true` 拿逐 token 文本 —— 那是臆造：
-	// 输出通道是 `output_send__webui` 工具的**执行后端**，契约只有
-	// {payload, type, meta}。而 LLM 调用归基座，只有那条链在流的第一现场
-	// 掌握"模型逐 token 产出了什么"；基座在 on_llm_call 上逐 chunk 推送。
+	// ★ 流式增量的**唯一载体**。
 	s.RegisterStage(sdk.StageOnLLMCall, func(ctx *sdk.StageContext) error {
 		p.handler.pushLLMDelta(ctx)
 		return nil
@@ -380,8 +347,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	p.handler = NewHandler(s)
 	// 受信反代网段：限流要按真实客户端隔离，就得以可信方式拿到客户端 IP。
-	// 穿透部署下反代通常就在本机 127.0.0.1（外部请求的 RemoteAddr 全是它），
-	// 不配置的话所有人共用一个桶，限流会误伤所有人 —— 生产上踩过。
 	p.handler.trustedProxies = parseTrustedProxies(settingString(s.Settings(), "trusted_proxies"))
 	p.handler.RegisterRoutes(p.mux)
 
@@ -390,8 +355,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	//
 	// 同步 Listen：端口被占时必须**在这里**失败并把错误交回加载器，
 	// 而不是“后台 goroutine 里报一行日志、插件仍被当成加载成功”。
-	// 修复前 Start 总是返回 nil，于是 :8080 被占时 WebUI 静默死亡，
-	// 调用方看不到任何失败信号。
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("webui: 监听 %s 失败: %w", addr, err)
@@ -409,11 +372,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	//   ReadTimeout       —— 读完整请求（含 body）的预算，防慢速上传
 	//   IdleTimeout       —— keep-alive 空闲连接（另外两个都管不到）
 	//
-	// 写侧**刻意不设**：webui 有长连接 SSE（/api/v1/chat/events）与可跑
-	// 300s 的流式 /v1/chat/completions。WriteTimeout 是"从请求开始到响应
-	// 写完"的**总预算**，会把它们腰斩（表现为 SSE 每隔一段时间断一次、
-	// 前端疯狂重连）—— 这类回归很难在功能测试里立刻发现，所以有专门
-	// 的反向（无自动守护，靠 review）。
+	// 写侧**刻意不设**：webui 有长连接 SSE（/api/v1/chat/events）与可跑300s 的流式 /v1/chat/completions。
 	p.server = &http.Server{
 		Handler:           p.handler.Handler(),
 		ReadHeaderTimeout: 20 * time.Second,

@@ -2,7 +2,7 @@ package agent
 
 // memoryops_face.go —— 基座对记忆**纯函数能力**的转发。
 //
-// ## 归属（2026-12-05 用户裁定）
+// ## 归属
 //
 // 「内核提供的是存算子，是纯计算能力，通过基座暴露给类型，任何类型都可以使用」。
 //
@@ -11,12 +11,10 @@ package agent
 //
 //  1. 注入会逼出"谁 Provide / 什么时候 Mount"的装配顺序问题 —— 而
 //     `Instantiate`（类型 Initialize）早于装配点的 `MountSemantic`，主 agent
-//     在 Initialize 期读到的 memOps 恒为 nil（本轮实测）。
+//     在 Initialize 期读到的 memOps 恒为 nil。
 //  2. 注入还逼出"每个实例都要挂一份"的问题 —— 孙 agent 由子实例造，
 //     装配点根本不在场。
 //  3. 而这些是**零状态纯函数**：没有理由让每个实例持一份副本。
-//
-// 删掉注入后：所有类型、所有层级天然可用同一份实现，零 nil 分支。
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"

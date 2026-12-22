@@ -13,9 +13,6 @@ package kstate
 // 12 个 init* 全部做完才加载全部插件。
 // 于是"只读本地文件"的插件也要等多模态空间（ONNX 加载）+ 知识库建索引做完。
 //
-// 而内核那 12 步本身有明确先后（§2.3 算出 4 层），"阶段"是天然存在的，
-// 只是此前没有对外发布。syncbus 就是那个发布物。
-//
 // ## ★ 权限：插件管理器只读（这不是习惯，是设计）
 //
 // 若插件管理器能写 syncbus，它就能**谎报内核状态**，让插件在自己依赖的东西
@@ -54,10 +51,7 @@ type SyncState interface {
 	//
 	// ## ★ 为什么必须有它（修一个"静默永不启动"的缺口）
 	//
-	// 插件声明 `requires_facilities` 是**字符串**。若拼错（如写 "llm " 或
-	// "llmservice"），原本的行为是：它永远等不到 → **永不拉起**，
-	// 且**没有任何报错**、没有超时兜底（我第一版设计文档写了"超时兜底"
-	// 但从未实现）。
+	// 插件声明 `requires_facilities` 是**字符串**。
 	//
 	// 这正是本仓反复吃亏的"静默降级"形态：系统看着正常，某插件就是不工作。
 	//
@@ -95,7 +89,6 @@ func NewSyncBus() *SyncBus {
 // MarkReady 标记一个设施就绪。**只有内核该调它。**
 //
 // 幂等：重复标记同一设施不报错（便于层边界回调重入）。
-// 但**不重复记录**顺序，保证 ReadyInOrder 可复现。
 func (b *SyncBus) MarkReady(facility string) {
 	if facility == "" {
 		return
@@ -234,7 +227,7 @@ func (b *SyncBus) KernelComplete() bool {
 // Known 报告某设施名是否被内核注册过（不论是否已就绪）。
 //
 // ★ 为何"注册过但未就绪"也算 Known：那是**正常的中间状态**
-// （如 llm 声明了但还在第 1 层）。真正的错误是"内核从未注册过这个名字"。
+// （如 llm 声明了但还没轮到它的装配层）。真正的错误是"内核从未注册过这个名字"。
 func (b *SyncBus) Known(facility string) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()

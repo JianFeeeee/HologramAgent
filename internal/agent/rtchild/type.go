@@ -4,14 +4,6 @@ package rtchild
 //
 // ## ★ 归属说明
 //
-// 与 resident_type.go 同一处境：实现（rtChild / SpawnRTChild）还在基座包，
-// 所以注册项也暂住这里；拆包时**一起**搬进 internal/agent/rtchild/，
-// 本文件语义不变。
-//
-// ## 这个文件回答用户 2026-11-18 的质问
-//
-// > 「为什么还是有硬编码的 rt，现有的回调注册式接口还不够用吗？」
-//
 // 这里就是回答：rt 的类型元数据、它自己的三个管理动作（create/send/stop/
 // transcript/children）全部**由 rt 自己声明**。基座只做查表调用，
 // 不再有 `case tc.Name == "rt_children"` 之类的字面量。
@@ -93,7 +85,7 @@ func rtDescriptor() registry.Descriptor {
 				Description: "列出当前可用的 rt 通道（哪些 inputch/outputch 带实时能力），创建前的必查",
 			},
 		},
-		// rt 的运行时装配（用户裁定：类型自己决定需要什么）。
+		// rt 的运行时装配。
 		//
 		// ★ rt **不装调度器**：它不吃队列（单槽覆盖式输入，最新者胜）。
 		//   它也不注册 Loop/RunStage —— rtLoop 是 rt 自己的驱动，
@@ -179,7 +171,7 @@ func (m *M) spawnRTChildForAdmin(arg map[string]interface{}) (string, error) {
 		SystemPrompt:      strOf(arg, "system_prompt"),
 		PreferredProvider: strOf(arg, "preferred_provider"),
 		MaxTools:          intOf(arg, "max_tools"),
-		// ★ 工作目录由**内核**分配（用户裁定 2026-11-19）：
+		// ★ 工作目录由**内核**分配：
 		//   rt 的 temp 图库落在这个目录里，类型只决定文件名。
 		WorkDir:         strings.TrimSpace(strOf(arg, registry.ArgWorkDir)),
 		TempPath:        filepath.Join(strings.TrimSpace(strOf(arg, registry.ArgWorkDir)), rtGraphFileName),
@@ -196,14 +188,6 @@ func (m *M) spawnRTChildForAdmin(arg map[string]interface{}) (string, error) {
 		return "", err
 	}
 	// ★ 用 EnsureInstanceManager（懒初始化）而不是 Instances（只读裸取）。
-	//
-	// 两者差一个 nil：`Instances()` 只返回"已装配的"那份，而创建路径
-	// 可能早于装配点（实测：主 agent 的实例管理器由内核在装配层末挂上，
-	// 而驻留子在运行期创建 —— 那时 `Instances()` 可能是 nil）。
-	// 裸取 + nil 判断的组合让"没记住"与"不需要记"长得一样：
-	//
-	//	admin_child(type=resident, action=create) 成功、子也能干活，
-	//	但 `restart` 报「没有创建参数快照（无法重建）」（实测复现）。
 	//
 	// 记录创建参数是**创建动作的一部分**（软重启与持久化都靠它），
 	// 不能因为管理器还没被挂上就静默丢掉。
@@ -321,9 +305,7 @@ func (rc *rtChild) toAdminArg() map[string]interface{} {
 //
 // ★ 为什么 rt 也要持久化：右键一个"通话中"的 rt 以重启内核为代价丢掉
 //
-//	全部现场是错的；至少要让它在启动后**重新存在**（可被 transcript 复盘）。
-//	但通话本身是瞬时的 —— 恢复出来的 rt 不会继续那通电话，这是刻意的：
-//	恢复的是"它是什么"，不是"它当时在说什么"。
+// 全部现场是错的；至少要让它在启动后**重新存在**（可被 transcript 复盘）。
 func (m *M) PersistRTChildren() {
 	if m == nil || m.A == nil || m.A.DataDir() == "" {
 		return
@@ -383,8 +365,6 @@ func installRTHooks(a *agent.Agent) {
 	m.A.SetHooks(h)
 
 	// ★ 超页钩子（§7.7 补六）：判定与普通路径共用 `rtWindowPlan`。
-	//   此前裁剪只写在 `buildRTContext` 里直调纯函数 ⇒ 读钩子表的人
-	//   以为 rt 没有超页策略，而它明明有滑窗（只是没挂在钩子上）。
 	installRTOverflow(a)
 }
 

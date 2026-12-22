@@ -32,7 +32,6 @@ var (
 	//    main 立即推进到下一个未发布中版本（docs/git-branching.md §2.1/§七.4）。
 	Version = "1.4.0"
 
-	// Commit 是构建时的 Git commit hash。
 	Commit = "unknown"
 
 	// BuildTime 是构建时间。

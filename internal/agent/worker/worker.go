@@ -12,20 +12,12 @@ import (
 
 // ── 工作式子的工具禁令（**单一事实来源**） ──
 //
-// 此前这条禁令写了两遍：一遍在定义侧（把工具从表里滤掉），
-// 一遍在执行侧（模型硬调时拒绝）。两处的工具名单必须逐字一致 ——
-// 任何一边落后就是一个真实缺口：
-//
-//	定义侧漏滤 ⇒ 模型看得见但不该能用（白耗 token，还会反复试）
-//	执行侧漏拒 ⇒ 模型绕过定义直接调用**就能生效**（模型确实会这么干）
-//
-// 现在只有下面这张表。定义侧走 workerToolAllowed，
-// 执行侧走 workerToolReject，两者都从同一份 runnerForbidden 派生。
-// 实测确认"不许再长出第二份"。
+// 现在只有下面这张表。
+// 定义侧走 workerToolAllowed，执行侧走 workerToolReject，两者都从同一份 runnerForbidden 派生。
 
 // spawnFromAdmin 落地 `admin_child(type="worker", action="create")`。
 //
-// ★ 旧 `spawn_child` 的替代品。差别不是改名：旧的那条**绕开内核骨架**
+// ★ 旧 `spawn_child` 的替代品。
 //
 //	（自己起 goroutine、不进实例表），这条走 `Descriptor.Construct`
 //	⇒ 实例进 `child.Registry` + `InstanceManager`（可持久化 / 可 StopAll / 可列）。
@@ -51,12 +43,7 @@ func (m *M) spawnFromAdmin(arg map[string]interface{}) (string, error) {
 		return "", err
 	}
 
-	// ★★ 造**自己的**实例并登记进骨架（2026-11-20 修）。
-	//
-	// 此前这里只有 `go m.runChildTask(...)` —— 一个裸 goroutine，借用父的
-	// provider / 工具表 / RunToolBatch。后果：`RegistryToolDefs()` 按父的
-	// 侧别取表、`RunToolBatch` 用父的 Host 判安全闸、`admin_child_list`
-	// 看不到它、`StopAll` 收不掉它。
+	// ★★ 造**自己的**实例并登记进骨架。
 	//
 	// 现在与 resident 同构：`agent.New` 造实例 + `Children().Add` 登记。
 	ent, err := m.newInstance(taskID, task, parentChannel, maxTurns)
@@ -97,13 +84,6 @@ const defaultChildMaxTurns = 5
 //
 // ★ 为什么必须显式写「执行纪律」与「工具执行顺序」两节：
 //
-// 此前这两节缺失，子只能拿到「你是子任务助手，请完成任务」这一句。实测（2026-10-08
-// 生产日志）子把「宣告计划」当成了任务完成 —— 交回父的结果大量是将来时：
-//
-//	child_1 done: I'll start by searching for each school's admissions catalog information.
-//	child_3 done: 我将逐校用官方渠道核实。先并行检索四校的招生专业目录信息。
-//	child_5 done: I'll start by reading the existing artifacts.
-//
 // 根因是退出判定标准只看「模型有没有返回 tool_calls」（spawn.go 的 `len(resp.ToolCalls) == 0`）：
 // 模型一输出「I'll start by...」就再无 tool_calls，循环立即判定完成。**该判定标准未改动**
 // （它是对的：模型确实不再要求工具了），所以要靠提示词让模型**不要**在拿到结果前
@@ -115,10 +95,6 @@ const defaultChildMaxTurns = 5
 // 第二缺失是【工具执行顺序】：同轮多个 tool_call **默认并行**，而子不知道
 // 「依赖前一步结果的调用必须分轮」。多步复杂任务（搜索 → 按结果抓页 → 解析）
 // 因此被塞进同一轮，并行跑出无意义的组合。
-//
-// 不把父的【输出规则】/【中断消息】/【记忆清理】/【可用技能】/人格那几节一并搬过来：
-// 子被显式禁用了 output_send__*（结果回父而非直接回用户），也无需保留记忆或响应中断；
-// 搬来只会白占提示词预算。
 const childSystemPromptTemplate = `你是 HologramAgent 的子任务助手。
 请完成以下任务。完成即可，无需保留记忆或查询历史。
 
@@ -180,12 +156,8 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 
 	// 循环因何结束，供收尾文案如实描述（不要把「跑满预算」说成别的数字）。
 	//
-	// 为什么需要它：此前收尾文案硬编码「超过 5 轮」，而 max_turns 是**模型可传**
-	// 的参数（1-30），于是 max_turns=10 的子 Agent 明明跑满 10 轮，报告却说
-	// 「超过 5 轮」——日志在说谎，排查时会被这个假数字带偏。
-	//
 	// completed 与会空内容分开记：模型返回了空文本也是一次「回答过了」，
-	// 不能与「循环中途 break」归为同一类（那会把可解释的空回答报成故障）。
+	// 不能与「循环中途 break」归为同一类。
 	var finalResult string
 	completed := false
 	reachedLimit := false
@@ -199,11 +171,6 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 		}
 
 		// ★ 走与主 agent 同一套 provider 选择（而不是直接 m.A.Config().Provider.Chat）。
-		//
-		// 两件事因此成立：
-		//  ① `core.agent.llm.child_provider` 对它生效（四类 agent 各自可配源）
-		//  ② 多源回退对它生效 —— 此前它是唯一绕过回退链的地方：
-		//     默认源抖动一次，整条子任务就"执行失败"，而主 agent 同刻能自动换源
 		resp, err := m.chatWithInstance(ca, req)
 		if err != nil {
 			finalResult = fmt.Sprintf("子 Agent 执行失败: %v", err)
@@ -217,7 +184,6 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 		}
 
 		if turn == maxTurns-1 {
-			// 本轮是最后一轮：它仍返回了工具调用，说明预算在此耗尽。
 			reachedLimit = true
 		}
 
@@ -227,9 +193,7 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 		//   禁令走工具授权声明（与 render 侧同一份），串行由工具不声明
 		//   ParallelSafe 自然成立（见 kernelmod/device/toolexec_batch.go）。
 		results := ca.RunToolBatch(ca.Ctx(), resp.ToolCalls)
-		// 子 Agent 的工具调用必须自记一行。此前子侧全程静默：父内核日志里
-		// 只有「started / done」两行，子任务失败时无法判断倒在哪一步（是搜不到、
-		// 解析失败，还是被轮上限截断）——只能看到一句「超时」。
+		// 子 Agent 的工具调用必须自记一行。
 		for _, r := range results {
 			log.Printf("[child] %s turn %d/%d: %s -> %d bytes",
 				taskID, turn+1, maxTurns, r.Name, len(r.Text))
@@ -242,11 +206,11 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 	if finalResult == "" {
 		switch {
 		case completed:
-			// 模型确实回答完了，但内容是空的。如实说，不当作故障。
+			// 模型确实回答完了，但内容是空的。
 			finalResult = "子 Agent 已结束（模型未给出文本内容）"
 		case reachedLimit:
 			// 跑满预算 ≠ 白干。子 Agent 在前几轮已经拿到了一批工具结果
-			// （实测 child_5 已跑完一串页面解析），直接丢弃它们会让父 Agent
+			// ，直接丢弃它们会让父 Agent
 			// 只能重 spawn（日志里 child_5→6→7 就是同一任务连试三次，每次都
 			// 重烧一整个上下文）。所以先做一次「不带工具的收尾调用」，把已有
 			// 成果落成文本。仅在失败路径上多花一次 LLM 调用。
@@ -275,7 +239,7 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 // **幂等**：结果不会被“读到即删”，重复查询返回同一结果或一条明确提示。
 // 这一点至关重要——完成通知会长期留在持久上下文里（formatMergedTimeline
 // 每轮重新注入），如果重复查询返回“不存在”这种失败信号，模型会认定任务
-// 未完成而无限重试（实测单轮 35 次工具调用、持续 514 秒）。
+// 未完成而无限重试。
 func (m *M) childResultOf(taskID string) string {
 	if snap, ok := m.state().Snapshot(taskID); ok && snap.Running {
 		return fmt.Sprintf("子任务 %s 仍在运行中，尚未完成。请等待完成通知后再查询。", taskID)
@@ -303,10 +267,6 @@ const childSalvagePrompt = `你已用完工具调用轮次预算，不能再调�
 
 // salvageChildSummary 在子 Agent 跑满轮预算后，用一次**不带工具**的调用把
 // 已取得的中间成果落成文本。
-//
-// 为什么值得多花一次调用：此前的行为是直接丢弃全部中间结果、只回一句“超时”，
-// 父 Agent 拿到的是一个不可操作的信号，只能重 spawn——那会重烧一整个上下文，
-// 比这多出来的**一次**调用贵得多。
 //
 // 失败不抛错（外层只在失败路径上调用它）：返回空串即回退到诚实的事实陈述。
 func (m *M) salvageSummary(ca *agent.Agent, msgs []agentAPI.Message, maxTurns int) string {
@@ -336,9 +296,7 @@ func (m *M) salvageSummary(ca *agent.Agent, msgs []agentAPI.Message, maxTurns in
 
 // ExecuteLLMTool 是 `llm_*` 族在**工作式子**里的执行体。
 //
-// ★ 整段委托给基座：源表、活动源、切源都是内核的事实，工作式子只是
-// 另一个调用者。类型自己那份实现（读 Config().ProviderManager）已删除 ——
-// 那是跨层取内核句柄。
+// ★ 整段委托给基座：源表、活动源、切源都是内核的事实，工作式子只是另一个调用者。
 func (m *M) ExecuteLLMTool(tc agentAPI.ToolCall) string {
 	return m.A.ExecuteLLMTool(tc)
 }

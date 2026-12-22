@@ -1,19 +1,15 @@
 package plugin
 
-// virtual.go —— **按实例裁剪的虚拟插件管理器**（用户裁定 2026-11-27）。
+// virtual.go —— **按实例裁剪的虚拟插件管理器**。
 //
 // ## 它解决什么
 //
 // 插件的"存在"远不止工具：stage 回调 / IO 通道 / 提示词段 / skill / API。
-// 改造前这些东西是**全局可见**的 —— 任何实例都能看见任何插件的一切。
-// 想让某个子 agent"只活在 cli 与 files 的世界里"，内核没有表达能力。
 //
 // ## 为什么返回的是**同接口的对象**，不是一份清单
 //
 // 清单（`[]string`）只够渲染面用；执行面要的是"能不能用这个插件"。
-// 两处各算一次就会漂移（渲染看得见、执行被拒）。所以让虚拟管理器
-// **实现 `kernelapi.PluginHost` 同一接口**：调用方（基座、类型、渲染面）
-// 原本怎么写，仍然怎么写，只是每条查询的结果已按该实例授权过滤。
+// 两处各算一次就会漂移（渲染看得见、执行被拒）。
 //
 // ## 复杂度内敛在模块内部
 //
@@ -65,10 +61,6 @@ var _ kernelapi.PluginHost = (*virtualHost)(nil)
 //
 // 多次调用返回新对象，但代价极小（只持有两个字段，无快照）：
 // 每次查询现算，所以插件增删/授权变更**立刻**反映出来。
-//
-// ★ 为什么不做快照：用户裁定走事件通知（`EventPluginsChanged`）+ 重拉。
-//
-//	快照会让"事件到了但表还是旧的"这种时序问题变成常态。
 func (r *Registry) VirtualPlugins(agentID string, writable bool) kernelapi.PluginHost {
 	if r == nil {
 		return nil
@@ -220,11 +212,6 @@ func (v *virtualHost) VirtualList() []string {
 //	① writable  本实例是否有写权限（只有主 agent 有）
 //	② visible   目标插件在本实例的可见表里（不可见的不能操作）
 //	③ 转给 real 做真正的动作
-//
-// ★ 为什么写门禁必须存在：改造前 `sdk.PluginMgr()` 注入的是**裸 Registry**
-//
-//	⇒ 子实例能停掉全局插件。重载有门禁、启停没有，而启停的影响面更大
-//	（停掉一个插件 = 它注册的工具/通道/stage 全部对**所有**实例失效）。
 func (v *virtualHost) gateWrite(name, action string) error {
 	if v == nil || v.real == nil {
 		return fmt.Errorf("插件管理面未装配")

@@ -2,13 +2,6 @@ package registry
 
 // persist.go —— **实例创建参数的持久化**（软重启与进程重启共用）。
 //
-// ## 用户裁定（2026-11-18 复核 todo）
-//
-// > 「你好好看看 todo 呢？驻留子的持久化部分你没做」
-//
-// 原实现的问题：`PersistResidents` 只在**驻留子**被创建/销毁时写登记表，
-// 而 `RestoreResidents` **零调用方** —— 重启后所有驻留子消失。
-//
 // 现在把持久化收在**实例管理器**这一层（不按类型各写一份）：
 //
 //	创建 → remember（内存）+ Save（落盘）
@@ -43,10 +36,7 @@ type persistedInstance struct {
 	Created string                 `json:"created"`
 	// WorkDir 是本实例的工作数据目录（内核派生并落盘）。
 	//
-	// ★ 为什么落盘而不是恢复时重算：目录里装着这个实例的**全部运行数据**
-	// （上下文、图库、临时文件）。重算要求"数据根 + 类型名 + id"三者都不变；
-	// 数据根是可配置的（迁移/换盘），落盘后恢复读的是"它当时在哪"，
-	// 于是搬迁只需搬目录 + 改表，不需要类型配合。
+	// ★ 为什么落盘而不是恢复时重算：目录里装着这个实例的**全部运行数据**（上下文、图库、临时文件）。
 	WorkDir string `json:"work_dir,omitempty"`
 	// Lifecycle 是运行态（running / stopped）。
 	//
@@ -65,9 +55,6 @@ type persistedFile struct {
 const persistVersion = 1
 
 // Save 把创建参数落到 <dataDir>/agents/instances.json。
-//
-// 原子写（先写临时文件再 rename）：进程在写一半时崩溃不能把登记表写坏，
-// 那会让下次启动读不出来、全部实例丢失。
 func Save(dataDir string, recs []Record) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil // 未配置工作目录 ⇒ 不持久化（单测/独立工具）
@@ -146,8 +133,6 @@ type Record struct {
 // ShouldRestore 报告本条记录在进程启动时是否应被重建。
 //
 // ★ 只跳过显式 `stopped`：空值按 running（存量表没有这个字段，
-//
-//	按"以前能恢复的现在也恢复"处理）。
 func (r Record) ShouldRestore() bool {
 	return !strings.EqualFold(strings.TrimSpace(r.Lifecycle), "stopped")
 }
@@ -206,13 +191,9 @@ func Restore(host Host, recs []Record) (int, []string) {
 			errs = append(errs, fmt.Sprintf("%s: %v", r.ID, err))
 			continue
 		}
-		// ★ 恢复出来的实例必须**起运行期**（2026-11-25 实测缺陷）。
+		// ★ 恢复出来的实例必须**起运行期**。
 		//
-		// `Instantiate` 只做「construct + Initialize」，**不做 Start**
-		// （Start 必须排在面挂好之后，见 registry.StartInstance 的注释）。
-		// 恢复路径原先漏了这一句 ⇒ 实例建出来、登记进表、`state=running`，
-		// 但 `Runtime.Start` 从未被调 ⇒ **循环没起、任务永远不处理**。
-		// 现场：6 个实例恢复成功（`0 skipped`），却没有任何 `[resident:*]` 日志。
+		// `Instantiate` 只做「construct + Initialize」，**不做 Start**（Start 必须排在面挂好之后，见 registry.StartInstance 的注释）。
 		if nh, ok := host.(NewlyCreatedHost); ok {
 			StartInstance(nh.NewlyCreated())
 		}

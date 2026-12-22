@@ -2,7 +2,7 @@ package agent
 
 // toolstages.go —— 工具阶段由**内核执行链**驱动时，阶段怎么跑、结果怎么回。
 //
-// ## 为什么这个入口在基座（用户裁定 2026-11-26）
+// ## 为什么这个入口在基座
 //
 // 工具执行链在内核（toolroute → security → device → 清洗）。只有那条链
 // 知道自己手里握着哪个工具、参数是什么、结果是啥。它调
@@ -32,7 +32,7 @@ import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
-// RunToolStage 实现 ToolHost：内核执行链在工具前后跑阶段，拿回处理结果。
+// RunToolStage 实现 agentAPI.AgentHandle：内核执行链在工具前后跑阶段，拿回处理结果。
 //
 // 与 `RunStage` 同一套处理语义（类型钩子 → 插件面），差别只在**谁发起**。
 //
@@ -47,7 +47,7 @@ func (a *Agent) RunToolStage(stage sdk.Stage, tc agentAPI.ToolCall, result *sdk.
 	}
 	ctx := &sdk.StageContext{
 		Phase: stage,
-		// ★ 不再带 `output_channel`（2026-11-27）：通道在工具阶段曾被用来判
+		// ★ 不再带 `output_channel`：通道在工具阶段曾被用来判
 		//   "这条消息该不该发到我这"，但那需要调用方传 Channel —— 而内核
 		//   **不自动转发回复到输出通道**（核心原则）。工具阶段要看通道就查
 		//   自己那批工具的参数，不该由执行链代传。

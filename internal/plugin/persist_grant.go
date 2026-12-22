@@ -1,14 +1,10 @@
 package plugin
 
-// persist_grant.go —— **授权声明落盘**（plan-new §五）。
+// persist_grant.go —— **授权声明落盘**。
 //
 // # 为什么 Grant 必须落盘
 //
-// 用户裁定：「plghost 负责 grants 落盘」。
-//
-// 而现状（改前实测）：`SetGrant` 只写内存 map，`ClearGrant` 只删内存。
-// 后果：进程重启后，父为每个子声明的`allowed_plugins / deny_plugins …`全部丢失
-// ⇒ 子实例恢复成"不裁剪"（全量可见），而父以为自己的收窄还在。
+// 而现状：`SetGrant` 只写内存 map，`ClearGrant` 只删内存。
 //
 // 这与 `AgentRecord.Arg` 是**两条**事实：
 //

@@ -8,7 +8,6 @@ import (
 // asciiRunRe 匹配一段连续的 ASCII 标识符/单词（允许 . _ - / 作分隔符）。
 //
 // 为什么用正则扫原文而不是复用 jieba 的结果：jieba 对英文标识符是**按字符切**的
-// （实测 `PruneOldBackups` → `[P r u n e O l d B a c k p s]`，还顺带去重），
 // 词法路因此对标识符完全失效 —— 任意两篇含英文字母的文档 token 重叠率都能到 50%。
 var asciiRunRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.\-/]*`)
 
@@ -17,14 +16,7 @@ var identSepRe = regexp.MustCompile(`[_.\-/]+`)
 
 // identifierTokenizer 是知识库**词法路专用**的分词器。
 //
-// # 它解决的问题（2026-10-31 实测）
-//
-// 2026-10-08 把检索改成「稠密路唯一」，理由是词法路对英文标识符失效、而
-// 逐路归一化又会把弱信号抬到与稠密路等权。前一半是**分词器的缺陷**，不是
-// 词法路本身的属性。实测（真实 196 条库）：
-//
-//	query=PruneOldBackups  → 目标条目从未进前五，返回的是 cangjie 文档
-//	query=minSceneEvidence → 同样从未命中
+// # 它解决的问题
 //
 // 因为查询被切成单字符，而 `hologramagent_kernel_assembly_upgrade` 里
 // 那个唯一的 `PruneOldBackups` 在单字符空间里与其他文档没有区别。
@@ -38,7 +30,7 @@ var identSepRe = regexp.MustCompile(`[_.\-/]+`)
 //
 // 刻意**不拆 camelCase**：拆了会把 `PruneOldBackups` 拆出 `old`/`backups`，
 // 而 `old` 在 `cangjie/tools/cmd-tools/cjcompat_manual` 里是 CLI 参数名 `--old`，
-// 出现 31 次 —— 拆 camelCase 反而让无关文档拿到高分（实测该文档 0.54 > 目标 0.20）。
+// 出现 31 次 —— 拆 camelCase 反而让无关文档拿到高分。
 //
 // 同时丢掉**单个 ASCII 字母**的 token：那是 jieba 字符切分的残渣，只制造噪声。
 //

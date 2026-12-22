@@ -1,15 +1,10 @@
 package security
 
-// logscrub.go —— **日志脱敏的唯一入口**（2026-12-04，用户裁定）。
+// logscrub.go —— **日志脱敏的唯一入口**。
 //
 // # 为什么归安全模块
 //
-// 用户原话：「不应该安全模块负责日志脱敏吗？」
-//
-// 对。脱敏是安全职责，而此前入口在 agent 包（`Agent.scrubForLog`）：
-// 它自己拼 `Store.Replace` + 自己打"拦截了一笔"的日志。后果是
-// 「哪些内容不能落盘」这条策略有两个实现者（agent 与 security），
-// 而 agent 那边的策略漂移不会被 security 的审计看到。
+// 对。
 //
 // # 与 ScrubInbound 的分工
 //
@@ -24,9 +19,6 @@ import "log"
 //
 // where 标注拦截位置（如 "tool_result:enc_shell"），便于事后审计
 // "哪些工具的输出带凭据"。
-//
-// 未启用 / 文本为空 ⇒ 原样返回（与 fail-open 契约一致：安全模块关闭时
-// 行为与改造前逐字相同）。
 func (r *Runtime) ScrubLog(text, where string) string {
 	if r == nil || text == "" {
 		return text

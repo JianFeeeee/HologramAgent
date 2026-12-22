@@ -27,11 +27,8 @@ package security
 // config.db 是 0644 **全局可读**的。密钥进去等于没有加密
 //（设计文档硬约束：凭据绝不进 config.db）。
 //
-// ## 密钥丢失的后果（必须响亮）
-//
-// 密钥变了 ⇒ 已落盘的变量全部解不开。这时**不能静默重建库**
-//（那会看起来"一切正常"而实际所有凭据都丢了）。
-// 实测确认这个行为。
+// 密钥变了 ⇒ 已落盘的变量全部解不开。
+// 这时**不能静默重建库**（那会看起来"一切正常"而实际所有凭据都丢了）。
 
 import (
 	"crypto/rand"
@@ -50,11 +47,6 @@ const EnvKeyName = "HOMED_SECURITY_KEY"
 const CredentialDirEnv = "CREDENTIALS_DIRECTORY"
 
 // CredentialName 是 systemd 凭据名。
-//
-// ★ 这个名字必须与 unit 里的 `LoadCredential=<ID>:<path>` **逐字符一致**：
-// 实测（systemd 262）下划线**不会**被改写 —— `LoadCredential=homed_security_key:...`
-// 产生的文件名就是 `homed_security_key`。这个名字是我们自己选的，
-// 只要两边一致即可（文档只要求"可作为文件名的短 ASCII 串"）。
 const CredentialName = "homed_security_key"
 
 // KeyFileName 是密钥文件名（位于数据目录）。

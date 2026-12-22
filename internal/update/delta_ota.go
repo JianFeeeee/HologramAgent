@@ -2,15 +2,12 @@ package update
 
 // 差分级别的**发包/取包**：把「整包下载」换成「delta + 本地基线重建」。
 //
-// ## 为什么需要这一层（实测）
+// ## 为什么需要这一层
 //
 // 一次逻辑改动，88MB 的二进制只差 80 字节；而 OTA 下的是整个 tar.gz。
 // 差分把这一步从 88MB 降到几十 KB 量级。
 //
-// ## 为什么 delta 必须绑定旧文件的 sha256
-//
-// 差分只能对**特定旧版本**应用。用错基线会静默产出一份"看起来正常"
-// 的垃圾 —— 大小对、结构对，就是内容错。所以：
+// 所以：
 //
 //	① 构建期在 delta 里写入旧/新两者完整 sha256
 //	② 取包时先验本地基线 sha256，不符就**放弃差分，退回整包**
@@ -25,10 +22,6 @@ import (
 )
 
 // DeltaAssetName 是发布时 delta 资产的命名约定。
-//
-// 形如：hologramagent-1.4.0-linux-amd64-from-<oldCommit8>.delta
-// 带上 from-commit 是为了让下载方一眼看出它对应哪个基线，
-// 而不是"随便挑一个 delta 试试"。
 func DeltaAssetName(version, goos, goarch, fromCommit string) string {
 	return fmt.Sprintf("hologramagent-%s-%s-%s-from-%s.delta", version, goos, goarch, ShortCommit(fromCommit))
 }
@@ -111,11 +104,6 @@ func MakeDeltaForRelease(oldBin, newBin, outPath string) (*DeltaHeader, int64, e
 }
 
 // currentVersionForDelta 读本机内核版本，读不到时返回 nil。
-//
-// ★ 为什么必须传真实版本给 CheckRelease（而不是 nil）：
-// delta 的资产名里带 `-from-<commit8>`，而那个 commit 来自 CurrentC。
-// 传 nil 会让 CurrentC 为空 ⇒ 永远匹配不到 delta ⇒ 整条差分路径静默失效
-// （看起来"差分已上线"，实际每次都在下整包）。
 //
 // 读不到版本时返回 nil 是合理的降级：老内核没有 --version，
 // 那种情况下也确实不该尝试差分（连基线身份都无法确认）。

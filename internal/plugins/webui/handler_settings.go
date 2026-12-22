@@ -37,7 +37,7 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 // isInternalSetting 判断某个插件的配置键是不是**内部数据**（不是用户设置项）。
 //
-// chathistory 是 webui 自己持久化的整段聊天记录（生产实例实测 5.2MB）。它躺在
+// chathistory 是 webui 自己持久化的整段聊天记录。它躺在
 // 插件配置表里，于是会被设置接口当成普通配置项整块吐出：GET /api/v1/settings
 // 因此返回 8MB+，并且前端把它渲染成一个巨大的文本框。它只应由 chat 相关
 // 接口的 handleChatHistory 读，不进设置面。
@@ -155,11 +155,6 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		// ★ 掩码占位符**不是值**，绝不能存回内核。
 		//
-		// 真实故障（2026-10-16）：设置页里点一次「保存」，前端会把同一组字段
-		// （含刚被掩码的 api_key）一并回传 ⇒ `••••••••` 被当真实值存进
-		// `core.llm.sources.<n>.api_key` ⇒ 下游（commondev 的 pi 源导入器）
-		// 把掩码写进 pi 的 auth.json ⇒ 模型调用 401。
-		//
 		// 这里拒绝并**明确告诉调用方怎么做**：它没说"保存失败"就完了，
 		// 否则用户不知道该如何保存其他字段。
 		if IsSecretPlaceholder(body.Value) {
@@ -232,8 +227,6 @@ func (h *Handler) pluginmgrAddr() string {
 func (h *Handler) proxyToPluginmgr(w http.ResponseWriter, r *http.Request, path string) {
 	addr := h.pluginmgrAddr()
 	url := "http://" + addr + path
-	// 与设备网关反代共用同一实现：原来两处各抄一份，于是同一个 bug
-	//（跟随 3xx / 不逐帧 flush / 不透传 X-Forwarded）修了两遍还漏了两处。
 	h.reverseToUpstream(w, r, url, "")
 }
 

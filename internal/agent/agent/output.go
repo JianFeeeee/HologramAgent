@@ -1,6 +1,6 @@
 package agent
 
-// output.go —— 输出通道的**只读列表**工具（执行体已搬走）。
+// output.go —— 输出通道的**只读列表**工具。
 //
 // ## 本文件为什么只剩这一个函数
 //
@@ -9,11 +9,6 @@ package agent
 //
 //	声明  declDevice.Tools() → ch.Tools → 基座渲染（publictooldefs ②段）
 //	执行  DeviceFace.Execute → dispatch → IOView.ExecuteToolCtx → declDevice.Execute
-//
-// 此前这里还躺着 `ExecuteOutputSendTool` / `sendOneOutput` /
-// `ExecuteOutputSendHelp` / `parseOutputItems` 等 —— 它们是"基座替 device
-// 干活"的形态：要读真实设备表、要跑实例阶段、要做密钥回填，三样都是 device
-// 的事实。2026-12-06 全部删除（只留列表）。
 //
 // ★ 为什么保留列表：`output_list_channels` 是**诊断面**（模型问"我有哪些通道"），
 //   它读 `VisibleChannels()`（经虚拟设备面、已按实例授权裁），不需要 device

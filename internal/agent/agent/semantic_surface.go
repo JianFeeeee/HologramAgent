@@ -5,7 +5,6 @@ package agent
 // ## 边界
 //
 //	归基座（纯计算）              归类型（语义与持久化）
-//	────────────────────────────  ──────────────────────────────
 //	句 → 稀疏向量                  何时给一条事件算向量
 //	句 → 稠密向量                  向量存在哪（context.json / ColdDoc / 块表）
 //	图 → 稠密向量                  向量是否落盘、何时失效重算
@@ -13,13 +12,13 @@ package agent
 //	两个稠密向量 → 余弦            阈值（0.20 / >0.01）、融合权重、FuseVectors
 //	空间身份（provider/失败原因）   文本⊕块向量怎么合
 //
-// ★ 为什么是**批量**而不是单发（用户裁定 2026-11-20）：「输入一个句子输出
+// ★ 为什么是**批量**而不是单发：「输入一个句子输出
 // 一个向量、输入两个向量返回相似度，支持一次输入若干个句子」。内核侧
 // 退化成无状态 call-reply 之后，N 个句子的向量化是 N 个独立计算，一次
 // call 拿全部结果。单发写 `EmbedTexts([]string{x})[0]`，语义完全一致。
 //
 // ★ 为什么类型不能自己 import 实现包：fastText 模型 50k 词 × 300 维
-// （生产实测数百 MB），每个类型各建一份就是同一模型被加载 N 次。
+// ，每个类型各建一份就是同一模型被加载 N 次。
 // 状态只在**内核设施**里有一份。
 
 import (
@@ -175,9 +174,7 @@ func (a *Agent) ImageDense(img []byte, mime string) ([]float64, bool) {
 
 // DenseFingerprint 返回当前稠密空间的指纹（"" ⇒ 未装配/未加载）。
 //
-// ★ 类型用它做**空间隔离**：库里同时可能存在两个空间的块（迁移期），
-// 拿新空间的查询向量比旧空间的块向量，余弦值没有任何意义。判定标准必须
-// 来自**空间对象**而不是库 —— 库只能说明过去，不能说明现在。
+// ★ 类型用它做**空间隔离**：库里同时可能存在两个空间的块（迁移期），拿新空间的查询向量比旧空间的块向量，余弦值没有任何意义。
 func (a *Agent) DenseFingerprint() string {
 	if a == nil || a.multimodal == nil || !a.multimodal.Loaded() {
 		return ""
@@ -237,14 +234,7 @@ func (a *Agent) MultimodalStatus() (ok bool, provider, reason string) {
 // ★ 子实例的差别（docs §9.6 硬边界 2）：子只继承 `LLM` 设施句柄，
 // **不继承** `Provider` / `ProviderManager` —— 源表是内核的东西，
 // 各 agent 靠自己的 ID 分开记账与选源。
-// # 为什么不再接收 stageHost / toolReg（2026-11-30）
-//
-// 它们曾经由**父**传给子（`child.MountSurface(childIO, m.A.StageHost(), …)`）。
-// 那让子握着父的**全量**句柄 —— 而 device 已经按 agentID 派生了虚拟视图，
-// 基座的读取路径应当只认面。传全量句柄的后果是双份事实：
-//
-//	面（按实例裁）  与  父的句柄（全量）  同时存在
-//	⇒ 任何一处顺手用后者，授权就静默失效（本轮实测了三次：工具表、阶段、并发判定）
+// # 为什么不再接收 stageHost / toolReg
 //
 // 所以：**父子之间不再传递任何全量句柄**。基座需要兜底时自己去设施取
 // （`StageHostOf()` / `ToolRegistryOf()`），而那条兜底只在无面时生效。
@@ -303,10 +293,7 @@ func (a *Agent) MountSurface(io *agentIO.IOManager,
 	}
 
 	// ★ 面是**算定快照**：底层变了必须重拉，否则它永远停在建面那一刻。
-	//   订阅 `EventDevicesChanged`（device 按 agentID 分组发）在这里一次接好 ——
-	//   与挂面同一个装配点，结构上不可能只挂面不订阅。
-	//   `SubscribeDeviceFace` 内部会**立刻重拉一次**（补订阅前的间隙：插件
-	//   注册 inputch 早于本实例装配），所以下面那次挂面不是唯一来源。
+	// 订阅 `EventDevicesChanged`（device 按 agentID 分组发）在这里一次接好 ——与挂面同一个装配点，结构上不可能只挂面不订阅。
 	a.subscribeDeviceFaceFromKernel()
 }
 
@@ -350,9 +337,7 @@ func (a *Agent) subscribeDeviceFaceFromKernel() {
 
 // MountProviders 挂载**模型源**（只有主 agent 与需要独立选源的根实例用）。
 //
-// ★ 子实例**不许**调它（docs §9.6 硬边界 2）：子看不见"有几条源"这件事，
-// 它只用 `MountSurface` 给的 `LLM` 设施句柄。绕过去的后果是同时丢掉候选链、
-// 跨源回退、可用性标记与错误分类 —— 而且不会报错，只是"配了优先源却没生效"。
+// ★ 子实例**不许**调它（docs §9.6 硬边界 2）：子看不见"有几条源"这件事，它只用 `MountSurface` 给的 `LLM` 设施句柄。
 func (a *Agent) MountProviders(p agentAPI.Provider, pm *agentProvider.ProviderManager) {
 	if a == nil {
 		return

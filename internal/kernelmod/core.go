@@ -1,31 +1,14 @@
-// Package kernelmod 是内核模块的**注册表**（用户设计的 core）。
-//
-// ## 用户的设计意图（原话）
-//
-// > 模块应该在 /modelname/ 独立文件夹下，根目录只有 core.go，
-// > core 内有一个注册表注册各个模块，各个模块通过该注册表得知内核有哪些模块，
-// > 从而声明对其他模块的依赖，注意注册表中的模块列表是乱序的，
-// > 只是为了向模块展示内核注册了哪些模块
+// Package kernelmod 是内核模块的**注册表**。
 //
 // ## 目录形状
 //
 //	internal/kernelmod/
-//	├── core.go            ← 本文件：注册表（+ 唯一的 import 清单）
-//	├── facilities.go      ← 设施名常量（模块间的协议）
-//	├── config/mod.go      ← 每个模块一个独立文件夹
-//	├── kernelapi/mod.go
-//	├── lua/mod.go
-//	├── llm/mod.go
-//	├── memory/mod.go
-//	├── supervisor/mod.go
-//	├── tracker/mod.go
-//	├── textmem/mod.go
-//	├── coldcontext/mod.go
-//	├── knowledge/{migration,store}.go
-//	├── multimodal/mod.go
-//	├── onnx/mod.go
-//	├── stagehost/mod.go
-//	└── agent/mod.go
+//	├── core.go, facilities.go   ← 注册表 + 设施名常量
+//	├── all/all.go               ← 唯一 import 清单（把各模块引入编译）
+//	└── 17 个模块目录：
+//	    agent/ bootstrapargs/ config/ configsnapshot/ device/ kernelbus/
+//	    llm/ logging/ lua/ migration/ multimodal/ onnx/ pluginhost/
+//	    security/ supervisor/ tracker/ update/
 //
 // ## 职责边界（刻意做窄）
 //
@@ -49,10 +32,7 @@
 //	· 模块只能用它回答"内核注册了哪些模块"
 //	· **不能**用它推断先后 —— 先后只由 Requires/Provides 决定
 //
-// ★ 分层器（kernelboot.Build）内部会按名字排序以保证**结果可复现**，
-// 那是分层器的实现细节，与"注册表乱序"不矛盾。
-//
-// ## ★ 关于下面那份 import 清单（为什么必须有，且它是**唯一**的一处）
+// ## ★ 关于 import 清单（为什么必须有，且 `all/all.go` 是**唯一**的一处）
 //
 // Go 要求"包被 import 才会编译进来"。模块各自在 init() 里注册，
 // 但**必须有东西把它们引进来** —— 这就是下面那些空白导入。

@@ -4,14 +4,9 @@
 //
 // 这不是"约定安全块摆前面"，而是它**消费 security 的解密能力**：
 // `ToConfig()` 读 `core.llm.*.api_key` 的**密文**，密钥没就绪 ⇒ 解不开 ⇒
-// api_key 变空串 ⇒ 全部 provider 401 invalid api key（2026-10-16 真实事故）。
+// api_key 变空串 ⇒ 全部 provider 401 invalid api key。
 //
 // 写成 `Requires{FacSecurity}` 后，这条边进了 depgraph.bin：
-//
-//	· BFS 保证 security 的层号 < 本模块的层号；
-//	· 有人删掉这条 Requires ⇒ 图与二进制 hash 不匹配 ⇒ 拒绝启动。
-//
-// 事故从"靠人记得把安全块摆前面"变成"结构上不可能复发"。
 //
 // ## 与 config 模块的分工
 //

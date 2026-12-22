@@ -61,12 +61,6 @@ type Distiller struct {
 
 	// splitter 是小模型拆分器（pkg/generation 提供的 provider）。
 	//
-	// ★ 为什么要有它：jieba/ONNX 那条自动蒸馏路实测产出 **0 条**
-	//（defaultParser 为 nil，POS 模板抽不出），于是图记忆里的 188 个实体
-	// 全部是模型主动调 memory_commit 写进来的**整句复合值**
-	//（admin服务端口8861·billing服务端口8499·oauth服务端口8271）。
-	// 后果是跨维度检索全失效：严格判定标准下基线 0/5。
-	//
 	// splitter 为 nil 时回退 extractKeyTriples（现有 jieba 路），
 	// 保持蒸馏不停摆 —— 哪怕产出 0 条也比整体失败好。
 	splitter RecordSplitter
@@ -122,11 +116,7 @@ func (d *Distiller) Stop() {
 
 // Stopped 报告蒸馏循环是否已被 Stop() 取消。
 //
-// Stop() 里的 cancel() 是同步生效的，所以本方法在 Stop() 返回后立即为 true，
-// 不受循环 goroutine 何时退出的影响。启动自检、健康检查用它确认
-// 「Start 之后没有被立即 Stop 掉」——历史回归：main() 拆分时
-// initMemoryStack 里残留一句 defer distiller.Stop()，函数一返回就把刚起的
-// 循环杀了，10min 心跳从不运行。Start() 之前返回 false（尚未被停）。
+// Stop() 里的 cancel() 是同步生效的，所以本方法在 Stop() 返回后立即为 true，不受循环 goroutine 何时退出的影响。
 func (d *Distiller) Stopped() bool {
 	select {
 	case <-d.ctx.Done():
@@ -299,12 +289,6 @@ func (d *Distiller) isPaused() bool {
 }
 
 // Pause 伪关机：停止写入并**等待在途蒸馏完成**（可逆）。
-//
-// 语义保证（迁移依赖这三条）：
-//  1. 返回后**不会再有新的** distillOnce 开始
-//  2. 已在跑的那次 distillOnce 会**跑完**（inflight 归零才返回）
-//     ——否则迁移会搬走一个写了一半的库
-//  3. 幂等：重复 Pause 不报错
 func (d *Distiller) Pause() error {
 	d.pauseMu.Lock()
 	if d.paused {
@@ -316,10 +300,7 @@ func (d *Distiller) Pause() error {
 
 	// 等在途的那一次结束（最多等到 ctx 取消）
 	//
-	// ★ 用 safeclose.Safe 而不是裸 close：本仓 close 纪律要求"只要调 close
-	// 就要有前置检查"（见 internal/safeclose 的判定标准）。这里虽然当前只有
-	// 一个 goroutine 会 close，但将来加一条错误/超时/重连路径就可能变成两次，
-	// 而那次改动看起来与 close 无关 ⇒ 退出路径 panic。
+	// ★ 用 safeclose.Safe 而不是裸 close：本仓 close 纪律要求"只要调 close就要有前置检查"（见 internal/safeclose 的判定标准）。
 	done := make(chan struct{})
 	var doneOnce sync.Once
 	go func() { d.inflight.Wait(); safeclose.Safe(&doneOnce, done) }()
@@ -395,10 +376,6 @@ func (d *Distiller) distillOnce() {
 }
 
 // distillSplitTimeout 是单次小模型拆分调用的上限。
-//
-// 实测单条 4-9s（qwen3:1.7b + schema 约束，CPU）。超时不能太短，
-// 否则每条都超时 = splitter 恒失败 = 静默退化成 0 产出的 jieba 路；
-// 也不能太长，否则一批 50 条会把 30 分钟的蒸馏间隔吃穿。
 const distillSplitTimeout = 90 * time.Second
 
 // distillBatch 蒸馏一批记录，全部成功返回 true，任一失败返回 false（调用方重试）
@@ -415,11 +392,7 @@ func (d *Distiller) distillBatch(batch []RawRecord) bool {
 	}
 	// 块路径优先（正确形态），Triple 路保留为对照期回退。
 	//
-	// ★ 为什么改（本会话认知纠错）：拆解产物的正确落库形态是
-	//【句子】【contains 边】【块】—— 节点已从纯文本实体升级为带向量的
-	// memory_blocks（46f833c）。把拆解结果 Commit 成 entities 是把新产出
-	// 灌进正在退场的旧形态；而旧 jieba 路实测产出 0 条，保留它只为
-	//「块路不可用时记忆不丢」的底线。
+	// ★ 为什么改（本会话认知纠错）：拆解产物的正确落库形态是【句子】【contains 边】【块】—— 节点已从纯文本实体升级为带向量的memory_blocks（46f833c）。
 	if d.splitter != nil {
 		if wb, ok := d.splitter.(BlockSplitter); ok {
 			if d.writeBlocks(wb, userContent, assistantContent) {
@@ -688,11 +661,6 @@ func splitSentences(text string) []string {
 // memoryTripleOf 把 nlp 的解析结果转成本包的 Triple。
 //
 // ★ 方向：memory → nlp（不是反过来）。
-//
-// 原先这个转换住在 `internal/nlp/bridge.go` 里，于是 `nlp` import `memory`
-// —— 而 `memory`（本包）又 import `nlp` ⇒ **包环**，靠"值转换"勉强绕开。
-// 环的代价是类型隔离被破坏：`internal/sdk` → `nlp` → `mainagent/memory`
-// ⇒ **插件类型（kernelmod/agenttype）的依赖闭包里出现了主 agent 的实现包**。
 //
 // 转换的目标类型（Triple）在本包，所以它本来就该在这里 —— 谁定义类型谁负责转换。
 func memoryTripleOf(t nlp.Triple) memory.Triple {

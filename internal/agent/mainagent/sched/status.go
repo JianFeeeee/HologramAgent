@@ -3,8 +3,6 @@ package sched
 // status.go —— 调度器状态面的**本地** DTO 转换。
 //
 // ★ 只有这一个函数是本包需要的（`resident` 有自己的那份）。
-//   原先 standard/api.go 里的 13 个类型别名（Frame/Outcome/Step/…) 是
-//   "公共转发层" —— 已删除（docs §0.3 铁律：不允许共享）。
 
 import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"

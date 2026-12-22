@@ -15,12 +15,7 @@ import (
 
 // ErrToolNotFound 表示「工具不存在」（未注册 / 所属插件已卸载或崩溃）。
 //
-// 存在的理由：工具是**动态注册**的（buildToolDefs 每轮重建、plgreload 即时生效、
-// 插件崩溃后被摘除），因此「不存在」是运行期常态而非异常。
-// 判别它必须**类型化**：此前 core 靠 strings.Contains(err, "not found in any plugin")
-// 匹配错误文案，而插件的错误文案只要恰好含该子串就会被误判为「工具不存在」
-// 并错误 fallback。errors.Is 才能精确区分「不存在」与「执行失败」——
-// 二者对 on_error 的处置完全不同（前者工具没了，后者可 retry）。
+// 存在的理由：工具是**动态注册**的（buildToolDefs 每轮重建、plgreload 即时生效、插件崩溃后被摘除），因此「不存在」是运行期常态而非异常。
 var ErrToolNotFound = errors.New("工具不存在或未注册")
 
 // ToolNotFound 返回一个包裹 ErrToolNotFound 的错误，带上工具名。
@@ -61,7 +56,7 @@ const (
 	//   「标签不是准入门槛：不带 rt 标签的普通通道同样可以划给 rt agent」。
 	//
 	// ★ 它**不**表示"内核要产出音频"。outputch(rt) 只产出**文本**，
-	//   怎么展示（含 TTS）是插件的活（用户裁定 R6）。
+	//   怎么展示（含 TTS）是插件的活。
 	CapRT
 )
 
@@ -180,8 +175,6 @@ type IOManager struct {
 	nextReqID  int64
 	channelReg *ChannelRegistry
 
-	// ★ `parent *IOManager` 字段已删（2026-11-30，用户裁定"全部删除"）。
-	//
 	// 它曾是"子看得见父的一切"的两条口子之一（另一条是共享 ChannelRegistry）。
 	// 子需要看见输出通道时，走的是**自己的虚拟设备面** —— device 按 agentID
 	// 派生、按 `allowedOutputs` 算定。那个面上有的才是它真能用的。
@@ -212,7 +205,7 @@ type IOManager struct {
 	// 为何不用单槽：并行执行下（同批多个 tool_call 同时跑），单槽会让
 	// 后执行的 ConsumeToolBlocks 抢走前一个工具注入的媒体 ⇒ 挂到错误的
 	// tool 消息上。task.go 里"媒体必须紧跟自己的 toolMsg"那条结论
-	// （三轮实测得出）会被直接破坏。
+	// 会被直接破坏。
 	toolPendingBlocks map[string][]interface{}
 }
 
@@ -242,7 +235,7 @@ func (m *IOManager) SetPriorityClamp(fn func(declared, source string) string) {
 	m.mu.Unlock()
 }
 
-// SetInputRouter 注入输入路由器（nil = 不路由，行为与以前完全一致）。
+// SetInputRouter 注入输入路由器。
 func (m *IOManager) SetInputRouter(r InputRouter) {
 	m.mu.Lock()
 	m.inputRouter = r
@@ -270,22 +263,12 @@ func (m *IOManager) DeliverRouted(evt *InputEvent) {
 
 // pushLocal 把所有输入放进**同一个通道**。
 //
-// ★ 这里曾经分 `interruptCh` / `inputCh` 两条：那是**主 agent 的排队语义**
-// （中断要抢占、普通输入要排队），不是基座概念 —— rt 连队列都没有、
-// worker 什么都没有。现在只有一条入口，`priority` 标签随事件走，
-// 由**接收方**的投递口自己分拣（用户裁定：内核只带标签，不分拣）。
+// 现在只有一条入口，`priority` 标签随事件走，由**接收方**的投递口自己分拣。
 func (m *IOManager) pushLocal(evt *InputEvent) {
 	m.inputCh <- evt
 }
 
 // lookupDevice 查设备：**只看自己的登记表**。
-//
-// ★ 「父回退」已删（2026-11-30，用户裁定"全部删除"）。
-//
-//	它让子看见父的**全部**设备（ListChannels 并入、GetDevice 穿透、
-//	ExecuteTool 穿透），于是"输出授权"只剩最后一道执行闸 —— 模型看得见
-//	一堆必然被拒的通道。可见性现在只有一条来源：该实例的虚拟设备面
-//	（device 按 allowedOutputs 算定）。
 func (m *IOManager) lookupDevice(name string) Device {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -298,7 +281,7 @@ func (m *IOManager) UnregisterDevice(name string) {
 	m.mu.Unlock()
 }
 
-// ★ 设备/通道变更**不发事件**（用户裁定 2026-11-27）。
+// ★ 设备/通道变更**不发事件**。
 //
 // 三个理由：
 //
@@ -431,8 +414,6 @@ func (m *IOManager) InjectInputSyncTo(source, outputChannel, eventType string, p
 // InjectOptions 声明一次注入在记忆层与上下文层的表现。
 //
 // 零值 = 记入记忆 + 不裁剪上下文，与历史的三参数注入方法完全一致。
-// 别名到公共 SDK 而非另建一套：内置插件与外部插件必须用同一套结构，
-// 否则内核要认两种类型，而漏认会静默丢失标志位。
 type InjectOptions = pubsdk.InjectOptions
 
 // applyInjectOpts 把注入标志位写进事件 payload。
@@ -463,15 +444,9 @@ func applyInjectOpts(payload map[string]interface{}, opts InjectOptions) {
 		payload["priority"] = opts.Priority
 	}
 	// ★ 插件声明的**命名安全限式**（可选）：本插件 inputch 触发时选一档。
-	//
-	// 语义（用户 2026-10-26）：插件声明 `qq.owner` / `qq.guest` 等档位，
-	// 按发送者身份在这里带上档位名；内核在**本轮**激活它并据此判定工具
-	// 与内容策略。空串 = 不使用档位（沿用内核默认策略），零行为变化。
 	if opts.SecurityProfile != "" {
 		payload["security_profile"] = opts.SecurityProfile
 	}
-	// ★ 本轮附加提示（插件陈述的"这一轮才成立的事实"）。
-	//
 	// 与 `content` 分开携带：content 是用户/来源说的话，turn_hint 是
 	// 给模型的**系统侧说明**。混在一起会让模型分不清哪句是人说的，
 	// 也让审计看不出哪些文字来自插件而非用户。
@@ -500,10 +475,6 @@ func applyInjectOpts(payload map[string]interface{}, opts InjectOptions) {
 }
 
 // reservedPayloadKeys 是**内核语义键**，插件不得通过 InjectOptions.Payload 覆盖。
-//
-// 来源：实测 grep 全部 `Payload["..."]` 的读取点（internal/agent、internal/plugins），
-// 再加注入路径自身写入的键。新增内核语义键时必须同步这个集合，
-// 否则新键就成了新的提权面。
 var reservedPayloadKeys = map[string]bool{
 	// —— 注入路径自身写入的
 	"no_memory":      true,
@@ -556,9 +527,6 @@ func (m *IOManager) InjectInterruptOpts(source, channel string, payload map[stri
 }
 
 // clampInterruptPriority 在**注入时刻**把声明的级别夹到允许范围。
-//
-// 特权来源（编译期内置插件 / 父 agent）由装配点给的判定标准决定；
-// 判定标准本身在安全模块（ClampPriority），io 只把"谁在注入"这一事实递过去。
 //
 // ★ 失败方向是收紧：夹取函数缺失时**不夹**（单测/独立工具无闸门），
 //
@@ -731,11 +699,6 @@ func (m *IOManager) InputChan() <-chan *InputEvent   { return m.inputCh }
 func (m *IOManager) OutputChan() <-chan *OutputEvent { return m.outputCh }
 
 // PendingInputs 返回**尚未被调度器取走**的输入条数（排队队列之外的那一段）。
-//
-// 为何需要单独一个口径：输入先进 inputCh，再由 pumpInbox 搬进调度器就绪队列。
-// “停止”要统计的是“用户按下停止时还没被处理的消息”，而它们大多还躺在
-// inputCh 里（调度器正忙于处理当前任务）。只数 sched.queue 会得到 0，
-// 于是短路配额失效——实测就是这个现象：停止后排队消息照旧逐条跑完。
 func (m *IOManager) PendingInputs() int {
 	if m == nil {
 		return 0
@@ -745,11 +708,9 @@ func (m *IOManager) PendingInputs() int {
 
 // RegisterInputChannel 注册一个 inputch。
 //
-// ★ **不带插件归属**（2026-12-03，用户裁定）：IOManager 只存通道本身，
+// ★ **不带插件归属**：IOManager 只存通道本身，
 //
-//	"这条通道是哪个插件注册的"是 plghost 的事实（`pluginChannels`）。
-//	原先的 `RegisterInputChannelFrom(plugin, ...)` 已删 —— 那是把插件
-//	逻辑嵌进 IO 层，而 IO 只该面向虚拟插件管理器做高层抽象。
+// "这条通道是哪个插件注册的"是 plghost 的事实（`pluginChannels`）。
 func (m *IOManager) RegisterInputChannel(name string, def ChannelDef) error {
 	return m.channelReg.Register(InputChannel{Name: name, Def: def})
 }
@@ -760,8 +721,6 @@ func (m *IOManager) UnregisterInputChannel(name string) {
 }
 
 // OrphanInputChannel 让一个 inputch 悬空（见 ChannelRegistry.Orphan）。
-//
-// ★ 发布通知：悬空改变了"谁能看见它"，受影响的是**原来持有它的那个实例**。
 func (m *IOManager) OrphanInputChannel(name string) error {
 	if err := m.channelReg.Orphan(name); err != nil {
 		return err
@@ -786,10 +745,8 @@ func (m *IOManager) AssignInputChannel(name, agentID string, capacity int) error
 	return nil
 }
 
-// ★ `SetChannelRegistry` 已删（2026-11-30，用户裁定"全部删除"）。
-//
 // 它让子实例与父**共用同一份**入站通道登记表 ⇒ 子看得见所有通道，
-// "Owner 归属"这套隔离形同虚设（本轮 ioch 迁移点名的那一条缺陷）。
+// "Owner 归属"这套隔离形同虚设。
 //
 // 现在每个 IOManager 自带一份私有登记表；跨实例看通道只经虚拟设备面。
 
@@ -883,14 +840,12 @@ func (m *IOManager) ExecuteToolCtx(ctx context.Context, name string, args map[st
 	m.mu.RUnlock()
 
 	if len(candidates) == 0 {
-		// ★ 父回退已删（2026-11-30，用户裁定"全部删除"）。
-		//
 		// 子需要执行设备工具时，设备在**它自己的虚拟面**上（由 device 按
 		// allowedOutputs 算定）。执行链会先把面里可见的设备工具交给它，
 		// 走不到这里；走到这里就是"这个工具本实例确实没有"。
 		return nil, ToolNotFound(name)
 	}
-	// ★ 不 catch 设备执行的 panic（用户裁定：内置插件零崩溃是上线标准）。
+	// ★ 不 catch 设备执行的 panic。
 	return candidates[0].dev.Execute(name, bindExecCtx(ctx, args))
 }
 
@@ -921,10 +876,6 @@ func (m *IOManager) ListChannels() []ChannelInfo {
 	}
 	m.mu.RUnlock()
 
-	// ★ 并入上级可见通道那一段已删（2026-11-30，用户裁定"全部删除"）。
-	//   它让子的 `ListChannels()` 看见**父的全部**设备 —— 于是"输出授权"
-	//   在可见面上完全失效（模型看见一堆必然被拒的通道）。
-	//   子该看见什么，由它自己的虚拟设备面（`DeviceFace.Channels()`）回答。
 	seen := make(map[string]bool, len(own))
 	var list []ChannelInfo
 	appendDev := func(dev Device) {
@@ -1018,7 +969,6 @@ const execCtxArgKey = "\x00kernel.execute_ctx\x00"
 // io 侧保持原样，因为设备插件直接读 args、不会做严格白名单校验。
 // ★ 必须**复制**而不是原地写：设备调用在自己的 goroutine 里跑，超时/取消
 // 路径下调用方会在 goroutine 仍存活时继续读同一份 args —— 原地写就是数据竞争
-// （-race 实测复现，见 StageHost 侧 withExecuteCtx 的同类说明）。
 func bindExecCtx(ctx context.Context, args map[string]interface{}) map[string]interface{} {
 	if ctx == nil {
 		return args
@@ -1033,7 +983,7 @@ func bindExecCtx(ctx context.Context, args map[string]interface{}) map[string]in
 
 // KernelAgentID 是内核内部虚拟 agent（agent0）的 id —— 编号全 0。
 //
-// ★ 它的职责（2026-12-07 用户裁定）：持有**全部未分配/悬空通道**。
+// ★ 它的职责：持有**全部未分配/悬空通道**。
 //
 //	彻底虚拟化后，根 agent 只看得到挂给它的通道；而"有哪些通道还没分配"
 //	需要一个持有者 —— 就是 agent0。`input_channels view=all` 与
@@ -1111,7 +1061,7 @@ func (m Marks) IsInterrupt() bool {
 // StartOutputDispatch 启动**输出通道分发器**：把 `outputCh` 上的每条事件
 // 送到 `OutputChannel` 指向的 device handler。
 //
-// ## 为什么它必须存在（2026-11-25 实测缺口）
+// ## 为什么它必须存在
 //
 // `EmitOutputTo` 只是把事件塞进 `outputCh`。这条链路上**没有人消费** ——
 // 于是 docs §9.2「输出通道调用本身就是流式载体」这句话在实践中不成立：

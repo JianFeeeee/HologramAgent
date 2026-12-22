@@ -1,6 +1,6 @@
 package agent
 
-// deviceface.go —— 基座持有的 **虚拟设备管理器**（用户裁定 2026-11-27）。
+// deviceface.go —— 基座持有的 **虚拟设备管理器**。
 //
 // # 它不是"取用口"，是**装配件**
 //
@@ -14,14 +14,6 @@ package agent
 // **直接读字段**，不再每次去 kstate 现取。
 //
 // # 为什么不提供"每次现取"的方法
-//
-// 曾经这里是一个方法（`DeviceFace()` → `Require(FacDevice)` → 断言派生口 →
-// `VirtualDevice(agentID, …)`）。它能跑，但让两件事失去意义：
-//
-//	· **通知**：设备面若每次现算窗口都是新的，`EventDevicesChanged` 就没有
-//	  可失效的对象 —— 订阅它等于订阅一个空动作
-//	· **持有关系**：基座因此"知道 FacDevice 这个设施名、知道要传 agentID、
-//	  知道派生口叫什么"——三件它本不该知道的事
 //
 // 现在：装配期挂一次 ⇒ 基座只认一个字段；通知到达时替换该字段，
 // 「通知 → 重拉 → 替换」这条链才成立。
@@ -49,8 +41,6 @@ import (
 // MountDeviceFace 把**本实例视角**的虚拟设备管理器挂到基座（装配期一次）。
 //
 // 由装配点（实例构造收尾）调用，参数是**内核真实事实的持有者**（满足窄契约即可）。
-// 传 nil 或设施不满足契约 ⇒ 保留 nil 并返回错误：让装配缺陷当场暴露，
-// 不静默降级成"设备面缺失"（那会表现为"工具少一批"，最难查）。
 func (a *Agent) MountDeviceFace(deriver any) error {
 	if a == nil {
 		return nil
@@ -97,25 +87,13 @@ func (a *Agent) DeviceFaceOf() kernelapi.DeviceFace {
 // 所以由父调本方法，基座自己去挂载点取 —— 基座本来就是内核模块，取设施是它的本职。
 // 这不是"从父派生"（已被否定的形态）：子拿到的是**按自己的 agentID 算的视图**，
 // 不是父的面；来源仍是内核唯一事实。
-//
-// ★ 返回错误而不是静默跳过：装配缺陷必须当场暴露。静默跳过会让
-//
-//	`DeviceFaceOf()` 恒 nil ⇒ 阶段退回全量、工具走全量表，而没有任何报错。
 func (a *Agent) MountDeviceFaceFromKernel() error {
 	if a == nil {
 		return nil
 	}
 	// ### 两种"没有设备面"必须区分开
 	//
-	//	ks == nil          ⇒ **独立使用**（单测 / 独立工具 / 裁剪版内核）。
-	//	                     "没有内核就没有虚拟设备管理器这个概念"，
-	//	                     nil 是**明确定义的状态**，不是装配缺陷。
-	//	                     取用处已有两条存量行为兜底（阶段退回全量、
-	//	                     工具走全量表），与既有行为一致。
-	//
-	//	ks != nil 但缺设施 ⇒ **装配缺陷**。响亮报错，不静默。
-	//	                     静默的后果是 `DeviceFaceOf()` 恒 nil 而无人察觉 ——
-	//	                     正是"机制存在、接线没生效"那个本仓头号缺陷形态。
+	// ks == nil          ⇒ **独立使用**（单测 / 独立工具 / 裁剪版内核）。
 	ks := kstate.Get()
 	if ks == nil {
 		return nil
@@ -134,8 +112,7 @@ func (a *Agent) MountDeviceFaceFromKernel() error {
 //	渲染   DeviceView.computePluginTools → pluginAllowed(归属)
 //	执行   device.dispatch              → h.PluginVisible(归属)
 //
-// 两处必须同源（都问 plghost 的实例插件表），否则会出现
-// "看得见调不了"或"看不见调得了"。后者是本轮修掉的形态。
+// 两处必须同源（都问 plghost 的实例插件表），否则会出现"看得见调不了"或"看不见调得了"。
 //
 // ★ 三级回退（每一级的语义都不同，不能合并）：
 //
@@ -144,8 +121,6 @@ func (a *Agent) MountDeviceFaceFromKernel() error {
 //	③ 连内核都没有  true（独立使用 / 单测）
 //
 // ② 是必须的：面是**装配件**（要人挂），而"面没挂"不该让授权门禁静默失效。
-// 本轮实测就是这个形态 —— `MountDeviceFace` 生产零调用 ⇒ 面恒 nil ⇒
-// 执行面门禁恒放行，而判定标准（自己挂面）全绿。
 func (a *Agent) PluginVisible(plugin string) bool {
 	if a == nil || plugin == "" {
 		return true
@@ -174,7 +149,7 @@ func (a *Agent) PluginVisible(plugin string) bool {
 //	这个   判定期**临时派生**（面没挂时的一次性回退）
 //
 // 为什么需要它：面是装配件，而"装配点漏挂"不该让授权门禁静默失效 ——
-// 那会退化成"看得见裁了、执行面放行"（本轮实测的形态）。
+// 那会退化成"看得见裁了、执行面放行"。
 // 派生的代价可接受：它只在"没挂面"这条路径上发生，而正常生产路径有面。
 func (a *Agent) deriveDeviceFaceFromKernel() kernelapi.DeviceFace {
 	ks := kstate.Get()
@@ -225,11 +200,6 @@ var (
 // ★ 有虚拟面 ⇒ 用面（已按本实例插件表裁过）。
 //
 //	没有面（单测 / 裸实例 / 未装配）⇒ 退回 `ToolRegistry` 全量。
-//
-//	为什么必须有这条兜底：`DeviceFaceOf() == nil` 是**明确定义的状态**
-//	（独立使用，见 MountDeviceFaceFromKernel 的注释），不是缺陷。
-//	若那条路径下插件工具整块消失，单测与独立工具会看到"插件工具全没了"——
-//	那是本仓最怕的静默降级形态（实测：工具表从 104 掉到 44 而无任何报错）。
 func (a *Agent) pluginToolDefs() []agentIO.ToolDef {
 	if a == nil {
 		return nil
@@ -318,7 +288,7 @@ func (a *Agent) PluginToolParallelSafe(name string) (bool, bool) {
 //
 // # 为什么基座要订阅
 //
-// 面是**算定的快照**（plan-new §四）。底层变了（插件崩溃/卸载/授权变更），
+// 面是**算定的快照**。底层变了（插件崩溃/卸载/授权变更），
 // 快照就过期。重建的触发只有一条路径：device 按 agentID 分组发的
 // `EventDevicesChanged`。
 //
@@ -346,21 +316,13 @@ func (a *Agent) SubscribeDeviceFace(bus kernelapi.EventBus) func() {
 		}
 	})
 
-	// ★ 订阅后**立刻**重算一次（2026-11-28，§7.7 实测缺陷）。
+	// ★ 订阅后**立刻**重算一次。
 	//
 	// 为什么必须有这一步：面是**算定快照**，而"底层变了"的通知只有**订阅之后**
 	// 才收得到。本函数在 `agent.Start` 里调用，而插件（如 cli）注册 inputch
 	// 发生在**插件加载期**、比 `Start` 更早 —— 那一次 `Register` 触发的
 	// `publishChannelsChanged` 只会发给**已经订阅的**实例（`registeredIDs`），
 	// 于是本实例永远收不到"cli 通道出现了"这条通知。
-	//
-	// 实测症状（真内核，非推演）：
-	//   admin_child 失败：划入 inputch cli: 通道 "cli" 不能由本实例划给 "x"
-	//   （不在授权范围）
-	//
-	//   根因不是身份门禁，而是**通道不在本实例的算定输入表**里
-	//   （`computeInputs` 走 IOView，而 IOView 的快照是空的）——
-	//   身份判定 `ParentOf` 其实是通的（诊断日志确认 identityOK=true）。
 	//
 	// 等价说法：订阅即"我现在需要最新"，而不是"等下一次变化"。
 	// 这里补的是**订阅前的间隙**，不是消费方记性问题 —— 间隙由装配顺序造成，

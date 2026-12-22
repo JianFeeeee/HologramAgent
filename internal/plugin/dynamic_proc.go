@@ -14,11 +14,7 @@ import (
 
 // 本文件平台中立。
 //
-// 曾经拆成 dynamic_proc_unix.go + dynamic_proc_windows.go（Part 1，610e9d0），
-// 当时共享内存只有 POSIX mmap 实现，故 Windows 侧只放了个报「尚未实现」的桩。
-// 但那个桩只定义了 tryLoadProc，而平台中立的 registry.go 还在调 loadProc /
-// closeProcHost —— **Windows 下整个 homed 从那时起就编译不过**
-// （历史核实：曾有「交叉编译通过」的说法，但实际只验证了 proc 子包）。
+// 但那个桩只定义了 tryLoadProc，而平台中立的 registry.go 还在调 loadProc /closeProcHost —— **Windows 下整个 homed 从那时起就编译不过**（历史核实：曾有「交叉编译通过」的说法，但实际只验证了 proc 子包）。
 //
 // Part 6.2（d027c96）补齐了 Windows 共享内存（CreateFileMappingW）、事件通知
 // （CreateEventW）与段传递（命名对象经环境变量），桩却没人回头删。
@@ -58,7 +54,6 @@ func validateProcBinary(dir, name string) (string, error) {
 		return "", fmt.Errorf("proc plugin %s: %s 是目录，不是可执行文件", name, binEntry)
 	}
 	if st.Mode()&0o111 == 0 {
-		// 常见于经 zip/hmap 分发丢失权限位——给出可直接执行的修复指令
 		return "", fmt.Errorf("proc plugin %s: %s 缺少可执行权限（chmod +x %s）",
 			name, binEntry, binPath)
 	}
@@ -68,8 +63,6 @@ func validateProcBinary(dir, name string) (string, error) {
 // loadProc 构造子进程插件实体（不 spawn）。
 //
 // 共享段 Host 在此惰性创建：**全部 .bin 插件共用一块段**。
-// 若每插件一段，多插件同阶段并发时会退化成副本模型，
-// lost update 原样复现（§8.4 实测 35.8~36.8%）。
 func (r *Registry) loadProc(dir, name string, config map[string]interface{}) (sdk.Plugin, error) {
 	binPath, err := validateProcBinary(dir, name)
 	if err != nil {
@@ -88,11 +81,6 @@ func (r *Registry) loadProc(dir, name string, config map[string]interface{}) (sd
 	// 无 manifest 或未声明 capabilities 时不限制，保存存量插件行为。
 	var caps []string
 	// ★ 建链超时由插件**自行声明**（见 docs/zh/kernel-modularization-design.md §2.4.2）。
-	//
-	// 为何要读它而不是用内核默认 10s：实测生产启动 13 秒里 10 秒是串行等待
-	// 插件内部的重型初始化，而内核"猜"的 10s 对重插件不够、对轻插件浪费。
-	// 未声明时为 0 ⇒ HandshakeTimeout 回退到 proc.DefaultHandshakeTimeout，
-	// 与改动前**逐字一致**（存量插件零改动的硬约束）。
 	hsTimeout := time.Duration(0)
 	if mft := readManifest(dir); mft != nil {
 		caps = mft.Capabilities
@@ -153,12 +141,7 @@ func (r *Registry) closeProcHost() {
 // **崩溃隔离**：子进程死亡只影响自己，homed 继续服务——对比 C ABI 下
 // 插件 panic 直接带崩整个进程（§1.2，现网已发生）。
 //
-// 但「homed 没崩」不等于「内核状态干净」。此前本函数只发了一个事件，
-// 而全仓没有任何订阅者，于是生产上出现过 editdoc 被 kill 后：
-//   - `edit_document` 仍留在 StageHost 的工具表里，模型照旧看得到、照旧调用，
-//     每次都吃到 `proc: 插件进程已退出`；
-//   - 该插件的 stage handler 仍在每轮 RunStage 里被并发调起并失败；
-//   - 没有任何路径把它拉回来，插件永久缺席直到重启 homed。
+// 但「homed 没崩」不等于「内核状态干净」。
 //
 // 所以崩溃回调必须做三件事：摘注册面、喂健康计数、排一次重启。
 func (r *Registry) onProcCrash(name string, err error) {

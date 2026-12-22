@@ -15,8 +15,7 @@ const discoveryPath = "/api/v1/device/gateway"
 // discoveryResponse 是发现端点的响应。
 type discoveryResponse struct {
 	Available bool `json:"available"`
-	// URL 是**子域形态**（devices.<基域名>）。浏览器能解析（RFC 6761 内置
-	// 特例），但系统解析器（getent/Go/Node）通常解析不到 *.localhost —— 实测如此。
+	// URL 是**子域形态**（devices.<基域名>）。
 	URL string `json:"url"`
 	// URLPortal 是**门户同源形态**（同一 host、同一端口，走路径挂载），
 	// 无任何 DNS 依赖。非浏览器客户端应当用这个。
@@ -29,14 +28,6 @@ type discoveryResponse struct {
 }
 
 // normalizeGateway 把用户给的地址整理成可直接连接的 WebSocket URL。
-//
-// 保留两种输入形态的旧行为：
-//   - 已含路径（含 /api/v1/device/ws）→ 原样使用；
-//   - 只有 host[:port] → 补 ws:// 与默认 WS 路径。
-//
-// 新增：**已带子域标签的地址不再被改写**（例如 devices.example.com）——
-// 旧实现只判断"是否含路径"，对子域地址是对的；这里把这条显式化，
-// 避免以后有人加"自动补门户路径"的逻辑时把它改坏。
 func normalizeGateway(addr string) string {
 	g := strings.TrimSpace(addr)
 	if g == "" {

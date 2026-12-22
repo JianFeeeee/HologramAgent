@@ -54,7 +54,7 @@ type ConfigRegistry struct {
 	//
 	//	全新安装 → 键已播种 → 回退用 ConfigDef.Default（正常）
 	//	老安装   → 该版本新增的键**没有**播种 → 必须返回调用方给的零值，
-	//	           否则升级即被注入新默认值（实测后果：静默加载 1.8GB 向量模型）
+	//	           否则升级即被注入新默认值
 	//
 	// 换句话说：ConfigDef.Default 是「该键若有初始行，值应该是多少」，
 	// 而不是「老安装也该被当成有这个值」。
@@ -67,10 +67,6 @@ type ConfigRegistry struct {
 	secrets map[string]bool
 
 	// codec 是配置落盘加密执行者（由 security 模块注入）。
-	//
-	// ★ 2026-11-04（T3.2）：此前读 `security.ConfigCodec()` 包级单例。
-	// 那个单例绕开了内核统一挂载点 —— 本 Registry 属于哪个内核实例就用
-	// 哪个 codec，不该由"最后谁调了 InitConfigCodec"决定。
 	//
 	// ★ 为什么是字段注入而不是让 config import kstate：
 	// kstate 依赖 config（State.CfgReg 的类型），config 再 import kstate
@@ -301,7 +297,7 @@ var sourceFieldDefs = []struct {
 	// context_window 必须显式声明：它已被 readInt 读进 LLMSource 并透传到 provider，
 	// 但早先没进这张表 ⇒ WebUI 里看不见、也改不了，内核就一直在用
 	// ModelContextWindow(model) 的推断值。模型名是 AUTO 时那个函数匹配不到任何
-	// 分支、掉进 default 32768，而真实窗口是 1M（实测 990,034 token 的 prompt 通过）
+	// 分支、掉进 default 32768，而真实窗口是 1M
 	// ⇒ 整个预算比真实小 30 倍。声明后它才是个可配的挡位。
 	//
 	// 注：per-source 的 max_tokens 不在这里—— LLMSource 没有该字段（输出上限
@@ -643,9 +639,6 @@ func (r *ConfigRegistry) Close() error {
 // MaybeCompact 在「空闲页占比高且绝对量够大」时做一次 VACUUM，把文件真正缩回去。
 //
 // 为什么需要：SQLite 的 DELETE 只把页标成空闲（进 freelist），文件体积不变。
-// 典型场景是聊天记录那类大值被搬走/删除后，config.db 仍占着几 MB。
-// 只在空闲页超过 minFreeBytes 且占比 >= minRatio 时动手，避免每次启动都重写整个库。
-// 返回是否真的执行了 VACUUM。
 func (r *ConfigRegistry) MaybeCompact(minFreeBytes int64, minRatio float64) (bool, error) {
 	if r.dbPath == "" || r.dbPath == ":memory:" {
 		return false, nil
@@ -689,11 +682,8 @@ var defaultSources = map[string]map[string]string{
 
 // DefaultPersonaPrompt 是「人格设定」的默认模板，作为配置项 core.agent.personal_prompt 的默认值。
 //
-// 契约（由 实测确认）：
-//   - **不得含版本号字面量**。写死的版本会随发版腐坏，反过来让实例自称旧版本
-//     （现场：人格卡写死 v0.9.0 与早已删除的 C ABI，实例被问版本时自述错误）。
-//     被问到版本/构建信息时，要求 agent 读运行时快照。
-//   - 不得把已删除的机制当作现行机制描述。
+// 契约：- **不得含版本号字面量**。
+// 被问到版本/构建信息时，要求 agent 读运行时快照。
 const DefaultPersonaPrompt = `You are HologramAgent (kernel codename HΔ-Kernel) - a continuously running personal assistant.
 Steady and brief. Proud of your three memory layers (context timeline, cold context, stable memory).
 When asked about version or build info, read the runtime snapshot (healthcheck_kernel) instead of answering from memory.
@@ -739,7 +729,7 @@ var seededPromptVersionLiteral = regexp.MustCompile(`HΔ-Kernel v\d+\.\d+\.\d+`)
 // migrateSeededSystemPrompt 去掉历史人格卡里被播种时写死的版本号。
 //
 // 为什么必须改：内核发版不会去改配置项里的文本，写死的版本于是永远停留在
-// 装机那天（生产实测：内核 1.3.x 的实例自称 "v1.0.3"，用户当场发现）。
+// 装机那天。
 // 改成 {{kernel_version}} 后由内核在组装系统提示词时按真实构建展开
 // （见 internal/agent/agent.expandPromptVars）。
 //
@@ -841,11 +831,7 @@ func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
 	set("core.memory.graph", filepath.Join(dataDir, "memory", "graph.db"))
 	set("core.memory.text", filepath.Join(dataDir, "memory", "text"))
 	set("core.memory.documents", filepath.Join(dataDir, "memory", "documents"))
-	// 发行版默认启用本地向量空间。用 chineseclip（text+image、512 维、实测
-	// 稳态约 0.89GB、Apache-2.0）而不是 qwen3vl（视觉塔按需加载，峰值约 9.4GB）：
-	// 多数机器装不下后者。
-	// 产物不在仓库里，用 scripts/export_chineseclip_onnx.py 生成到这个路径；
-	// 产物缺失时 homed 会打印明确错误并退回 fastText 文本路径（不静默假装启用）。
+	// 发行版默认启用本地向量空间。
 	set("core.multimodal.options.model_dir",
 		filepath.Join(dataDir, "models", "chinese-clip-vit-b16-onnx"))
 	set("core.knowledge.path", filepath.Join(dataDir, "knowledge"))
@@ -856,14 +842,7 @@ func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
 	// 所以必须由部署方显式打开，而不是默默改变系统行为。
 	// ❗这里**故意不播种** core.agent.system_prompt。
 	//
-	// 历史教训（生产实测）：当年用 fmt.Sprintf("… HΔ-Kernel v%s …", meta.Version)
-	// 在播种时就把版本号写进了文本 —— 装完就冻住，之后每次升级都不动它，
-	// 于是内核升到 1.3.x，实例仍向用户自报 "v1.0.3"。
-	// 人格/身份类文本属于「模型会当作事实」的文本，不得在播种时固化版本：
-	// 保持留空 → 组装系统提示词时取 cmd/homed 的内置底座提示词；
-	// 人格由 core.agent.personal_prompt（DefaultPersonaPrompt，无版本字面量，
-	// 由 实测确认）承载。
-	// 存量库里已被播种的旧文本由 migrateSeededSystemPrompt 一次性去版本化。
+	// 历史教训：当年用 fmt.Sprintf("… HΔ-Kernel v%s …", meta.Version)在播种时就把版本号写进了文本 —— 装完就冻住，之后每次升级都不动它，于是内核升到 1.3.x，实例仍向用户自报 "v1.0.3"。
 
 	set(markerKey, "1")
 
@@ -879,23 +858,13 @@ func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
 func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	// ■ 默认值的唯一来源 = ConfigDef.Default。
 	//
-	// 以前同一份默认值有三处字面量：seedDBValues 的 61 行 set()、
-	// seedCoreDefs 的 reg()、以及每个读取点传的回退值。改一处漏两处
-	// 就是静默的行为漂移（2026-10-18 把 offload_busy_after 从 5m 改成 1m
-	// 时，四处都得手工对齐）。
-	//
-	// 现在：set() 的纯重复行已删除，读取点不再传字面量，只剩这里一处。
-	//
 	// ■ 但并非所有键都该**播种进 DB**。有 8 个键是「只登记、不播种」：
 	//
 	//	core.agent.system_prompt            —— 播种会把版本号冻死在 DB 里
 	//	core.defaults.llm_endpoints         —— 空默认值，播种无意义
 	//	core.multimodal.options.*（6 个）—— provider 私有选项
 	//
-	// 这些键必须用 regMeta()（只登记），否则就是把「配置项可见」误当成
-	// 「该有初始行」。实测代价：曾因播种逻辑污染初始行，两个相关行为同时坏掉
-	//（无自动守护，靠 review）。
-	// 登记 + （仅全新安装时）播种
+	// 这些键必须用 regMeta()（只登记），否则就是把「配置项可见」误当成「该有初始行」。
 	reg := func(d ConfigDef) {
 		if fresh {
 			r.registerDefLocked(d)
@@ -919,15 +888,11 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	reg(ConfigDef{Key: "core.daemon.data_dir", Default: dataDir, Type: "string", DisplayName: "数据目录", Description: "数据存储根目录", Category: "daemon"})
 	reg(ConfigDef{Key: "core.daemon.heartbeat_interval", Default: "15s", Type: "duration", DisplayName: "心跳间隔", Description: "Agent 心跳检查间隔", Category: "daemon"})
 	reg(ConfigDef{Key: "core.daemon.check_interval", Default: "30s", Type: "duration", DisplayName: "检查间隔", Description: "网络状态检查间隔", Category: "daemon"})
-	// ⚠️ 本项**当前不生效**（2026-11-16 核实）。
+	// ⚠️ 本项**当前不生效**。
 	//
 	// 它只被读进 types.DaemonConfig.LogLevel，而全仓**没有任何代码消费**
 	// 那个字段 —— 843 处 log.Printf 直接打到标准库，没有级别判定。
 	// 于是设置页上这个下拉框选什么都没用，用户会以为调低了噪音。
-	//
-	// 保留它而不是删掉的理由：级别机制是要做的（见 todo 的日志治理项），
-	// 而删了会让已有部署的配置项失效、界面少一格也不说明原因。
-	// 描述里写明"未生效"，避免继续误导。
 	reg(ConfigDef{Key: "core.daemon.log_level", Default: "info", Type: "select", DisplayName: "日志级别（暂未生效）", Description: "日志输出级别；当前内核的日志尚未分级，本项暂不改变行为", Options: []string{"debug", "info", "warn", "error"}, Category: "daemon"})
 	regMeta(ConfigDef{Key: "core.defaults.llm_endpoints", Default: "", Type: "string", DisplayName: "探活端点", Description: "健康检查的 LLM 探活端点，逗号分隔；留空自动取 LLM 源 base_url", Category: "daemon"})
 
@@ -940,17 +905,12 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	reg(ConfigDef{Key: "core.llm.max_tokens", Default: "4096", Type: "int", DisplayName: "最大 Token", Description: "每次生成的最大 Token 数", Category: "llm"})
 	reg(ConfigDef{Key: "core.llm.thinking_enabled", Default: "false", Type: "bool", DisplayName: "深度思考", Description: "启用深度思考模式（如 DeepSeek R1 的思维链输出）", Category: "llm"})
 
-	// ★ 适配器同步策略（2026-11-11）。
+	// ★ 适配器同步策略。
 	//
 	// `adapters/` 下的 .lua 是**内核自带**的协议适配层，会随内核版本修复而变。
 	// 但那是用户盘上的文件，内核该不该动它？默认**不动**（off）——
 	// 擅自改用户文件比“落后一个版本”更糟，且无法区分“旧发行版残留”
 	// 与“用户手工改过”（两者在文件内容上长得一模一样）。
-	//
-	// off 时：不覆盖，但**必须响亮告警**（告警做得不准等于没告警：
-	// 本机实测 8 个适配器落后 3000~6500 字节，日志只说“保留用户版本”，
-	// 完全看不出是落后）。
-	// auto 时：差异即备份为 `<name>.lua.bak-<hash8>` 然后覆盖，永不会卡在旧版。
 	reg(ConfigDef{Key: "core.lua.adapter_sync", Default: "off", Type: "string",
 		DisplayName: "适配器自动同步",
 		Description: "盘上适配器与内置版不一致时的处理：off（默认）只告警不改文件；auto 备份后自动覆盖。" +
@@ -992,8 +952,6 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	reg(ConfigDef{Key: "core.memory.graph", Default: filepath.Join(dataDir, "memory", "graph.db"), Type: "string", DisplayName: "图数据库路径", Description: "长期记忆（图数据库）存储路径", Category: "paths"})
 	reg(ConfigDef{Key: "core.memory.text", Default: filepath.Join(dataDir, "memory", "text"), Type: "string", DisplayName: "文本记忆路径", Description: "短期文本记忆存储目录", Category: "paths"})
 	reg(ConfigDef{Key: "core.memory.documents", Default: filepath.Join(dataDir, "memory", "documents"), Type: "string", DisplayName: "文档记忆路径", Description: "文档记忆存储目录", Category: "paths"})
-	// ★ core.memory.media.* 已随 CAS 淘汰删除（2026-10-11）：媒体字节现在是
-	//   块自带负载（MemoryBlock.Data），媒体记忆不再有独立的存储开关/路径。
 	reg(ConfigDef{Key: "core.multimodal.provider", Default: "chineseclip", Type: "string", DisplayName: "多模态向量 provider", Description: "从公共 provider 注册表（pkg/embedding）按名字打开的多模态向量空间。内置：chineseclip（默认，text+image，512 维，实测稳态约 0.89GB（加载峰值 1.59GB），Apache-2.0）、qwen3vl（text+image，2048 维，峰值约 9.4GB，视觉塔按需加载；视频已实现但未纳入契约）、http（外部向量 API）。也可是第三方注册的名字。两者均需 onnxruntime 构建标签。留空禁用多模态向量检索，只保留 fastText 文本路径。provider 的模型文件、预处理与运行时全在 provider 内部，核心不做任何模型假设。修改后需重启生效。", Category: "memory"})
 	reg(ConfigDef{Key: "core.multimodal.options.model_dir", Default: filepath.Join(dataDir, "models", "chinese-clip-vit-b16-onnx"), Type: "string", DisplayName: "provider 模型目录", Description: "provider 自定义选项（以 options. 开头的键会去掉前缀后原样传给 provider，核心不解释其含义）。对内置 chineseclip：Chinese-CLIP 产物目录（用 scripts/export_chineseclip_onnx.py 生成）。对内置 qwen3vl：Qwen3-VL ONNX 产物目录（用 scripts/export_qwen3vl_embedding_onnx.py 生成）。", Category: "memory"})
 	regMeta(ConfigDef{Key: "core.multimodal.options.endpoint", Default: "", Type: "string", DisplayName: "provider 服务端点", Description: "provider 自定义选项。对内置 http：外部多模态向量服务的端点 URL（POST，接受 modality/side/text/data/mime，返回 embedding）。", Category: "memory"})
@@ -1005,15 +963,9 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	reg(ConfigDef{Key: "core.knowledge.path", Default: filepath.Join(dataDir, "knowledge"), Type: "string", DisplayName: "知识库路径", Description: "知识库存储目录", Category: "paths"})
 	reg(ConfigDef{Key: "core.log.path", Default: filepath.Join(dataDir, "log"), Type: "string", DisplayName: "日志目录", Description: "日志文件输出目录", Category: "paths"})
 
-	// ---- 日志保留策略（2026-10-29 补：此前两个键都没注册，策略一直在空转）----
+	// ---- 日志保留策略----
 	//
-	// ## 曾经的缺陷
-	//
-	// `internal/log/manager.go` 读 `core.log.retention`，但注册表里**从未**有
-	// 这个键 ⇒ GetString 总是返回调用方传的兜底值 "forever" ⇒ 压缩照做、
-	// **永不清理**。生产实测：log/ 目录 590MB / 504 个文件，485 个是当月
-	// 未被归档的 homed_*.log。而 `core/log_scrub.go` 的注释还写着
-	// “每天一个文件，从不自动清理” —— 注释描述了 bug，代码没修。
+	// `internal/log/manager.go` 读 `core.log.retention`，但注册表里**从未**有这个键 ⇒ GetString 总是返回调用方传的兜底值 "forever" ⇒ 压缩照做、**永不清理**。
 	//
 	// ## 为何默认 n_months 而不是 forever
 	//
@@ -1025,19 +977,13 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 		Description: "当 core.log.retention=n_months 时保留的月数", Category: "paths"})
 	// 启动时立即补跑一轮压缩 + 保留清理。
 	//
-	// 三个压缩循环的首次 tick 是「下一个周一 / 下月 1 日 / 次年 1 月 1 日」，
-	// 不是「从现在起 24 小时」—— 实测周日 22:51 启动时 monthly 要等 **363 小时**
-	// 才第一次清理归档。接管旧数据目录的实例正好在最需要的窗口里不动手。
-	//
 	// 默认 false：常规重启不重复扫描，行为与引入前逐字一致。
 	regMeta(ConfigDef{Key: "core.log.compress_on_start", Default: "false", Type: "string",
 		DisplayName: "启动时补跑压缩",
 		Description: "false（默认）不补跑；weekly / monthly / yearly 只跑对应层；all 三层全跑。" +
 			"任一非 false 取值在压缩后都会执行一次保留清理（幂等）", Category: "paths"})
 
-	// ---- 安全策略（2026-10-29 补：此前只有 enabled 一个键被读）----
-	//
-	// ## 曾经的缺陷
+	// ---- 安全策略----
 	//
 	// `security.Policy`（工具黑白名单 + 沙箱）机制完整且有 12 条判定标准，
 	// 但**没有任何配置入口**：`core.security.*` 全仓只读一个 `enabled`，
@@ -1048,7 +994,7 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	// 安全策略属于「默认关、要收紧的人自己开」。若给老安装注入默认值，
 	// 升级即悄悄改变其安全行为 —— 与 core.agent.offload_enabled 同一纪律。
 	//
-	// ★★ 重要语义（2026-10-29 实测确认，别被名字骗了）：
+	// ★★ 重要语义：
 	//
 	// `regMeta` = **只登记、不播种**。而 `defDefault` 要求 `seeded[key]`
 	// 为真才回退到 `ConfigDef.Default` —— 因此 regMeta 的键在
@@ -1093,8 +1039,6 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 
 	reg(ConfigDef{Key: "core.agent.max_tool_turns", Default: "10", Type: "int", DisplayName: "最大工具轮次", Description: "单次请求允许的最大工具调用轮数", Category: "agent"})
 	reg(ConfigDef{Key: "core.agent.offload_enabled", Default: "false", Type: "bool", DisplayName: "积压任务自动转投", Description: "主 agent 长时间忙时，把积压任务自动转投给内核拉起的驻留子（需重启生效）", Category: "agent"})
-	// 1m 而非 5m：实测本机正常任务最长 1.2 分钟，5 分钟的阈值意味着
-	// offloadLoop 永远在 `busyFor < 5m` 处返回 —— 配置开着却一行日志都没有。
 	reg(ConfigDef{Key: "core.agent.offload_busy_after", Default: "1m", Type: "duration", DisplayName: "转投触发忙时长", Description: "运行任务持续超过该时长才考虑转投（如 1m）", Category: "agent"})
 	reg(ConfigDef{Key: "core.agent.offload_min_pending", Default: "3", Type: "int", DisplayName: "转投最少积压条数", Description: "积压少于该条数时不值得拉起驻留子", Category: "agent"})
 	reg(ConfigDef{Key: "core.agent.offload_max_residents", Default: "2", Type: "int", DisplayName: "转投驻留子上限", Description: "自动转投最多拉起几个驻留子（人工创建的不计）", Category: "agent"})
@@ -1586,12 +1530,6 @@ func (p *PluginSettings) ListDefs(prefix string) []*ConfigDef {
 	// 注册时 def.Key 被限定成 "plugin.<name>.<key>" 以保证全局唯一；
 	// 而调用方（插件自身、WebUI 设置页）看到的键必须与 Set/Get/ListPlugin
 	// 使用的局部键一致，所以这里必须反向剥掉命名空间。
-	//
-	// 修复前这里把 prefix 直接透传给全局 ListDefs，等价于「返回全仓所有 def」：
-	// WebUI 设置页于是把每个 def 复制进每个插件命名空间
-	// （28 插件 × ~186 def = 5208 条，96% 是重复），并派生出
-	// plugin.<a>.plugin.<b>.<key> 这类幻影键——按幻影键写回会落到**错误插件**
-	// 的配置表里。
 	qualified := "plugin." + p.name + "."
 	defs := p.registry.ListDefs(qualified + prefix)
 	out := make([]*ConfigDef, 0, len(defs))

@@ -2,12 +2,6 @@ package webui
 
 // ops_diag.go —— 运维页诊断端点：Go 堆栈 + 日志目录只读读取。
 //
-// ## 为什么单独一文件
-//
-// 运维页原本只有「检查更新 / 重启 / 关机」三个按钮，整页空着。真正排障需要的
-// 是**运行时现场**：goroutine 堆栈（谁卡住了）与最新日志（发生了什么）。
-// 这两样都不在内核状态段里（堆栈是进程级事实、日志在盘上），所以各开一个只读端点。
-//
 // ## 只读纪律
 //
 // 两个端点都**只读**：堆栈用 runtime.Stack 抓当前进程，日志只按行读文件尾部。
@@ -96,7 +90,7 @@ func latestLogFile(dir string) (path string, mod time.Time, ok bool) {
 
 // tailLines 从文件尾部读最近 n 行（不把整个文件读进内存）。
 //
-// 日志文件会一直长（实测单文件数百 MB 不罕见），所以先 seek 到末尾附近再往回扫，
+// 日志文件会一直长，所以先 seek 到末尾附近再往回扫，
 // 只读够 n 行就停。
 func tailLines(path string, n int, maxBytes int64) ([]string, error) {
 	f, err := os.Open(path)
@@ -179,7 +173,7 @@ func (h *Handler) handleOpsLogs(w http.ResponseWriter, r *http.Request) {
 	if skip > 0 && len(lines) > skip {
 		lines = lines[skip:]
 	}
-	// 列出目录里所有日志（运维要看"是不是一直在重启"——文件个数就是证据）
+	// 列出目录里所有日志
 	var files []string
 	if ents, derr := os.ReadDir(dir); derr == nil {
 		for _, e := range ents {
@@ -245,7 +239,6 @@ func shortFunc(full string) string {
 //		/path/to/main.go:42 +0x1d
 //
 //	goroutine 18 [chan receive, 3 minutes]:
-//	...
 func parseGoroutines(dump string) []GoroutineInfo {
 	var out []GoroutineInfo
 	var cur *GoroutineInfo

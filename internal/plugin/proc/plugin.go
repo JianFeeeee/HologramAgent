@@ -24,8 +24,6 @@ import (
 //	Close()      强制结束（registry 卸载/重载路径）
 //
 // **共享段不属于 Plugin**：它属于 Host，被全部子进程插件共享。
-// 若每插件一段，「内核 ctx → 段 → 插件改 → 回读 ctx」在多插件下会退化成
-// 副本模型，lost update 原样复现（§8.4）。
 type Plugin struct {
 	name   string
 	bin    string
@@ -348,7 +346,7 @@ func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string
 	// 插件申请了扩容块：内核负责归还。
 	// ★ 必须用**插件自己的 ownerID**：块是插件经 arena.alloc 申请的，
 	// 块头 owner 记的是 p.ownerID。传 OwnerHost 会撞上 Free 的归属校验，
-	// 且错误若被 `_ =` 吞掉就是永久泄漏（2026-10-25 线上 4MB arena 被打满的根因）。
+	// 且错误若被 `_ =` 吞掉就是永久泄漏。
 	if res.ResultRef.Flags&sharedRefFlagExpand != 0 {
 		defer func() { p.freeExpand("tool", name, res.ResultRef) }()
 	}
@@ -384,7 +382,7 @@ func (p *Plugin) invokeCleaner(params CleanerInvokeParams) (CleanerInvokeResult,
 
 // cancelIgnoredLimit 是「取消无响应」的容忍次数。
 //
-// 判定标准的来源（用户 2026-10-25 裁定）：长任务超时是**正常的**（时间给少了），
+// 判定标准的来源：长任务超时是**正常的**（时间给少了），
 // 不能作为插件不稳定的依据；真正说明插件卡死的是**喊停之后还不停**。
 // 因此只对"取消超时"计数，连续超过这个次数才重启。
 //

@@ -4,14 +4,6 @@ package device
 //
 // # 为什么不再是「宿主」
 //
-// 改造前这里是 `hostFace`：15 个方法、由调用方以 `any` 传进来，实际装的是
-// `*Agent`。那是**反向依赖**——内核执行链向基座索取"我自己的安全闸 / 我的
-// 工具表 / 我的 io"。后果：
-//
-//	· device 必须依赖 agent（倒挂），而 Facilities 里 FacDevice 零消费方
-//	· 每个类型都要记得传 Host（mainagent 还专门有个转发层补它）
-//	· `any` + 运行期断言，类型安全丢失
-//
 // 现在按**能力**拆成四组窄接口，由装配期注入。执行时只多一个「我是谁」。
 //
 // # 只保留三项 agent 状态
@@ -25,11 +17,6 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 )
-
-// ★ `IOAccess` 已删（2026-12-04）：它暴露的是**全局** IOManager，而执行链
-// 第③步（设备工具）必须用调用方传进来的实例 `IOView`（见 `Executor.Execute`）。
-// 改完之后它零读取 —— 留着就是一条"顺手能拿到全局表"的现成旁路，
-// 与本轮删掉的 `Agent.IO()` 同形。
 
 // SecurityAccess 是安全闸门（工具授权 / 路径 / 网络 / 产出物 / 内容审查）。
 type SecurityAccess interface {
@@ -51,9 +38,6 @@ type CancelRegistry interface {
 }
 
 // ── SecurityAccess / ToolAccess 的具体实现 ──
-//
-// ★ 它们在 `mod.go` 里跟着 `Runtime` 一起被删过一次（2026-11-30 整理时
-//   误删）：那三个 struct 是执行链的**设施注入形态**，与 Runtime 无关。
 
 type securityAccess struct{ g kernelapi.SecurityGate }
 

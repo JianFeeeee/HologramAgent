@@ -15,7 +15,7 @@ package proc
 // 外部插件是**子进程**，它的 `sdk.Secrets()` 拿到的是模板里的
 // `procSecrets`（见 templates/proc_main.go.tmpl），它把调用转成 RPC
 // 发到这里。这条链路有 4 个地方要同时改（协议常量 / 路由 / 分发 / 能力表），
-// 少一处就报 "未知 method" —— 真机 e2e 会立刻发现（本次已踩过一次）。
+// 少一处就报 "未知 method" —— 真机 e2e 会立刻发现。
 
 import (
 	"encoding/base64"

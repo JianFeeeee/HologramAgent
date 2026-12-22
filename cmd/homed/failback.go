@@ -2,22 +2,6 @@
 
 // L1 failback 恢复 worker（Linux 专属）：受限 boot 下的安全模式常驻恢复。
 //
-// ## 与旧实现的区别（关键）
-//
-// 旧实现：`runFailbackRecovery` 跑**一轮**确定性梯子就 `os.Exit(43/44)` ——
-// worker 从不进入 agent 运行期 ⇒ 安全模式下 webui 根本没机会服务
-// （进程已死等 guard 重拉），"恢复 agent 常驻 + 蓝屏页"无从承载。
-//
-// 现在：安全模式是**常驻**的 —— 根 agent 是 `safemode` 类型（由
-// `core.agent.main_type` 在 failback 下切过去），运行期 + webui 正常起来；
-// 恢复由 worker 侧的**轮次循环**（`runFailbackResident`）推进：
-//
-//	第 N 轮：跑确定性梯子（probe→还原网络→还原配置→probe）
-//	  成功 → 写结果 + 以 exitRecovered 退出，交回 guard（下一轮 normal boot）
-//	  失败 → 轮次+1，写 rounds.json（Recovering=true）
-//	  预算耗尽 → 写 rounds.json（Exhausted=true）后**继续常驻**，
-//	            webui 蓝屏页显示「轮次预算已耗尽，请选择（继续尝试 / 重启）」
-//
 // 轮次预算是 worker 侧权威（guard 在常驻期间只看心跳，不推进轮次）。
 // "继续尝试" 由 webui 写 `recovery/continue.request` 哨兵，本循环检测到即
 // 重置预算再跑；"重启" 复用内核重启通道（`/api/v1/kernel/restart`）。
@@ -48,7 +32,7 @@ func continueRequestPath(dataDir string) string {
 	return filepath.Join(dataDir, "recovery", "continue.request")
 }
 
-// runFailbackResident 在 failback worker 内**常驻**推进恢复轮次（替代旧的一轮即退）。
+// runFailbackResident 在 failback worker 内**常驻**推进恢复轮次。
 //
 // 它是一个随进程存活的 goroutine：运行期（safemode agent + webui）已启动之后
 // 才被拉起，因此恢复期间 webui 一直可服务（显示蓝屏页）。
@@ -106,12 +90,8 @@ func runFailbackResident(dataDir string, cfgReg *internalConfig.ConfigRegistry, 
 
 	for {
 		log.Printf("[failback] resident recovery round %d/%d", round, max)
-		// ★ 每轮都重新注册 rescue 并设为默认：上轮的 restoreCfg→ReloadFromConfig
-		//   内部会 mgr.Reset() 清掉全部 provider（包括 rescue），只按 config 源重建。
-		//   因此只在循环外注册一次是不够的：从第 2 轮起 rescue 就丢了，initial/
-		//   post-network probe 会退化成打真实配置源（deepseek），废掉 rescue 本意。
-		//   在轮首重注册 + 重设默认：本轮 initial/post-network probe 用 rescue（锚定
-		//   IP、绕开坏 DNS）；post-config probe 仍用还原后的真实配置源（有意）。
+		// ★ 每轮都重新注册 rescue 并设为默认：上轮的 restoreCfg→ReloadFromConfig内部会 mgr.Reset() 清掉全部 provider（包括 rescue），只按 config 源重建。
+		// 因此只在循环外注册一次是不够的：从第 2 轮起 rescue 就丢了，initial/post-network probe 会退化成打真实配置源（deepseek），废掉 rescue 本意。
 		providerMgr.Register("rescue", rescueProvider)
 		if err := providerMgr.SetDefault("rescue"); err != nil {
 			log.Printf("[failback] re-set rescue default: %v", err)
@@ -134,10 +114,8 @@ func runFailbackResident(dataDir string, cfgReg *internalConfig.ConfigRegistry, 
 			return
 		}
 
-		// 本轮失败。
 		cause := res.Cause
 		if round >= max {
-			// 预算耗尽：写 Exhausted，常驻等用户选择（继续/重启）。
 			writeRounds(dataDir, round, max, true, cause, false)
 			// 持久化最近一次结果，供诊断。
 			res.Attempt = round

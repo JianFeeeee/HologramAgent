@@ -246,10 +246,6 @@ func getJSON(url string, v interface{}) error {
 }
 
 // 版本比较统一走 semver.go 的 Newer / TrimTag。
-//
-// 合并前这里是另一套私有实现（trimV / isNewer / semverNums + 自己的正则），
-// 与 kernel 侧的行为不一致 —— 例如 kernel 侧会把 "1.4" 判不可比，
-// 这套却因正则只要求两段而漏过去。三份实现的差异就是 bug 温床。
 
 // UpgradeResult 是一次「升级」的结果。
 type UpgradeResult struct {

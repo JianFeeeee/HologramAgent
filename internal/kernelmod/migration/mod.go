@@ -46,14 +46,9 @@ func (Module) Name() string { return "migration" }
 
 // Requires 只需要配置（读 data_dir）与 kernel-io（日志）。
 func (Module) Requires() []string {
-	// ★ `kernel-io` 已删除（§7.5）：本模块只读 fs + 读 config，
-	//   IO 是那条注释里"日志"的误写 —— 它没有用 IO 的任何东西。
 	return []string{"config"}
 }
 
-// ★ 过去声明提供字面量 "migration"（零消费、且 Init 里 Provide 的是
-//
-//	FacMigrationPreflight）—— 假声明，2026-12-04 编译期查账抓到。改为真设施名。
 func (Module) Provides() []string { return []string{kernelapi.FacMigrationPreflight} }
 
 // MigrateReport 是体检结果。
@@ -88,7 +83,7 @@ func (Module) Init(ks *kstate.State) error {
 func Preflight(dataDir, target string) (*MigrateReport, error) {
 	rep := &MigrateReport{DataDir: dataDir}
 
-	// 目录分类（来自 2026-10-17 生产盘点，21G）
+	// 目录分类
 	// data=必须迁 runtime=不迁（重启重建） optional=可丢 mount=挂载点需先卸
 	classify := map[string]string{
 		"agentfs":          "mount",
@@ -155,7 +150,6 @@ func Preflight(dataDir, target string) (*MigrateReport, error) {
 				"注意：内核启动时才挂它，所以**停机体检看不到挂载**也仍要卸")
 	}
 
-	// ② 数据库绝对路径：不改会"看起来记忆全丢"（内核按旧路径找不到就重建空库，且不报错）
 	rep.DBPathKeys = []string{
 		"core.daemon.data_dir", "core.plugin.dir", "core.memory.graph",
 		"core.memory.text", "core.memory.documents", "core.knowledge.path",

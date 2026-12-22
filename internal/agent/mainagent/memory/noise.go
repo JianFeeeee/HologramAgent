@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// ──────────────────────────────────────────────
 // 图记忆「噪音实体」判定与清理
 //
 // 为什么需要这一层：doc→graph 蒸馏在 1cb3e87 从「CutExact 滑窗词链」换成
@@ -21,7 +20,6 @@ import (
 // 这里把判定收敛到一处，供三个地方共用：
 //   - 自动填充路：coldDocToTriples（冷文档归档）、extractKeyTriples（对话蒸馏）
 //   - 历史数据清理：GraphDB.PurgeNoise（老库里的存量垃圾）
-// ──────────────────────────────────────────────
 
 // 模板摘要的判定片段：summarizeEntries 产出形如
 // 「来自 N 个来源的 M 条对话 (src…) 涉及: kw…」。这类串只是「哪些词出现过」
@@ -51,11 +49,6 @@ func IsNoiseEntity(name string) bool { return semantic.IsNoiseEntity(name) }
 func IsTemplateSummaryName(name string) bool { return semantic.IsTemplateSummaryName(name) }
 
 // FilterNoiseTriples 丢弃任一端为噪音实体的三元组，保持原顺序。
-//
-// 为什么在自动填充入口过滤、而不是在 Commit 里过滤：Commit 同时是
-// memory_commit 工具（模型显式写入）的落库口。模型主动写「结果 --是--> X」
-// 是它的自由（也可能它当时真的想记），而自动填充是无人在环的批量产出，
-// 必须自己保证质量——闸门开在产生噪声的那一端。
 func FilterNoiseTriples(triples []Triple) []Triple {
 	if len(triples) == 0 {
 		return triples
@@ -65,20 +58,9 @@ func FilterNoiseTriples(triples []Triple) []Triple {
 		if IsNoiseEntity(t.Subject) || IsNoiseEntity(t.Object) {
 			continue
 		}
-		// ★ 第二道闸：与落库闸门**同构**的判定（2026-11-15）。
+		// ★ 第二道闸：与落库闸门**同构**的判定。
 		//
 		// ## 为什么这里需要它
-		//
-		// 生产实测（22:11 一轮归档的 19 条 reject）全部是「某一端只有 1 个
-		// 字符」：俺 / 蒋 / 灯 / 词 / 话 / 钱 —— fallback POS 解析器在
-		// 「你有一条未读会话」这类句子上切出来的。
-		//
-		// 它们能通过 IsNoiseEntity（单字汉字不是停用词、也不是标点），
-		// 于是走到 commit 才被 validEntityName 的 `len < 2` 拒掉。
-		// 后果有两个，都不是"少了一条记忆"那么简单：
-		//   · 每条拒都刷一行错误日志（19 条/轮，纯噪声）
-		//   · 「抽出来但全被拒」与「一条都没抽出来」在日志里长得一样，
-		//     归档判定标准因此分不清该重试还是该只迁块
 		//
 		// 收在抽取端 ⇒ triples 里只剩真正能落库的，判定标准一眼可读。
 		if !IsValidEntityName(t.Subject) || !IsValidEntityName(t.Object) {
@@ -98,12 +80,7 @@ func FilterNoiseTriples(triples []Triple) []Triple {
 //
 // ## 为什么不在 IsNoiseEntity 里加这条
 //
-// IsNoiseEntity 有两个消费者，语义**相反**：
-//   - FilterNoiseTriples（抽取端预防）—— 收紧是安全的、想要的
-//   - GraphDB.PurgeNoise（历史清理，按文本反查块 ID 并**删除**）
-//     —— 收紧会**静默扩大删除范围**。实测生产库里有 5 个单字符块，
-//     其中 "2" 是纯数字（validEntityName 明确允许：端口/分机号是合法
-//     实体值）。把长度闸塞进 IsNoiseEntity，PurgeNoise 就会删掉它。
+// IsNoiseEntity 有两个消费者，语义**相反**：- FilterNoiseTriples（抽取端预防）—— 收紧是安全的、想要的- GraphDB.PurgeNoise（历史清理，按文本反查块 ID 并**删除**）—— 收紧会**静默扩大删除范围**。
 //
 // ⇒ 两条判定线分开：IsNoiseEntity 管「像不像噪音词」（保守），
 //
@@ -118,19 +95,13 @@ func (g *GraphDB) NoiseEntities() ([]Entity, error) {
 }
 
 func (g *GraphDB) noiseEntitiesLocked() ([]Entity, error) {
-	// ★★★ 改扫 memory_blocks（2026-10-04）
-	//
-	// 旧实现扫 entities 表。旧表退场后返回空 ⇒ PurgeNoise 认定「库里没有噪音」
-	// ⇒ 直接 return 0,0,nil —— 而块侧的噪音块一条不少。
+	// ★★★ 改扫 memory_blocks
 	//
 	// 这比「删不掉」更糟：用户点清理，报告显示「已清理 0 个噪音」，
 	// 看起来是**成功**的。
 	//
 	// ★ ID 口径：Entity.ID 是 int64，块 ID 是字符串。
-	//   这里用**行号**（ROW_NUMBER 不便，改用 OFFSET 累计的序号）占位，
-	//   因为 PurgeNoise 真正用来删的是块 ID，不是这个数字。
-	//   排序仍然按 created_at（块的），语义上最接近旧的 mention_count ——
-	//   mention_count 已无处可取，而「先出现的更可能是早期噪音」是同向的。
+	// 这里用**行号**（ROW_NUMBER 不便，改用 OFFSET 累计的序号）占位，因为 PurgeNoise 真正用来删的是块 ID，不是这个数字。
 	rows, err := g.db.Query(
 		`SELECT id, text_content, modality, created_at, updated_at
 		 FROM memory_blocks WHERE text_content != '' ORDER BY created_at ASC, id ASC`)
@@ -224,7 +195,7 @@ func (g *GraphDB) PurgeNoise(dryRun bool) (int, int, error) {
 	// 关系数按 DISTINCT id 统计：两端都是噪音的关系不能被算两次。
 	var relCount int
 	if err := g.db.QueryRow(
-		// ★ 改查 memory_block_edges（2026-10-04）
+		// ★ 改查 memory_block_edges
 		//   旧表退场后 relations 空 ⇒ relCount 恒 0 ⇒
 		//   PurgeNoise 的 dry-run 报告会说「0 条关系」而实际要删很多。
 		`SELECT COUNT(DISTINCT id) FROM memory_block_edges
@@ -245,10 +216,7 @@ func (g *GraphDB) PurgeNoise(dryRun bool) (int, int, error) {
 	}
 	defer tx.Rollback()
 
-	// ★★★ 改删边而不是旧表（2026-10-04）
-	//
-	// 旧实现删 relations + entities。旧表退场后这段变成**空操作但报成功** ——
-	// 而块侧的边还在 active ⇒ 场景召回照样返回那些噪音记忆。
+	// ★★★ 改删边而不是旧表
 	//
 	// 这正是「写入成功但静默失效」的另一种形态：
 	// 用户点了「清理噪音」，界面说成功，记忆一条没少。
@@ -256,14 +224,7 @@ func (g *GraphDB) PurgeNoise(dryRun bool) (int, int, error) {
 	// ★ 只删**关系边**，不删结构边（contains）：
 	//   结构边连的是原句块与媒体块，删了会让块体系出现悬空端点。
 	//
-	// ★★ 块本身要删（2026-10-04 修正）
-	//
-	//   我一开始写的是「块不删，孤立块交给 OrphanEntities」——
-	//   理由是旧实现也有同一条纪律（「一次改动只做一件事」）。
-	//   ★★ 但那条纪律针对的是**孤儿块**（边没了、块还在，可能被别人引用），
-	//   而 PurgeNoise 删的是**已判定为噪音的块**：
-	//   它被删边的后果正是变成孤儿，而留着它等于清理没生效 ——
-	//   NoiseEntities 会把它们继续报成噪音，PurgeNoise 再跑又报 4 个。
+	// ★★ 块本身要删
 	//
 	//   判定标准「清理后仍有噪音实体」当场抓住了这一点。
 	//
@@ -306,17 +267,12 @@ func (g *GraphDB) OrphanEntities() ([]Entity, error) {
 }
 
 func (g *GraphDB) orphanEntitiesLocked() ([]Entity, error) {
-	// ★★★ 改扫 **memory_blocks**（2026-10-04）
-	//
-	// 旧实现扫 entities 并用 relations 判孤立 —— 而这两张表
-	// 在停双写后**都不再增长、不再被写**，于是：
+	// ★★★ 改扫 **memory_blocks**
 	//
 	//	① 扫描结果是迁移时的快照，永远不变
 	//	② 新建的块（真正可能孤立的那批）根本不在其中
 	//	③ 而它还在排除 source_kind='entity' 的边 ——
 	//	   那种 kind 在块化之后已经不产生了
-	//
-	// 实测：孤立的块一个都没识别出来。
 	//
 	// ★ 块侧的口径：
 	//   · 没有任何**关系边**指向它  → 孤立
@@ -385,13 +341,10 @@ func (g *GraphDB) PurgeOrphans(dryRun bool) (int, error) {
 		return len(orphans), nil
 	}
 
-	// ★★ 删的是**块**，不是旧表行（2026-10-04）
+	// ★★ 删的是**块**，不是旧表行
 	//
 	// orphanEntitiesLocked 已改扫 memory_blocks —— 它返回的 Entity.ID
 	// 是「本次查询内的序号」，BlockKey 才是真实块 ID。
-	//
-	// 原实现把 e.ID 当旧表行号去 DELETE FROM entities ⇒ 删错对象
-	// （而删不到任何行时静默报 0）。
 	ids := make([]interface{}, 0, len(orphans))
 	for _, e := range orphans {
 		if e.BlockKey == "" {

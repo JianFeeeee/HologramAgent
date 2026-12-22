@@ -4,10 +4,6 @@ package mainagent
 //
 // ## 为什么这些段不由基座填
 //
-// 基座曾经有一个 20 字段的 `KernelStatus`，其中 9 个在生产装配下恒为零值
-// （句柄为 nil）、3 个装的是**类型专属结构**（scheduler / residents / onnx）。
-// 那等于"基座假设所有 agent 都有这些面"，与 `agent.Hooks.GraphMemory` 同一个病。
-//
 // 现在：主 agent 在自己 `Initialize` 里注册它持有的那些段；
 // 驻留子注册 `"resident"`；rt 注册 `"rt"`；knowledge 插件注册 `"knowledge"`。
 // 基座只留 `runtime` / `llm` 两个与 agent 无关的段（见 agent/status.go）。
@@ -16,10 +12,6 @@ package mainagent
 //
 //	"context"    5 个纯读数字 + 超页记账（**主 agent 的策略形态**）
 //	"scheduler"  主 agent 自己那份（驻留子另注册它自己的）
-//
-// 记忆/文档/人物/文本/追踪/ONNX 六个段的数据句柄现在由 `mainState` 持有，
-// 它们的注册点在 `agent/status.go`；I 批把 `mainState` 搬进本包时，
-// 注册点一起搬过来（那时才不会"从别的包读私有字段"）。
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
@@ -56,7 +48,7 @@ func registerStatusSections(a *agent.Agent) {
 		}
 	}})
 
-	// ★ 记忆 / 文档 / 文本记忆三段：**数据在主 agent 手里**（2026-11-20）。
+	// ★ 记忆 / 文档 / 文本记忆三段：**数据在主 agent 手里**。
 	//   基座不注册它们 —— 它没有那些句柄（`GraphDB()` 是基座的通用读接口，
 	//   不同类型可以有也可以没有；"有就拿去算段"属于持有者的决定）。
 	if m := Wrap(a).st; m != nil {

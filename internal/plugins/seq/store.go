@@ -28,16 +28,6 @@ type Store struct {
 	mu  sync.RWMutex
 
 	// graph 是**已解析的调用边**缓存：序列名 → 它调用的目标（裸名，无 #）。
-	//
-	// ★ 为什么需要它：CheckGraph 原来每次都 s.List() + 逐条 s.Load(n)，
-	//   把**全部**序列重新读盘并反序列化（1000 条各 250KB ⇒ 每次创建都重读
-	//   250MB）。实测创建 200 条要 27s、平均 135ms/条且**随序列数线性增长**
-	//   —— O(n²)。
-	//
-	//   正确修法不是"挪到运行期检查"：store.go:163 明确写了
-	//   "都必须在建序列/保存时做，而不是等运行"，因为目标不存在要等到
-	//   运行才发现会浪费一整轮。校验时机是**语义**，不能为了性能挪。
-	//   该做的是让保存时的全图检查不必重读盘。
 	graph map[string][]string
 }
 
@@ -111,7 +101,6 @@ func (s *Store) Save(seq *Sequence) error {
 	// 增量维护调用图：只更新**这一条**的边，不重读全量。
 	//
 	// 不这样做的话，CheckGraph 每次都要从盘重建图，O(n²) 会原样回来
-	// （实测 200 条创建 27s、平均 135ms/条且随序列数线性增长）。
 	s.mu.Lock()
 	if s.graph == nil {
 		s.graph = make(map[string][]string)
@@ -142,7 +131,7 @@ func (s *Store) Load(name string) (*Sequence, error) {
 	return &seq, nil
 }
 
-// Delete 删除一条序列。不存在时报错（不静默成功 —— 模型会以为删掉了）。
+// Delete 删除一条序列。不存在时报错。
 func (s *Store) Delete(name string) error {
 	if err := s.checkName(name); err != nil {
 		return err
@@ -219,9 +208,6 @@ func callTargets(seq *Sequence) []string {
 //  2. 不得有环（否则无限嵌套，每层都真的在调工具）
 func (s *Store) CheckGraph() error {
 	// 用**缓存的调用边**，不重读全部序列。
-	//
-	// 校验语义与原来完全一致（同样在建序列时做、同样报同样的错），
-	// 只是不再为拿边信息把每条序列反序列化一遍。
 	graph := s.loadGraph()
 	// 目标存在性
 	for name, targets := range graph {

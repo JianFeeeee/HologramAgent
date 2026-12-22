@@ -1,16 +1,13 @@
 // Package config 是 config 模块：**打开配置库**并把它的产物提供成设施。
 //
-// ## 2026-12-04：Group 0 进图（config 段）
-//
-// 用户裁定：「Group0 为什么不能进图？声明对了依赖本身就可以表达时序」。
-// 原先 config.db 的打开/播种/读权威 data_dir 全在 main 里顺序执行 —— 都是
-// "产出数据给他"的形态，不是副作用顺序。现在它们进模块：
+// 现在它们进模块：
 //
 //	bootstrap-args（第 0 层）→ config（第 1 层，本模块）
 //	  Requires FacBootArg（拿 cliDataDir）
 //	  Init：打开 <cliDataDir>/config.db → SeedDefaults → 读 core.daemon.data_dir
 //	        确权威 dataDir（覆盖 -data）→ 回填 ks.DataDir
-//	  Provides：FacConfig（"配置库就绪"阶段标记）+ FacCfgReg（库句柄）+ FacDataDir（权威目录）
+//	  Provides：FacCfgReg（库句柄）+ FacDataDir（权威目录）
+//	  （FacCfg / FacConfig 快照由 config-snapshot 模块 Provide）
 //
 // ## ★ 它不再 Provide "配置快照"（FacCfg）
 //
@@ -58,7 +55,7 @@ func (Module) Init(ks *kstate.State) error {
 	ks.CfgReg = cfgReg
 	ks.Provide(kernelmod.FacCfgReg, cfgReg)
 
-	// ② 数据目录**权威源**：数据库优先，命令行次之（用户 2026-10-28 裁定）。
+	// ② 数据目录**权威源**：数据库优先，命令行次之。
 	//    只在 cfgReg 之后读一次 —— 库只开一次，键只读一次（避免自我引用链）。
 	dataDir := cliDataDir
 	if dbDir := strings.TrimSpace(cfgReg.GetString("core.daemon.data_dir", "")); dbDir != "" {

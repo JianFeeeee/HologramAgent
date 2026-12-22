@@ -92,11 +92,6 @@ func ArchiveBeforeWrite(baseDir, path string) (archived bool, err error) {
 		return false, err
 	}
 	// ★ 记下原文件的**权限位**（写成 <file>.mode 侧车）。
-	//
-	// 为什么不能省：还原时用固定 0644 会把原本 0600 的凭据文件**放宽** ——
-	// 那不是"恢复原状"，是"恢复内容但顺手改了权限"。实测生产留档里就有一条
-	// `gzu-rss.service`（systemd 单元，原本 0644）与两条 llmsproxy lua。
-	// 权限漂移在 /etc 下后果不对称：放宽了没人发现，收紧了服务起不来。
 	mode := uint32(info.Mode().Perm())
 	if err := os.WriteFile(dst+".mode", []byte(strconv.FormatUint(uint64(mode), 8)), 0600); err != nil {
 		return false, err
@@ -145,16 +140,13 @@ func RestoreFileFromBaseline(dataDir, path string) (bool, error) {
 	} else {
 		log.Printf("[guard] %s: no recorded mode, restoring with 0644", path)
 	}
-	// 先建父目录：目标可能已经被删（那是更彻底的损坏形态）。
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, fmt.Errorf("recreate parent for %s: %w", path, err)
 	}
 	if err := os.WriteFile(path, data, perm); err != nil {
 		return false, fmt.Errorf("restore from baseline %s: %w", dst, err)
 	}
-	// ★ WriteFile 的 perm **只在新建时生效** —— 目标已存在（正是被改坏那种）
-	// 时它沿用旧 mode，所以必须显式 chmod。实测：不加这一行，
-	// 原本 0600 的文件还原后仍是 644（实测确认）。
+	// ★ WriteFile 的 perm **只在新建时生效** —— 目标已存在（正是被改坏那种）时它沿用旧 mode，所以必须显式 chmod。
 	if err := os.Chmod(path, perm); err != nil {
 		return false, fmt.Errorf("restore mode for %s: %w", path, err)
 	}

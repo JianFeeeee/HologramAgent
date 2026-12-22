@@ -21,8 +21,6 @@ import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
-// 曾经的 `var DefaultSocket` 已删（§7.6）。
-//
 // 它由 stagehost 在插件加载前赋值 ⇒ 内核模块必须 import 本插件（分层倒挂），
 // 且多实例下包级全局必然串味。现在 plghost 把 `kernel.cli_socket` 注进
 // factory cfg，下面从 config 读。
@@ -59,7 +57,7 @@ type Plugin struct {
 
 	// activeMu / active 是**当前正在对话的客户端连接**（插件自己的状态）。
 	//
-	// ★ 为什么不是事件总线（docs §9.2 + 用户裁定 2026-11-25）：
+	// ★ 为什么不是事件总线：
 	// 流式增量与阶段进度是 **agent 的状态**，不是内核事实。这两类信息的
 	// 生产者（输出通道 handler / stage handler）都是**本插件自己的闭包**，
 	// 它们与"当前有哪些连接"住在同一进程里 —— 中间加一层发布/订阅
@@ -79,7 +77,7 @@ func (p *Plugin) Name() string { return p.name }
 
 func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	s.SetAutoRestart(true)
-	// 终端状态归 agentcli，内核不再维护终端语义（2026-10-20 调整）。
+	// 终端状态归 agentcli，内核不再维护终端语义。
 	// CLI 与 WebUI 用同一份 internal/pluginview 实现订阅事件总线，
 	// /terminals 与 /cmd/history 读自己攒的视图。
 	p.termView = pluginview.NewTerminalView()
@@ -91,13 +89,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	// 输入侧必须显式登记，否则"把 inputch 划给驻留子"会找不到它。
 	_ = s.RegisterInputChannel("cli", sdk.ChannelDef{})
 	// ★ 输出通道只处理**完整输出**（`output_send__cli` 工具发来的 payload）。
-	//
-	//   此前这里还接 `delta`/`reset` 两个键 —— 那是**臆造**：输出通道是
-	//   `output_send__<name>` 工具的**执行后端**，SDK 契约只有
-	//   {payload, type, meta}。流式增量走 `on_llm_call` 阶段
-	//   （见下方 `p.stageOnLLMCall()`），那才是基座推送模型增量的位置。
-	//
-	//   这里**不发任何事件**：通道 handler 本身就跑在插件侧、持有 stdout。
 	s.RegisterOutputChannel("cli", 1, "CLI 终端", sdk.ChannelDef{}, func(args map[string]interface{}) (interface{}, error) {
 		text, _ := args["payload"].(string)
 		if text != "" {
@@ -108,15 +99,9 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	// ★ 阶段进度：cli **自己注册 stage 处理器**直接推（docs §9.1）。
 	//
-	//   此前是"内核总线发 EventStage → cli 订阅"：而 EventStage 的生产者
-	//   是插件自己（webui 也在发），一件事走两圈。现在每个插件在自己的
-	//   stage handler 里决定要不要通知客户端 —— 那本就是插件自己的事。
+	// 现在每个插件在自己的stage handler 里决定要不要通知客户端 —— 那本就是插件自己的事。
 	//
-	//   过滤 _consolidation_：内部记忆整理不属于用户这一轮对话。
-	// 七个阶段都要注册 —— 原先 cli 靠订阅总线 `EventStage` 拿到**全部**阶段，
-	// 那条路径已删（阶段现在由各插件在自己的 handler 里推送）。只注册其中
-	// 几个的后果是终端**少掉一半进度**（on_input / post_action /
-	// after_toolcall / after_output 静默消失，实测对照确认）。
+	// 过滤 _consolidation_：内部记忆整理不属于用户这一轮对话。
 	s.RegisterStage(sdk.StageOnInput, p.stagePusher("on_input", ""))
 	s.RegisterStage(sdk.StagePreAction, p.stagePusher("pre_action", ""))
 	s.RegisterStage(sdk.StagePostAction, p.stagePusher("post_action", ""))
@@ -125,11 +110,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	s.RegisterStage(sdk.StageAfterToolcall, p.stageToolAfterPusher())
 	s.RegisterStage(sdk.StageBeforeOutput, p.stagePusher("before_output", ""))
 	s.RegisterStage(sdk.StageAfterOutput, p.stagePusher("after_output", ""))
-	// ★ 流式增量的**唯一载体**（用户裁定 2026-11-27）。
-	//
-	// 此前 cli 靠输出通道的 `payload{"delta":true}` 拿逐 token 文本 —— 那是
-	// 臆造：输出通道是 `output_send__<name>` 工具的**执行后端**，它的契约
-	// 只有 {payload, type, meta}，不是流式载体。
+	// ★ 流式增量的**唯一载体**。
 	//
 	// 而 LLM 调用归基座（StreamLLM/CompleteLLM 是唯二入口），所以"模型逐
 	// token 产出了什么"只有那条链在第一现场掌握；基座在 on_llm_call 上逐
@@ -262,13 +243,10 @@ func (p *Plugin) handleChat(w *connWriter, line string, s *sdk.PluginSDK) {
 		}
 		w.writeLine(map[string]interface{}{"type": "reasoning", "content": content})
 	})
-	// ★ token 级增量与阶段进度**不再订阅事件**（docs §9.2 第 5 行，
-	//   用户裁定 2026-11-25）：它们由输出通道 handler 与 cli 自己的 stage
-	//   处理器直接推到 `p.broadcast`。本文件剩下的订阅只处理**内核事件**。
 
 	// system：内核级状态事件（目前唯一发布者是 plugin_crashed）。
 	//
-	// ★ 为何要补（2026-10-13 协议审计）：该事件一直在发（dynamic_proc.go:175），
+	// ★ 为何要补：该事件一直在发（dynamic_proc.go:175），
 	//   注释还写着「webui/诊断插件可订阅」，但 CLI 完全接不到 —— 插件崩溃
 	//   对终端用户不可见，只能去翻 journal。
 	//
@@ -301,11 +279,6 @@ func (p *Plugin) handleChat(w *connWriter, line string, s *sdk.PluginSDK) {
 }
 
 // chatResponseFrame 把内核的同步回执转成 chat 的 response 帧。
-//
-// 为何单独抽成函数：这是**无头调用方的唯一信息出口**
-// （waiter -chat、基准 runner、脚本都靠它），而它此前只取了 content。
-// 抽出来才能用（无自动守护，靠 review）
-// 症状形态是「写了、发了、不报错，只是收不到」，只有判定标准拦得住。
 //
 // 透传字段：
 //   - content：回复正文；
@@ -468,8 +441,6 @@ func (p *Plugin) cmdInterrupt(conn net.Conn, parts []string, s *sdk.PluginSDK) {
 		"priority": sdk.PriorityL3,
 	}
 	if msg == "" {
-		// 无附带消息 = 停止：必须带 stop 标记，否则空内容会被 interceptLoop
-		// 当空操作丢掉（旧行为：回了"已发送中断信号"但内核什么都没发生）。
 		payload["stop"] = true
 	}
 	s.InjectInterrupt(cliSource, cliChannel, "text", payload)

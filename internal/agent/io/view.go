@@ -1,6 +1,6 @@
 package io
 
-// view.go —— **按实例裁剪的虚拟 IOManager**（用户裁定 2026-11-27）。
+// view.go —— **按实例裁剪的虚拟 IOManager**。
 //
 // # 与虚拟插件管理器（plugin.virtualHost）同构
 //
@@ -16,12 +16,6 @@ package io
 // 第 ③ 条是最容易违反的一条：改造过程中一度往 IOManager 里加
 // `real` / `viewAgentID` 字段，那等于把"事实"和"视图"揉进同一个结构，
 // 于是"这到底是内核那张表，还是某个实例的视角"再也说不清。
-//
-// # 它取代的是什么
-//
-// 改造前子实例的建法是「空 IOManager + 共享父的 ChannelRegistry +
-// SetParentIO(父)」：两个口子都让子**看见父的全部**。于是"通道归属 /
-// 输出授权"的隔离只剩执行闸，可见面早已全开 —— 模型看见一个必然被拒的通道。
 //
 // # 可见性判定
 //
@@ -42,8 +36,8 @@ type IOView struct {
 	seeAll bool
 	// allowedFn 是**授权判定委托**（由 device 注入、查 device 自己的授权表）。
 	//
-	// ★ 不再有静态 `allowed` 副本（2026-12-07）：授权表只有一份，在 device。
-	//   nil ⇒ fail-open（单测/独立工具，行为与改造前一致）。
+	// ★ 不再有静态 `allowed` 副本：授权表只有一份，在 device。
+	//   nil ⇒ fail-open。
 	allowedFn func(channel string) bool
 }
 
@@ -52,8 +46,6 @@ type IOView struct {
 // 与 `Registry.VirtualPlugins` 同一签名形态：多次调用返回新对象（只两个字段，
 // 无快照），所以设备增删/授权变更**立刻**反映出来。
 // SetAllowedFunc 注入授权判定委托（装配期一次；nil = 退回静态副本比较）。
-//
-// ★ 这是"事实搬进 device、判定留 security"的接线口：device 知道 agentID
 //
 //	与闸门，security 知道授权事实 —— 视图只负责"问一句"。
 func (v *IOView) SetAllowedFunc(fn func(channel string) bool) {
@@ -155,9 +147,7 @@ func (v *IOView) GetChannelCapabilities(channel string) OutputCapability {
 //
 // ★ 这是与 plghost 的 `Reload` 同一纪律：视图不只是"看得见"的过滤器，
 //
-//	它同时是**权限边界**。直接透传等于让视图只做渲染过滤、执行全放行 ——
-//	那就回到了改造前"看见一个必然被拒的工具"的老问题，只是方向反了：
-//	现在变成"没看见也能调"。
+// 它同时是**权限边界**。
 //
 // 授权判定标准是**工具所属的通道**（`output_send__<通道>` 的通道名），所以先反
 // 查它属于哪条通道，再判 `OutputAllowed`。

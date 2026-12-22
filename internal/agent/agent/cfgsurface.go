@@ -4,23 +4,11 @@ package agent
 //
 // ## 为什么配置不能落在 agent 状态里
 //
-// 改造前的形态：装配期把 `core.agent.*` 读成快照塞进 `AgentConfig`，
-// 基座再拷进 `mainState`。于是：
-//
-//	① 配置改了要重启才生效
-//	② 同一份值有两个落点（真值 + 副本），实测漂移过一次
-//	③ 这些"值"住在 `mainState` 里 ⇒ `mainState` 搬不走
-//
 // 现在：配置管理器由内核注入（`AgentConfig.Cfg`），**用到时才读**。
 //
 // 	配置 → 内核持有的事实（ConfigRegistry）
 // 	基座 → 只持句柄（本文件）
 // 	agent → `a.Cfg().GetXxx("core.agent.…")`
-//
-// ## 常量集中在这里
-//
-// 键名散写在各处会让"这条键到底谁在读"变成 grep 谜题（实测
-// `core.agent.max_context_size` 一度注册了却零读取）。所有键在这里有一行。
 
 import (
 	"time"
@@ -99,10 +87,6 @@ func (a *Agent) SetCfgValue(key string, value interface{}) error {
 }
 
 // ───────────────────────── 配置快照：**现读**，不存字段 ─────────────────────────
-//
-// 这些值原先在 `AgentConfig` 里被装配点快照一次（`DistillInterval` /
-// `MaxContextSize` / `CtxTuning` / `ThinkingEnabled` …），于是改配置必须重启，
-// 而且"同一个键两个落点"（ConfigDef 的 Default 与装配点字面量）容易漂移。
 //
 // ★ 现在一律现读（docs §2 结论：AgentConfig 只装配置项透传）。
 // 每读一次都是 `CfgStore.GetXxx`，它内部有缓存 —— 不会真的每次都打配置库。

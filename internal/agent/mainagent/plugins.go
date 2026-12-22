@@ -32,14 +32,6 @@ func (m *Module) autoReloadPlugins() {
 
 // builtinToolOwner 是**内置工具的显式归属表**。
 //
-// ★ 为什么必须有它（2026-05-05）：原先 resolveToolPlugin 对没登记的工具
-// 靠「名字里第一个下划线前缀当插件名」猜，于是：
-//
-//	ocr_image        → "ocr"        （插件不存在）
-//	describe_image   → "describe"   （插件不存在）
-//	transcribe_audio → "transcribe" （插件不存在）
-//	memory_commit    → "memory"     （不是插件，是内核子系统）
-//
 // 后果不只是 get_plugin_tools 会报「插件 ocr 没有可用的工具定义」，
 // 而 resolveToolPlugin 还被 **7 处** 用来做工具路由与错误归因
 // （toolcall.go:42 / task.go:710,892,939 / tooldefs.go:266），
@@ -50,13 +42,6 @@ func (m *Module) autoReloadPlugins() {
 var builtinToolOwner = map[string]string{
 	// ★ 这张表**只剩内核原语**：它们没有注册者（不是 registry.Tool），
 	//   也没有能猜对的插件前缀（名字里第一个下划线后面不是插件名）。
-	//
-	// 已经**删掉**的项（现在由 registry.Tool.Owner 声明）：
-	//
-	//	admin_child 族     → mainagent/tools_register.go 的 DeclareOwnership
-	//	stablemem_* 等私有族 → mainagent/tools_private.go
-	//	llm_* / secret_* / plgreload / get_plugin_tools / output_*
-	//	                   → 基座（kernel_tooldefs.go / iotooldefs.go）
 	//
 	// 判定标准：本表里出现一个"能被 registry 查到归属"的名字 ⇒ 红。
 	"toolresult_read": "core",
@@ -69,8 +54,6 @@ func (m *Module) ResolveToolPlugin(name string) string {
 		}
 	}
 	// ★ 注册表优先：谁登记了这个工具，谁就是它的归属。
-	//   这样加工具时**不必回来改这张表**（原先的形态是四处手抄，漏一处
-	//   就会出现"工具能用但归属查不到"）。
 	if owner := toolPluginOf(name); owner != "" {
 		return owner
 	}

@@ -18,7 +18,6 @@ import (
 	safeclose "github.com/JianFeeeee/HologramAgent/internal/safeclose"
 )
 
-// ---------------------------------------------------------------------------
 // Daemon 模式：后台驻留，维持 homed 连接 + 设备桥 + 消息缓冲
 //
 // 工作原理：
@@ -26,7 +25,6 @@ import (
 //   - TUI 实例通过 Unix socket 连接到 daemon
 //   - daemon 为每个 TUI 客户端分配独立的 homed 响应（通过 homeMu 序列化）
 //   - 新客户端连入时回放缓冲的历史消息（方便重连后看到上下文）
-// ---------------------------------------------------------------------------
 
 const (
 	daemonSocketName = "waiter.sock"
@@ -308,9 +306,7 @@ func startDaemonDeviceBridge(cfg *Config) {
 	}
 	// ★ 命令白名单必须在**这里**也赋值一次。
 	//
-	// 原因：daemon 模式（waiter --daemon，生产两台都这么跑）走的是本函数，
-	// 不经过 main.go 里那处赋值。只改 main.go 的话，配置在 daemon 下**完全不生效**
-	// —— 而症状是"配置写了、启动日志也打了招呼、命令照样被拒"，极难定位。
+	// 原因：daemon 模式（waiter --daemon，生产两台都这么跑）走的是本函数，不经过 main.go 里那处赋值。
 	//
 	// 赋值放在 goroutine 之前：白名单在收到第一帧命令时就要就绪。
 	if len(cfg.DeviceCmdAllowlist) > 0 {
@@ -375,7 +371,6 @@ func connectDeviceBridge(gateway, token string, authorized bool) (*client.Bridge
 	bridge := client.New(gw, token, deviceID, hostname, caps, info)
 	bridge.SetAuthorized(authorized)
 
-	// 注册命令处理器：cmd_type 是主信号，同时兼容旧版 homeagent-* 文本前缀。
 	cr := client.NewCmdRouter()
 	cr.Handle("homeagent-", handleHomeagentCmd)
 	cr.HandleDefault(handleShellCmd)

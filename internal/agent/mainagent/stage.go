@@ -25,12 +25,6 @@ func (m *Module) RunStage(stage sdk.Stage, ctx *sdk.StageContext) bool {
 }
 
 // runStageDefault 是标准阶段执行 —— **转给基座入口**（它已走虚拟面）。
-//
-// ★ 这里曾经直调 `m.stageHostNow().RunStage(...)`（全量管道）：
-//
-//	绕过了 `DeviceView.RunStage` ⇒ 禁插件的钩子照样跑，而且与基座那条
-//	入口形成两条语义不同的路径（一条按实例裁、一条不裁）。
-//	现在只有一份实现，就在基座里。
 func (m *Module) runStageDefault(stage sdk.Stage, ctx *sdk.StageContext) bool {
 	if m == nil || m.a == nil || ctx == nil {
 		return false

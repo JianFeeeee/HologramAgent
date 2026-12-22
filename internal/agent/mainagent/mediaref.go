@@ -14,12 +14,6 @@ import (
 
 // 媒体记忆接线：把对话里出现的图片/音频变成一等记忆块。
 //
-// ★ 2026-10-11：块自带负载（CAS 已淘汰）。
-//
-// 此前这里把字节存进独立的内容寻址存储（CAS），块只留一个 digest 指向它。
-// 那是把「媒体的内容」从块里拆出去另建一层——现在媒体字节直接进块的 Data，
-// 与文本块的 Text 对称：一个块要么带文本、要么带字节。
-//
 // 媒体进入对话有两条路：用户直接发图（ContentBlock data URL）、插件注入
 // （SetToolBlocks）。两条都在这里收口成块，挂到当轮 mainctx.ContextEvent；
 // 事件被 Prune 时块随之迁移到 L2 文档（块本身不变，只换持有层）。
@@ -106,8 +100,6 @@ func (m *Module) embedBlockOnIngest(b *model.MemoryBlock) {
 	b.Fingerprint = m.DenseCall().Fingerprint()
 }
 
-// stageMediaBlocks 累积本轮捕获的块，等 mainctx.ContextEvent 建好后一起挂上。
-//
 // 为何要缓存而不是当场挂：块在 process() 执行期间被捕获，而承载它的
 // mainctx.ContextEvent 要等 process() 返回后才 Append——此刻还没有 owner。
 // 与既有的 m.st.pendingMedia 同一手法（均由 schedulerLoop goroutine 独占读写）。
@@ -118,7 +110,6 @@ func (m *Module) stageMediaBlocks(blocks ...model.MemoryBlock) {
 	m.st.pendingMediaBlocks = append(m.st.pendingMediaBlocks, blocks...)
 }
 
-// drainMediaBlocks 取出并清空本轮累积的块。
 func (m *Module) drainMediaBlocks() []model.MemoryBlock {
 	if len(m.st.pendingMediaBlocks) == 0 {
 		return nil
@@ -128,8 +119,6 @@ func (m *Module) drainMediaBlocks() []model.MemoryBlock {
 	return out
 }
 
-// bindEventMedia 把本轮捕获的块挂到 mainctx.ContextEvent 上。
-//
 // 块存储在事件自身（随 context.json 持久化），不维护引用账本：
 // 存活与否由持有它的层决定。
 func (m *Module) BindEventMedia(evt *mainctx.ContextEvent, blocks []model.MemoryBlock) {
@@ -158,8 +147,6 @@ func blockLabel(b *model.MemoryBlock) string {
 }
 
 // parseDataURL 从 data:<mime>;base64,<data> 解出 MIME 与原始字节。
-//
-// 自 CAS 淘汰后，这段解析归内核媒体接线自己持有（原在 media 包）。
 func parseDataURL(url string) (mime string, data []byte, ok bool) {
 	const prefix = "data:"
 	if !strings.HasPrefix(url, prefix) {

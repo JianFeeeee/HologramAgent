@@ -2,11 +2,7 @@ package agent
 
 // iotooldefs.go —— 通道类工具（output_list_channels / input_channels）的**历史注记**。
 //
-// ## 声明现在在注册表里（2026-11-19 收敛）
-//
-// 原先这两个工具的 schema 由本文件渲染（`OutputToolDefs()`），
-// 而执行体在 `output.go` / `inputch.go` —— 声明与执行体分居两处，
-// 且**没有登记点**，于是想"剥掉主动输出工具"的类型只能靠名字前缀猜。
+// ## 声明现在在注册表里
 //
 // 现在：
 //

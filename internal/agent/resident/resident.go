@@ -60,7 +60,7 @@ type residentChild struct {
 	mu    sync.Mutex
 	state string // running | contextfull | stopped
 
-	// ── 创建参数（2026-11-17 新增：登记表持久化需要它们）──
+	// ── 创建参数──
 	//
 	// ★ 为什么在 residentChild 上再存一份（ResidentOptions 本来就在形参里）：
 	// 登记表要写回「重建这个子所需的全部参数」，而那些只在 SpawnResident
@@ -116,16 +116,9 @@ func (rc *residentChild) OffloadOwned() bool { return rc.offloadOwned }
 func (rc *residentChild) Dispose() string {
 	// 关记忆句柄：temp 与子同生共死（连同目录一起丢弃）。
 	//
-	// ★ 通道处置**不在这里**：它需要父的 sched / io（接回时要把暂存任务
-	// 转进父的队列），而 residentChild 只有子自己的载体。所以那一段留在
-	// Agent 侧（teardownResidentWith），由骨架的 OnDispose 钩子调用 ——
-	// 强行搬进来会让本类型持有对父的隐式反向引用，比现在更糟。
+	// ★ 通道处置**不在这里**：它需要父的 sched / io（接回时要把暂存任务转进父的队列），而 residentChild 只有子自己的载体。
 
-	// ★ 这里**不删** temp 目录（2026-11-17 改）。
-	//
-	// 原先 Dispose 与 teardownResidentWith 两处都 RemoveAll —— 而 Dispose 是
-	// 骨架的通用清理钩子，**进程停机**时也会走到。于是在 teardown 那边加了
-	// "停机保留"之后，这里仍会把目录删掉，那处修复等于白做。
+	// ★ 这里**不删** temp 目录。
 	//
 	// 现在的分工：**Dispose 只关句柄，绝不删目录**；删不删目录由 Agent 侧
 	// 按 persistTemp 决定（显式销毁才删）。这样"保留"只有一个决定点，
@@ -144,7 +137,6 @@ func (m *M) residentEntryOf(id string) (*residentChild, bool) {
 	}
 	// ★ 经 Entry 的回答取载体，不按具体类型断言：
 	//   `Agent()` 由各类型实现，骨架不需要认识 *residentChild / *rtChild。
-	//   （用户裁定：类型差异走注册，不走类型分支。）
 	if e.Kind() != childpkg.KindResident {
 		return nil, false
 	}
@@ -163,9 +155,9 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	if strings.TrimSpace(opts.ID) == "" {
 		return ResidentInfo{}, fmt.Errorf("驻留子必须有 id")
 	}
-	// ★ TempPath 不再需要（2026-11-20）：子 agent 不建自己的图库。
+	// ★ TempPath 不再需要：子 agent 不建自己的图库。
 	// ★ 也不再检查"父有没有图记忆"：驻留子的图能力来自**主 agent 注册的
-	//   槽内工具**（graph_recall / graph_commit），那由内核执行；父没有图库
+	//   槽内工具**，那由内核执行；父没有图库
 	//   ⇒ 工具调用返回"无记忆"，而不是创建失败。让创建条件依赖父的内部
 	//   实现，就是类型之间互相认识（docs §0.3 禁止）。
 
@@ -174,13 +166,13 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	}
 
 	// ① 记忆：**不装配任何东西**。子 agent 的图记忆能力就是两个普通工具
-	//    （`graph_recall` / `graph_commit`），由主 agent 注册、模型自己调。
+	//    ，由主 agent 注册、模型自己调。
 	//    数据全在主 agent 那边，权限与只读隔离在工具的闭包里实现。
 	//    ⇒ 这里没有 OpenReadOnly / OpenLight / temp 库 / handle。
 
 	// ③ 子的 io：**只作队列**（自己的 inputCh / outputCh）。
 	//
-	// ★ 不再共享父的登记表、不再把父挂成上级（2026-11-30，用户裁定"全部删除"）。
+	// ★ 不再共享父的登记表、不再把父挂成上级。
 	//
 	//	那两条正是"子看得见父的一切"的口子：共享登记表 ⇒ 子看得见**所有**
 	//	入站通道（Owner 隔离形同虚设）；父回退 ⇒ 子的 ListChannels 并入父的
@@ -195,7 +187,6 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		// ★ 子必须继承**内核数据目录**：它的 `WorkDirOf` 要靠它派生工作目录，
 		//   而"子自己建孙"（admin_child 在子侧调用）需要工作目录。
 		//   不传 ⇒ `DataDir()` 为空 ⇒ `WorkDirOf` 返回 "" ⇒ 孙建不了
-		//   （真内核 e2e 抓到：resident: 内核未分配工作目录）。
 		DataDir: m.A.DataDir(),
 		// ★ 能力面（docs §8.1.1）：驻留子承接文本。
 		AgentCap: agentIO.CapText,
@@ -208,12 +199,6 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		// 操作策略等。缺了这些，子于异步通道（如 QQ 积压）处理完却发不出去，
 		// 而且它自己不会意识到（提示词没告诉它）。
 		//
-		// 实测（2026-09-19）：webui 这类**同步**通道能回，是因为走 ResponseCh；
-		// 而 QQ 是异步通道、必须子主动 output_send —— 这正是本字段必须接上的理由。
-		// ★ 子实例**只继承设施句柄**，不继承裸 provider / 源表。
-		//   设施是内核的一份，各 agent 靠自己 ID 分开记账与选源；
-		//   类型不该看见"有几条源"这件事。
-		//
 		// ★ 设施句柄必须继承：只给裸 provider 的话，子实例的
 		//   `LLM()` 是 nil ⇒ `CompleteLLMNoRetry` 落到"单源直调"分支，
 		//   候选链、回退、可用性标记、错误分类全部失效（这正是
@@ -221,43 +206,25 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		//   设施是**内核的一份**，各 agent 只靠自己 ID 分开记账。
 		// 驻留子可以有自己的优先源；留空则继承父的（父再留空 ⇒ 总默认源）。
 		// ★ 同一个注册表指针（不是拷贝）：插件运行时更新的段立刻对子 agent 生效。
-		// ★ 普通上下文也要落盘（2026-11-17）：与 temp 图记忆同一目录。
-		//
-		// 不接的后果：重启后子的 RelevanceContext 是空的 —— 它连「上一轮
-		// 聊到哪」都不知道，等于每次重启丢失全部对话现场（图记忆也一起丢，
-		// 见 teardownResidentWith 的保留语义）。
-		// ★ 工作目录由**内核**分配（`WorkDir`），本类型只给文件名。
-		//   与 temp 图库同目录：一个实例的现场就该在一起。
+		// ★ 普通上下文也要落盘：与 temp 图记忆同一目录。
 		WorkDir: opts.WorkDir,
-		// ★ **不给 LightMemory**：驻留子的图记忆经由主 agent 的 `graph_*`
-		//   槽内工具（handle + map），它不认识 GraphDB / LightMemory。
-		// ★ 白/黑名单进 AgentConfig（基座渲染侧要读；原先只存在子载体上，
-		//   于是模型看得见父禁用的工具，执行时才被拒）。
-		// ★ 七档全部落到 AgentConfig（不是只挑两档）。
-		//   少一档的后果就是§7.1 的第一环断：Facts 里没有 ⇒ 判定看不见。
+		// ★ **不给 LightMemory**：驻留子的图记忆经由主 agent 的 `graph_*`槽内工具（handle + map），它不认识 GraphDB / LightMemory。
 		KernelSource: parentID, // 子的 L4 只属于父
 		ParentID:     parentID,
 		TaskPrompt:   opts.TaskPrompt,
-		// ★ 安全运行时必须继承（2026-10-30 补）。
+		// ★ 安全运行时必须继承。
 		//
-		// 驻留子是长期挂着、无人盯的执行体：它自己跑调度器、接自己的输入、
-		// 长时间不被人工审阅。它是本仓**最需要闸门**的一类 agent，
-		// 而原先它是唯一**完全没有闸门**的（子从 New 起 m.security 就是 nil）。
-		// ★ 子的记录必须落进**同一张表**（父的记录表）：安全模块判定时读它，
-		//   实例管理器持久化时也读它 —— 一张表，一个清理点（§3.2.2）。
+		// 驻留子是长期挂着、无人盯的执行体：它自己跑调度器、接自己的输入、长时间不被人工审阅。
 	})
 
-	// ★ 注册**驻留子自己**的 runtime 回调（用户裁定：类型注册自己的运行行为）。
-	//   基座只持有一个槽位；主 agent 填 main 版，这里填 resident 版。
-	//   漏了这一步的后果是"子 Start 之后什么都不跑"，而基座不会替它猜。
-	// ★ **不在这里自己调 Initialize**（2026-11-25）：
-	// 它由 `registry.Instantiate` 在 construct 返回后统一调 —— 类型不必
-	// 查注册表、不必知道"我是怎么被造的"。此前这里 `registry.Lookup(kind)`
-	// 再调一次，是"类型为了让自己工作必须知道注册表怎么查"的倒挂。
+	// ★ 注册**驻留子自己**的 runtime 回调。
+	// 基座只持有一个槽位；主 agent 填 main 版，这里填 resident 版。
+	// 漏了这一步的后果是"子 Start 之后什么都不跑"，而基座不会替它猜。
+	// ★ **不在这里自己调 Initialize**：它由 `registry.Instantiate` 在 construct 返回后统一调 —— 类型不必查注册表、不必知道"我是怎么被造的"。
 	h := child.Hooks()
 	h.Runtime.Start = StartRuntime
 	h.Runtime.Stop = StopRuntime
-	// ★ 恢复回调：内核把本实例目录交过来（用户裁定 2026-11-19）。
+	// ★ 恢复回调：内核把本实例目录交过来。
 	//   驻留子要恢复的是**整窗上下文**（它不裁，所以现场就是全部历史）。
 	h.Runtime.Restore = func(x *agent.Agent, dir string) error {
 		if x == nil {
@@ -273,10 +240,10 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	//   安全闸、记录表。**不继承** Provider/ProviderManager（docs §9.6 硬边界 2）。
 	child.MountSurface(childIO, m.A.Gate(), m.A.AgentsRegistry(), "", m.A.LLM())
 
-	// ★ 划入 inputch **必须在 child.MountSurface 之后**（硬约束，实测踩过）：
+	// ★ 划入 inputch **必须在 child.MountSurface 之后**：
 	//   MountSurface 里 recordFacts 把子的记录写进表，而 `AssignChannel` 的
 	//   身份门禁要用 `ParentOf(childID)` 判"这是不是我的子"。划在它之前
-	//   ⇒ 门禁查不到记录 ⇒ "不在授权范围"（真内核 e2e 抓到）。
+	//   ⇒ 门禁查不到记录 ⇒ "不在授权范围"。
 	if df := m.A.DeviceFaceOf(); df != nil {
 		for _, ch := range opts.InputChs {
 			if _, err := df.AssignChannel(ch, opts.ID, opts.Capacity); err != nil {
@@ -314,7 +281,7 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		preferredProvider: opts.PreferredProvider,
 	}
 
-	// ★ 父为这个子**声明主体策略**（用户裁定 2026-10-30）。
+	// ★ 父为这个子**声明主体策略**。
 	//
 	// 位置必须在“子开始跑”之前：子一旦接到第一条输入就会执行工具，
 	// 那个时刻策略必须已经在内核里 —— 否则存在一个“无约束执行”的窗口。
@@ -342,7 +309,7 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 			_ = df.UnregisterInbound(inboundChannelName(opts.ID))
 		}
 	}()
-	// ★ 上行通路：父一次性把"怎么投给父"装进子的基座（用户裁定 2026-11-18）。
+	// ★ 上行通路：父一次性把"怎么投给父"装进子的基座。
 	//   子此后只调 CallParent —— 通道名与注入点都由父提供，子不拼、不猜。
 	child.InstallCallParent(agent.BuildCallParent(m.A, opts.ID, parentInCh))
 	m.mkResident(child, func(text string) {
@@ -361,28 +328,15 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		im.MarkCreated(child)
 	}
 
-	// ★ **不在这里 Start**（2026-11-25）：内核在"面挂好"之后统一调
-	// （`registry.StartInstance`）。construct 里 Start 会让运行期在 IO/
-	// StageHost 还是 nil 时起来 —— 此前靠 `StartRuntime` 的 `sched == nil`
-	// 兜底掩盖了，那不是正确性，是巧合。
+	// ★ **不在这里 Start**：内核在"面挂好"之后统一调（`registry.StartInstance`）。
 
 	// ⑥ create 即开工：把任务提示词作为**第一条排队输入**投给子。
-	//
-	// 为什么必须在这里投：TaskPrompt 只进子的系统提示词（"你是谁、要做什么"），
-	// 而**不会**让子跑起来 —— 实测现象是子启动后 rounds=0、永远待机
-	// （日志 `[agent] r1 started, waiting for IO interrupts` 之后无事发生）。
-	// 走排队输入（非中断）：创建是"安排工作"，不是"打断它正在做的事"。
 	if strings.TrimSpace(opts.TaskPrompt) != "" {
 		// ★ 第二个参数是**输出通道**，不是入站通道名。
 		//
 		// `InjectInputTo(source, outputChannel, ...)`：它落进事件的
 		// `OutputChannel` 字段，而类型侧 `outputChannelOf(evt)` 用它决定
 		// "这一轮的回复往哪发"。
-		//
-		// 这里曾经传 `parentInCh`（`child/<id>`）—— 那是**父的入站**通道名，
-		// 不是输出设备。后果（实测）：每次流式增量都打
-		// `[io] no output device "child/z9" ... dropped`，用户在界面上
-		// 看不到驻留子说话，而子以为自己已经说了。
 		child.InjectInput(m.residentParentSource(), m.residentTaskOutputChannel(opts), "text",
 			map[string]interface{}{"content": opts.TaskPrompt})
 	}
@@ -447,12 +401,7 @@ func (m *M) TakeResidual(id string) ([]*agentIO.InputEvent, error) {
 // FinishResident 是**驻留子终结的唯一入口**：停止调度 → 回收残余任务 →
 // 处置 → 收割记忆 → 销毁。
 //
-// ## 它修的是什么竞态（2026-10-18）
-//
-// 原实现把这件事拆成三步，由控制面工具依次调用：
-//
-//	ApplyResidual(id, policy)   // 取队列
-//	ReclaimResident / DestroyResident(id)
+// ## 它修的是什么竞态
 //
 // 于是取完到销毁之间有一个窗口：子仍在运行、继续收新消息、开始执行，
 // 而它马上会被销毁 —— 那些任务的结果**永远无人认领**，且日志无痕迹
@@ -461,13 +410,6 @@ func (m *M) TakeResidual(id string) ([]*agentIO.InputEvent, error) {
 // 调用方看到"已跳过"，而任务其实执行过。
 //
 // ## 为什么是"停止调度"而不是"冻结队列"
-//
-// 我第一版加过 `scheduler.freeze`（让 nextRef 返回 nextNone）。那是错的：
-//
-//	· 它凭空多出一个状态位，而调度器**本来就有**停止语义 —— `ctx.Done()`；
-//	· 真正的问题是 schedulerLoop 只在"队列空"时才 select ctx.Done，
-//	  只要队列非空就永远不看它（见 schedulerLoop 里的修复）。
-//	· 一个状态机的缺陷用另一个状态去掩盖，会让"到底谁负责停"变得含糊。
 //
 // 现在：cancel 关 ctx.Done ⇒ 调度循环在**下一次取任务前**就退出
 // （不再取新任务），已在执行的那一条跑完后循环自然结束。
@@ -479,7 +421,7 @@ func (m *M) FinishResident(id string, policy ResidualPolicy, onDestroy func(rc *
 // FinishResidentWithTarget 是驻留子终结的完整入口：停调度 → 取残余 → 收割
 // 记忆 → 销毁。
 //
-// ★ 通道处置**不在这里**（用户裁定 2026-11-27）：通道登记表是内核 IO 设施，
+// ★ 通道处置**不在这里**：通道登记表是内核 IO 设施，
 //
 //	归属与处置归基座（`InstanceManager.DestroyChild` 按 `arg.channels` 声明
 //	统一执行）。类型只声明策略，不碰登记表。
@@ -520,10 +462,6 @@ func (m *M) FinishResidentWithTarget(id string, policy ResidualPolicy, onDestroy
 // 无论哪种，带 ResponseCh 的都要给终态，否则 cli/a2a 这类无超时同步调用方
 // 会永久挂起（设计 §7 I5）。
 func (m *M) ApplyResidual(id string, policy ResidualPolicy) (int, string, error) {
-	// ⚠️ 本函数只取残余、**不终止子**，因此取完之后子仍在运行 ——
-	// 控制面工具请用 FinishResident（停止调度 + 取 + 处置 + 销毁，一步完成），
-	// 否则"取完到销毁之间"子还会收新任务，那些任务的结果随销毁丢失。
-	//
 	// 保留它是为了 TakeResidual 的配对语义（先取后自己决定），以及既有判定标准。
 	rc := residentOf(m, id)
 	if rc == nil || rc.agent == nil {
@@ -550,22 +488,13 @@ func (m *M) applyResidualEvents(id string, events []*agentIO.InputEvent, policy 
 	}
 	// stash：退回**每条任务进来的那条通道**。
 	//
-	// ★ 路由收在基座原语（`ReturnPending` + `ReturnTarget{}`）：逐条按
-	//   `evt.Source` 归位，通道不存在时自动给调用方终态。此前这段逻辑
-	//   在本包内自己写（逐条查通道 + 自己 Stash + 自己 EmitSkippedReply），
-	//   与 rtchild / offload 各有一份 —— 三份必然漂移。
-	// keep / stash / takeover：**对子而言都是把任务退回通道**（用户裁定 2026-11-27）。
+	// ★ 路由收在基座原语（`ReturnPending` + `ReturnTarget{}`）：逐条按`evt.Source` 归位，通道不存在时自动给调用方终态。
 	//
 	// 两者的差别不在任务去向，而在**通道去向**（由 disp 决定，见
 	// `destroyWithPlan`）：
 	//
 	//	keep  通道接回主 agent ⇒ 暂存的任务随接回一起交给父
 	//	stash 通道悬空         ⇒ 任务留在通道缓冲，谁接回谁拿到
-	//
-	// ★ 这里曾经是 `m.sched.Enqueue(sched.NewInputTask(evt))` —— 而
-	//   `m.sched` 是**驻留子载体自己的**调度器（manager.go:75 `sched.New(0)`），
-	//   不是父的。于是"转回队列"实际把任务塞回了**正要被销毁的那个子**的
-	//   队列，随第 ⑤ 步销毁一起消失；返回值却写着"已转回主 agent 队列"。
 	//
 	// 现在走基座原语：逐条按 `evt.Source` 归位到原通道的暂存区，
 	// 通道不存在时自动给调用方终态（不让 cli/a2a 永久挂起）。
@@ -605,13 +534,7 @@ func (m *M) teardownResidentWith(rc *residentChild, persistTemp bool) {
 
 	rc.agent.Stop() // 停子的调度器（取消其运行中的任务）
 
-	// ★ temp 目录的处置**分两种情况**（2026-11-17 改）。
-	//
-	// 原语义是「temp 与子同生共死，回收/销毁都丢弃」—— 那对**显式销毁**是对的
-	// （父决定不要这个子了，它的记忆也该没），但对**进程停机**是灾难：
-	// `Stop()` → `StopResidents()` → 这里 ⇒ 每次重启都把全部驻留子的
-	// 图记忆和上下文删掉。而重启后会按 registry 重建同名子 —— 于是它
-	// **记忆全空**地复活，用户看到的是"挂了一晚上的子醒来什么都不记得"。
+	// ★ temp 目录的处置**分两种情况**。
 	//
 	// 现在的规则：
 	//	persist=false（显式 destroy / reclaim）⇒ 删（原语义）
@@ -619,13 +542,10 @@ func (m *M) teardownResidentWith(rc *residentChild, persistTemp bool) {
 	if !persistTemp && rc.dir != "" && strings.Contains(rc.tempPath, rc.ID) {
 		_ = os.RemoveAll(rc.dir)
 	}
-	// ★ 通道处置**不在这里**（用户裁定 2026-11-27）：通道登记表是内核 IO
+	// ★ 通道处置**不在这里**：通道登记表是内核 IO
 	//   设施，归属与处置归基座 —— `InstanceManager.DestroyChild` 按
 	//   `admin_child` 的 `arg.channels` 声明统一执行（策略见 `applyChannelPolicy`）。
 	//   类型只声明"用哪套策略"，不拿 io 管理器、不碰登记表。
-	//
-	//   改造前这里有 45 行 AssignAndDrainStash / Orphan / Stash —— 与基座
-	//   的处置重复，暂存任务被交出两次；且每加一种持有通道的类型就要再写一遍。
 }
 
 // StopResidents 销毁全部驻留子（父退出时必须；不留孤儿）。
@@ -659,7 +579,7 @@ func (m *M) Residents() []ResidentInfo {
 
 // ResidentTable 是父**查看**子的 inputch 处理表（pull，不打断子）。
 //
-// ★ 表是**那个实例自己的内部数据**（2026-11-26 修）。
+// ★ 表是**那个实例自己的内部数据**。
 //
 // 记账发生在子的运行期（`driver.go` 的 `executeNewTask`），写在**子的载体**上。
 // 本方法跑在 handle 所在的载体上（内核把 `InstanceManager` 交给
@@ -700,16 +620,7 @@ func (m *M) SendToResident(id, text string) error {
 
 // CompressResident 是父的"压缩"（**保留语义**）：**压成摘要** + 清理处理表，子继续存在。
 //
-// ## 这里曾经是纯截断（2026-10-30 修正）
-//
-// 原实现直接 `TrimKeepRecent(20)` —— 丢掉除了最近 20 条之外的一切，
-// 与设计文档明写的「**压成摘要**」（resident-subagent-design.md §9, R7）
-// 不符。两个后果：
-//
-//	① "压缩"与"零成本丢数据"没有区别，被丢的语义不可恢复
-//	② 压缩（保留）与回收（取消）在实现上退化成同一个动作的两种力度
-//
-// 现在的顺序（用户 2026-10-30 裁定 A+B）：
+// 现在的顺序：
 //
 //	① PlanCompaction  取一份**只读计划**（不动上下文）
 //	② 用**子自己的** provider 生成摘要（设计 R7："子的轻量内核自己压"）
@@ -763,10 +674,7 @@ func (m *M) CompressResident(id string) (int, error) {
 // → 丢弃 temp → **取消**该驻留子。
 //
 // keep 由父决定"哪些纳入记忆"；为 nil 时表示全部合入。
-// ★ 已删 `HarvestResidentMemory`（2026-11-20）：它读子 agent 的 temp 图库
-// 并合进主记忆。而现在**没有子 temp 库** —— 子 agent 的写入由
-// `graph_commit` 直接落主库（按调用方打归属标记）。所以"收割"这件事
-// 从结构上不存在了。
+// 所以"收割"这件事从结构上不存在了。
 
 func (m *M) ReclaimResident(id string, keep func([]InputchRecord, []model.Triple) []model.Triple) (ResidentInfo, error) {
 	rc, ok := m.residentEntryOf(id)
@@ -803,15 +711,11 @@ func (m *M) handleChildContextFull(rc *residentChild) {
 	m.raiseKernelInterruptAt("child/"+rc.ID, "kernel", residentContextFullText(rc.ID), sched.LevelCritical)
 }
 
-// checkContextFull 的实现已搬到 resident 自己的 OverflowHandler 里。
-//
 // ★ 基座不算水位：它只承接内核上报的 contextfull 异常，然后调类型注册的
 // handler。水位怎么算、超了报给谁、去重标记放哪 —— 全是类型策略。
 
 // ---- 子侧：inputch 处理表（子持有，父 pull） ----
 
-// autoRecordInputch 是**系统自动写**兜底：本轮未主动写时，把该轮 inputch 的处理信息写入。
-// 保证每一轮必有记录，父不会看到空洞。
 func (m *M) AutoRecordInputch(f *ResidentFrame) {
 	if f == nil {
 		return
@@ -861,9 +765,7 @@ func (m *M) clearInputchTable() {
 
 // ---- 子侧：主动向父发消息 ----
 //
-// ★ 上行只有一条路：`CallParent`。曾经有个 `NotifyParentFrom` + `notify_parent`
-//   工具，与它并存 —— 两条上行路径意味着"有的消息带 level/kind，有的不带"，
-//   父侧无法统一处置。已删（用户反复裁定：父子只有两条协议）。
+// ★ 上行只有一条路：`CallParent`。
 
 func firstNonEmpty(a, b string) string {
 	if a != "" {
@@ -900,11 +802,6 @@ func (rc *residentChild) info() ResidentInfo {
 		SchedStack:   sc.SuspendStack,
 		SchedQueues:  sc.InterruptQueues,
 		// Rounds = 子**已执行的轮次数**（调度器的执行计数，单调不减）。
-		//
-		// 此前这里根本没填这个字段 ⇒ 父看到的永远是 `轮次=0`，与"处理表已有 N 条"
-		// 自相矛盾（现场：子明明处理了两轮，父读到 rounds=0，误判成"子没干活"）。
-		// 注意它**不等于** len(table)：处理表记的是"当前上下文窗口内"的轮次，
-		// 压缩会清空（§8.3），所以窗口内的条数会被重置，而轮次总数不会。
 		Rounds: rc.agent.RoundsExecuted(),
 		// OffloadOwned：让父分清"我建的子"与"内核临时拉的分诊助手"。
 		// 父据此决定回收策略（临时的可以空闲时回收，正式的按需保留）。
@@ -945,14 +842,14 @@ const compactionSummaryPrompt = `把下面这段对话压缩成一段摘要，�
 
 // summarizeForCompaction 用**本 agent 自己的 provider** 把一段原文压成摘要。
 //
-// ## 为什么用子自己的 provider（设计 R7 / 用户 2026-10-30 裁定 A）
+// ## 为什么用子自己的 provider
 //
 // 「压缩由**子的轻量内核自己压**（它有自己的上下文与 LLM）」——
 // resident-subagent-design.md:640。语义上压缩是**子对自身记忆的整理**，
 // 它的视角、它认为重要的东西，与父不同。让父代劳会让子的记忆被父的兴趣点
 // 重塑 —— 那不是压缩，是替换。
 //
-// ## 失败语义（用户裁定 B：回退截断）
+// ## 失败语义
 //
 // 返回错误时调用方**退回 TrimKeepRecent**（截断），并记日志。
 // 不抛错让压缩失败：contextfull 时子已经顶着满上下文，压缩再失败就等于

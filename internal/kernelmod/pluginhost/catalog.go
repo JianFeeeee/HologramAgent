@@ -1,15 +1,11 @@
-// Package pluginhost 是 plugin-host 模块：**插件宿主**（设计 §2.6 + 用户要求）。
-//
-// ## 职责（用户的说法）
-//
-// > 插件管理器不应该在被拉起后就去读插件列表获取元数据并写入缓存准备拉起吗？
+// Package pluginhost 是 plugin-host 模块：**插件宿主**。
 //
 // 本模块做四件事：
 //
 //	① **扫一次**插件目录 → 元数据**缓存**（PluginCatalog）
 //	② 按**三形态**分流（自动启动 / 启用但不自动启动 / 禁用）
 //	③ 按依赖声明（requires_facilities）决定**逐个插件**的拉起时机
-//	④ 执行拉起（用 stage-host 产出的 Registry）
+//	④ 执行拉起（用 plugin-host 产出的 Registry）
 //
 // ## ★ 为什么它是**内核模块**而不是插件（架构决定）
 //
@@ -24,16 +20,11 @@
 //
 // ## ★ 依赖（关键：**不依赖 agent**）
 //
-//	Requires: config, lua, supervisor, tracker, memory, textmem, docmem,
-//	          knowledge, kernel-io, stage-host
+//	Requires（当前实现）：config, config-snapshot, cfg-reg, data-dir, llm, lua,
+//	                       supervisor, tracker（无 agent / 无 device）
 //
-// 插件**加载**需要的是 stage-host（Registry + StageHost）与几个底层设施，
-// **不需要** agent。原先把 wirePluginSDK 放在 agent 模块里，导致插件加载
-// 被迫排在 agent 之后（agent 层实测 35 秒）。
+// 插件**加载**需要的是 plghost（Registry + StageHost + ToolRegistry）与几个底层设施，**不需要** agent。
 //
-// 实测发现：SDK 的 `Plugin` 接口只有 `Name/Start/Stop`，**没有 Configure**
-// （那条"插件 Configure 需要 StatusProvider"的注释已过时）。
-// 且唯一在 Start 阶段引 Status 的插件（healthcheck）是 **nil-guarded** 的。
 // ⇒ 拆成"底层 7 项在这里注入、agent 相关的 2 项由 agent 模块**后补注入**"。
 package pluginhost
 
@@ -72,12 +63,7 @@ type PluginMeta struct {
 
 // PluginCatalog 是插件**元数据缓存**。
 //
-// ## 为什么要有它（用户指出的设计）
-//
-// 原先元数据散落且**每次重扫**：
-//
-//	· cmd/homed 的 collectPluginSpecs（决定启动时机）
-//	· pluginmgr 的 listPlugins（人看的列表）
+// ## 为什么要有它
 //
 // ⇒ 扫一次、缓存下来，供调度器 / pluginmgr / 显式启用路径共用。
 //
@@ -104,7 +90,7 @@ func (c *PluginCatalog) Get(name string) (*PluginMeta, bool) {
 	return m, ok
 }
 
-// Names 返回全部插件名（升序，可复现）。
+// Names 返回全部插件名。
 func (c *PluginCatalog) Names() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

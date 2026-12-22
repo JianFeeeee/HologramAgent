@@ -13,10 +13,6 @@ package ctx
 //	ContextEvent.ToolResults  ← f.ToolResults     （工具输出）
 //	emitMemoryCandidate.payload.tool_results      ← 同上，走 EmitOutput 不经 context
 //
-// 实测确认（变异实验 C6-M1 / C6-M2 / 输入侧探针）：
-// 只拦 `f.Msgs` 时，明文会完整地写进 `context.json` **与长期记忆**，
-// 而后者跨会话保留、每轮被召回 —— 泄漏面比"重放一次"大得多。
-//
 // ## 为什么放在 Append/InsertByTimestamp 而不是各调用点
 //
 // 写 context 的地方有 5 处（task.go 3 处、toolcall.go 1 处，以及插入变体）。
@@ -34,9 +30,6 @@ import (
 // scrubEventSecrets 就地清洗一条待持久化事件里的明文。
 //
 // 失败策略：Store 未装配（未启用安全模块）时**原样返回**，零成本。
-//
-// ★ 2026-11-04：从包级自由函数改为 Context 方法，变量库改为注入。
-// 原因见 RelevanceContext.SecretStore 的注释（包级单例绕开统一挂载点）。
 func (c *RelevanceContext) scrubEventSecrets(evt *ContextEvent) {
 	if evt == nil {
 		return
@@ -64,10 +57,6 @@ func (c *RelevanceContext) scrubEventSecrets(evt *ContextEvent) {
 		}
 	}
 	// 工具调用参数：由模型给出，正常是别名，但插件工具可能被直接传明文。
-	//
-	// ★ 2026-10-29 补：ToolCalls 是新增的结构化字段，它不在 Input/Response/
-	//   ToolResults 那条文本闸的覆盖范围内 —— 不加这段就会**绕过整层脱敏**
-	//   直接落盘。这正是「新增字段必须显式过闸」的典型例子。
 	for i := range evt.ToolCalls {
 		tc := &evt.ToolCalls[i]
 		for k, v := range tc.Arguments {
@@ -110,10 +99,6 @@ func logEvtHits(where string, evts []model.Evt) {
 }
 
 // ---------------- 两处拦截的关系（重要，别删任一处） ----------------
-//
-// 实测确认：`Append` 里的 `scrubEventSecrets` 会**连带改掉** `f.ToolResults` ——
-// 因为 `turnEvt.ToolResults = f.ToolResults` 是值切片，共享底层数组，
-// 而 scrub 对 `evt.ToolResults[i].Output` 是就地赋值。
 //
 // 于是 `emitMemoryCandidate` 收到时往往已是别名 ⇒ 单独去掉
 // `scrubMemoryCandidate` 的变异实验**不会报红**（已验证）。

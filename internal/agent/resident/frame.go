@@ -1,11 +1,6 @@
 package resident
 
 // frame.go —— **驻留子自己的**任务帧（docs §0.3 铁律）。
-//
-// ★ 原先用 `agenttypes.Frame`（公共值层）。按「agent 间是隔离实例，
-//   任何情况不允许共享」，帧归**用它的那个类型**：
-//   主 agent 有 `mainagent.TaskFrame`，驻留子有本文件这份。
-//   两份今天字段相同 —— 那是现状；将来分叉时各改各的。
 
 import (
 	"time"
@@ -39,7 +34,7 @@ type ResidentFrame struct {
 	// 要防的是"一次裁剪没搞定 ⇒ 裁剪→复原→又超页→再裁剪"这个**单帧内**的循环）。
 	OverflowRecover int
 
-	// EventID 是因果链标识（中断/转投要把来源带过去）。
+	// EventID 是因果链标识。
 	EventID string
 
 	// 本批工具的执行状态（串行路径用）
@@ -56,10 +51,6 @@ type ResidentFrame struct {
 	CurRaw        interface{}
 
 	// ToolCtxs 是**每个工具各一份**的 StageContext（阶段 2c）。
-	//
-	// 为何必须拆：原先 f.StageCtx 是单槽，批内每个工具都覆写；并行下
-	// N 个 goroutine 同写一个 ctx = 数据竞争，且 after_toolcall 可能读到
-	// **别的工具**的结果。拆分后每个工具只写自己那份。
 	ToolCtxs []sdk.StageContext
 
 	// OversizeTools / OversizeToolNames 记录本任务「过大工具结果」的次数与工具名。
@@ -80,13 +71,10 @@ type ResidentFrame struct {
 	// Resp 是最近一次带工具调用的 LLM 响应（纯文本收尾那轮不写，见 TurnReasoning）。
 	Resp *agentAPI.CompletionResponse
 	// TurnReasoning 是本次任务里**最后一次** LLM 响应的思考内容。
-	// 不能靠 Resp.ReasoningContent：纯文本收尾那轮的 Resp 是 nil 或旧响应，
-	// 拿它写 L1 会把上一批的思维链冒名顶替成本轮的。
 	TurnReasoning string
-	// Scene 是本轮**涌现**出来的场景键；SceneDone 标记是否已解析（一轮只解析一次）。
-	Scene     string
-	TurnScene model.TurnScene
-	SceneDone bool
+	Scene         string
+	TurnScene     model.TurnScene
+	SceneDone     bool
 
 	Step     Step
 	Response string
@@ -102,8 +90,7 @@ type ResidentFrame struct {
 	Terminal      Terminal
 	OutputChannel string
 	// PrefixLen 是被挂起任务的前缀长度（恢复时用于重定基）。
-	PrefixLen int
-	// InputBlocks 是本轮输入携带的多模态块；重建前缀时要重新挂回。
+	PrefixLen   int
 	InputBlocks []agentAPI.ContentBlock
 }
 

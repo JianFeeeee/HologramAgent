@@ -1,24 +1,6 @@
 package kit
 
 // stagehost.go —— **阶段管道**（`StageHostType`）。
-//
-// ## 它只是阶段管道
-//
-// 用户裁定 2026-11-25：
-//
-//	「stagehost 是工具啊？你好好看看 stagehost 到底是什么」
-//	「tool 应该是一个独立的模块，与 stagehost 在内核通过 kstate 协作」
-//
-// 此前本类型同时是三样东西：阶段管道 + 工具登记簿 + 凭证回填。
-// 它们唯一的共同点是"插件注册进来的"，而不是同一种能力 ——
-// 阶段管道跑的是"某一轮的前置/后置动作"，工具登记是"一个可被模型
-// 调用的名字 + schema + 执行体"。
-//
-// 工具那部分已搬到 `toolreg.go`（`ToolRegistry`）。本文件只管：
-//
-//	RegisterStage / RegisterStageFor   登记
-//	UnregisterPluginStages             摘除（插件卸载/崩溃）
-//	RunStage                           并行执行
 
 import (
 	"log"
@@ -39,11 +21,6 @@ type StageHostType struct {
 }
 
 // stageEntry 把 stage handler 与它的归属插件绑定。
-//
-// 为何需要归属：子进程插件崩溃后，它注册的 handler 闭包仍在这张表里，
-// 每次 RunStage 都会经 RPC 打向已死进程并报 ErrProcessExited；重启后新 handler
-// 又追加进来，旧的永不退场——错误与重复执行随重启次数线性累积。
-// 有了归属才能在卸载/崩溃时成组摘除。
 type stageEntry struct {
 	plugin string
 	fn     sdk.StageHandler
@@ -175,7 +152,7 @@ func (h *StageHostType) RunStage(stage sdk.Stage, ctx *sdk.StageContext) {
 
 // runEntries 执行已取好的条目快照（并行 + 错误收集）。
 //
-// ★ **不隔离 panic**（用户裁定 2026-12-04）：「内置插件永远不崩溃，崩溃就
+// ★ **不隔离 panic**：「内置插件永远不崩溃，崩溃就
 // 说明没有达到上线标准」。handler 在独立 goroutine 里跑，panic 会直接带崩
 // 进程 —— 这正是要的效果：崩溃本身就是最响亮的报错，而不是留一个"状态已
 // 损坏但还在服务"的插件。
@@ -190,7 +167,7 @@ func (h *StageHostType) runEntries(stage sdk.Stage, ctx *sdk.StageContext, entri
 		wg.Add(1)
 		go func(fn sdk.StageHandler) {
 			defer wg.Done()
-			// ★ 不 catch handler panic（用户裁定：内置插件零崩溃是上线标准）。
+			// ★ 不 catch handler panic。
 			if err := fn(ctx); err != nil {
 				errCh <- err
 			}

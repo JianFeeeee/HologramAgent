@@ -27,9 +27,7 @@ type Plugin struct {
 	sdk      *sdk.PluginSDK
 	mu       sync.RWMutex
 	filesDir string
-	// baseDir 曾是 L0 写前留档根目录。2026-11-16 收归内核：
-	// 留档改由内核按 ToolDef.PathArgs 统一处理（见 security.ArchiveBeforeWrite
-	// 与 agent/core/toolcall.go 的执行前闸），插件不再自己判、也不再 import 内核包。
+	// baseDir 曾是 L0 写前留档根目录。
 }
 
 var isWindowsBuild = runtime.GOOS == "windows"
@@ -63,14 +61,11 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	}
 	p.filesDir = abs
 
-	// ★ L0 写前留档已**收归内核**（2026-11-16）。
+	// ★ L0 写前留档已**收归内核**。
 	//
 	// 本插件不再持有留档目录、也不再调内核函数：它在注册工具时声明
 	// `PathArgs: []string{"path"}`，内核据此在**执行前**做沙箱判定与留档
 	// （见 security.ArchiveBeforeWrite 与 agent/core/toolcall.go 的执行前闸）。
-	//
-	// 为什么搬走：留档是**策略**，不该由被约束者自己执行 —— 而且外部插件
-	// （独立 plugin.bin 子进程）根本拿不到内核的文件系统策略与目录。
 	tp := p.name + "_"
 
 	s.RegisterTool(tp+"read", sdk.ToolDef{

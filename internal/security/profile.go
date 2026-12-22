@@ -2,11 +2,6 @@ package security
 
 // 插件**命名安全限式**（policy profile）：插件声明风格，inputch 触发时选一个。
 //
-// ## 用户模型（2026-10-26）
-//
-// > 插件可以声明自身安全限制策略，并在插件自身 inputch 触发时携带参数
-// > 选择其中一种 —— 这样正好对应 QQ 插件内部 owner 与非 owner 的差别对待。
-//
 // 于是"谁能做什么"变成**插件自己声明的命名档位**：
 //
 //	qq 声明：  "owner"  → 允许开发类工具（cmd_* / files_write …）
@@ -210,7 +205,6 @@ func (r *Runtime) Profiles() []string {
 //
 // 调用点：注入层拿到 `InjectOptions.SecurityProfile` 之后。
 // ★ 未声明的档位**不静默放行**：返回错误，让注入方能看见配置错了
-// （拼错档位名却默默用默认档，是安全事故的经典形态）。
 func (r *Runtime) ActivateProfile(name string, ttl time.Duration) error {
 	if r == nil || r.profiles == nil {
 		return errNoRuntime
@@ -263,9 +257,6 @@ func (r *Runtime) profilePolicy() (Profile, bool) {
 // profilePolicyByName 按**指定**档位名取策略（per-agent 视图用）。
 //
 // ★ 与 profilePolicy 的分工：
-//
-//	profilePolicy        —— 读进程级 active（旧路径，单执行体场景）
-//	profilePolicyByName  —— 由调用方给出档位（per-agent 视图必须走这条）
 //
 // 之所以要拆：per-agent 视图的档位是**它自己的** session/longtime，
 // 不能去读 `Runtime.active` —— 那样多 agent 并发时仍会串档。

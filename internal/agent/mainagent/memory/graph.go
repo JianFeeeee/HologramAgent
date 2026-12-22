@@ -23,13 +23,6 @@ const maxKeywordEntities = 50
 
 // maxRecallEntities 是**一次召回全局**的实体上限（跨所有关键词）。
 //
-// ★ 为什么必须有它（2026-10-01 跑分实测）：maxKeywordEntities 是**每个关键词**
-// 的上限，而 ExtractKeywords 会把一个问句切成多个词（实测
-// 「metrics服务的端口是多少」→ [metrics, 服务, 端口]，其中「服务」「端口」
-// 是无区分度的泛词）。于是 3 个关键词 × 50 = 最多 150 个实体被**平铺**进上下文，
-// 实测 memory_recall 单次返回 193 个实体 / 13744 tokens = 工具预算的 436%，
-// 模型被噪音淹没后转去 grep 知识库文件，还把「没检索到」当成「不存在」。
-//
 // 实验结论（internal/memory 内的三方案对比，见 benchmark 记录）：排序不是瓶颈
 // —— 目标实体在三种方案里都排#1。缺的是**全局上限**。
 const maxRecallEntities = 20
@@ -49,13 +42,9 @@ type GraphDB struct {
 
 	// onAccess 是**图读写钩子**（可为 nil），由 hookMu 保护。
 	//
-	// ❗为什么钩子必须用**独立的**锁：读写钩子在 commit/Recall 这类方法的同步
-	// 路径上触发，而那些方法已持 g.mu。若钩子也去取 g.mu，就是**自死锁**
-	// （Go 的 sync.RWMutex 不可重入）。
-	//
 	// ❗为什么埋在图数据库而不是各调用方：图读写散在 26 个方法与 180+ 个
 	// db 调用点上，让每个调用方自己上报必然漏发。而**图数据库自己就知道
-	// 它碰了哪些块 ID** —— 这正是星图需要的（它此前靠工具名猜节点，实测命中 0）。
+	// 它碰了哪些块 ID** —— 这正是星图需要的。
 	//
 	// 钩子只上报**事实**（op / 块 ID / 工具名），不关心消费者是谁；
 	// 内核把它接到 events.Bus，CLI 工具不接（nil 即静默跳过）。
@@ -72,13 +61,11 @@ type GraphDB struct {
 // 但仍在业务调用的同步路径上 —— 慢钩子会直接拖慢记忆读写。
 // 发布到事件总线是内存操作 + 各订阅者回调，实际开销极小。
 type AccessEvent struct {
-	// Op 是本次操作类型：recall / commit / merge / purge / delete。
 	Op string
-	// Blocks 是本次实际读到的块 ID（recall）或写入的块 ID（commit）。
+	// Blocks 是本次实际读到的块 ID（recall）或写入的块 ID。
 	Blocks []string
 	// Created 是本次**新建**的块 ID（驱动星图「从小变大」生长动画）。
 	Created []string
-	// Removed 是被删除/取代而消失的块 ID（驱动粒子消散动画）。
 	Removed []string
 	// Merged 是合入对（from → to），驱动「两节点消失又出现」。
 	Merged []MergePair
@@ -262,13 +249,7 @@ func (g *GraphDB) initSchema() error {
 		`CREATE INDEX IF NOT EXISTS idx_relation_type ON relations(relation_type)`,
 		`CREATE INDEX IF NOT EXISTS idx_relation_status ON relations(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_relation_session ON relations(session_id)`,
-		// ★ graph_centroid 必须在这里建（2026-10-25 修缺陷）。
-		//
-		// 此前它只由 SaveCentroid 内部的 ensureCentroidSchema 创建，
-		// 而新建的库在存过第一个中心向量之前**从不**调 SaveCentroid。
-		// 后果：LoadCentroid 每次召回都 `no such table: graph_centroid`，
-		// 于是回退到全量 raw vectors 扫描——日志刷屏，且大库上明显变慢
-		// （实测生产库 3178 块）。
+		// ★ graph_centroid 必须在这里建。
 		//
 		// 复用 centroid_store.go 的同一个常量，避免两处 DDL 漂移。
 		ddlCentroid,
@@ -280,7 +261,6 @@ func (g *GraphDB) initSchema() error {
 		}
 	}
 
-	// 迁移1：兼容旧版 sentence_ref 列（已有表则忽略）
 	tx.Exec(`ALTER TABLE relations ADD COLUMN sentence_ref TEXT DEFAULT ''`)
 	// 迁移2：为新表添加 sentence_id 列（必须放在索引创建之前，否则旧表无此列导致索引创建失败）
 	tx.Exec(`ALTER TABLE relations ADD COLUMN sentence_id INTEGER DEFAULT 0`)
@@ -288,24 +268,9 @@ func (g *GraphDB) initSchema() error {
 	tx.Exec(`ALTER TABLE memory_blocks ADD COLUMN scene TEXT DEFAULT ''`)
 	// 迁移6：旧 scenes 表加 strength 列（涌现侧的强度计数）
 	tx.Exec(`ALTER TABLE scenes ADD COLUMN strength INTEGER DEFAULT 1`)
-	// ★ 迁移7：记忆块加语义类型列（2026-10-04）
-	//
-	// ★ 为什么必须补：Triple.SubjectType / ObjectType 此前**只写旧表
-	//   entities.type**，块侧完全没有 —— 于是 Commit 标注的
-	//   「这是 Person / 那是 Animal」在块体系里直接丢失。
-	//
-	//   实测发现：
-	//   实体类型 = ("block","block")，期望 (Person,Animal)。
-	//
-	//   ★ 命名用 semantic_type 而不是 type：
-	//   `type` 在 SQLite 里合法但与很多工具的保留字冲突
-	//   （且 memory_blocks 已有 modality 列表达「模态」，语义类型是另一回事）。
+	// ★ 迁移7：记忆块加语义类型列
 	tx.Exec(`ALTER TABLE memory_blocks ADD COLUMN semantic_type TEXT DEFAULT ''`)
-	// ★★★ 迁移9：媒体负载内联进块（2026-10-11）
-	//
-	// 淘汰独立的字节层（media.Store/CAS）：媒体内容成为块自己的负载，
-	// 与文本块的 text_content 对称——一个块要么带文本、要么带媒体字节。
-	// 旧库的 payload_digest 列保留（迁移脚本据此回填 data），但不参与新写入。
+	// ★★★ 迁移9：媒体负载内联进块
 	tx.Exec(`ALTER TABLE memory_blocks ADD COLUMN data BLOB`)
 
 	// ★★★ 迁移8：memory_block_edges 升格为「边是独立单位」
@@ -318,10 +283,7 @@ func (g *GraphDB) initSchema() error {
 	//	status       active/deleted/merged —— 软删除与仲裁依赖它
 	//	merged_into  源块被并进哪个块（历史边留在源块上）
 	//
-	// ★ 建表语句里的 UNIQUE(source_kind,source_id,target_kind,target_id,
-	//   edge_type) **必须去掉** —— 它让同一对节点间只能存一条同类型边，
-	//   而「边是独立单位」要求可并存多条（不同 session/confidence 是
-	//   不同的事实）。实测那正是「报告 980、实际 959」的根因。
+	// ★ 建表语句里的 UNIQUE(source_kind,source_id,target_kind,target_id,edge_type) **必须去掉** —— 它让同一对节点间只能存一条同类型边，而「边是独立单位」要求可并存多条（不同 session/confidence 是不同的事实）。
 	//
 	//   SQLite 不能直接删 UNIQUE 约束 ⇒ 见下方 ensureRelationEdgeUniqueness。
 	//   结构边（contains 等）靠 AddMemoryBlockEdge 自己的
@@ -330,7 +292,7 @@ func (g *GraphDB) initSchema() error {
 		{"memory_block_edges", "confidence", "REAL DEFAULT 0"},
 		{"memory_block_edges", "session_id", "TEXT DEFAULT ''"},
 		{"memory_block_edges", "turn_id", "INTEGER DEFAULT 0"},
-		// 段页式字段（2026-10-29）：存量库补列，幂等。
+		// 段页式字段：存量库补列，幂等。
 		// 不回填 frame_ts —— 存量块没有真实帧信息，留 NULL 表示"未分帧"，
 		// 由 migration 命令按需推断，而不是在这里瞎猜一个时间戳。
 		{"memory_blocks", "frame_ts", "TIMESTAMP"},
@@ -339,14 +301,11 @@ func (g *GraphDB) initSchema() error {
 		{"memory_blocks", "block_role", "TEXT DEFAULT ''"},
 		{"memory_blocks", "call_id", "TEXT DEFAULT ''"},
 		{"memory_blocks", "inactive", "INTEGER DEFAULT 0"},
-		// 回收判定用（P6，2026-10-29）：最近一次被召回的时间。
+		// 回收判定用：最近一次被召回的时间。
 		//
 		// ★ 用「被召回」而不是「被创建」判死活：判断一块记忆是否有用，
 		//   看的是它有没有被想起来，不是它什么时候写进来的。
 		//   旧块若一直被召回，说明它是活的（不能因为"老"就回收）。
-		//
-		// 留 NULL 表示"从未被召回"—— 与"被召回过但很久以前"是两回事：
-		// 前者是候选回收对象，后者要看时间窗。用零值时间会混淆两者。
 		{"memory_blocks", "last_recalled_at", "TIMESTAMP"},
 		{"memory_block_edges", "status", "TEXT DEFAULT ''"},
 		{"memory_block_edges", "merged_into", "TEXT DEFAULT ''"},
@@ -413,10 +372,6 @@ func (g *GraphDB) initSchema() error {
 	// sentence_id 索引在迁移后创建，避免旧表缺少该列时失败
 	tx.Exec(`CREATE INDEX IF NOT EXISTS idx_relation_sentence ON relations(sentence_id)`)
 
-	// 迁移4：为旧版 relations 表（无复合唯一约束）重建表以去重。
-	// 旧表由 2026-07 之前的版本创建，缺少 UNIQUE(source_id, target_id, relation_type, session_id)，
-	// 生产库累积了海量重复关系。这里检查 sqlite_master 中已建表的 DDL，
-	// 若不含该约束则走"新建带约束表 → INSERT OR IGNORE 拷贝去重 → 换名"的官方 12 步迁移。
 	if err := g.migrateRelationUnique(tx); err != nil {
 		return fmt.Errorf("migrate relations unique: %w", err)
 	}
@@ -496,7 +451,7 @@ func (g *GraphDB) Commit(triples []Triple, sessionID string, turnID int) (int, i
 // ★ 返回的 map 现在是「原句文本 → **原句块 ID**」（原为 sentences 表行号）。
 //
 // 变更原因：sentences 表退场后行号不再存在，而媒体桥
-// （graphmedia.go commitTriplesWithMedia）要靠它挂
+// 要靠它挂
 // 「原句块 --contains--> 媒体块」这条边。
 //
 // ⇒ 媒体桥那条边要同步改：source_kind 从 "sentence" 变成 "block"。
@@ -521,44 +476,18 @@ func (g *GraphDB) CommitReady(triples []Triple, sessionID string, turnID int) (s
 	return sentenceIDs, len(wIDs) / 2, nil
 }
 
-// 为什么「块数差值」不能当写入信号（2026-11-15，实测驱动的修正）
-//
-// 归档路径（`agent/core` 的 `archiveColdDocs`）此前用 `MemoryBlockCount` 的
-// **前后差值**判断「这次提交有没有写进图库」。那个判定标准在两个层面上都不可靠：
-//
-//  1. 块的 ID 由内容派生（`TripleBlockID` = sha256(实体名)）；
-//     同一实体第二次提交走 `ON CONFLICT DO UPDATE` ⇒ **块数不变**。
-//     「幂等命中」与「一条都没写」在块数上完全一样。
-//  2. 关系边同理：同一 (source,target,edge_type,session_id) 幂等收敛为一条。
-//
-// 生产实测证据（`homed_2026-11-15_13-08-13.log`）：259 条
-// `wrote no blocks, keeping doc for retry` 里，**77 条**的
-// 「all N triples rejected」与实际 reject 行数不符（差正好 1）——
-// 那一条通过了校验、写进了图库，只是两个端点块早已存在。
-// 文档因此被永久扣在 L2，每小时重试一次，无计数、无退避。
-//
-// 唯一可靠的信号是**真正走进 `putTripleBlocksTx` 的条数**：它在
-// `commitLocked` 里以 `writtenIDs` 的形式已经存在。CommitReady 把它出口出来
-// （与媒体桥共用同一次 commitLocked，不重复写库）。
+// 为什么「块数差值」不能当写入信号
 //
 // 没有独立函数是因为没人需要「只要 written 不要 sentenceIDs」：
 // 唯一的消费方是归档路径，它两者都要。
 func (g *GraphDB) commit(triples []Triple, sessionID string, turnID int, trackSentences bool) (map[string]string, int, int, error) {
 	sentenceIDs, ec, rc, written, created, err := g.commitLocked(triples, sessionID, turnID, trackSentences)
-	// ★ 上报必须在 commitLocked **返回之后**（即 g.mu 已释放）。
-	//   在 commitLocked 内部（持锁时）调钩子会自死锁 —— 钩子的订阅者
-	//   会回调到内存系统，而那些路径要取同一把 g.mu。
-	//
-	// 只上报成功的写入：失败的 commit 什么都没落库，报出去会让星图
-	// 高亮一批不存在的块。
 	if err == nil {
 		g.emitAccess(AccessEvent{Op: "commit", Blocks: written, Created: created})
 	}
 	return sentenceIDs, ec, rc, err
 }
 
-// commitLocked 是 commit 的实体（持 g.mu）。
-//
 // 拆出原因：外部上报需要在**锁释放后**发生，而 defer g.mu.Unlock()
 // 只能在函数返回时生效 —— 把两者拆成两层是最直接的解法。
 func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, trackSentences bool) (map[string]string, int, int, []string, []string, error) {
@@ -592,10 +521,6 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 			continue
 		}
 		if !validEntityName(t.Subject) || !validEntityName(t.Object) {
-			// ★ 拒绝必须可见：此前是静默 continue，导致"提交了 N 条但 0 写入"
-			// 完全无从查起（实测：doc->graph 连续 52 次 wrote no blocks，
-			// 而日志只说"被实体名校验拒绝"，看不到到底拒了什么）。
-			//
 			// 只打**被拒的那一侧**与原文，便于直接判断是抽取质量问题
 			// 还是校验过严（validEntityName 只要求 2~50 字符且含中文/字母/数字）。
 			log.Printf("[graph] reject triple: subject=%q(%s) relation=%q object=%q(%s) "+
@@ -605,12 +530,6 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 		}
 
 		// ★ 块化写入：三元组 → 「主语块 --关系--> 宾语块」
-		//
-		// 为什么在 commit 里做（而不是让调用方各自块化）：
-		// Commit 有四条调用路径（媒体桥 / memory_commit 工具 / 驻留子 /
-		// 记忆整理流水线），实测只有 memory_commit 工具在活跃写库。
-		// 若各路径自己块化，必然出现「有的路径写块、有的不写」——
-		// 那正是「旧表在长大」（跑分实测 entities 188 → 381）的机制。
 		//
 		// ★ 块 ID 由内容派生 ⇒ 重复提交同一三元组得到同一个块，天然幂等。
 		//
@@ -642,7 +561,7 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 			confidence = 1.0
 		}
 
-		// ★★ 旧表 entities 双写已停（2026-10-04）
+		// ★★ 旧表 entities 双写已停
 		//
 		// 读方已全部切块，而 entities.type / mention_count 已无处可取
 		// （块侧改用 semantic_type）。
@@ -656,11 +575,9 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 		_ = subjType
 		_ = objType
 
-		// ★★ 旧表 entities 的**读取**也已停（2026-10-04）
+		// ★★ 旧表 entities 的**读取**也已停
 		//
-		// 这两条 SELECT 只为拿旧表行号（sourceID/targetID），
-		// 而它们唯一的用途是写旧表 relations。旧表不写之后，
-		// 查询本身成了纯开销 —— 且在旧表被删后会直接报错。
+		// 这两条 SELECT 只为拿旧表行号（sourceID/targetID），而它们唯一的用途是写旧表 relations。
 		//
 		// ★ 注意它们**必须**先于句块写入被摘掉：
 		//   旧表退场后 `SELECT id FROM entities WHERE name=?`
@@ -675,7 +592,7 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 			// 会连带丢掉原句块，而那句原句本身是有效记忆。
 			// 判定标准 （无自动守护，靠 review） 的②盯的就是这条。
 			// ★ 同样留空时间：原句块的时序由迁移/蒸馏显式指定，
-			//   这里写 now 会覆盖既有值（实测抹平了迁移块的时序）。
+			//   这里写 now 会覆盖既有值。
 			//
 			// ★ 用返回值区分「新建」与「更新」：只有真正新建的块才驱动星图的
 			//   「生长」动画。该句被后续引用时走 UPDATE，不算新块——
@@ -694,14 +611,14 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 				sentenceIDs[t.SentenceText] = sentenceBlockID
 			}
 
-			// ★★ 旧表 sentences 双写已停（2026-10-04）
+			// ★★ 旧表 sentences 双写已停
 			//
 			// 原句改由**原句块**承载（上方 putBlockTx），
 			// 场景引用已改用块 ID（13c3292），不再需要 sentences.id。
 			// 保留旧表写入只会让它持续增长，退场就永远看不到完成信号。
 		}
 
-		// ★★ 旧表 relations 双写已停（2026-10-04）
+		// ★★ 旧表 relations 双写已停
 		//
 		// 关系改由**关系边**承载，场景引用已改用 edge ID。
 		// 读方已全部切块（scene / Purge / RecallSorted / Introspect /
@@ -716,13 +633,7 @@ func (g *GraphDB) commitLocked(triples []Triple, sessionID string, turnID int, t
 		// （主动声明的 + 被动涌现的）。同一事务内完成，避免出现「关系写进去了
 		// 但场景引用丢了」——那会让这条记忆在后来的场景里永远召不回来，且无声无息。
 		//
-		// ★★ 端点已改为**块**（2026-10-04）
-		//
-		// 旧实现传 relationID（relations.id）与两个 entityID，
-		// 于是 Commit 每写一条关系就在 scene_refs 里生成
-		// kind='relation' + kind='entity' 的引用 ——
-		// 而 entities/relations 退场后这些引用全部悬空，
-		// 且场景式记忆会指向不存在的对象。
+		// ★★ 端点已改为**块**
 		//
 		// 现在传块 ID：两端 kind='block'，关系边本身 kind='edge'。
 		if srcBlockID != "" || dstBlockID != "" {
@@ -770,8 +681,6 @@ func validEntityName(name string) bool {
 		return false
 	}
 	// 纯数字串是合法实体值：端口/分机/编号这类属性值的本体就是数字。
-	// 此前把它拒掉导致 commit 静默丢弃（0 写入假成功回执，实测
-	// 2026-10-01 跑分：metrics 端口 8328 / 分机 4379→4324 都因此丢失）。
 	// 但仍禁纯标点/空白串。
 	hasLetterOrDigit := false
 	for _, ch := range r {
@@ -816,10 +725,6 @@ const (
 	// 回答「某个具体东西是什么/是多少」用这个 —— 实词精确命中最可信。
 	SortRelevance SortMode = "relevance"
 	// SortRecent：按更新时间倒序，同时间按提及次数。
-	// 回答「最近/最新/现在是什么」用这个 —— 运维场景里答案常常是
-	// 「新值覆盖旧值」（实测 v4 的 overwrite 组就是考这个），
-	// 相关性排序会把旧的同名实体排在新值前面。
-	// ★ 声明点已搬到 model；这里转发。
 	SortRecent = model.SortRecent
 )
 
@@ -840,17 +745,14 @@ func (g *GraphDB) Recall(keywords []string, seedEntities []string, depth int, se
 // RecallSorted 是可指定呈现顺序的召回。
 //
 // 截断在**出口**做（深度扩展之后），不是深度扩展之前 —— 扩展会从种子实体
-// 带出新的邻居实体，扩展前截断会让总量再次越界（实测 47 > 20）。
-// ★ fingerprint 是**向量空间隔离键**（2026-10-04）：
+// 带出新的邻居实体，扩展前截断会让总量再次越界。
+// ★ fingerprint 是**向量空间隔离键**：
 //
 //	非空时只返回 fingerprint 匹配的块。
 //
 //	RecallSorted 是**纯词法**召回（不碰向量），但它不能因此绕过隔离 ——
 //	它是 recallByBlocks 失败后的兜底路，一旦 fallback 到它，
 //	「换向量空间后旧块不能污染结果」这条约束就被绕过了。
-//
-//	实测发现：这一点：
-//	块路因无空间被跳过 → 走兜底 → 兜底把旧空间的块原样返回。
 func (g *GraphDB) RecallSorted(keywords []string, seedEntities []string, depth int, sessionFilter, fingerprint string, mode SortMode) (*RecallResult, error) {
 	result, err := g.recallSortedLocked(keywords, seedEntities, depth, sessionFilter, fingerprint, mode)
 	// ★ 上报必须在锁释放**之后**（见 GraphDB.onAccess 的死锁说明）。
@@ -859,8 +761,6 @@ func (g *GraphDB) RecallSorted(keywords []string, seedEntities []string, depth i
 		seen := make(map[string]struct{}, len(result.Entities))
 		ids := make([]string, 0, len(result.Entities))
 		for _, e := range result.Entities {
-			// 只报有块键的实体：旧实现下部分实体来自非块路径（无 BlockKey），
-			// 报出去星图也找不到对应节点。
 			if e.BlockKey == "" {
 				continue
 			}
@@ -885,16 +785,7 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 	if len(keywords) == 0 && len(seedEntities) == 0 {
 		// 全量读取仅用于内部整备（Indexer.Sync / 实体合并检测），
 		// 必须加限额：无 LIMIT 时大图会被整表读进内存。
-		// ★★★ 改走块/边体系（2026-10-04）
-		//
-		// 旧实现读 entities + relations。旧表退场后这里返回空 ——
-		// 而这条路径是 Indexer.Sync 的数据源（建向量索引）与
-		// 实体合并检测的唯一入口。它空了，整备就是空转：
-		// 索引里一条向量都没有，而没有任何报错。
-		//
-		// 块侧口径：按 created_at **升序**（旧的是 mention_count DESC 的逆序，
-		// 但全量读取只用于建索引，顺序不影响正确性；命中上限时
-		// 优先取最早的，因为它们更可能是稳定的基础事实）。
+		// ★★★ 改走块/边体系
 		rows, err := g.db.Query(
 			`SELECT `+blockColumns+` FROM memory_blocks
 			 WHERE text_content != '' AND (? = '' OR fingerprint = ?)
@@ -959,8 +850,7 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 		return result, nil
 	}
 
-	// ══════════════════════════════════════════════════════════
-	//  第二分支：关键词 / 种子实体 —— 已改块/边体系（2026-10-04）
+	//  第二分支：关键词 / 种子实体 —— 已改块/边体系
 	//
 	//  ★ 这一整块是「int64 实体 ID → 旧表查询」的闭环：
 	//      查 entities 拿 ID → 用 ID 查 relations → 再用关系两端 ID 查 entities。
@@ -972,12 +862,6 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 	//      indexer（全量，已在前一分支改完）
 	//      light_memory（透传）
 	//      toolcall（旧路兜底）
-	//
-	//  ★★ 这次改动的实测后果（social 3 个测试当场变红）：
-	//      写侧（Purge）已切块、读侧（这里）还没切 ⇒ 软删的边在旧表里
-	//      仍是 active ⇒ 召回照样返回它。**混合态比全旧态更危险**，
-	//      因为它看起来是「部分成功」。
-	// ══════════════════════════════════════════════════════════
 
 	// entityIDs 的键从 int64 变成**块 ID 字符串**。
 
@@ -1019,12 +903,7 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 		}
 
 		for rows.Next() {
-			// ★★ 不再手写 Scan（2026-10-29 第二次踩同一个坑）。
-			//
-			// 这段代码的上一版注释就写着「这类错只在真跑 SQL 时暴露，编译期
-			// 完全看不出来」—— 然后加段页式字段（frame_ts 等 6 列）时，
-			// blockColumns 多了 6 列而这里的手写 Scan 没跟上，于是又一次
-			// 「expected 22 destination arguments in Scan, not 16」。
+			// ★★ 不再手写 Scan。
 			//
 			// 现在改用 rankOf + scanBlockRow：
 			//   ① 多出来的 rank 列由 rankOf 单独读，
@@ -1055,7 +934,6 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 		rows.Close()
 	}
 
-	// 种子实体：按名**精确**命中（不区分大小写，与旧实现一致）。
 	for _, se := range seedEntities {
 		if se == "" {
 			continue
@@ -1095,20 +973,10 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 	}
 
 	// ★ 全局上限：跨关键词累加后按「三层精确度」截断。
-	//
-	// 单个关键词的 LIMIT(maxKeywordEntities) 管不住总量 —— 多个关键词各召回
-	// 一批会累加，实测 3 个关键词就能堆到 193 个实体（13744 tokens）。
-	// 这里按三层精确度（完全相等 > 前缀命中 > 包含命中）跨关键词归并后截断。
 
 	seenRel := make(map[int64]bool)
 
 	// ★★ 深度扩展
-	//
-	// 旧实现每层用「已累积的 entityIDs」查邻接关系 ——
-	// ★★ 那个设计是错的：entityIDs 累积的是**实体**，
-	//    而一层扩展的正确语义是「上一层新发现的实体的邻居」。
-	//    用累积集会让第 2 层把第 0 层见过的实体再查一遍，
-	//    于是深度形同虚设（无自动守护，靠 review）。
 	//
 	// 现在：frontier = 上一层新发现的块；每层只从 frontier 扩展。
 	// prevFrontier 是本层的扩展起点；每轮结束时被 newIDs 替换。
@@ -1121,8 +989,6 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 		//
 		// 我先写成 entityIDs（累积集），那等于「每层从所有已知点重新扩一遍」——
 		// 深度形同虚设，而且第一层就把 2 跳邻居全拉进来了。
-		//
-		// prevFrontier 由上一轮的 newIDs 赋值；depthLevel==0 时用种子命中集。
 		frontier := prevFrontier
 
 		ids := make([]interface{}, 0, len(frontier))
@@ -1154,18 +1020,14 @@ func (g *GraphDB) recallSortedLocked(keywords []string, seedEntities []string, d
 			relQuery += " AND COALESCE(e.session_id,'') = ?"
 			args = append(args, sessionFilter)
 		}
-		// ★★ 排序口径必须交给 sortRecallRelations，不能在 SQL 里预设（2026-10-04）
+		// ★★ 排序口径必须交给 sortRecallRelations，不能在 SQL 里预设
 		//
 		//   我写了 `ORDER BY e.created_at DESC`，看起来无害 ——
 		//   实际上它让**两种 SortMode 的结果完全相同**：
 		//   sortRecallRelations 对 SortRelevance 直接 return（不排序），
 		//   于是「相关性」模式实际拿到的是「时间倒序」。
 		//
-		//   实测发现。
-		//   它是**变异自证** —— 断言「相关性模式下顺序必须不同于时间模式」，
-		//   一旦两者相同就说明上一个测试的判定标准不可信。
-		//
-		// ★★ SortRelevance 需要自己的顺序依据（2026-10-04）
+		// ★★ SortRelevance 需要自己的顺序依据
 		//
 		//   sortRecallRelations 对 SortRelevance 直接 return —— 前提是
 		//   「SQL 已按种子实体的相关性排过」。
@@ -1291,12 +1153,7 @@ func (g *GraphDB) ExportTriples(limit int) ([]Triple, error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	// ★★★ 改走块/边体系（2026-10-04）
-	//
-	// 原实现读 relations JOIN entities。旧表停双写后这两张表**不再增长**，
-	// 而子 agent 的 temp 库恰恰是靠 Commit 写入的 ——
-	// ⇒ ExportTriples 返回空 ⇒ 回收（ReclaimResident）合入 0 条
-	// ⇒ **驻留子 agent 的记忆回收功能静默失效**。
+	// ★★★ 改走块/边体系
 	//
 	// （无自动守护，靠 review）
 	// 「回收应把选中的 temp 记录合入主记忆」当场变红。
@@ -1343,13 +1200,7 @@ func (g *GraphDB) Purge(criteria map[string]string, mode string) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	// ★★★ 改走块/边体系（2026-10-04）
-	//
-	// 旧实现查 entities 拿 id、拼 relations 的 where、删/软删 relations，
-	// 最后 purgeStaleSceneRefsLocked。旧表退场后这条路全断 ——
-	// 而 Purge 有 9 处调用方（webui / healthcheck / SDK / toolcall×2 /
-	// social×2 / lua / proc），它是**记忆删除的主路径**：
-	// 用户说「忘掉这条」而它删不动，等于没有删除功能。
+	// ★★★ 改走块/边体系
 	//
 	// 块体系里的等价物：
 	//
@@ -1439,9 +1290,6 @@ func (g *GraphDB) Purge(criteria map[string]string, mode string) (int, error) {
 
 		// ★ 这里**不再**顺手全局删孤儿块。
 		//
-		// 与旧实现同一条纪律：孤儿清理是独立意图，
-		// 混进删除路径会让「删一条边」清掉全图的孤块。
-		//
 		// 边没了，它的场景引用必须跟着对齐：残留引用会让场景看着很大、
 		// 召回却是空的（SceneStats 也跟着说谎）。
 		g.purgeStaleSceneRefsLocked()
@@ -1449,10 +1297,7 @@ func (g *GraphDB) Purge(criteria map[string]string, mode string) (int, error) {
 		return int(n), nil
 	}
 
-	// ★ 不能写 updated_at：memory_block_edges **没有**这一列
-	//   （升格成独立边时只加了 confidence/session/turn/status/merged_into）。
-	//   旧 relations 表有，所以这个字段是照抄过来的 ——
-	//   一旦旧表删掉、这里不改，Purge 软删会直接报 no such column。
+	// ★ 不能写 updated_at：memory_block_edges **没有**这一列（升格成独立边时只加了 confidence/session/turn/status/merged_into）。
 	result, err := g.db.Exec(
 		fmt.Sprintf(`UPDATE memory_block_edges SET status = 'deleted' WHERE %s`, where),
 		args...,
@@ -1562,12 +1407,9 @@ func (g *GraphDB) GraphData() (map[string]interface{}, error) {
 	defer brows.Close()
 	var blocks []MemoryBlock
 	for brows.Next() {
-		// ★ 改为复用 scanBlockRow（2026-10-29）。
+		// ★ 改为复用 scanBlockRow。
 		//
-		// 这条 Scan 历史上**第三次**栽在同一件事上：SELECT 用 blockColumns
-		// 改了，手写 Scan 却没跟上（注释原话「历史上就少扫了 scene」，
-		// 报错形如 expected 16 destination arguments in Scan, not 14）。
-		// 这次加段页式 6 列又复现了一次。
+		// 这条 Scan 历史上**第三次**栽在同一件事上：SELECT 用 blockColumns改了，手写 Scan 却没跟上（注释原话「历史上就少扫了 scene」，报错形如 expected 16 destination arguments in Scan, not 14）。
 		//
 		// 根因不是粗心，而是**两份平行清单**：列清单在一处、Scan 目标在另一处，
 		// 加列必然漏改其中一处，且只在真跑 SQL 时暴露。
@@ -1612,7 +1454,6 @@ func (g *GraphDB) GraphData() (map[string]interface{}, error) {
 // CountSentences 返回 sentences 表的行数（只读）。
 //
 // ★ 用途：方案 A 的退场判定标准
-// ------------------------
 // 蒸馏已不写该表（WritePayload 改用原句块承载原句），
 // 而迁移仍会写它（MigrateLegacyTextEntities 建 sentence→block 边）。
 // 所以「sentences 是否清零」是判断退场是否完成的可观察信号 ——
@@ -1630,10 +1471,9 @@ func (g *GraphDB) Introspect() (map[string]interface{}, error) {
 	defer g.mu.RUnlock()
 
 	var entityCount, relationCount int
-	// ★★★ entity_count 必须数**块**而不是旧表 entities（2026-10-05）
+	// ★★★ entity_count 必须数**块**而不是旧表 entities
 	//
-	// 旧表停双写 ⇒ 这句恒为 0 ⇒ Introspect 报告「库里没有记忆」
-	// 而实际有几千条。实测（隔离实例，380 块）工具回：
+	// 旧表停双写 ⇒ 这句恒为 0 ⇒ Introspect 报告「库里没有记忆」而实际有几千条。
 	//
 	//	记忆统计: map[entity_count:0 memory_hotspots:[map[count:15 name:order-gw ...]]
 	//
@@ -1652,25 +1492,11 @@ func (g *GraphDB) Introspect() (map[string]interface{}, error) {
 		   AND COALESCE(modality,'') = 'text'`).Scan(&entityCount)
 	// ★ relation_count 保持**活跃数**语义（status='active'）。
 	//
-	// 第一版为对齐迁移口径改成数全表（因为 MigrateLegacyTextEntities
-	// 按 `ORDER BY id` 遍历全表、不按 status 过滤，而报告只数 active，
-	// 导致「预计产出 块边 966」实际写入 980）。
-	//
-	// ★ 但那个修法是错的：relation_count 是**通用统计字段**，
-	//   Purge("soft") 会把 status 置为 'deleted'，而 相关行为
-	//   断言软删除后 relation_count == 0。改成数全表后软删除失效，
-	//   该测试失败 —— 它在我这次改动之前是绿的。
-	//
-	// 正确修法：**两处口径分开**。
-	//   - Introspect 的 relation_count = 活跃数（语义不变，各调用方依赖）
-	//   - 迁移报告要的是「会转换多少条」= 全表数，另开一个字段
-	// ★★★ 改数块/边（2026-10-04）
-	//
 	// 旧表退场后这两句恒为 0 ⇒ Introspect 报告「库里没有记忆」
 	// 而实际有几千条。它是 healthcheck 与 WebUI 状态页的数据源 ——
 	// **报告说谎比报错更坏**（没人会去查）。
 	//
-	// ★ 口径对齐（沿用此前定的语义分离）：
+	// ★ 口径对齐：
 	//   relation_count  = 活跃关系边（status='active'，不含 contains 结构边）
 	//   relations_total = 全部关系边（含 soft-deleted）
 	//
@@ -1688,36 +1514,21 @@ func (g *GraphDB) Introspect() (map[string]interface{}, error) {
 		 WHERE source_kind='block' AND target_kind='block'
 		   AND edge_type != 'contains'`).Scan(&relationsTotal)
 
-	// ★★ hotspots 改数**块**（2026-10-04）
-	//
-	// 旧实现读 entities 并按 mention_count 排序 ——
-	// 而旧表双写已停，那张表不再增长 ⇒ hotspots 永远是迁移时的快照，
-	// 而真实热点（哪些块被引用最多）已经变了。
+	// ★★ hotspots 改数**块**
 	//
 	// ★ 排序口径换成**关系边度数**：一个块被越多关系边指向，
 	//   它在图里越重要 —— 这正是 hotspots 想回答的问题。
 	//   mention_count 已无处可取（旧表专有）。
 	//
-	// ★★★ 查询形态：一次聚合，不是相关子查询（2026-10-08 修 507ms）
-	//
-	// 原实现把度数写成**相关标量子查询**（SELECT COUNT(*) FROM edges
-	// WHERE source_id=b.id OR target_id=b.id），EXPLAIN 是：
-	//
-	//	SCAN b                        -- 3364 块
-	//	CORRELATED SCALAR SUBQUERY     -- 每块一次
-	//	  SCAN e                       -- 每块扫 2829 边
-	//	USE TEMP B-TREE FOR ORDER BY
+	// ★★★ 查询形态：一次聚合，不是相关子查询
 	//
 	// 即 3364 × 2829 ≈ **950 万次行扫描**，且排序前必须算完全部块的度数。
-	// 实测（生产库 3364 块 / 2829 边）：
 	//
 	//	Introspect 总耗时 507ms，其中这一个查询就是绝大部分
 	//
 	// 改法：先把边表按端点拆开聚合一次（UNION ALL + GROUP BY），
 	// 再 LEFT JOIN 回块表。语义完全等价（都是用同一套 status 过滤数度），
 	// 但边表只扫**两遍**而不是 3364 遍。
-	//
-	// 实测同一份数据：**507ms → 11ms**（46×），且新旧查询输出逐字节一致。
 	//
 	// 为何不建索引就了事：`source_id=b.id OR target_id=b.id` 是**双向**条件，
 	// 单列索引各只能覆盖一半，SQLite 仍要走全扫或两边各自索引再合并；
@@ -1766,21 +1577,17 @@ func (g *GraphDB) Introspect() (map[string]interface{}, error) {
 
 // RecentRelations 返回最近的关系边（不含实体），供只关心关系的调用方使用。
 //
-// ★ 为何需要它（2026-10-08 修 ListPersons 的 130ms）：
+// ★ 为何需要它：
 //
 //	ListPersons 需要「人物 = 关系边两端 ∪ trait 边源」，但它走的是
 //	Recall(nil, nil, 1, "") —— 那条路为了填 result.Entities 会加载
 //
-// t	**全部块（blockColumns 含稠密向量）**。生产实测（3364 块）：
+// t	**全部块（blockColumns 含稠密向量）**。
 //
 // t	Recall 全程 130ms：实体 3266 个、关系 30 条
 //
 //	即为了拿 30 条关系而反序列化了 3266 个块的向量。而 ListPersons
 //	**只看 result.Relations**，那些实体完全是白付的。
-//
-// 语义与 full-recall 分支里的关系子查询**逐字对齐**（同一 WHERE、
-// 同一 ORDER、同一 LIMIT），所以调用方拿到的关系集不变；
-// 实测该查询单独跑 4ms。
 //
 // 注意 trait 边**在内**（只过滤 status），因为 ListPersons 要靠
 // trait 前缀判定「源是人物」—— 过滤掉它会让特质主体漏出人物表。
@@ -1829,11 +1636,7 @@ func (g *GraphDB) RecentRelations(limit int) ([]Relation, error) {
 // 3. sourceName 彻底删除（不再残留 @merged_ 实体）
 // 返回 (关系的重定向数, error)
 func (g *GraphDB) MergeEntities(sourceName, targetName string) (int, error) {
-	// ★ 委托给 MergeBlocks（2026-10-04）
-	//
-	// 旧实现在这里直接操作 entities/relations（85 行），块侧完全不动。
-	// 后果：改名后「张先生」的块还叫「张先生」，召回照样命中它 ——
-	// 实测发现就是这一形态（「should be merged and hidden」）。
+	// ★ 委托给 MergeBlocks
 	//
 	// ★ 对外签名保持不变（source, target string）→ (int, error)：
 	//   它是 SDK 公开接口（sdk/memory.go 的 Memory 接口），
@@ -1844,9 +1647,7 @@ func (g *GraphDB) MergeEntities(sourceName, targetName string) (int, error) {
 	return g.MergeBlocks(sourceName, targetName)
 }
 
-// ★★★ 改走块/边体系（2026-10-04，删块口径由用户明定）
-//
-// 旧实现三句 SQL 全在 entities/relations 上：
+// ★★★ 改走块/边体系
 //
 //	SELECT id FROM entities WHERE name = ?
 //	DELETE FROM relations WHERE source_id = ? OR target_id = ?
@@ -1865,26 +1666,18 @@ func (g *GraphDB) MergeEntities(sourceName, targetName string) (int, error) {
 //
 // ★ 删块口径（用户明定「删除块」）：按**块文本精确匹配**定位，
 //
-//	删掉这些块 + 它们的全部关联边 + 指向它们的 contains 结构边，
-//	再摘掉场景引用 —— 与 Purge 的收尾纪律一致
-//	（否则场景里挂一条永远召不回的幽灵，而 SceneStats 照样把它算进去）。
-//
 // ★ 为什么按文本而不按 legacy entities.id：
 //
-//	旧表只是历史对照，不再是权威源；块才是活图谱的节点。
-//	按 name 查 entities.id 会把「旧表里叫这个名字的行」
-//	与「图里文本相同的块」当成两回事 —— 那正是本缺陷的成因。
+// 旧表只是历史对照，不再是权威源；块才是活图谱的节点。
 func (g *GraphDB) DeleteEntity(name string) (DeleteResult, error) {
 	res, removed, err := g.deleteEntityLocked(name)
 	// ★ 上报必须在锁释放后（见 GraphDB.onAccess 的死锁说明）。
-	//   删除事件驱动星图的「粒子消散」—— removed 就是真正被删掉的块。
 	if err == nil {
 		g.emitAccess(AccessEvent{Op: "delete", Removed: removed})
 	}
 	return res, err
 }
 
-// deleteEntityLocked 是 DeleteEntity 的实体（持 g.mu），额外返回被删的块 ID。
 func (g *GraphDB) deleteEntityLocked(name string) (DeleteResult, []string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -1900,9 +1693,6 @@ func (g *GraphDB) deleteEntityLocked(name string) (DeleteResult, []string, error
 		return DeleteResult{}, nil, fmt.Errorf("name 不能为空")
 	}
 
-	// ★ 按块文本精确匹配（不是 LIKE）：DeleteEntity 的承诺是「删除这一个实体」，
-	//   用子串会把「admin」连带「admin 8861、billing 8499」一起删掉。
-	//   要批量按子串清理走 Purge(subject_contains=…)，两者语义本就不同。
 	rows, err := tx.Query(
 		`SELECT id FROM memory_blocks WHERE text_content = ? ORDER BY id`, name)
 	if err != nil {
@@ -1926,13 +1716,7 @@ func (g *GraphDB) deleteEntityLocked(name string) (DeleteResult, []string, error
 	if len(blockIDs) == 0 {
 		// ★ 明确报「找不到」，不静默返回成功。
 		//
-		//   旧实现在这里返回 "not found" 错误，是对的 —— 但它查的是旧表，
-		//   于是「旧表有、块里没有」会报成功，而「块里有、旧表没有」会报错。
-		//   两种都说不清真相。现在以块为准：块里没有就是没有。
-		//
-		// ★ 返回 0 而不是 error 也可以，但那样工具层只能回「已删除 0 个」——
-		//   模型分不清「删了但本来就没有」和「条件写错了」，
-		//   于是会重试或改口径乱猜。明确报错更有用。
+		// 现在以块为准：块里没有就是没有。
 		return DeleteResult{}, nil, fmt.Errorf("块 %q 不存在，删除未执行（可能已删除，或这个名字是关系文本而非端点块）", name)
 	}
 
@@ -1943,10 +1727,6 @@ func (g *GraphDB) deleteEntityLocked(name string) (DeleteResult, []string, error
 	}
 
 	// ① 删全部关联边（关系边 + 指向这些块的 contains 结构边）。
-	//
-	// ★ 不区分 edge_type：承诺是「所有关联关系」，
-	//   而 contains 边指向已删块就是悬空边 —— 留着会让
-	//   sameSentenceOf / hasSameSentenceSibling 的分组落到不存在的块上。
 	endpointCond := fmt.Sprintf(
 		`(source_kind = 'block' AND source_id IN (%s)) OR (target_kind = 'block' AND target_id IN (%s))`,
 		ph, ph)
@@ -1967,30 +1747,6 @@ func (g *GraphDB) deleteEntityLocked(name string) (DeleteResult, []string, error
 	blocksDeleted, _ := blockRes.RowsAffected()
 
 	// ③ 旧表同步删（若那一行还在）。
-	//
-	//   不是本函数的主职责 —— 旧表已冻结、不再增长，
-	//   留着它只是不让「块已删、旧表还在」这种对不上的状态继续存在。
-	//   查不到就跳过：旧表**不是权威源**，它的缺行不代表删除失败。
-	//
-	// ★★★ 2026-10-05 复核修正（生产库副本实测暴露）
-	//
-	//   原写法：
-	//
-	//	DELETE FROM relations WHERE id IN (SELECT id FROM entities WHERE name = ?)
-	//	DELETE FROM entities  WHERE name = ?
-	//
-	//   第一句是**跨表误用 id**：子查询返回的是 **entities.id**，
-	//   而外层匹配的是 **relations.id**。两者同名不同表。
-	//   生产实测：实体 201 被 relation 101 引用（201≠101），
-	//   于是 relation 101 根本没被删，紧接着
-	//   DELETE FROM entities 因 relations 的外键（source_id/target_id → entities.id）
-	//   而报 `FOREIGN KEY constraint failed` —— **整个删除事务回滚**。
-	//
-	//   ⇒ DeleteEntity 在任何「旧表里存在、且被关系引用」的实体上直接失败。
-	//     判定标准抓不到：（无自动守护，靠 review） 只用 Commit/putBlocks 建**块**，
-	//     旧表是空的 ⇒ 那条路径不可达（这是「测不到」而非「没问题」）。
-	//
-	//   正确写法：按**外键列**删，而不是拿 id 去撞另一个表的 id。
 	if _, err := tx.Exec(
 		`DELETE FROM relations WHERE source_id IN (SELECT id FROM entities WHERE name = ?)
 		    OR target_id IN (SELECT id FROM entities WHERE name = ?)`, name, name); err != nil {
@@ -2011,25 +1767,11 @@ func (g *GraphDB) deleteEntityLocked(name string) (DeleteResult, []string, error
 	return DeleteResult{Blocks: int(blocksDeleted), Edges: int(edgesDeleted)}, blockIDs, nil
 }
 
-// DeleteResult 报告一次删除实际删掉了什么。
-//
 // ★ 不返回单一数字，是因为「删了 1 个块」和「删了 0 个块 40 条边」
-//
-//	是**两种不同的事实**，压成一个 int 就会让工具层只能说谎
-//	—— 那正是本缺陷的成因（回「已彻底删除…及其所有关联关系」而实际 Δ0）。
 
 // Archive 把 days 天前的**关系边**标记为 archived。
 //
-// ★★★ 改走块/边体系（2026-10-04）
-//
-// 原实现只 UPDATE relations 表 —— 而旧表在停双写后**不再增长**，
-// 所以归档对块体系完全无效：关系边永远不会被归档，
-// 于是「按时间衰减记忆」这个能力静默失效了。
-//
-// ★ 它当时零调用方（只有测试），所以这个缺陷从未被发现。
-//
-//	★★ 停双写是把它照出来的原因：旧表冻结 ⇒ 任何只碰旧表的
-//	  维护操作都变成空转。
+// ★★★ 改走块/边体系
 //
 // ★ archived 与 deleted 的区别：archived 保留在库里（可回溯），
 //
@@ -2055,21 +1797,12 @@ func (g *GraphDB) Archive(days int) (int, error) {
 
 // ClearSentenceID 解除「关系 → 原句」的引用（LLM 复审后不再信任那句话）。
 //
-// ★★★ 改走块/边体系（2026-10-04）
-//
-// 原实现 `UPDATE relations SET sentence_id = 0 WHERE id = ?` ——
-// 而调用方（internal/agent/agent/distill.go）传的 rel.ID 来自
-// RecallSorted 的返回，那里 Relation.ID 现在是**关系边 ID**。
+// ★★★ 改走块/边体系
 //
 // ⇒ ★★ 也就是说：它一直在清理**错误的行**。
 //
 //	旧表那一行的 sentence_id 纹丝不动，而边侧什么都没发生。
 //	而这**没有任何报错** —— UPDATE 影响 0 行也是成功。
-//
-// ★ 正确做法：删掉「关系边 --contains--> 原句块」这条结构边。
-//
-//	sentence_id=0 的语义是「这条关系不再挂在那句话上」，
-//	而在块体系里那个挂接就是 contains 边。
 //
 // ★ 幂等：边不存在时返回 nil（复审流程会重复调用）。
 func (g *GraphDB) ClearSentenceID(edgeID int64) error {
@@ -2105,7 +1838,6 @@ func (g *GraphDB) cleanupOrphanedSentencesLocked() (int, error) {
 	}
 	defer tx.Rollback()
 
-	// 先清掉指向将被删除句子的块边，避免留下悬空端点。
 	if _, err := tx.Exec(`DELETE FROM memory_block_edges
 		WHERE source_kind = 'sentence' AND source_id NOT IN (
 			SELECT CAST(id AS TEXT) FROM sentences
@@ -2150,14 +1882,9 @@ func placeholders(n int) string {
 
 // FindRelations 按实体名与关系类型**精确**查找活跃关系（带原句）。
 //
-// 为什么需要精确查找：memory_edit 走的是「按包含匹配 Purge + 写入新三元组」，
-// 中间那一步会把旧关系的附加信息（置信度、场景、原句）一起丢掉。
-// 编辑前先精确取回这条关系，才能把这些信息带过去。
+// 为什么需要精确查找：memory_edit 走的是「按包含匹配 Purge + 写入新三元组」，中间那一步会把旧关系的附加信息（置信度、场景、原句）一起丢掉。
 func (g *GraphDB) FindRelations(subject, relationType, object string) ([]Relation, error) {
-	// ★★★ 改走块/边体系（2026-10-04）
-	//
-	// 原实现 JOIN relations + entities + sentences。旧表停双写后
-	// 这条查询返回空 ⇒ 精确查找功能失效。
+	// ★★★ 改走块/边体系
 	//
 	// 按**块文本**精确匹配两端块 —— 语义与旧表的 name = ? 一致。
 	rows, err := g.db.Query(
@@ -2218,9 +1945,6 @@ func columnExists(tx *sql.Tx, table, column string) bool {
 }
 
 // effectiveScenes 合并一条三元组的场景键（Scenes 多值 + Scene 单值），去重且保序。
-//
-// 单值 Scene 保留是为了兼容既有调用方与 memory_commit 的模型参数；
-// 多值 Scenes 是"声明 + 涌现"两条路同时挂载的载体。
 func effectiveScenes(t Triple) []string {
 	if len(t.Scenes) == 0 && t.Scene == "" {
 		return nil
@@ -2252,10 +1976,6 @@ func effectiveScenes(t Triple) []string {
 //  3. 名字长度升序：短名更可能是实体本身而非长描述（沿用 SQL 原口径）。
 //
 // 时间模式：UpdatedAt 倒序 → 提及次数降序 → 名字长度升序。
-// 运维场景里「现在的值」通常是最新的那次写入（实测 v4 overwrite 组
-// 就是「新分机覆盖旧分机」），相关性排序会把旧值排在新值前面。
-//
-// 稳定排序保证同层内顺序可复现，不会两次调用结果跳动。
 func sortRecallEntities(ents []Entity, rank map[int64]int, keywords []string, mode SortMode) {
 	spec := make(map[int64]int, len(ents))
 	for i := range ents {
@@ -2290,13 +2010,7 @@ func sortRecallEntities(ents []Entity, rank map[int64]int, keywords []string, mo
 //
 // 时间模式：CreatedAt 倒序 → TurnID 倒序 → ID 倒序。
 //
-// ★ 为什么必须带 TurnID/ID 两级兜底（实测抓到的坑）：SQLite 的 CURRENT_TIMESTAMP
-// **只到秒**。同一秒内写入的两次覆盖（实测 turn 1 写 4379、turn 2 写 4324
-// 落在同一秒），CreatedAt 完全相等，稳定排序会保留原顺序 —— 而原顺序来自
-// `ORDER BY confidence DESC`，置信度相同时退化到 rowid 升序，也就是**旧值在前**。
-// 这与「记忆只能按毫秒时间戳排序」是同一类问题（SQLite 秒精度）。
-// TurnID 在一次会话内单调递增，RelationID 是自增主键，两者都严格单调，
-// 因此即使同秒也能分出先后。
+// ★ 为什么必须带 TurnID/ID 两级兜底：SQLite 的 CURRENT_TIMESTAMP **只到秒**。
 //
 // 相关性模式下关系**保持召回顺序**（源头已按种子实体的相关性排过），
 // 刻意不打乱 —— 邻接扩展的顺序本身带语义（从种子实体出发由近及远）。
@@ -2318,11 +2032,7 @@ func sortRecallRelations(rels []Relation, mode SortMode) {
 
 // rankEntity 按「精确度层级 → 提及次数 → 名字长度」给实体排序（原地）。
 //
-// 为什么需要跨关键词归并（2026-10-01 跑分实测）：SQL 里已经算出了三层精确度
-// （完全相等 > 前缀命中 > 包含命中），但那只是**单个关键词内**的排序。
-// ExtractKeywords 会把问句切成多个词（实测「metrics服务的端口是多少」
-// → [metrics, 服务, 端口]），各关键词的结果被依次 append —— 精确度层级
-// 在拼接过程中被冲淡，第一个泛词召回的噪音会排在精确命中之前。
+// 为什么需要跨关键词归并：SQL 里已经算出了三层精确度（完全相等 > 前缀命中 > 包含命中），但那只是**单个关键词内**的排序。
 //
 // 排序键（从强到弱）：
 //  1. rank：完全相等(0) > 前缀(1) > 包含(2)。**这是最关键的一层**——
@@ -2336,7 +2046,7 @@ func sortRecallRelations(rels []Relation, mode SortMode) {
 func rankEntity(ents []Entity, rank map[int64]int, keywords []string) {
 	// specificity 为每个实体算「最有区分度的那个关键词」上的命中层级。
 	//
-	// ★ 为什么要区分「泛词」与「实词」（实测抓到）：关键词里有「端口」「服务」
+	// ★ 为什么要区分「泛词」与「实词」：关键词里有「端口」「服务」
 	// 这类泛词，实体名恰好就叫「端口」时它对泛词是**完全相等命中（rank=0）**，
 	// 于是把真正的答案「metrics服务端口8328」（前缀命中 rank=1）压到了第二。
 	// 「完全相等」只在**实词**上才算强信号。
@@ -2366,10 +2076,7 @@ func rankOf(rank map[int64]int, e Entity) int {
 
 // genericKeywords 是区分不出实体的泛词：对它们做「完全相等」匹配没有意义。
 //
-// 判定标准：出现在大量实体名里的短词。实测「端口」「服务」这类词在 order-gw
-// 的实体表里遍布（每个「xx服务端口」都含它们），而「metrics」只出现一次。
-// 用固定表而非动态统计，是为了召回路径可预测、不引入额外查询；
-// 代价是新领域需要补这张表（补漏了也只是排序略差，不会召回不到）。
+// 判定标准：出现在大量实体名里的短词。
 var genericKeywords = map[string]bool{
 	"端口": true, "服务": true, "版本": true, "接口": true, "任务": true,
 	"状态": true, "类型": true, "时间": true, "配置": true, "数量": true,
@@ -2453,12 +2160,6 @@ func scanBlockRowWithRank(rows *sql.Rows) (int, MemoryBlock, error) {
 }
 
 // ddlMemoryBlocks 是 memory_blocks 表的**唯一 DDL 定义**。
-//
-// 抽成常量的理由（2026-10-29）：此前测试侧有一份手抄副本
-// （无自动守护，靠 review） 的 ddlMemoryBlocks），注释里明写
-// 「它是重复的真相源 —— 加列时必须两边都改」，并记录了两次因不同步
-// 而失败的现场（加 semantic_type 时「no such column」、加段页式 6 列时
-// 「no such column: frame_ts」）。
 //
 // 现在生产 DDL 与测试重建都用这一份，加列只需改这里。
 const ddlMemoryBlocks = `CREATE TABLE IF NOT EXISTS memory_blocks (

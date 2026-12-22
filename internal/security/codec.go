@@ -181,14 +181,10 @@ func (c *Codec) Open(stored string) (string, error) {
 
 // NewLegacyRingCodec 构造一个用**现成密钥环**（不做域派生）的编解码器。
 //
-// ★ 专供 Store 使用（2026-11-04 T3.2）。与 NewCodec 的区别只有一点：
+// ★ 专供 Store 使用。与 NewCodec 的区别只有一点：
 //
 //	NewCodec        ：用一个主密钥 HMAC 派生出**该域**的子密钥
 //	NewLegacyRingCodec：直接吃一组密钥（Store 的 keys 环，含历史代）
-//
-// 为什么 Store 不能走 NewCodec 的域派生：它的密文是**用主密钥本身**加密的
-// （历史数据），换成派生密钥会让所有存量条目解不开 —— 那是数据丢失，
-// 不是迁移。
 //
 // keys[0] 是当前加密钥，其余只用于 Open（轮换过渡期）。
 func NewLegacyRingCodec(domain string, keys [][]byte) *Codec {
@@ -204,8 +200,6 @@ func NewLegacyRingCodec(domain string, keys [][]byte) *Codec {
 	return c
 }
 
-// OpenLegacy 解开**无前缀**的旧格式密文（裸 base64 + nonce 前置）。
-//
 // ★ 为什么必须单独一个方法而不是让 Open 兼容：
 //
 // `Open` 对无前缀输入**原样返回**（那是"存量明文兼容"的正确行为——
@@ -258,9 +252,6 @@ func IsEncrypted(stored string) bool {
 
 // ---------------- 配置落盘编解码器 ----------------
 
-// ★ 2026-11-04（T3.2）：包级单例 `globalCodec` 与访问器 `ConfigCodec()`
-// 已删除（用户裁定「所有共享数据统一挂载一个 kernel 提供的挂载点上暴露」）。
-//
 // 配置加密器现在归 `security.Runtime`：
 //
 //	security 模块装配 → rt.SetCodec(c) → ks.Security
@@ -335,8 +326,6 @@ func (c *Codec) openWithSingleKey(key []byte, stored string) (string, error) {
 	return string(plain), nil
 }
 
-// ★ 2026-11-04：`ClearConfigCodec` 已删除。
-//
 // 它清的是包级单例。现在"关闭加密"通过不注入（或注入 nil）表达：
 //
 //	rt.SetCodec(nil)              → config.codecOf() == nil

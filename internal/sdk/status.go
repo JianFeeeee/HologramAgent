@@ -26,13 +26,6 @@ type KernelStatus struct {
 	StartTime string `json:"start_time"`
 
 	// Build 是内核自身的版本与构建信息。
-	//
-	// 为何需要：此前 WebUI 展示的“版本”取自 `sdk.SDKVersion`，那是 **SDK 仓
-	// meta.Version 的硬编码值**；而 `-ldflags` 注入的是内核的
-	// `internal/meta.Version`——两条链完全不相交。于是：
-	//   - 构建时注入的真实版本号、commit、构建时间全部丢失；
-	//   - 两仲版本号碰巧相等时看不出问题，一旦不等就报错版本；
-	//   - 无法回答“现网跑的是哪个 commit 构出来的”。
 	Build BuildStatus `json:"build"`
 
 	AgentID string `json:"agent_id"`
@@ -48,11 +41,7 @@ type KernelStatus struct {
 	// 「输入路由发生在进内核之前」这条设计事实藏了起来。
 	InputChannels []InputChannelInfo `json:"input_channels"`
 
-	// Sections 是**由持有者注册**的状态段（用户裁定 2026-11-18，§0 第 12 条）。
-	//
-	// ★ 为什么不给上面那组"每类一份"开字段：实测 9 个生产下恒为零值、
-	//   3 个装的是类型专属结构。基座假设"所有 agent 都有这些面"，
-	//   等于用一个大结构体表达"三形态 + 一无"（与 Hooks.GraphMemory 同病）。
+	// Sections 是**由持有者注册**的状态段。
 	//
 	// 现在：谁持有数据谁注册（`Agent.RegisterStatusSection` / 插件
 	// `s.Status().RegisterSection`），消费方按 key 取、自己解码。
@@ -78,7 +67,7 @@ type KernelStatus struct {
 	// usage（单次请求）不同，两者不可互换。
 	Usage UsageStatus `json:"usage"`
 
-	// Boot 是**内核启动态**（2026-12-05）：普通启动 / 安全模式，以及安全模式下的
+	// Boot 是**内核启动态**：普通启动 / 安全模式，以及安全模式下的
 	// 恢复轮次预算。webui 靠它渲染「蓝屏页」——安全模式常驻时显示恢复进度，
 	// 预算耗尽时显示「继续尝试 / 重启」。
 	//
@@ -212,7 +201,7 @@ type AgentsStatus struct {
 // ResidentStatus 是驻留式子 agent 的运行时视图。
 //
 // 为什么进状态面：驻留子是"常驻的独立 agent"，它们的数量、轮次与上下文占用
-// 是运行态里最需要一眼看到的东西（此前只在日志里，WebUI 只能显示文字）。
+// 是运行态里最需要一眼看到的东西。
 type ResidentStatus struct {
 	ID             string   `json:"id"`
 	State          string   `json:"state"`
@@ -224,10 +213,6 @@ type ResidentStatus struct {
 	CreatedAt      string   `json:"created_at,omitempty"`
 
 	// OffloadOwned 标记这是**内核为承接积压而拉起**的临时助手（见 core/offload.go）。
-	//
-	// 为什么要暴露给状态面/工具面：父的模型需要分清"我建的子"与
-	// "内核临时拉的分诊助手" —— 前者该按需回收，后者在空闲、无积压时
-	// 可以安全回收，而**正忙时不该回收**（会让用户的消息再次无声丢失）。
 	OffloadOwned bool `json:"offload_owned,omitempty"`
 
 	// 以下四项是该驻留子**自己的**调度器积压摘要，用于 per-agent 负载环形图。
@@ -260,11 +245,8 @@ type ONNXStatus struct {
 	Reason string `json:"reason,omitempty"`
 	// DepParser 是**依存句法分析器**的状态。
 	//
-	// 为什么单独报：ONNX 在内核里有**两个互不相关的消费者** —— 统一多模态
-	// 向量空间（Enabled 字段）与依存句法分析器。前者能启用不代表后者也在跑：
-	// 解析器可以用二进制内嵌的模型（配置留空时），也可能因缺运行时降级到
-	// 规则引擎。只看 Enabled 会把「解析器没启用」这件事完全藏起来，
-	// 2026-10-20 就因为启动日志没报实际路径，把内嵌模型误判成规则引擎。
+	// 为什么单独报：ONNX 在内核里有**两个互不相关的消费者** —— 统一多模态向量空间（Enabled 字段）与依存句法分析器。
+	// 前者能启用不代表后者也在跑：解析器可以用二进制内嵌的模型（配置留空时），也可能因缺运行时降级到规则引擎。
 	DepParser DepParserStatus `json:"dep_parser"`
 }
 
@@ -289,10 +271,8 @@ type ChannelInfo struct {
 	// Type 保持为 DeviceType 的数字字符串（历史字段，别改语义）。
 	Type string `json:"type"`
 	// Direction 是方向的可读名：in（只进）/ out（只出）/ io（双向）。
-	Direction string `json:"direction"`
-	Ready     bool   `json:"ready"`
-	// 以下三项供通道拓扑展示：此前 collectKernelStatus 只透传了 Name/Type，
-	// 把 Description/Tools/OutputCaps 全丢了，前端只能画出一排光秃秃的名字。
+	Direction   string   `json:"direction"`
+	Ready       bool     `json:"ready"`
 	Description string   `json:"description,omitempty"`
 	Tools       []string `json:"tools,omitempty"`
 	OutputCaps  int      `json:"output_caps"`

@@ -2,14 +2,9 @@ package seq
 
 // 开机序列：系统就绪时自动执行标记了 boot 的序列。
 //
-// ## 为什么这是 seq 最核心的用途（用户原话）
+// ## 为什么这是 seq 最核心的用途
 //
 // 「seq 最核心的是定时复用，比如开机执行一段序列」
-//
-// 单次任务里编序列往往**不划算**：先 seq_create 写 JSON 再 seq_run，
-// 比直接调工具多两步（e2e 实测：多文件读取场景模型直接并行 files_read
-// 就是最优解，包成序列纯亏）。真正省事的是**同一套流程反复跑** ——
-// 而开机是最典型的周期性触发点。
 //
 // ## 时序（为什么订阅 tools_ready 而不是在 Start 里跑）
 //
@@ -59,7 +54,6 @@ func (p *Plugin) runBootSequences() {
 	for _, n := range names {
 		sq, err := p.store.Load(n)
 		if err != nil {
-			// 坏序列不阻断：store 里可能有历史遗留文件
 			log.Printf("[seq] boot scan skip %q: %v", n, err)
 			continue
 		}

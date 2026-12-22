@@ -30,11 +30,7 @@ type EventRing struct {
 	// 注意 Bus.safeCall 的 recover **捕不到** SIGSEGV（它是 runtime 致命错误，
 	// 不是 panic），所以这不是「最坏情况只丢一条事件」，而是整个内核进程被杀。
 	//
-	// 此前 handleEvents 把 EvtRingSubscribe 返回的取消函数直接丢弃
-	// （且 EventsUnsubscribe 是空实现），于是每个订阅过的插件都在 Bus 上
-	// 永久留了一个写共享内存的 handler —— 内核关停时必炸。
-	// 现在改为在这里登记，由 Close 统一退订（内核关停、以及插件自己的
-	// events.unsubscribe 都走这里）。
+	// 现在改为在这里登记，由 Close 统一退订（内核关停、以及插件自己的events.unsubscribe 都走这里）。
 	mu     sync.Mutex
 	unsubs []func()
 }

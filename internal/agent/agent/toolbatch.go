@@ -1,6 +1,6 @@
 package agent
 
-// toolbatch.go —— 工具调用的**分层路由**（用户裁定 2026-11-27）。
+// toolbatch.go —— 工具调用的**分层路由**。
 //
 // # 三层，逐层过滤
 //
@@ -15,10 +15,6 @@ package agent
 //	             device 是 tool + ch 的抽象，执行链也在它那儿。
 //
 // # 为什么是"逐层过滤"而不是"一路下派"
-//
-// 改造前 device 的执行链里做了 `registry.DispatchTool` —— 那是**基座层**的
-// 职责，于是 device 必须回调基座的实例方法（`DialTool`）。回调一出现，
-// device 就反向依赖 agent，而"谁执行了什么"又变成一处说不清的地方。
 //
 // 现在每层只碰自己的：基座把能执行的挑走，**剩下的**才交给 device。
 // device 不需要认识基座工具，也就不需要回调。
@@ -59,16 +55,6 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 	rest := make([]ToolCall, 0, len(calls))
 	for i, c := range calls {
 		if a.ownsTool(c.Name) {
-			// ★ 基座**转交前**的 side 授权（用户裁定：拦截点是基座转交，不是
-			//   工具实现自己管自己）。
-			//
-			//   基座登记的工具带 `Side` 声明（`SideParent` = 只有父侧可调）。
-			//   此前这道判定只在渲染面（`computeKernelTools`）做过，执行面
-			//   照跑 ⇒ 子能点名调 `admin_child` 建孙（真内核 e2e 抓到）。
-			//
-			//   放在这里而不是 `ExecuteAdminChild` 里：基座握着实例身份
-			//   （`IsChildAgent`），转交点才是唯一的**结构**收口；放进工具
-			//   实现就是"被约束者自己判"。
 			if denied, text := a.toolSideDenied(c.Name, c.Arguments); denied {
 				out[i] = BatchResult{CallID: c.ID, Name: c.Name, Denied: true, Text: text}
 				continue
@@ -85,19 +71,17 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 
 	// ── device 层：剩下的整批交给**本实例的面** ──
 	//
-	// ★ 入口是 `DeviceFace.Execute`，不是独立的"执行设施"（2026-11-30 去名）。
+	// ★ 入口是 `DeviceFace.Execute`，不是独立的"执行设施"。
 	//
 	// 为什么要经面而不是拿一个全局执行链：
 	//
 	//	面是按 agentID 算定的（插件表 / 通道归属 / 内核族工具都在它那儿）
 	//	执行链要判"这个插件在本实例可见吗" ⇒ 必须在实例语境里跑
 	//
-	// 拿全局执行链的后果是"渲染面裁了、执行面没裁"（本轮实测的缺陷形态），
+	// 拿全局执行链的后果是"渲染面裁了、执行面没裁"，
 	// 而且那个设施名会让人以为存在两条并立的执行路径。
 	face := a.DeviceFaceOf()
 	if face == nil {
-		// 无面 = 装配缺陷（MountSurface 里会挂）或独立使用（无内核）。
-		// 两种都响亮失败：**不静默返回空结果**（那会让调用方以为工具跑了）。
 		for _, i := range restToOut {
 			out[i] = BatchResult{
 				CallID: calls[i].ID, Name: calls[i].Name, Denied: true,
@@ -229,10 +213,6 @@ func (a *Agent) toolSideDenied(name string, args map[string]interface{}) (bool, 
 	if t.Side == side {
 		return false, ""
 	}
-	// ★ 子对 `admin_child` 的**只读动作**仍然合法：列/查自己的下级（恒为空）
-	//   是"视图正确"的证据，e2e 正是用它确认执行者是子（`!listchild`）。
-	//   真该禁的是**管理动作**（create / destroy / restart）——
-	//   那才是"子建孙"那条越权路径。
 	if a.IsChildAgent() && t.Side == registry.SideParent && name == "admin_child" {
 		if act, _ := args["action"].(string); act == registry.ActionList || act == registry.ActionInspect {
 			return false, ""

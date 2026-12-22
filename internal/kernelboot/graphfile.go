@@ -9,9 +9,6 @@ package kernelboot
 //	① 图内自校验 hash   防「图文件损坏」（磁盘错、传输截断、位翻转）
 //	② 内嵌 hash（二进制） 防「图与二进制不匹配」（改了 Requires 但图没重生成）
 //
-// ★ 只做 ① 会漏掉更危险的那类：图文件**自身完好**、自校验也过，
-// 但它描述的是**旧代码** ⇒ 按旧图调度 ⇒ 顺序错 ⇒ 正是本设计要消灭的病 A。
-//
 // 所以 §2.5.2 要求 hash 绑定二进制，且不一致时**拒绝启动**（不猜哪边对）。
 
 import (
@@ -49,9 +46,6 @@ type GraphEdge struct {
 	Provides []string
 	Requires []string
 
-	// Layer 是**编译期算好的起始层号**（设计 §2.5，用户要求：
-	// "启动顺序是编译期间按照声明的依赖顺序生成的启动依赖图排列的"）。
-	//
 	// ## 为什么把层号也编码进图（而不只存边）
 	//
 	// 若只存边，运行期就还得跑一次 BFS 才算得出顺序 —— 那等于
@@ -91,8 +85,6 @@ func buildGraphPayload(modules []GraphEdge) []byte {
 	//
 	// 这样**解码后的顺序就是启动顺序**（先按层，层内按名字），
 	// 运行期读到即可直接执行，不必重算分层。
-	//
-	// 层内按名字是为了**可复现**（同一份声明两次产出逐字节相同 ⇒ 能进 PR diff）。
 	sort.Slice(ms, func(i, j int) bool {
 		if ms[i].Layer != ms[j].Layer {
 			return ms[i].Layer < ms[j].Layer
@@ -114,9 +106,6 @@ func buildGraphPayload(modules []GraphEdge) []byte {
 		writeStr(strings.Join(m.Provides, ","))
 		writeStr(strings.Join(m.Requires, ","))
 		// Layer 作为 uint32 追加在每条记录末尾。
-		//
-		// ★ 放在末尾而不是开头：这样"旧版解码逻辑"遇到新文件时
-		// 会在**尾部残留检查**处报错（响亮），而不是把 layer 当名字读错。
 		_ = binary.Write(&buf, binary.LittleEndian, uint32(m.Layer))
 	}
 	return buf.Bytes()
@@ -298,15 +287,10 @@ func min(a, b int) int {
 // 那会逼着人绕过检查（比没有检查更糟）。
 var EmbeddedGraphHash string
 
-// PlanFromGraph 从**编译期产出的图**构造启动计划（设计 §2.5，用户要求：
-// "启动顺序是编译期间按照声明的依赖顺序生成的启动依赖图排列的"）。
-//
 // ## 与 Build() 的区别（这是本函数存在的理由）
 //
 //	Build(mods)          ⇒ 运行期**现算**分层（依赖 BFS 算法）
 //	PlanFromGraph(gf, …) ⇒ **读**编译期算好的层号，不重算
-//
-// 按用户设计，生产启动路径走后者：**顺序在编译期定，运行期只执行**。
 //
 // ## ★ 自校验：仍会重算一次并比对（防"图与代码漂移"）
 //
@@ -328,7 +312,6 @@ var EmbeddedGraphHash string
 // 它有两个作用：
 //
 //	· 校验"图里描述的模块"与"本二进制实际有的模块"一致
-//	  （防：图是新的但二进制是旧的，或反之）
 //	· 提供实现体（图只有名字，没有 Init）
 func PlanFromGraph(gf *GraphFile, mods []Module) (*Plan, error) {
 	if gf == nil {

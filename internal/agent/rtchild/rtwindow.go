@@ -9,10 +9,6 @@ package rtchild
 //	普通路径（拼上下文时）       buildRTContext → rtTrimToWindow
 //	超页钩子（上游 context_full / 空中断 / 恢复）
 //
-// 第二个入口此前**没有接线**：rt 把裁剪写在 `buildRTContext` 里直调纯函数，
-// 于是读钩子表的人以为 rt 没有超页策略。而 rt 明明有 —— 只是没挂在钩子上，
-// 那正是本仓"机制存在、接线没生效"的形态。
-//
 // 现在两处共用 `rtWindowPlan`（判定只写一次），钩子也有了。
 
 import (
@@ -44,10 +40,6 @@ func (m *M) rtEntryOf(a *agent.Agent) *rtChild {
 }
 
 // snapshotHistory 复制一份历史（裁剪在副本上做，原历史永不改）。
-//
-// ★ 为什么必须复制：裁 history 本身会让"本轮裁掉的工具结果"永久消失，
-//
-//	而下一轮可能需要它（模型会追问刚才那次调用的细节）。
 func (m *M) snapshotHistory(a *agent.Agent) []agentAPI.Message {
 	rc := m.rtEntryOf(a)
 	if rc == nil {

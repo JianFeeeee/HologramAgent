@@ -1,14 +1,4 @@
-// Package kernelloop 是内核的**运行期事件循环**（用户裁定 2026-11-17）。
-//
-// ## 用户原话
-//
-// > 「注意 eventloop 是内核的核心循环（处理输入事件路由，输出事件，维持定时器，
-// >    维持健康心跳），agentloop 才是各个 agent（含主 agent）的循环。这样各个
-// >    agent 与内核之间自然而然的就并行化了」
-//
-// > 「同时 eventloop 也是协调各个模块以及处理各个工具调用的核心推动者」
-//
-// > 「装配是装配，事件循环是事件循环，本来就是不相干的两件事」
+// Package kernelloop 是内核的**运行期事件循环**。
 //
 // ## 定位：**不是模块**
 //
@@ -87,9 +77,7 @@ type dispatchItem struct {
 type PeriodicTask struct {
 	// Owner 是登记这个任务的执行体（agent id 等）。空 = 内核自己的任务。
 	//
-	// ★ 为什么需要它：任务体通常闭包了某个 agent 的实例。该 agent 停下后
-	// 任务必须一并注销，否则它会继续跑在一个已经 dead 的对象上 —— 那是
-	// 悬空引用，症状是"日志里还有心跳、对象却已销毁"。
+	// ★ 为什么需要它：任务体通常闭包了某个 agent 的实例。
 	Owner    string
 	Name     string
 	Interval time.Duration
@@ -248,9 +236,6 @@ func (l *Loop) RouteInput(agentID string, evt any) bool {
 // ───────────────────────── 定时器 ─────────────────────────
 
 // RegisterPeriodic 注册一个定时任务（装配完成后、Start 之前调用）。
-//
-// 同名重复被拒：两个任务同名意味着注册点写错了，而"哪个生效"取决于
-// 注册顺序 —— 那是不可判定的故障。
 func (l *Loop) RegisterPeriodic(t PeriodicTask) bool {
 	if l == nil || t.Name == "" || t.Interval <= 0 || t.Run == nil {
 		return false
@@ -377,7 +362,7 @@ var _ kernelapi.EventDispatcher = (*Loop)(nil)
 // OutputEvent 是"内核输出面"上的一条事件（供常驻消费者看）。
 //
 // ★ 为什么本包要定义它：常驻消费者（如"把 memory_candidate 写进文本记忆"）
-// 是**内核侧协调**的一部分（用户裁定「eventloop 也是协调各个模块的核心推动者」）。
+// 是**内核侧协调**的一部分。
 // 它们是运行期起点，不该再散落在装配点里各自起 goroutine。
 // 这里用最小字段集，避免本包认识 agent/io 的具体类型。
 type OutputEvent struct {
@@ -472,7 +457,7 @@ func (l *Loop) StartHeartbeat(hb Heartbeat) bool {
 		write = defaultHeartbeatWrite
 	}
 	// 首次写入**同步**：停机后重启时文件 mtime 停在上一代，
-	// 异步首写会让守护先看到旧 mtime 而误判 stale（生产实测过）。
+	// 异步首写会让守护先看到旧 mtime 而误判 stale。
 	write(hb.Path, time.Now())
 	return l.RegisterPeriodic(PeriodicTask{
 		Name:     "heartbeat",
@@ -484,7 +469,7 @@ func (l *Loop) StartHeartbeat(hb Heartbeat) bool {
 // defaultHeartbeatWrite 截断重写心跳文件（只保留当前一行）。
 //
 // 历史行没有读者：唯一读内容的是 guard 的 consumeHeartbeatCmd，它只关心
-// `cmd=` 行。累加会让文件随时间线性增长（实测 14.6MB），而 mtime 语义不变。
+// `cmd=` 行。累加会让文件随时间线性增长，而 mtime 语义不变。
 func defaultHeartbeatWrite(path string, now time.Time) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {

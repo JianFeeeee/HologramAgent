@@ -1,12 +1,7 @@
 // Package distill implements triple extraction from raw conversation records
 // using a small generation model.
 //
-// 设计依据（2026-10-02 实测，60 条 order-gw 真实运维记录）
-//
-// 为什么不用现有的 nlp.Extractor：实测 extractKeyTriples 产出 0 条
-// （defaultParser 为 nil，POS 模板抽不出），库里 188 个实体全部由模型主动调
-// memory_commit 写入整句复合值。后果是跨维度检索全失效 ——
-// 「第181批的值班手册是第几版」这类问题基线 0/5。
+// 设计依据
 //
 // 为什么必须用 JSON Schema 约束（这是小模型能用的唯一机制）：
 //
@@ -17,8 +12,8 @@
 //
 // 三道不可省的闸门：
 //  1. 值必须原样出现在原文（唯一的幻觉闸门 —— 生成侧没有向量可验证）
-//  2. 维度名归一（不归一就建不了边：实测「停机」/「停机时间」并存）
-//  3. 主语锚定（拆开后主语与值变成独立实体，答案会丢 —— 规则拆分实测 0/20）
+//  2. 维度名归一
+//  3. 主语锚定
 package distill
 
 import (
@@ -31,7 +26,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/pkg/generation"
 )
 
-// fieldsSchema 约束解码目标。实测这是 1.7b 零幻觉的唯一形态。
+// fieldsSchema 约束解码目标。
 const fieldsSchema = `{
   "type": "object",
   "properties": {
@@ -52,27 +47,10 @@ const fieldsSchema = `{
 
 // promptTemplate 零样本 + **三示例**（每个示例代表一种记录形态）。
 //
-// ★ 为什么是三个而不是一个 —— 实测（真实 qwen3:1.7b + 6 条真库记录）
-//
-//	提示词形态            分机号新值  分机号旧值  复合句  批次型  纯叙述
-//	单示例（批次型）           0        0       0      4  ✓    0 ✓
-//	单示例（属性型）           3  ✓     2  ✓    0      0      0 ✓
-//	无示例                    0        2       0      0      0 ✓
-//	★ 三示例               4  ✓     2  ✓    3  ✓    4  ✓    0 ✓
-//
 // 单示例不管换成哪种形态都会**压掉另一半**：模型把示例的输出形态当成范本，
 // 不像示例的句子直接交白卷 `{"fields":[]}`。三示例把三种形态都摆出来，
 // 才不会锚定到某一类。这是 1.7b 的能力边界，不是提示词没调好 ——
 // 无示例那一行同样说明「去掉示例」并不等于「去掉锚定」。
-//
-// 另外两条实测约束（都是踩出来的）：
-//
-//  1. **不能用 <record> 之外的裸文本**：无标签时实测 0 字段。
-//  2. **不能写「批次号是主语，不要单独列成字段」这类"负向指令"**：
-//     实测加上这条规则后，同一条记录从 4 个字段变成 0 个 —— 模型把
-//     「值班手册第4版」也当成批次号相关而一并丢弃。1.7b 处理不了
-//     「不要做 X」这种否定式约束，改成只给正例（示例里就没有批次号字段）。
-//     主语锚定由 Split() 在 Go 侧做，不靠提示词约束模型。
 const promptTemplate = `把下面的记录拆成字段，输出 JSON。
 
 规则：
@@ -144,10 +122,6 @@ func NewExtractor(gen generation.Provider, subjectFrom func(string) string) *Ext
 }
 
 // defaultSubject 从记录里取批次号作主语（如「第183批」）。
-//
-// 为什么必须有主语：规则拆分实测 0/20 —— 拆开后「第183批」和
-// 「值班手册第4版」是两个互不相关的实体，图中无边可循，答案就丢了。
-// 主语是把这个绑定显式建成边的锚。
 func defaultSubject(record string) string {
 	// 取最靠前的「第N批」或「第N/M批」形态。
 	//
@@ -205,10 +179,6 @@ func (e *Extractor) Split(ctx context.Context, record string) ([]memory.Triple, 
 	if err != nil {
 		// ★ 错误里必须带上原始响应。
 		//
-		// 实测故障（生产蒸馏 60 条 → 0 字段，837 秒）：判定标准只显示
-		// 「零字段 60 条」，看不出是数据没得拆还是模型返回了垃圾。
-		// 而根因是 ollama schema 污染 —— 模型返回
-		//   {"fields":[{"name":"text","value":"commit f91b27a…"}]}
 		// 这种「字段名=字段类型、值=整句」的垃圾，被三道闸门全拦掉。
 		//
 		// ★ **判定标准能显示 0，是因为它只看得到 0。**
@@ -262,7 +232,7 @@ func (e *Extractor) Split(ctx context.Context, record string) ([]memory.Triple, 
 		// 自环过滤：主语已在三元组的位置，字段名等于主语则这条没有新信息。
 		//
 		// 提示词里写「批次号是主语，不要单独列成字段」会让 1.7b 把**所有**
-		// 字段都当成批次号相关而丢弃（实测 4 字段 → 0 字段），所以那条
+		// 字段都当成批次号相关而丢弃，所以那条
 		// 负向指令已从提示词移除；代价就是它会把批次号也拆成字段。
 		// 过滤放在 Go 侧，不依赖模型听懂否定指令。
 		if name == owner.Name || f.Value == owner.Name {
@@ -289,11 +259,6 @@ func parseFields(text string) ([]Field, error) {
 	return envelope.Fields, nil
 }
 
-// dimensionAliases 把实测出现的同义异名归一到受控词表。
-//
-// 不归一的后果是建不了边：实测同一含义出现「停机」/「停机时间」两种命名，
-// 跨记录查询时两种都要查，且边连不上。
-//
 // 加词时的判定标准：这个说法在真实语料里出现过，且确实是同一含义。
 // 归一失败保持原名（不丢弃）—— 丢弃会丢信息。
 var dimensionAliases = map[string]string{

@@ -2,12 +2,11 @@ package mainagent
 
 // extslot_graph.go —— 主 agent 交给内核的**图记忆工具**（docs §6.4）。
 //
-// ## 设计（用户裁定 2026-11-20）
+// ## 设计
 //
 // 主 agent 在 Initialize 里注册**两个普通工具**：
 //
-//	graph_recall  {keywords, depth}  → map
-//	graph_commit  {triples}          → map
+// graph_recall  {keywords, depth}  → map
 //
 // 它们是**给 agent 调的 tool**，与 `output_send__*`、`stablemem_*` 完全同类：
 // 出现在工具表里、模型自己决定调用、走同一条执行链（`RunToolBatch` →
@@ -18,7 +17,7 @@ package mainagent
 // 收到调用时把**调用方身份**（`ToolCtx.Host`）取出来，由闭包自己决定：
 //
 //	读（graph_recall）  所有 agent 都可以（只读，不改变任何数据）
-//	写（graph_commit）  落进主库，但**按调用方打归属标记**（sessionID）
+//	写  落进主库，但**按调用方打归属标记**（sessionID）
 //	                    —— 于是谁能写什么可审计、可过滤，而子 agent
 //	                    不需要、也不可能拿到库句柄
 //
@@ -138,8 +137,6 @@ func (m *Module) graphRecall(c registry.ToolCtx, args map[string]interface{}) st
 	return string(b)
 }
 
-// graphCommit 是 `graph_commit` 的实现。
-//
 // ★ 隔离在这里实现：写入**按调用方打归属标记**（sessionID）。
 //
 //	主库只有一份（数据落在主 agent 这边），但"这条是谁写的"永远可查，

@@ -1,11 +1,6 @@
 package mainagent
 
-// 内核自身声明的系统提示词段（2026-11-04 统一到 promptsec）。
-//
-// ## 用户裁定
-//
-// > 同时把现在内核所有 systemprompt 的相关注入都接入到这个统一的
-// > systemprompt 管理器上。
+// 内核自身声明的系统提示词段。
 //
 // 在此之前的形态是两套并存：
 //
@@ -28,9 +23,6 @@ package mainagent
 // 不能预先存进共享注册表。所以内核走"当轮临时渲染"：
 //
 //	kernelSections(a, memContext)  →  当轮快照  →  与注册表合并  →  渲染
-//
-// ★ 合并时**不写回**共享注册表：注册表是插件声明的家，内核的每轮快照
-// 写进去会让它无限增长（每个 agent 一份），且下一轮读到上一轮的陈旧块。
 
 import (
 	"sort"
@@ -74,8 +66,6 @@ type kernelSection struct {
 	content string
 }
 
-// kernelSections 按**当前实例状态**算出内核本轮要注入的段。
-//
 // 顺序由 order 决定，与函数体里的书写顺序无关 —— 这是本次统一的要点：
 // 调整提示词结构变成调常量，而不是挪代码块。
 func (m *Module) kernelSections(memContext string) []kernelSection {
@@ -95,8 +85,6 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 		})
 	}
 
-	// 人格卡：同样展开版本占位符（人格里写死版本号会随发版说谎 ——
-	// 实测线上人格卡写 v1.0.3，内核早已 1.3.x）。
 	if m.st.personality != nil {
 		if pp := m.st.personality.InjectPrompt(); pp != "" {
 			out = append(out, kernelSection{
@@ -117,10 +105,6 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 	//
 	// 它讲的是内核真实执行语义（哪些内容在哪一层、何时进上下文、哪个工具
 	// 会做什么），不是工具用法 —— 工具用法归各 ToolDef.Description。
-	//
-	// 为什么必须有：此前系统提示词从未解释 L1/L2/L3，agent 只能从工具名猜。
-	// 生产日志实测：agent 几乎从不调 coldcontext_query，即使调了也只看返回值、
-	// 不知道原文已被回填到对话时序。
 	//
 	// ★ 但有一件事必须说：coldcontext_query 会把历史事件**插回时序**，
 	//   而不是返回摘要 —— 这与模型对"检索工具"的默认预期相反，不说就误用。
@@ -168,15 +152,12 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 		})
 	}
 
-	// seq 的触发条件**刻意不写在这里**（用户裁定：seq 知识应在 skill 中）。
+	// seq 的触发条件**刻意不写在这里**。
 	//
 	// 一度加过【加速序列】块，理由是"skill 索引只给一行摘要，模型不知道何时该用"。
 	// 那个理由站不住：插件声明的技能索引已明确要求"准备调用某个插件的工具时
 	// 先看同名技能"，seq 的"什么时候用"写在 skill 正文里会被这条规则正确带到
 	// 模型面前。再加一块提示词 = 同一件事记两处，且必然漂移。
-	//
-	// 副作用证据：加块后 相关行为 报 2022 > 2000。
-	// 那个超限**本身就是信号** —— 该去掉的是内容，不是调高上限。
 
 	// 首启人格门禁（跨通道唯一闸口）：人格未确认时要求模型主动询问用户。
 	// 系统提示词每轮重建，因此 WebUI / QQ / CLI / ACP / 邮件等所有通道都会
@@ -198,13 +179,8 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 }
 
 // kernelOutputRules 是【Output rules】的正文。
-//
-// 单独成函数只为了让 kernelSections 保持可读；渲染结果与原先逐字一致。
 func kernelOutputRules() string {
 	var b strings.Builder
-	// ★ 这一句是本段最重要的：用户明确要求「必须显式调用 outputch 才会输出给用户」。
-	// 模型最常见的错误不是不会调工具，而是**以为返回文本就等于回复了** ——
-	// 异步通道下那等于自言自语（用户永远收不到）。
 	_, _ = b.WriteString("[Output rules]\n")
 	_, _ = b.WriteString("**Content reaches the user only when you explicitly call `output_send__{channel}`.** " +
 		"Returning plain text only speaks inside this reasoning step; the user cannot see it - except on the synchronous channels described below.\n")
@@ -212,12 +188,8 @@ func kernelOutputRules() string {
 	_, _ = b.WriteString("- Sync channels (webui / cli / terminal): return plain text. **The only exception.**\n")
 	_, _ = b.WriteString("- Async channels (qq / wechat / groups): call output_send__{channel} with the right user_id or group_id.\n")
 	_, _ = b.WriteString("- One call may send several messages: pass an array as payload. Unclear how to send? output_send__{channel}_help.\n")
-	// ❗这里**不得**限制"一轮只能发一次"。设计上输出是 agent 的**主动调用**：
-	// 收到一次输入后，可以往**任意（已授权的）通道**发**任意多次**（分段播报、
-	// 先回执后结论、同时通知多个通道都合法）。此前这里写着"每轮对话通常只需
-	// 调用一次 output_send" —— 那是一条**凭空的限制**，会让模型自己收起合理
-	// 的多次输出。真正需要提醒的只有两件事：单条长度上限（超长拆成完整段落）
-	// 与"别反复重发完全相同的内容"（自律，不是判定标准）。
+	// ❗这里**不得**限制"一轮只能发一次"。
+	// 设计上输出是 agent 的**主动调用**：收到一次输入后，可以往**任意（已授权的）通道**发**任意多次**（分段播报、先回执后结论、同时通知多个通道都合法）。
 	_, _ = b.WriteString("- **You choose how many outputs and which channels.** **No \"one output per turn\" limit.** Keep messages whole; don't resend identical content.\n")
 	_, _ = b.WriteString("- Multi-step work: acknowledge on the current channel **first**, then run the real tools. An acknowledgement is not completion - finish and report.")
 	return b.String()

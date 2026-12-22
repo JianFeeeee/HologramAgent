@@ -17,7 +17,6 @@ import (
 //
 //  2. **字段级描述符消除 lost update**。只改 FinalText 的插件不触碰
 //     ToolResults 的描述符，故不存在"只读插件把旧快照写回覆盖他人改写"
-//     （今日副本模型实测 35.8~36.8% 丢失，§8.4）。
 //
 //  3. **全部 16 个字段可见**。今日经 C ABI 只下发 10 个字段，外部插件永远
 //     看不到 ContextMsgs/ReasoningContent/TokenUsage/Memory/Extra/Errors（§8.3）；
@@ -363,7 +362,6 @@ func (s *Segment) ReadInto(sc *pubsdk.StageContext) error {
 //
 // **这是消除 lost update 的关键**：只读插件的 dirty 集为空 → 零写入 →
 // 不可能覆盖其他插件的改写。对比今日副本模型无条件回传 10 个字段的行为
-// （§8.4 实测 35.8~36.8% 丢失，现网量级百分之几的脏数据进 LLM）。
 //
 // 返回实际写回的字段数，便于诊断与测试断言。
 func (s *Segment) WriteDirty(sc *pubsdk.StageContext, base *Snapshot) (int, error) {
@@ -451,11 +449,6 @@ func (s *Segment) WriteDirty(sc *pubsdk.StageContext, base *Snapshot) (int, erro
 }
 
 // Snapshot 是 handler 运行前的字段快照，用于计算脏字段。
-//
-// ❗ 必须存**序列化后的字符串**而非 Go 值：StageContext 的切片字段与
-// 调用方共享底层数组，handler 原地改元素（sc.ToolResults[0].Result = x）
-// 时直接持有的 Go 值快照会跟着变，脏字段计算失效——这个坑在 C ABI 侧
-// 修 11.3 时已经踩过一次（见 SDK 仓 （无自动守护，靠 review） 的注释）。
 type Snapshot struct {
 	strs        map[stageField]string
 	jsons       map[stageField]string

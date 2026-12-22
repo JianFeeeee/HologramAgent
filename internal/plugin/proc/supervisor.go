@@ -13,14 +13,9 @@ import (
 //
 // 为什么必须有它，而不是让每个 Plugin 各自管好自己的 Process：
 //
-//  1. **没有台账就没有"全部子进程"这个概念**。内核关停时只能遍历 registry 的
-//     插件表逐个 Stop，而 registry 表是按插件名索引的——握手失败、Start 中途
-//     出错、或刚 spawn 还没进表就崩了的进程，registry 根本不知道它们存在，
-//     那些进程会变成孤儿（ppid=1）继续跑，还持有共享段映射。
-//  2. **诊断面缺失**。此前 `/api/manager/status` 之类的接口拿不到"实跑几个子进程、
-//     各自 PID 多少、活了多久、崩过几次"，运维只能 ps | grep。
-//  3. **收割保证**。每个 Process 自带一根 waitLoop 立即 wait4(2)，Supervisor
-//     只负责登记/注销与聚合视图；两者配合才能做到"进程一死内核立刻知道"。
+// 1. **没有台账就没有"全部子进程"这个概念**。
+// 内核关停时只能遍历 registry 的插件表逐个 Stop，而 registry 表是按插件名索引的——握手失败、Start 中途出错、或刚 spawn 还没进表就崩了的进程，registry 根本不知道它们存在，那些进程会变成孤儿（ppid=1）继续跑，还持有共享段映射。
+// 2. **诊断面缺失**。
 //
 // 生命周期：Spawn 成功握手后 track，Process.markExited 里 untrack。
 type Supervisor struct {

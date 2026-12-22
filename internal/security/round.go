@@ -2,7 +2,7 @@ package security
 
 // 轮次上下文（RoundContext）：**security 对外的输入接入点**。
 //
-// ## 为什么需要这一层（2026-10-31 收敛）
+// ## 为什么需要这一层
 //
 // 收敛前的形态：security 只暴露细粒度判定原语（`CheckTool` / `CheckToolFor` /
 // `ActivateProfile`），于是**每个消费方都得自己理解策略语义**：
@@ -13,7 +13,6 @@ package security
 //	    a.security.ActivateProfile(name, 0)               // 再告诉 security
 //	    if a.parentID != "" {                             // 自己判断走哪条链
 //	        return a.security.CheckToolFor(Principal{Kind: "resident"}, tool)
-//	    }
 //	    return a.security.CheckTool(tool)
 //
 // 三个问题全出在这段：
@@ -33,10 +32,6 @@ package security
 //	events.Bus.Publish → Guard.AllowPublish(Publisher, EventType) → 判定在 guard 内
 //
 // ## 生命周期
-//
-//	rc, err := rt.BeginRound(RoundInput{...})   // 输入到达
-//	defer rc.End()                              // 轮次结束（归位，防跨轮泄漏）
-//	rc.CheckTool(name)                          // 本轮的判定（只含本轮的档位/主体）
 //
 // `End` 必须调：档位在 `Runtime` 上是**进程级状态**，不归位就会泄漏到下一轮
 // （guest 的收窄误伤后续输入；方向相反就是提权）。
@@ -58,24 +53,14 @@ import (
 const profileKey = "security_profile"
 
 // Round 是一轮的策略上下文句柄。
-//
-// 它把「本轮生效的档位」与「本轮的主体」绑在一起，使判定成为**纯函数式**的
-// 一次调用，调用方不再需要知道任何组合规则。
 type Round struct {
 	rt *Runtime
-	// scope 是**该 agent 独有的**策略执行视图（2026-10-31 起的正路）。
-	//
-	// 为 nil 表示走旧的进程级单例路径（Round.End 会恢复 Runtime.active）。
+	// scope 是**该 agent 独有的**策略执行视图。
 	scope *AgentScope
 	// principal 是 security **自己判定**出来的主体（不是调用方声明的）。
 	principal Principal
-	// profile 是本轮生效的档位名（空 = 未使用档位）。
-	profile string
+	profile   string
 	// restored 仅在 scope == nil 时使用：记录进程级 active 的进入值。
-	//
-	// ★ 为什么旧的进程级路径要"恢复"而不是"清空"：那时多个 agent
-	// 共享一个 active，清空会把别处正在用的档抹掉。per-agent 视图
-	// 没有这个问题（每个 agent 自己一份），所以走 scope 时直接清 session。
 	restored string
 	ended    bool
 }
@@ -84,19 +69,15 @@ type Round struct {
 //
 // ## 什么时候用它
 //
-// 工具执行链（`executeToolCallInner`）只持有执行体身份（id + 有无父），
-// 不持有本轮句柄。此时由 security **自己**从事实推出主体类别，
-// 而不是让调用方声明 `Kind` —— 后者是提权口子。
+// 此时由 security **自己**从事实推出主体类别，而不是让调用方声明 `Kind` —— 后者是提权口子。
 //
 // 与 `BeginRound` + `Round.CheckTool` 的区别：
 //
-//	BeginRound 路线  —— 带档位（本轮激活的 profile 参与判定）
+//	BeginRound 路线  —— 带档位
 //	本函数         —— 不带档位处理，只看全局策略 + 主体策略
 //
-// ★ 为什么不用把档位也算进来：档位是**输入**携带的（`security_profile`），
-// 它属于某一轮的事实。工具执行链上没有轮次上下文，硬塞一个“进程当前档”
-// 才是不对的（那正是收敛前 `ActivateProfile` 全局单例的毛病）。
-// 真正的修法是让执行链拿到本轮句柄 —— 见 future-plan。
+// ★ 为什么不用把档位也算进来：档位是**输入**携带的（`security_profile`），它属于某一轮的事实。
+// 工具执行链上没有轮次上下文，硬塞一个“进程当前档”才是不对的（那正是收敛前 `ActivateProfile` 全局单例的毛病）。
 func (r *Runtime) CheckToolForAgent(agentID string, isChild bool, tool string) Decision {
 	if r == nil {
 		return allowed()
@@ -111,7 +92,7 @@ func (r *Runtime) CheckToolForAgent(agentID string, isChild bool, tool string) D
 //
 //	① 判定主体类别（据 AgentID + IsChild，不信调用方声明）
 //	② 从原始 Payload 解析 `security_profile`
-//	③ 激活档位（未声明/拼错时**响亮降级**，不静默沿用上一轮的档）
+//	③ 激活档位
 //
 // 返回的 `Round` 必须 `End()`（defer 即可）。
 //
@@ -123,10 +104,6 @@ func (r *Runtime) BeginRound(in RoundInput) (*Round, error) {
 		return &Round{}, nil // 未装配 security：零成本句柄
 	}
 	// ★ 正路：per-agent 视图（每个 agent 一份 session 档，互不干扰）。
-	//
-	// 2026-10-31 用户裁定「每个 agent 一个，分为 sessionProfile 和
-	// longtimeProfile」后，这里的档位状态落在 `AgentScope` 上，
-	// 不再写进程级 `Runtime.active`。
 	sc := r.ForAgent(in.AgentID, in.IsChild)
 	return sc.BeginRound(in)
 }
@@ -169,7 +146,6 @@ func (r *Runtime) classifyPrincipal(in RoundInput) Principal {
 	return p
 }
 
-// Principal 返回本轮的主体（security 判定出的，只读）。
 func (rc *Round) Principal() Principal {
 	if rc == nil {
 		return Principal{}
@@ -177,10 +153,6 @@ func (rc *Round) Principal() Principal {
 	return rc.principal
 }
 
-// EffectiveProfile 返回本轮**实际生效**的档位名。
-//
-// per-agent 视图下它是 `session > longtime > 空` 的结果；
-// 旧路径下等于 Round.Profile()。
 func (rc *Round) EffectiveProfile() string {
 	if rc == nil {
 		return ""
@@ -191,7 +163,6 @@ func (rc *Round) EffectiveProfile() string {
 	return rc.profile
 }
 
-// Profile 返回本轮生效的档位名（空 = 未使用档位）。
 func (rc *Round) Profile() string {
 	if rc == nil {
 		return ""
@@ -199,8 +170,6 @@ func (rc *Round) Profile() string {
 	return rc.profile
 }
 
-// CheckTool 判定本轮的某个工具是否可用。
-//
 // 这就是工具执行链**唯一**需要的调用：调用方不再需要知道
 // “我是父还是子、该走 CheckTool 还是 CheckToolFor”。
 func (rc *Round) CheckTool(name string) Decision {
@@ -211,12 +180,9 @@ func (rc *Round) CheckTool(name string) Decision {
 	if rc.scope != nil {
 		return rc.rt.checkToolWithProfile(rc.principal, rc.scope.EffectiveProfile(), name)
 	}
-	// 旧路径：进程级档位。
 	return rc.rt.checkToolWithProfile(rc.principal, rc.rt.ActiveProfile(), name)
 }
 
-// End 结束本轮：恢复进入前的档位。
-//
 // 幂等：重复调用无副作用（defer + 显式调用并存是安全的）。
 func (rc *Round) End() {
 	if rc == nil || rc.ended {
@@ -225,13 +191,11 @@ func (rc *Round) End() {
 	rc.ended = true
 
 	// per-agent 视图：只清**自己的** session 档，longtime 档保留
-	//（它是该 agent 的生命状态，不是本轮事实）。
 	if rc.scope != nil {
 		rc.scope.clearSession()
 		return
 	}
 
-	// 旧的进程级路径：恢复进入前的值（那时多个 agent 共享一个 active）。
 	if rc.rt == nil || rc.rt.active == nil {
 		return
 	}
@@ -271,22 +235,11 @@ func (r *Runtime) classifyScopePrincipal(agentID string, isChild bool) Principal
 	return r.classifyPrincipal(RoundInput{AgentID: agentID, IsChild: isChild})
 }
 
-// CheckContent 审查本轮的一段文本，返回命中（**纯标记，不阻断**）。
-//
-// ## 与 ScanContent 的分工（2026-11-02 接入）
-//
-//	ScanContent(ins, text)          —— 无轮次上下文时的入口（读进程级档位）
-//	Round.CheckContent(ins, text)   —— 正路：用**本轮档位**（session > longtime）
-//
-// 与 CheckTool 完全对称：调用方不再需要问“本轮档位是什么”。
+// ## 与 ScanContent 的分工
 //
 // ★ 为什么不能让调用方自己取 EffectiveProfile() 再传给 ScanContentFor：
 //
-//	那是把「本轮该用哪个档位」这条策略语义又交回调用方手里 ——
-//	正是 §1.1 收敛掉的形态（agent 曾经自己抠 security_profile 字段）。
-//	档位是 security 的协议，解析与使用都必须留在 security 内部。
-//
-// ## 语义：标记，不阻断（用户裁定 2026-11-02）
+// ## 语义：标记，不阻断
 //
 // 敏感词是**插件按自己通道声明**的（Profile.SensitiveWords），不是部署方的
 // 全局红线；词表难免偏宽（"内部代号"在正常对话里也可能出现），
@@ -306,7 +259,7 @@ func (rc *Round) CheckContent(ins Inspection, text string) ([]Finding, bool) {
 		name = rc.rt.ActiveProfile()
 	}
 	// 工具名从 Inspection 自取：工具结果路径会把 Tool 填好，
-	// 档位可为该工具单独追加敏感词（用户裁定 2026-11-03）。
+	// 档位可为该工具单独追加敏感词。
 	findings, blocked, reason := rc.rt.ScanContentForTool(ins, text, name, ins.Tool)
 	if blocked && reason != "" {
 		// reason 已由 security 脱敏（不含命中原文），可直接进日志。

@@ -4,7 +4,6 @@
 // Qwen3-VL weights this package already uses for embeddings.
 //
 // 一份权重，两种模式
-// ------------------
 // 向量（高频，检索时）：TokenEmbedding.onnx + Transformer.onnx（末 token 池化）
 // 生成（低频，蒸馏时）：TokenEmbedding.onnx + SequenceWithHead.onnx（tied head）
 //
@@ -13,18 +12,9 @@
 // `generation` 段声明了这个能力，Open 时据此判断模型目录是否可用作生成。
 //
 // tied lm_head：零新增权重
-// ----------------------
 // Qwen3-VL 的 tie_word_embeddings=True，输出层就是 embed_tokens 转置
-// （实测 safetensors 里 625 个张量没有独立 lm_head）。embed_tokens 已在
+// 。embed_tokens 已在
 // TokenEmbedding.onnx 里，因此输出层不需要另一份权重。
-//
-// 没有 KV cache
-// -------------
-// 自回归解码若每步全量前向是 O(N²)。拆分任务的输出极短（实测 3~7 行，
-// N≈200），且蒸馏是定时低频任务，不是检索热路径。为此引入 KV cache
-// 状态机会让实现复杂度翻倍，收益只在这条低频路径上。
-//
-// 若生成侧将来进入热路径，先实测 O(N²) 的实际延迟再决定。
 package qwen3vlgen
 
 import (
@@ -140,8 +130,6 @@ func New(modelDir string) (*Generator, error) {
 	}, nil
 }
 
-// Generate 跑一次自回归解码。
-//
 // 文本侧走纯文本输入：生成蒸馏拆分的输入永远是文本（对话记录），不进
 // 视觉塔 —— 那条路的 DeepStack 相加是为视觉 token 准备的，纯文本时三项全零。
 func (g *Generator) Generate(ctx context.Context, req generation.Request) (generation.Response, error) {

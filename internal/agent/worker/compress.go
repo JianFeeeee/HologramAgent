@@ -6,18 +6,6 @@ package worker
 //
 //	rt     滑窗整组丢弃   —— 通话现场：最早的话已经说完，丢了不影响下一句
 //	worker 折叠中段       —— 任务执行体：中段是"我已经做过什么"
-//
-// worker 的模型需要知道"哪些活已经干过"，否则会重复劳动（实测形态：
-// 同一个文件被改两遍、同一个查询发了三次）。所以中段不能丢，要**折成一句
-// 可读的说明**：告诉模型"这里原本有多少轮工具调用，被折叠了"。
-//
-// # 边界纪律（与 rt 共享的三条）
-//
-//	① 首尾永不裁：system 是身份与规则，末条是本轮要回答的东西
-//	② 配对不可拆：assistant(tool_calls) 与它的 tool 结果必须同进同出
-//	   （切开会让上游直接 400："tool message without preceding tool_calls"）
-//	③ 折不动就原样交回：单条自己就超窗时任何折叠都救不了，让上游如实报超页
-//	   比伪造一个"已压缩"的假象好
 
 import (
 	"fmt"
@@ -57,7 +45,7 @@ func compressWorkerContext(msgs []agentAPI.Message, window int) []agentAPI.Messa
 	}
 
 	// ★ start = keepFrom-1：把边界前那一条一起留下。
-	//   写成 `start := keepFrom` 会在 keepFrom 处反复得零成本 ⇒ 死循环（实测 600s 超时）。
+	//   写成 `start := keepFrom` 会在 keepFrom 处反复得零成本 ⇒ 死循环。
 	start := keepFrom - 1
 	// 配对纪律：**注记后面不能紧跟 tool**（它的 assistant(tool_calls) 会被折掉，
 	// 上游直接 400）。所以边界要一直回退到不是 tool 的位置。
@@ -121,7 +109,7 @@ func estimateArgs(args map[string]interface{}) int {
 //
 // ★ 为什么用帧而不是让基座传消息：帧是**类型内部的数据结构**
 //
-//	（用户裁定 docs §0.3）。worker 的"历史"就是循环里的那份 msgs，
+//	。worker 的"历史"就是循环里的那份 msgs，
 //	只有它自己知道该在哪裁。
 type workerFrame struct {
 	msgs   []agentAPI.Message
@@ -131,8 +119,6 @@ type workerFrame struct {
 // workerOverflow 是 worker 的超页处置（折叠中段）。
 //
 // ★ 与 rt 的差别：rt 滑窗整组丢弃（通话现场），worker 折叠中段
-//
-//	（任务执行体 —— "我做过什么"丢了会重复劳动，实测同一文件改两遍）。
 //
 // handled=false 是**明确的语义**：折不动（单条自己就超窗）⇒ 让上游如实
 // 报超页，而不是伪造一个"已压缩"的假象。

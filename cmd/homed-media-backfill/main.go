@@ -1,22 +1,10 @@
 // Command homed-media-backfill 把存量媒体字节从旧 CAS 回填进块自身的 data 列。
 //
-// 背景
-// ----
-// media.Store/CAS 淘汰后，媒体字节成为块自己的负载（memory_blocks.data）。
-// 但存量库里 data 为空、payload_digest 仍指向 CAS 的 blob —— 必须一次性
-// 把字节搬进块，否则 CAS 目录一删，BlockData 就取不到字节（图永久丢失）。
-//
-// ★ 本命令**不 import internal/memory/media**：那个包正是要删掉的。
-//
-//	迁移工具只读**冻结的历史格式**：blobs/<digest[:2]>/<digest[2:]>。
-//	依赖待删代码的迁移工具会在删包那一刻失效 —— 迁移必须比被迁移的东西活得久。
-//
 // 存量事实（生产 /home/newqqagent/memory）：
 //   - graph.db 有 112 个媒体块，引 106 个唯一 digest
 //   - blobs 87M，112/112 digest 命中
 //
 // 安全设计（与 homed-graph-migrate 同款）
-// --------------------------------------
 //  1. 默认只报告（-apply 才真回填）。
 //  2. 单事务、全成功或全回滚。幂等：只处理 data 为空且 payload_digest 非空的块。
 //  3. 迁移前自动快照 graph.db 到 <db>.bak-<时间戳>。

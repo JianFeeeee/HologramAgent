@@ -78,11 +78,7 @@ func (s *scope) filterTree(t *TreeView) {
 		kept = append(kept, *c)
 	}
 	t.Children = kept
-	// 根下直接挂载的条目：范围非空时不可见（allows("") == false）
-	// 根下直接挂载的条目：范围非空时不可见（allows("") == false）。
-	// 只在**本节点自己**这么做，不能对子树也做 —— 子树节点自己挂的条目
-	// 属于该分类，在范围内，必须保留（我第一版无差别清空，
-	// 结果整棵树只剩空壳节点：item_count 全 0，条目名一个都不剩）。
+	// 根下直接挂载的条目：范围非空时不可见（allows("") == false）根下直接挂载的条目：范围非空时不可见（allows("") == false）。
 	if s.allows(t.Path) {
 		// 保留本节点的条目
 	} else {

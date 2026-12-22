@@ -22,10 +22,5 @@ type ToolDefinition struct {
 	Timeout string
 }
 
-// ★ `ToolHost` 接口已删（2026-11-30）。
-//
-// 它唯一的消费者是 `device.Runtime`（"内核把数据面推给 agent"那个方向的
-// 产物），而那个类型本身已删 —— 于是这个接口变成"零消费者契约"。
-//
 // 基座的方法 **保留**（`ToolDefinitions` / `ExecuteTool` 是真实行为，
 // 有自己的判定标准），只是不再以一个没人实现的接口形式存在。

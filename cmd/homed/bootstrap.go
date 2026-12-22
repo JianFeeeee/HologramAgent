@@ -37,9 +37,6 @@ import (
 // `[agent]`），定位能力并不缺。
 //
 // 而它也不便宜：`log.Lshortfile` 在**每一次** log 调用里做一次 runtime.Caller。
-//
-// 为什么保留开关而不是删掉：排查插件/装配问题时，同名文件（多个插件都有自己的
-// plugin.go）靠行号才能区分。部署方临时 `HOMED_LOG_SOURCE=1` 重启即可。
 const logSourceEnv = "HOMED_LOG_SOURCE"
 
 // logFlags 返回日志前缀标志位（抽出来便于判定标准直接验，不必真去建目录/开文件）。
@@ -112,25 +109,15 @@ type memoryStack struct {
 	distiller *pipeline.Distiller
 }
 
-// ★ 原来的 `loadPlugins` 是死代码（0 调用），已删（2026-12-04）。
-//   插件真正由 plugin-host 模块在 KernelComplete 后经 LoadSkipping 拉起，
-//   见 internal/kernelmod/pluginhost/mod.go 的 loadRest。
-//   "写了个加载函数但没人调" 正是本仓第一类缺陷形态，删掉比留着好。
-
 // startAgentRuntime 起日志管理、启动 agent，返回逆序关停的 cleanup。
 //
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
 //
-// ★ 2026-11-04 删掉了这里的"技能索引接线"（原 5 行）。
-//
 // 那 5 行是「内核能力靠启动代码手工接给根 agent」的典型：skillmgr 实现了
 // agentCore.SkillIndexProvider，main 在插件加载后 type-assert 它、再塞进
 // 根 agent 的字段。于是 rtchild、驻留子各自构造时都得记得再传一遍 ——
 // 漏传不报错、不崩，只是那个 agent 的提示词里一条 skill 都没有。
-//
-// 生产症状：A2A 分诊助手（驻留子）不知道 cmd 插件要先 plugin_start，
-// 拿 terminal_create 当一次性命令执行器，一条命令开一个终端。
 //
 // 现在系统提示词段是**插件声明式**的（sdk.SystemPromptAPI）：插件声明进
 // 内核级注册表（KernelState.PromptSections），任何 agent 每轮重建提示词时
@@ -141,10 +128,6 @@ func startAgentRuntime(cfgReg *internalConfig.ConfigRegistry, pluginReg *plugin.
 	// 日志管理：层级压缩 + 保留策略（常驻消费者，由内核循环推动）。
 	logManager := logpkg.NewManager(logDir, cfgReg)
 	go logManager.Start(ctx)
-
-	// ★ agent.Start() 不在这里：它是**运行期**起点，由 startRuntime 调用
-	//   （用户裁定「装配是装配，事件循环是事件循环」）。
-	//   本函数原本把"启动 agent"混在"装配收尾"里，那正是要消除的形态。
 
 	return func() {
 		// 与原 main 的两个 defer 同序（LIFO）：先停 agent，再停日志管理。
@@ -234,20 +217,18 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 	writeHB := func() {
 		// ★ 若有待发的控制指令，**整文件重写**（保留 t= 行 + cmd= 行）。
 		//
-		// 为什么不能继续 append：guard 消费指令后会重写文件清除 cmd 行；
-		// 若这里仍 append，历史 cmd 行会越积越多（每次读到的还是第一条）。
-		// 无指令时保持原来的 append 语义（历史行为不变，只刷 mtime）。
+		// 为什么不能继续 append：guard 消费指令后会重写文件清除 cmd 行；若这里仍 append，历史 cmd 行会越积越多（每次读到的还是第一条）。
 		if content := nextHeartbeatWrite(hbPath, time.Now().Unix()); content != "" {
 			if err := os.WriteFile(hbPath, []byte(content), 0644); err == nil {
 				return
 			}
 		}
-		// ★ 心跳文件必须**滚动**，不能无限 append（2026-10-17 实测：14.6MB）。
+		// ★ 心跳文件必须**滚动**，不能无限 append。
 		//
 		// heartbeat 的唯一职责是让 guard 看到 mtime 变新（见下面的注释）。
 		// 历史行**没有任何读者** —— 唯一读内容的是 consumeHeartbeatCmd，
 		// 而它只关心 cmd= 行。所以累加历史行纯属浪费：
-		//   · 每 5s 12 字节 ⇒ 约 70 天长到 14.6MB（生产实测就是这个量级）
+		//   · 每 5s 12 字节 ⇒ 约 70 天长到 14.6MB
 		//   · consumeHeartbeatCmd 要 ReadFile 整个文件 ⇒ 白白读 14.6MB
 		//   · 长期跑下去还会一直涨（磁盘与读取成本都随天数线性增长）
 		//
@@ -266,7 +247,6 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 	// 停机 >heartbeatTimeout 后重启时，文件 mtime 停在上一代 worker（已过期）；
 	// 若首次写是异步的，它可能与重型初始化（多模态空间/知识库重建，冷启动
 	// 5–8s）竞争调度，迟迟不落盘 —— guard 的 ticker 先到、拿旧 mtime 判 stale。
-	// （2026-10-12 生产部署实测：6 连杀 + failback 降级。）
 	// 同步首写保证：main() 继续往下做任何慢事之前，mtime 已经是新的。
 	writeHB()
 	hbStop := make(chan struct{})
@@ -285,7 +265,7 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 		}
 	}()
 
-	// ★★ 必须幂等（2026-10-17 实测 panic：close of closed channel）。
+	// ★★ 必须幂等。
 	//
 	// 调用点有**两处**：
 	//   · main.go:70  `defer stopHeartbeatEarly()`
@@ -297,14 +277,7 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 	//     main.startHeartbeat.func3()  bootstrap.go:259
 	//     main.main()                  main.go:293
 	//
-	// 而且它发生在**退出路径**上：进程已经做完清理工作，
-	// 却在最后一步崩溃 ⇒ 退出码变成 2（panic），
-	// systemd/guard 会把它当成"异常退出"而不是"正常停止"，
-	// 进而触发不必要的重启/告警。实测：SIGTERM 后退出但日志尾部是 panic 栈。
-	//
-	// 修法：`sync.Once` 保护。stop 函数做成幂等是本仓退出路径的通用要求
-	// （它们往往既被 defer 调、又被显式调）。
-	// 用 safeclose 统一入口（本仓 close 纪律：见 internal/safeclose）。
+	// 而且它发生在**退出路径**上：进程已经做完清理工作，却在最后一步崩溃 ⇒ 退出码变成 2（panic），systemd/guard 会把它当成"异常退出"而不是"正常停止"，进而触发不必要的重启/告警。
 	return safeclose.SafeFunc(hbStop)
 }
 
@@ -337,17 +310,9 @@ func waitForShutdown(ctx context.Context, dataDir string, restartCh chan struct{
 	}
 	sup.Shutdown()
 
-	// ★★ 必须显式跑一次模块关闭，**不能只靠 defer**（2026-10-17 实测缺陷）。
+	// ★★ 必须显式跑一次模块关闭，**不能只靠 defer**。
 	//
-	// 两条退出路径原先**不对称**：
-	//   路径 A（SIGTERM）：return 到 main → defer ks.CloseAll() ✓
-	//   路径 B（exit 42）：下面的 os.Exit(42) **跳过所有 defer** ✗
-	//
-	// 而路径 B 是**每次热更新都走**的。后果是这些写者从不 flush：
-	//   · coldcontextStore.Stop()  → flush()     文档索引可能陈旧
-	//   · distiller.Stop() → flush()     待蒸馏规则丢失
-	//   · textMem.Stop()   → Close()     文本记忆未落盘
-	//   · luaVM/multimodal → 资源未释放（靠进程退出兜底）
+	// 而路径 B 是**每次热更新都走**的。
 	//
 	// ⇒ 显式调用（CloseAll 幂等：第二次执行时 Closers 已空，无副作用）。
 	stopKernelModules()
@@ -414,13 +379,6 @@ func parseFlags() options {
 	// 未来 worker 侧细化使用（当前仅透传记录）。空则用默认。
 	startupGrace := flag.String("startup-grace", "", "startup grace duration passed by guard (e.g. 180s)")
 	// --version：打印版本后退出，不启动任何模块。
-	//
-	// ★ 为 OTA 而加：升级前要能**问一个二进制它是什么版本**，否则只能先替换
-	//   再启动看日志——那时旧版本已经被覆盖了。有了它，OTA 可以在临时目录里
-	//   跑 `新homed --version` 做预检，不通过就不碰线上文件。
-	//
-	// 输出保持单行 key=value 形态，便于脚本解析（与 BuildTime/Commit 一起给，
-	// 因为"同一个版本号不同 commit"会让"升级成功但内容没变"难以察觉）。
 	showVersion := flag.Bool("version", false, "打印版本信息后退出（不启动内核）")
 	flag.Parse()
 	if *showVersion {

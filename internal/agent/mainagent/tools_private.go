@@ -1,6 +1,6 @@
 package mainagent
 
-// tools_private.go —— **本类型私有工具族**的归属声明（用户裁定 2026-11-19）。
+// tools_private.go —— **本类型私有工具族**的归属声明。
 //
 // ## 判定标准
 //
@@ -35,8 +35,6 @@ import (
 // privateToolPrefixes 是私有族的**前缀**（运行时展开成具体工具名声明）。
 //
 // ★ 前缀只用于"批量声明归属"，不用于执行分岔：分岔只查 `registry.OwnerOf(name)`。
-//
-//	所以前缀写错不会导致工具静默失效 —— 工具表里没有那个名字，模型看不到它。
 var privateToolPrefixes = []string{
 	"stablemem_",
 	"social_",

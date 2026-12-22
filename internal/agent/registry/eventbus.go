@@ -1,11 +1,6 @@
 package registry
 
-// eventbus.go —— **类型注册的 EventBus 入口**（用户裁定 2026-11-18）。
-//
-// ## 用户原话
-//
-// > 「注册子 agent 类型的接口只对内置插件暴露，内置插件通过 eventbus，
-// >    向 agent 基座（或者说是 agent 管理器）发布行为动态注册撤销新的 agent 类型」
+// eventbus.go —— **类型注册的 EventBus 入口**。
 //
 // ## 为什么载荷能携带真正的 Go 函数值（方案 B）
 //

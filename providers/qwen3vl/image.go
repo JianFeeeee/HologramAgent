@@ -35,9 +35,7 @@ const (
 
 // fitCanvas 把任意图片解码并转成固定 768×768 画布。
 //
-// 保持宽高比缩放并在中心补中性灰（归一化后约为 0）；直接强拉成正方形会
-// 破坏物体形状。已是 768×768 的输入不做插值，以便用跨语言冻结向量
-// 精确回归 patch 排列。
+// 保持宽高比缩放并在中心补中性灰（归一化后约为 0）；直接强拉成正方形会破坏物体形状。
 func fitCanvas(raw []byte) (*image.NRGBA, error) {
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -121,11 +119,6 @@ func preprocessImage(raw []byte) ([]float32, error) {
 
 // preprocessVideoFrames 把已按时间排序的帧转成 G 个时间组的视觉塔输入，
 // 返回 patch 张量与时间组数 G。
-//
-// 时间组 g 的两个时间槽依次取帧 2g 与 2g+1，这与处理器实测逐字节一致
-// （纯色与异色两组对照均 torch.equal 通过）；布局整体是
-// [G, blocks_h, blocks_w, merge_h, merge_w, c, temporal, patch_h, patch_w]，
-// 即图像排列以 grid_t 为最外层堆叠。
 //
 // 帧数为奇数时不补帧：只用得上的帧参与编码，多余的一帧被丢弃，
 // 以免用重复帧伪造时序——那会改变跨帧注意力看到的运动。

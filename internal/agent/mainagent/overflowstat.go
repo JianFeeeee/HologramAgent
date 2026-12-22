@@ -11,9 +11,8 @@ package mainagent
 //	Aborted    我裁不动、终止了几次
 //	Upstream   我收到几次上游的明确报告
 //
-// 这是策略的账，不是基座的事实。基座连"水位多少算超"都不知道，自然也无从
-// 记"我判了几次"。主 agent 的记忆整理/媒体/插件面在 I 批会整体搬进
-// `mainagent`，这份账本随之一起走 —— 所以现在就不该在基座里留它。
+// 这是策略的账，不是基座的事实。
+// 基座连"水位多少算超"都不知道，自然也无从记"我判了几次"。
 //
 // ## 并发
 //
@@ -119,6 +118,4 @@ func (l *OverflowLedger) Upstream() {
 var mainLedger = &OverflowLedger{}
 
 // ledgerFor 返回该 agent 的账本（当前单实例，故为进程内一份）。
-//
-// I 批把 mainState 搬进本包后，这里改成从 mainagent 自己的 state 取。
 func ledgerFor(*agent.Agent) *OverflowLedger { return mainLedger }

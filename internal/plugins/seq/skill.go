@@ -7,19 +7,11 @@ package seq
 // 写盘、幂等、事件通知、停用时清理——全部由内核统一处理
 // （internal/plugin/builtin_skill.go，挂载在 loadOne / StopPlugin / StopAll）。
 //
-// 第一版我让插件自己写盘 + 发事件，那是错的：
-//   · 每个内置插件都要重复实现一遍「释放/清理/幂等」
-//   · 更要命的是**禁用插件后 skill 还留着** —— 模型看得到 skill，
-//     点进去工具却不存在，只会拿到一连串"工具不存在"且无从知道原因
-//
 // 正确语义：skill 是插件能力的一部分，生命周期必须与插件同生共死。
 //
 // ## 为什么要有 skill（而不只靠 ToolDef.Description）
 //
-// skill 会被 skillmgr 汇总成索引注入系统提示词（buildSystemPrompt 的 skillIndex 段）：
-// 模型**每轮**都能看到"有这么个能力"的一行摘要。只写在 ToolDef.Description 里，
-// 模型不主动翻工具列表就看不到——这正是此前 seq 几乎不被使用的原因
-// （与 coldcontext_query 的历史教训同构：内核从没解释过 L1/L2/L3，agent 就只能靠猜）。
+// skill 会被 skillmgr 汇总成索引注入系统提示词（buildSystemPrompt 的 skillIndex 段）：模型**每轮**都能看到"有这么个能力"的一行摘要。
 
 const builtinSkillName = "seq-tools"
 

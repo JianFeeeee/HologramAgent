@@ -1,13 +1,6 @@
-// Package knowledgeplugin 是**知识库内部插件**（用户裁定 2026-11-18）。
+// Package knowledgeplugin 是**知识库内部插件**。
 //
 // ## 为什么它是插件，不是内核模块
-//
-// 用户原话：
-//
-//	「knowledge 不应该作为一个内核模块，而是应该作为一个内部插件，因为它
-//	  并不必须依附内核内部接口实现，而是可以通过 sdk 完美实现功能」
-//	「同时移出内核后相关计算要它自己实现」
-//	「kbtree 直接合入知识库插件」
 //
 // 判定标准（§0 第 11 条）：**能不能只用 SDK 完整实现？**
 //
@@ -28,11 +21,11 @@
 //
 // ## 它不再向内核要什么
 //
-//	× FacKnowledge                （设施已删）
-//	× kernelapi.Knowledge 接口    （已删）
-//	× sdk.KnowledgeAPI 13 方法版  （已删）
+//	× FacKnowledge
+//	× kernelapi.Knowledge 接口
+//	× sdk.KnowledgeAPI 13 方法版
 //	× memory.TokenizeWords 等     （自己实现）
-//	× mainState.knowledge 句柄    （已删）
+//	× mainState.knowledge 句柄
 package knowledgeplugin
 
 import (

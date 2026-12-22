@@ -1,10 +1,6 @@
 package mainagent
 
-// tools_register.go —— 把**工具**登记到 registry（用户 2026-11-18 质问的修法）。
-//
-// ## 用户原话
-//
-// > 「为什么还是有硬编码的 rt，现有的回调注册式接口还不够用吗？」
+// tools_register.go —— 把**工具**登记到 registry。
 //
 // 答：接口够用。之前只把「子 agent 类型」注册掉了，工具表/schema/归属/分派
 // 仍然是手抄字面量 —— 加一类子 agent 要回来改四处。现在**谁拥有那个能力，
@@ -31,18 +27,6 @@ import (
 
 func init() {
 	// ── 通道类工具（`OutputGate` 标记）──
-	//
-	// ★ 它们原先只有**声明**（基座 iotooldefs.go）与**执行体**（基座
-	//   output.go / inputch.go），没有登记点 ⇒ 想"剥掉主动输出工具"的
-	//   类型（rtchild / worker）只能靠名字前缀猜。
-	//   登记进来的收益：`registry.Tool.OutputGate` 成为判定标准，
-	//   `agent.IsOutputGateTool` 一处生效，改名不再静默失效。
-
-	// ★ 各类型**没有**父侧工具了：
-	//   工作式子走 admin_child(type="worker", action="create")，
-	//   子侧上报走 CallParent —— 旧的 spawn_child / child_result /
-	//   notify_parent / inputch_note 已删（用户裁定：父子只有两条协议）。
-	//   基座这里只留内核统一入口（admin_child 三件套）。
 
 }
 

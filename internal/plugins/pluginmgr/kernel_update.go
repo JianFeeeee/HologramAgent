@@ -17,8 +17,6 @@
 // 3. 与内核工具分派（toolcall.go）不同：这里走插件的 RegisterTool，
 //    不需要改核心包
 //
-// ## 两阶段（用户口径）
-//
 //	apply=false（默认）→ 只查 GitHub Release 与本地版本比较，不改动任何东西
 //	apply=true          → 解包 → 校验 → 备份 → 原子替换（**不重启**）
 //	                     → 请求 guard 重拉 → 新内核启动时由 update 模块确认或回滚
@@ -62,15 +60,11 @@ func (p *Plugin) kernelUpdateCheck() (interface{}, error) {
 //	· pkg 非空        → 用本机已有的安装包
 //	· release=true    → 从仓库最新 GitHub Release 自动下载
 //
-// ★ 顺序（此前是反的，会出真事故）：
+// ★ 顺序：
 //
-//	先 Apply（备份→pending→替换），**再**请求重启。
-//	反过来（先请求重启）会在新二进制还没就位时就重拉，
-//	或重启恰好发生在替换中途 ⇒ 跑起来的是半新半旧的文件。
+// 先 Apply（备份→pending→替换），**再**请求重启。
 //
 // ★ 重启走既有的 p.sdk.KernelControl()（restartCh → exit 42 → guard 重拉）。
-// 它依赖 kernelControlAllowed 白名单 —— pluginmgr 已加入（否则该接口恒为 nil，
-// 以前写在那里等于静默不重启）。
 func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, error) {
 	src, err := update.ParseSource(pkgPath, release)
 	if err != nil {
@@ -147,7 +141,7 @@ func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, e
 		"from":    out.From.Version,
 		"to":      out.To.Version,
 		"backup":  out.BackupDir,
-		"message": "新内核已就位，正在由 guard 重拉。重启后若新版本无法启动，第 0 层 update 模块会自动回滚。",
+		"message": "新内核已就位，正在由 guard 重拉。重启后若新版本无法启动，update 模块会自动回滚。",
 	}
 	if rel != nil {
 		res["release"] = rel.Latest
@@ -158,7 +152,7 @@ func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, e
 
 // kernelDataDir 返回内核**真实**的数据目录（ks.DataDir，来自 `-data`）。
 //
-// ★ 取注入值，不做任何推导。此前的三条路都错过：
+// ★ 取注入值，不做任何推导。
 //
 //	① 从 pluginDir 反推（Dir(Dir(...))）→ 把 /x/plugins 算成 /，
 //	   标记落到 /kernel-upgrade-pending.json，第 0 层永远读不到
@@ -226,9 +220,7 @@ func (p *Plugin) onUpdateRequest(evt *events.Event) {
 			//   · 不依赖插件进程活着（插件崩了请求就丢）
 			//   · 手里有 ks.DataDir 这个权威值
 			//
-			// 这里曾经也接 kernel（go 启动后再调 kernelUpdateApply），
-			// 后果是**两个执行者抢同一个请求**：两边同时写 pending、
-			// 互相覆盖备份目录。所以直接让位，并留下可诊断的日志。
+			// 所以直接让位，并留下可诊断的日志。
 			log.Printf("[pluginmgr] update_request scope=kernel 已交给内核执行器处理（来源 %s）", evt.Source)
 			return
 		case "plugin":

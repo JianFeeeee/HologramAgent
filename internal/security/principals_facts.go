@@ -4,11 +4,6 @@ package security
 //
 // ## 删掉的是什么
 //
-// 原 `principalRegistry` 有一张 `byID`：父在创建子时 `DeclareChildPolicy`
-// 往里塞 `PrincipalPolicy{AllowTools, DenyTools}`，销毁时 `RevokeChildPolicy`
-// 删掉。它与另外三张表（outputsByAgent / scopesByAgent / InstanceManager.recs）
-// 描述的是**同一件事**：父为这个 agent 声明了什么。
-//
 // 现在这些声明全在 `AgentRecord.Facts` 一个地方：
 //
 //	AllowedOutputs  → CheckOutput
@@ -28,12 +23,6 @@ import (
 )
 
 // declareChildFacts 是**兼容入口**（已无实际写入）。
-//
-// ★ 2026-12-07 用户裁定：工具/插件六档授权表与判定都归 device 的虚拟面
-//
-//	（渲染与执行同一把尺）。security 不再持有任何授权事实 —— 它只管本职：
-//	全局策略 + 档位 + 部署级标签策略。
-//	保留方法只为不破坏 kernelapi.SecurityGate 接口。
 func (r *Runtime) declareChildFacts(childID string, allow, deny []string) error {
 	_ = childID
 	_ = allow
@@ -69,7 +58,7 @@ func (r *Runtime) lookup(p Principal) []PrincipalPolicy {
 		return nil
 	}
 	var out []PrincipalPolicy
-	// ★ 父为子声明的六档工具授权**不在这里判**（2026-12-07 用户裁定）：
+	// ★ 父为子声明的六档工具授权**不在这里判**：
 	//   授权表归 device，判定也在 device 的虚拟面（渲染与执行同一把尺）。
 	//   security 只管它的本职：全局策略 + 档位 + 部署级标签策略。
 	// ② 部署级标签策略（生命周期不跟随执行体）。

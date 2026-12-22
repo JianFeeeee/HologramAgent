@@ -32,7 +32,7 @@ import (
 // 为何不能用 SettingsAPI.DataDir()：那是**插件专属**目录
 // <data>/plugin_data/<name>（见 internal/sdk/settings_impl.go），只放插件自己
 // 的可写数据；而图记忆在 <data>/memory/graph.db、文本/知识/文档也在根下。
-// 用错目录 ​⇒ 星图/记忆面板读不到库（生产实测：永远“暂无记忆数据”）。
+// 用错目录 ​⇒ 星图/记忆面板读不到库。
 // webDataDir 由插件 Start 从 core.daemon.data_dir 注入，就是 <data> 根。
 func (h *Handler) kernelDataDir() string { return webDataDir }
 

@@ -6,9 +6,6 @@ package agent
 // 父 agent 需要能看清两件事：
 //  1. 有哪些 inputch 已注册（谁注册的）；
 //  2. 它们是怎么划分的（各自划给了哪个 agent、容量多少）。
-//
-// 按用户要求做成**单工具多视图**（一个 `input_channels` 工具 + `view` 参数），
-// 而不是一堆小工具 —— 视图切换比工具增殖更好用，也更省提示词预算。
 
 import (
 	"fmt"
@@ -27,7 +24,7 @@ func (a *Agent) ExecuteInputChannels(tc agentAPI.ToolCall) string {
 	}
 	name, _ := tc.Arguments["name"].(string)
 
-	// ★ 走**设备面**（2026-12-03）：面按 Owner 裁（子只看自己持有的），
+	// ★ 走**设备面**：面按 Owner 裁（子只看自己持有的），
 	//   并且**填好 Plugin 归属**（IOManager 不再持有插件归属，device 从
 	//   虚拟插件管理器填）。用 `a.IOView()` 会漏掉归属 —— 渲染出来是"注册插件: -"。
 	var all []agentIO.InputChannel
@@ -48,7 +45,7 @@ func (a *Agent) ExecuteInputChannels(tc agentAPI.ToolCall) string {
 			"划给本 agent（"+string(a.id)+"）的 inputch")
 	case "unassigned":
 		// ★ 未分配通道挂在 **agent0**（内核内部虚拟 agent）名下
-		//   （2026-12-07 用户裁定）：彻底虚拟化后根 agent 看不到没挂给它的
+		//   ：彻底虚拟化后根 agent 看不到没挂给它的
 		//   通道，"还没分配"由 agent0 持有并回答。
 		return a.renderInputChannels(a.channelRegistry().ListByOwner(agentIO.KernelAgentID),
 			"尚未划出的 inputch（挂在 agent0，可按需分配）")
@@ -60,7 +57,7 @@ func (a *Agent) ExecuteInputChannels(tc agentAPI.ToolCall) string {
 		}
 		// ★ 从**本实例可见集合**里找（那批已由 device 填好 Plugin 归属）。
 		//   直接 `a.io.LookupInputChannel` 拿到的是裸表项 —— `Plugin` 为空，
-		//   于是 detail 渲染成"注册插件: -"（真内核实测）。
+		//   于是 detail 渲染成"注册插件: -"。
 		var ch agentIO.InputChannel
 		found := false
 		for _, c := range all {

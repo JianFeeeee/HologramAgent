@@ -66,7 +66,7 @@ func executeOne(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecSc
 func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope, tc agentAPI.ToolCall) (out toolOutcome) {
 	// ⑦ 出向脱敏 / 入向审查：放在 defer 里覆盖全部正常出口。
 	//
-	// ★ 不 catch panic（用户裁定 2026-12-04）：
+	// ★ 不 catch panic：
 	//   「内置插件永远不崩溃，崩溃就说明没有达到上线标准」。
 	//   旧兜底把 panic 转成 ToolError 返回 —— 那等于"工具崩了，模型看到一条
 	//   像正常失败的结果，插件带着损坏状态继续被调"。让它穿出去，进程崩溃
@@ -116,15 +116,10 @@ func executeWithBounds(ctx context.Context, deps *ExecDeps, h AgentHandle, scope
 func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScope, tc agentAPI.ToolCall) toolOutcome {
 	// ① 注册表（谁拥有能力谁登记）。
 	//
-	// ★ 走 `kit` 的注册表执行体，**不回调基座**：路由在 2026-11-27 之后是
-	//   「基座先挑走自己那批，剩下整批给 device」⇒ 进到 device 的永远不可能是
-	//   基座工具 ⇒ 那条 `DialTool` 回调是死路径（已实测零调用）。
-	//   留着它等于保留一条"device 反向依赖基座执行体"的口子。
-	//
 	// ★ 调用方身份同时下传：skillmgr 一类插件要按**发起实例**裁剪内容，
 	//   而它自己看不到别的实例（`h.AgentID()` 是内核本来就有的实例事实）。
 
-	// ★ 内核族工具的 side 门禁**不在这里**（用户裁定）：
+	// ★ 内核族工具的 side 门禁**不在这里**：
 	//
 	//   基座登记的工具（`registry` 有 Handle）走基座分支（`RunToolBatch`
 	//   的 ② 层），根本到不了 device 执行链。拦截点是基座**转交前**
@@ -175,12 +170,6 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScop
 	}
 
 	// ③ io / 设备工具（**经本实例视图**，与渲染面同一把尺）。
-	//
-	// ★ 此前这里是 `deps.IO.IO().ExecuteToolCtx(...)` —— 全局设备表。
-	//   后果与插件工具那一侧同形：渲染面按 `allowedOutputs` 裁掉了
-	//   `files_*` / `device_*`，模型**点名**调它照样在全局表里命中并执行。
-	//   视图的 `ExecuteToolCtx` 先过 `OutputAllowed` 再转给 real，
-	//   于是"看得见"与"调得到"是同一个判定的两次使用。
 	if scope.IO != nil {
 		// 设备授权闸：指令类工具按 device/<id> 查同一道闸。
 		if _, isDeviceTool := scope.IO.DeviceOfTool(tc.Name); isDeviceTool {
@@ -197,7 +186,7 @@ func dispatch(ctx context.Context, deps *ExecDeps, h AgentHandle, scope ExecScop
 		//   output_send__<ch> 的执行体在 device（outchan.go），它需要 stages/gate，
 		//   而 IOManager → IOView → 设备 这条链上只有 args 能携带它。
 		//   这里**不做前缀判定**：是否 output_send 由 declDevice.Execute 一处决定，
-		//   避免"dispatch 与 exec 各写一份前缀"（本仓踩过的形态）。
+		//   避免"dispatch 与 exec 各写一份前缀"。
 		result, err := scope.IO.ExecuteToolCtx(ctx, tc.Name, bindExecScope(tc.Arguments, scope))
 		if err == nil {
 			return toolOutcome{Text: kit.RenderToolResult(tc.Name, result), Raw: result}

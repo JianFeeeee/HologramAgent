@@ -4,11 +4,6 @@ package plugin
 //
 // ## 为什么是表运算，不是判定链
 //
-// 改造前 allow/deny 是两条独立清单，各判一次（`security.Policy.CheckTool`
-// 与 `agent.toolAllowedForRender` 两处逐字相同）：
-//
-//	deny 命中 ⇒ 拒绝；allow 非空且未命中 ⇒ 拒绝；都空 ⇒ 允许
-//
 // 那种形态**接不住 add**：allow 非空即"封闭白名单"，add 进去的项根本无所
 // 安放（`({A} ) ∪ {B}` 里 B 不在 A 里 ⇒ 被拒）。而 add 是明确要求的能力
 // （运行期为已授范围补一项）。

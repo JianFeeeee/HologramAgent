@@ -23,8 +23,6 @@ type devicectlDevice struct {
 
 	// screensee 回调：设备截屏回传后由 agent 核心消费（视觉描述）。
 	// 由插件 Start 注入；nil 时退化为仅返回 base64 数据。
-	// ★ 2026-10-05 改为 (string, error)：视觉描述失败必须能上抛，
-	//   不能渲染成普通文本（那会让 status=ok 与失败同形）。
 	seeHandler func(dataURL string, provider string) (string, error)
 }
 
@@ -379,7 +377,6 @@ func (d *devicectlDevice) cmdrun(args map[string]interface{}) (interface{}, erro
 	if !m.Online {
 		return nil, fmt.Errorf("device %s 不在线，无法执行命令", id)
 	}
-	// 命令类型：shell-cmd / homeagent-* 前缀区分；无前缀按 shell 处理（兼容旧格式）
 	cmdType := "shell"
 	switch {
 	case strings.HasPrefix(cmd, "shell-cmd"):
@@ -465,10 +462,6 @@ func (d *devicectlDevice) SetSeeHandler(fn func(dataURL string, provider string)
 
 // screensee 实现 screensee：向设备下发 homeagent-screensee 截屏命令，
 // screensee 截取设备屏幕。
-//
-// ★★ 2026-10-06：不再自动送视觉模型，改为**落盘 + 回路径**，
-// 由 agent 显式调 describe_image(path=…)/ocr_image(path=…)。见函数体注释。
-// args: device_id（必填）、provider（仅 auto_describe 时用）、auto_describe（调试用，默认 false）。
 func (d *devicectlDevice) screensee(args map[string]interface{}) (interface{}, error) {
 	id, _ := args["device_id"].(string)
 	provider, _ := args["provider"].(string)
@@ -503,21 +496,11 @@ func (d *devicectlDevice) screensee(args map[string]interface{}) (interface{}, e
 		return nil, fmt.Errorf("设备截屏失败: %s", errMsg)
 	}
 	output, _ := res["output"].(string)
-	// ★ 2026-10-05：把回传内容**量化后记进服务端日志**。
-	//
-	// 起因：2026-10-05 生产日志里有两次 screensee 回了
-	//	「我目前没有收到或无法查看这张屏幕截图」
-	// 而服务端**没有任何记录**能回答「设备到底回传了什么」——
-	// GUI 侧那行 console.log 只打在它自己的控制台，服务端留不下痕迹。
-	// 于是排查只能靠猜（截屏为空？data URL 被截断？缩略图未就绪？）。
-	//
 	// 只记**元信息 + 极短内容指纹**，不记图片本身（日志会膨胀且含用户屏幕内容）：
 	//   · 字节数、解出来的像素尺寸（jpeg/png 头部可解）、是否非空
 	//   · 前若干字节的 base64 片段 + SHA256 前 16 hex
 	//     ⇒ 「回传的是不是同一张图」「是不是被截断了」一眼可判。
 	logScreenseePayload(id, output)
-	// ★★ 2026-10-06：截图先**落盘**，再把路径交给 agent。
-	//
 	// 原行为：把 base64 直接送去视觉模型自动描述。三个问题：
 	//  ① 96KB 截图 ≈ 13 万 token 的内联 base64；
 	//  ② 自动挑源不可控 —— 生产实证：AUTO 把大图路由到不支持视觉的源，
@@ -529,8 +512,6 @@ func (d *devicectlDevice) screensee(args map[string]interface{}) (interface{}, e
 	//
 	// 落盘失败当**工具失败**上抛（不静默退回内联）：图已经在手上却拿不到路径，
 	// agent 会既没有描述也没有可查证产物，只剩一句「失败」。
-	//
-	// auto_describe=true 保留旧路径（调试用）。
 	if auto, _ := args["auto_describe"].(bool); auto && d.seeHandler != nil {
 		if !strings.HasPrefix(output, "data:") {
 			output = "data:image/jpeg;base64," + output
@@ -776,12 +757,10 @@ const clipboardsueMaxBytes = 2 * 1024 * 1024
 
 // logScreenseePayload 把设备回传的截图**元信息**记进服务端日志。
 //
-// ★ 为什么必须记在服务端（2026-10-05 教训）：
+// ★ 为什么必须记在服务端：
 //
-//	GUI 侧那行 `[device-bridge] screensee screen=0 bytes=N` 只打在它自己的
-//	控制台。生产排障时手上只有 homed 的日志 ⇒ 无法回答「设备到底回传了什么」。
-//	实测就有两次 screensee 返回「我收不到截图」，而服务端无任何痕迹可查，
-//	最后只能靠推测（截屏为空 / data URL 截断 / 缩略图未就绪）。
+// GUI 侧那行 `[device-bridge] screensee screen=0 bytes=N` 只打在它自己的控制台。
+// 生产排障时手上只有 homed 的日志 ⇒ 无法回答「设备到底回传了什么」。
 //
 // ★ 只记元信息与**极短指纹**，不记图片本体：
 //
@@ -873,7 +852,7 @@ func jpegSize(b []byte) (int, int) {
 	return 0, 0
 }
 
-// ---- 三个结构化能力工具（2026-10-06）----
+// ---- 三个结构化能力工具----
 //
 // # 为什么要把它们从 device_ctl_cmdrun 里拆出来
 //
@@ -957,7 +936,7 @@ func (d *devicectlDevice) pushHomeagentCapability(
 			"accepted": true, "error": err.Error(), "pending": true,
 		})
 		// ★ 超时不是「设备失败」而是「还没回」——说清区别，否则 agent
-		//   会以为设备拒绝执行而换参数重试（实测它就是这么做的）。
+		//   会以为设备拒绝执行而换参数重试。
 		return nil, reqID, fmt.Errorf(
 			"设备未在 %v 内回执（命令已下发，设备可能正忙或刚在重连；"+
 				"可用 device_ctl_cmdresult 按 req_id=%s 复查）: %w", timeout, reqID, err)
@@ -985,9 +964,6 @@ func (d *devicectlDevice) deviceOnlineCheck(id, tool string) error {
 		return fmt.Errorf("device %s 不存在（用 devicedetect 看在线设备）", id)
 	}
 	if !m.Online {
-		// ★ 与 screensee 的实测教训一致：设备频繁上下线（今天实测平均在线
-		//   ~23 分钟），命令踩中重连窗口时若只报「不在线」，agent 会以为
-		//   设备永久不可用。说清「可稍后重试」。
 		return fmt.Errorf("device %s 当前不在线（设备可能正在重连，稍后重试；用 devicedetect 确认）", id)
 	}
 	if !d.reg.SupportsTool(id, tool) {

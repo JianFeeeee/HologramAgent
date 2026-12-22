@@ -9,14 +9,6 @@ package worker
 //	父 → 子   admin_child(type, action, meta, arg) + admin_child_help + admin_child_list
 //	子 → 父   CallParent(level, kind, text, meta)
 //
-// 而旧的 `spawn_child` 走的是第三条：父调一个工具 → worker 自己起 goroutine。
-// 后果（都是真缺陷，不是口味问题）：
-//
-//	· 不进 `child.Registry` / `InstanceManager` ⇒ 不持久化（重启丢）
-//	· `admin_child_list` 看不到它
-//	· `DeclareChildPolicy` 没有它（子执行体**无约束**）
-//	· `StopAll` 收不掉它（主 agent 退出即孤儿）
-//
 // 现在创建工作式子 = `admin_child(type="worker", action="create", arg={task, ...})`
 // → 本包的 `Construct` → 走内核骨架建实例。
 //
@@ -50,7 +42,7 @@ func workerDescriptor() registry.Descriptor {
 			Type:        TypeName,
 			Description: "一次性局部子 agent：在独立上下文里完成一件具体任务后退役（不常驻、不接通道）",
 			AgentCap:    agentIO.CapText,
-			// ★ 类型固有禁用（2026-12-07 从 workerForbidden 表搬来）：
+			// ★ 类型固有禁用：
 			//   registry.Instantiate 收口时与父的六档一起交给 device 合并，
 			//   定义侧渲染与执行侧拦截都问 device —— 类型不再自己判。
 			//
@@ -70,10 +62,6 @@ func workerDescriptor() registry.Descriptor {
 			},
 		},
 		// Initialize：装配本类型的运行时钩子（与其余三个内置类型同一路子）。
-		//
-		// ★ 此前 worker **没有** Initialize —— 它能跑是因为恰好不需要装
-		//   任何服务。那是"靠巧合工作"：一旦它需要一个钩子（例如恢复），
-		//   就会静默没有，而且没有人会发现。
 		Initialize: func(instance any) error {
 			a, _ := instance.(*agent.Agent)
 			if a == nil {

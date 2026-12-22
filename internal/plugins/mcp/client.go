@@ -42,19 +42,7 @@ type MCPContent struct {
 
 // MCPCallResult 是 tools/call 的响应体。
 //
-// ★ isError 字段必须声明（2026-10-05 补）。
-//
-//	实测证据：agent 抱怨「email_email_attachment_list 返回了裸 null，
-//	无法区分『该邮件无附件』和『工具故障』」，并自己花了两轮做对照探针。
-//	而第三方 MCP 服务器（mcp-server-email）的真实回包是：
-//
-//	    {"content":[{"type":"text","text":"id is required"}],"isError":true}
-//
-//	旧结构体**没有** isError ⇒ json.Unmarshal 静默丢弃它
-//	⇒ CallTool 把错误当成普通文本返回 ⇒ **失败与成功对模型完全同形**。
-//
-//	这与本项目反复记的「报假成功比报错危险」同型：模型据此无法判断
-//	该重试、该换参数、还是该放弃，只能反复试探浪费轮次。
+// ★ isError 字段必须声明。
 type MCPCallResult struct {
 	Content []MCPContent `json:"content"`
 	// IsError 为 true 表示**这批 content 是错误消息**，不是正常结果。
@@ -163,7 +151,7 @@ func classifyCallResult(serverName, toolName string, resp *rpcResponse) (string,
 	// ★ isError=true ⇒ 这是**失败**，必须以 error 形态上抛。
 	//
 	//   不能只把文本原样返回：那样模型收到的是一段「看起来像结果的说明」，
-	//   无从知道工具失败了（实测症状就是模型以为「返回了 null」并反复探针）。
+	//   无从知道工具失败了。
 	//   也不能丢弃错误文本 —— 那正是服务端给的**唯一**诊断线索。
 	if result.IsError {
 		msg := strings.TrimSpace(sb)

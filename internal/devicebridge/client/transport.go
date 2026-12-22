@@ -30,11 +30,6 @@ type wsConn struct {
 	// closed 是**跨 goroutine** 的：写者是 Stop()（或 readLoop 退出时），
 	// 读者是 readFrame（读循环）、writeFrame（发送路径）、以及 Bridge 的
 	// 若干状态查询。
-	//
-	// ★ 原实现是裸 bool（`go test -race` 实测 DATA RACE：readFrame 的读
-	// 与 close() 的写并发）。Bridge 的方法持 b.mu 读它，但写者 close()
-	// 不持同一把锁 —— 锁保护不了它。改成 atomic.Bool 才有真正的可见性保证
-	// （inline 写过之后，跨 goroutine 也能看见连接已关闭）。
 	closed atomic.Bool
 }
 

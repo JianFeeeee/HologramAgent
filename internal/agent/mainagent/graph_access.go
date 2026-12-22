@@ -9,9 +9,7 @@ package mainagent
 // `GraphMem()` / `GraphDB()` 曾是基座的方法（暴露"这个 agent 有没有图记忆"），
 // 而那是**类型语义**（docs §3.2「不许出现的方法」）。
 //
-// ★ 子 agent 拿到图能力的方式是**调槽内工具**（`graph_recall` / `graph_commit`，
-//   由主 agent 注册、内核执行），不是问自己的载体要一个图库句柄。
-//   所以这两个访问器只在本包里是 `m.xxx`，没有对应的基座方法。
+// 所以这两个访问器只在本包里是 `m.xxx`，没有对应的基座方法。
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"

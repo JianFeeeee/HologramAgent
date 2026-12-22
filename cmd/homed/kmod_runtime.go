@@ -41,29 +41,19 @@ type kernelAssembleHooks struct {
 	// 全部设施早已就绪 ⇒ 每个声明了依赖的插件都"立即拉起"
 	// ⇒ **「声明提前启动」从未真正生效**（永远退化成同步全就绪）。
 	//
-	// 实测证据（真机，2026-10-16）：装一个声明 requires_facilities=[config] 的
-	// 外部插件，它仍在内核**全部 5 层完成**后才被拉起 —— 因为 stage-host
-	// 就绪（第 3 层）时插件注册表才存在，而调度器那时还没接上拉起动作。
-	//
 	// 有了本回调，调度器在 **Run 之前**订阅 syncbus ⇒ 内核每完成一层
 	// 都会触发它重新评估 ⇒ 声明了 config 的插件不必等 agent 层。
 	BeforeRun func(bus *kstate.SyncBus) error
 
-	// OnLayerDone 在每层完成后调用（供 main 在 **stage-host 就绪** 的那一刻
+	// OnLayerDone 在每层完成后调用（供 main 在 **plugin-host 就绪** 的那一刻
 	// 接上插件拉起动作）。
 	//
 	// ★★ 为什么必须是"每层"而不是"全部完成后"：
 	//
-	// 插件加载需要 **plugin.Registry**，而它是 `stage-host` 模块的产物
-	// ⇒ 插件**不可能**早于 stage-host 被加载（这是硬约束）。
-	// 但 stage-host 在第 3 层，而 agent 在第 4 层 —— 而 agent 层实测要
-	// **35 秒**（context dense backfill 750 events + document/knowledge 重建索引）。
+	// 插件加载需要 **plugin.Registry**，而它是 plugin-host 模块的产物⇒ 插件**不可能**早于 plugin-host 被加载（这是硬约束）。
 	//
 	// ⇒ 声明了早期设施（config/llm）的插件完全没必要等那 35 秒。
-	//   在 stage-host 就绪那一刻接上拉起动作，它们就能立刻起。
-	//
-	// 实测收益（真机）：early_probe（只声明 config）从"装配全部完成后"
-	// 提前到"第 3 层完成时"，省掉 agent 层那 35 秒。
+	//   在 plugin-host 就绪那一刻接上拉起动作，它们就能立刻起。
 	OnLayerDone func(idx int, layer []kernelboot.Module)
 }
 
@@ -73,7 +63,7 @@ func RunKernelModules(ks *kstate.State, hooks kernelAssembleHooks) (*kstate.Sync
 		return nil, err
 	}
 
-	// ★★ 启动顺序来自**编译期产出的图**（用户设计）。
+	// ★★ 启动顺序来自**编译期产出的图**。
 	//
 	//	编译期：homed-depgraph 算好分层 → depgraph.bin（含层号）+ digest 注入二进制
 	//	运行期：**读**这份图 ⇒ 不自己算顺序
@@ -93,7 +83,7 @@ func RunKernelModules(ks *kstate.State, hooks kernelAssembleHooks) (*kstate.Sync
 
 	// ★★ 先把**全部模块声明的设施**登记为"内核注册过"，**再**调用 BeforeRun。
 	//
-	// 时序很关键（我第一版搞反了，实测报了"内核已知的设施名: []"）：
+	// 时序很关键：
 	//
 	//	BeforeRun（attach）：插件调度器提交声明 ⇒ 触发**拼错校验**
 	//	                      ⇒ 若此刻 known 为空，**所有声明都被误判为拼错**
@@ -122,7 +112,6 @@ func RunKernelModules(ks *kstate.State, hooks kernelAssembleHooks) (*kstate.Sync
 		State: ks,
 		Bus:   bus,
 		// 并发上限：开 DB / 起 VM 很吃 IO，全放开会互相拖慢。
-		// 同层最多 8 个模块时 4 路并发实测最快（再高变 IO 争抢）。
 		MaxParallel: 4,
 		OnLayerDone: func(i int, layer []kernelboot.Module) {
 			names := make([]string, 0, len(layer))
@@ -131,7 +120,7 @@ func RunKernelModules(ks *kstate.State, hooks kernelAssembleHooks) (*kstate.Sync
 			}
 			log.Printf("[homed] kernel assembly layer %d complete (%d modules): %s",
 				i, len(layer), strings.Join(names, ", "))
-			// ★ 把"某层完成"事件交给 main（用于在 stage-host 就绪时
+			// ★ 把"某层完成"事件交给 main（用于在 plugin-host 就绪时
 			//   立刻接上插件拉起动作，而不是等 agent 层的 35 秒）。
 			if hooks.OnLayerDone != nil {
 				hooks.OnLayerDone(i, layer)

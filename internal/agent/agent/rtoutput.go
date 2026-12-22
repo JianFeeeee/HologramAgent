@@ -4,16 +4,9 @@ package agent
 //
 // ## 为什么在基座
 //
-// 用户裁定 2026-11-25：
-//
-//	「rt 有额外的 outputch(rt)，意思是这个 rt 通道会自动接收 agent"说"的话
-//	  通过 rt 通道发出去，是由内核的 device 抽象管理的」
-//
 // 也就是说：agent 说出来的每一段增量，**自动**经它被划到的那个 rt 输出通道
 // 发出。这是 device 层的能力，与"是哪个类型"无关 —— 类型不该知道
 // 设备名、不该持有异步队列、不该自己去 Execute。
-//
-// ## 此前错在哪
 //
 // `rtchild` 自己持有 `pump *kit.OutputPump`、自己 `GetDevice(...)`、
 // 自己 `dev.Execute(...)`。后果：
@@ -76,8 +69,6 @@ func (a *Agent) SetRTOutputChannel(name string) error {
 			a.rtOut.name, name)
 	}
 	a.rtOut.name = name
-	// 异步壳按需重建（每次**重新解析**设备 —— 插件崩溃重启后设备是新对象，
-	// 缓存指针会一直指向死设备，症状是"插件重启后 rt 再也说不出话"）。
 	if a.rtOut.pump == nil {
 		a.rtOut.pump = kit.NewOutputPump(name, func() agentIO.Device {
 			// ★ 经面取设备（本实例可见的那个）：插件重启后设备是新对象，
@@ -102,7 +93,7 @@ func (a *Agent) RTOutputChannel() string {
 //
 // ★ 这是类型唯一的"说话"入口：它只给文本，不知道通道是谁、也不碰设备。
 //
-//	异步的理由（用户裁定 2026-11-04）：插件侧的延迟（TTS / 网络编码 /
+//	异步的理由：插件侧的延迟（TTS / 网络编码 /
 //	字幕渲染）不该节流模型的 token 消费 —— "不攒整段"的收益会被吃掉。
 //
 // 返回 false 表示没有可用的 rt 输出通道（未划拨 / 已被撤销）。

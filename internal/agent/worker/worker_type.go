@@ -21,9 +21,6 @@ type M struct {
 // carriers 是**本类型自己**的载体表（按父 agent 指针索引）。
 //
 // ★ 不再占基座的格子（`subStates` + `SubKeyWorker`）：基座曾是"全类型
-//
-//	登记处"，每加一种类型就要回来加一格 —— 那些格子已删。
-//	类型自己持有自己的东西，这是"每个 agent 持有自己的全部内容"的落点。
 var carriers sync.Map // map[*agent.Agent]*M
 
 // Of 取回某个父 agent 的工作式子载体（未装配 ⇒ nil）。

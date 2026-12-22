@@ -49,11 +49,11 @@ func (m *Module) resolveToolTimeout(toolName string, args map[string]interface{}
 	// 有些工具的时长**不是固定的**，而是由本次调用参数决定 —— 典型是
 	// cmd_run（模型自己传 timeout）。只做静态声明修不好它：
 	//   声明 130s：模型传 timeout=10s 时白等（浪费配额）
-	//   声明 30s ：模型传 timeout=2m  时仍被砍（就是原 bug）
+	//   声明 30s ：模型传 timeout=2m  时仍被砍
 	// 所以这里把参数值也算进来，取**较大者**。
 	//
 	// 为什么取较大而不是直接用参数值：参数是模型给的，可能写成
-	// "1" 这种缺单位的（生产日志实测过）或是恶意的超大值。
+	// "1" 这种缺单位的或是恶意的超大值。
 	// 用 max(声明值, 参数值) 并夹到硬上限，两边都兜住。
 	base := defaultToolTimeout
 	// 声明来源有两处：StageHost（插件工具 + 经 RegisterTool 注册的）
@@ -145,8 +145,6 @@ func (m *Module) ExecuteToolCall(tc agentAPI.ToolCall, channel string, turnScene
 	return m.ExecuteToolCallOutcome(tc, channel, turnScenes...).Text
 }
 
-// executeToolCallOutcome 是完整形态：崩溃/超时同样以 ToolError 表达，
-// 使「工具故障」与「工具报告的业务失败」在上层可区分。
 func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, turnScenes ...string) (out toolOutcome) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -163,9 +161,7 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 				"This is a tool-side fault, not an argument problem. Do not retry with the same input; pick another tool or tell the user.")
 			out = toolOutcome{Text: te.Error(), Raw: te}
 		}
-		// ★★ 出向脱敏（2026-10-18 补）：工具返回值在交给模型**之前**必须清洗。
-		//
-		// ## 原缺陷
+		// ★★ 出向脱敏：工具返回值在交给模型**之前**必须清洗。
 		//
 		// 安全模块只做了**入向**回填（StageHost.ExecuteTool 里 FillMap，
 		// 把别名换成真凭据给插件用），**从不处理出向**。于是：
@@ -173,10 +169,6 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 		//	模型调 enc_shell 跑 curl → 服务端把 key 回显在响应体里
 		//	→ 工具原样返回 → f.CurResult → f.Msgs（role=tool）
 		//	→ **明文 key 直接进了模型上下文**
-		//
-		// 实测证据（2026-10-18 08:48，/home/newqqagent/log）：
-		//   `[security] 工具 enc_shell 参数回填 1 处（别名 [sec_...]）`  ← 入向有
-		//   紧随其后 `tool enc_shell result: {...}`                        ← 出向无
 		//
 		// ## 为什么 scrubbing 已有却不管用
 		//
@@ -199,7 +191,7 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 					}
 				}
 			}
-			// ★ 内容审查的**第二条入向路径**（2026-11-02 接线）。
+			// ★ 内容审查的**第二条入向路径**。
 			//
 			// future-plan §1.2 明确要求接两处，不能只接插件输入：
 			//
@@ -221,22 +213,12 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 
 	// ★ 取消必须**真的传到对端**，而不只是让本函数不再等。
 	//
-	// 旧实现只有 time.After：到点后本函数返回，但那个 goroutine 仍在跑，
-	// 阻塞在跨进程 Call 上且**没有任何通道能通知它**——插件侧的 handler
-	// 毫不知情，继续占着连接/子进程/文件句柄直到自己跑完，结果却被丢弃。
-	// 长工具 + 频繁超时 ⇒ 后台持续堆积。
-	//
 	// 现在把 ctx 沿执行链传下去（经 args 旁路，见 StageHost.ExecuteToolCtx），
 	// 由 proc 桥的 CallContext 在取消时向插件发 call.cancel。
 	// **插件作者一行都不用改**：handler 签名不变。
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel() // 正常返回也要放：否则 ctx 内部的 timer/子 goroutine 会泄漏
 	// ★ 登记给 agent.Agent：让用户按「停止」能取消**正在跑的工具**。
-	//
-	// 此前只登记了 LLM 的 cancelLLM，工具没有入口 —— 于是长阻塞工具
-	// （实测 browser_start 被夹到 10m）会把整轮堵死，而停止只影响排队消息。
-	// 取消管道本身早已存在（ExecuteToolCtx → proc 桥发 call.cancel），
-	// 缺的只是「谁来调它」。
 	toolCancelID := m.RegisterToolCancel(cancel)
 	defer m.UnregisterToolCancel(toolCancelID)
 
@@ -246,12 +228,6 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 	}()
 
 	// ★ 超时：优先用工具**自己声明**的时长，而不是一刀切 60s。
-	//
-	// 2026-10-17 生产实测的缺陷：这里原本写死 60s，与工具自己的超时配置
-	// **互相矛盾**且让内层形同虚设：
-	//
-	//	23:13:38  执行 cmd_run（agent 传了 130s 级 timeout 参数）
-	//	23:14:38  ★ 内核 60s 硬超时掐断 → 「执行超时（60秒）」
 	//
 	// 而 cmd_run 内部明明有自己的 ctx（按 timeout 参数）；healthcheck
 	// 更是声明默认 120s —— 直接砍掉一半。output_send__*（向开发线投递，
@@ -275,7 +251,7 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 
 // executeToolCallInner 执行一个**本类型私有**的工具。
 //
-// ## 这里只剩私有族（用户裁定 2026-11-19 的流向）
+// ## 这里只剩私有族
 //
 //	类型 agentloop 过滤出**自己定义的工具**自己执行，
 //	其余丢给基座 → 内核执行设施 → 结果 + 工具声明 返给 agentloop
@@ -294,7 +270,7 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 func (m *Module) executeToolCallInner(ctx context.Context, tc agentAPI.ToolCall, channel string, turnScenes []string) toolOutcome {
 	// 参数没法用（被 max_tokens 截断，或 JSON 写坏了）：**不要**拿着空/残缺参数去调工具。
 	// 否则工具会报“path is required”“command is required”这类与真因无关的错，
-	// 模型看不出真因、只能原样重试（实测 cmd_run 失败率高达 34%~48%）。
+	// 模型看不出真因、只能原样重试。
 	if msg, ok := tc.Arguments["__arg_error"].(string); ok && msg != "" {
 		m.a.Logf("tool %s skipped: arguments unusable (truncated or malformed)", tc.Name)
 		return toolOutcome{Text: msg}
@@ -330,7 +306,7 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 	g := m.graphMem()
 	if g == nil {
 		// ★ 此处曾有 `if tc.Name == "memory_document_query" { return m.executeDocTool(tc) }`
-		// （2026-10-29 删除）。它是改名前的残留：文档类工具早已改叫
+		// 。它是改名前的残留：文档类工具早已改叫
 		// `coldcontext_*`，而 Dispatch 只把 `stablemem_` 前缀送到本函数，
 		// 所以这个分支**永远不可达**。留着它的唯一效果是让读代码的人
 		// 以为旧工具名还活着。
@@ -367,19 +343,13 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		}
 		// 排序模式：默认相关性；显式要"最近/最新"时用 recent。
 		//
-		// ★ 为什么要分两种（实测 v4 跑分）：overwrite 组考的是"新值覆盖旧值"，
+		// ★ 为什么要分两种：overwrite 组考的是"新值覆盖旧值"，
 		// 相关性排序下新旧同名实体的命中层级完全相同，只能靠时间分胜负；
 		// 而 casual 组问"某个服务端口是多少"，要的是实词精确命中。
 		// 用一个排序同时服务这两类问题，必然有一边错。
 		sortMode := model.SortMode(m.a.ParseSortMode(fmt.Sprint(tc.Arguments["sort"])))
 
 		// 块向量召回优先。
-		//
-		// ★ 为什么要有它（这是这条路径缺失的直接后果）：memory_blocks 是
-		// 带 vector+fingerprint 的图节点载体，但此前**没有任何召回读它** ——
-		// BlocksForNode 只能按端点反查，得先知道 nodeID。于是「问一个具体
-		// 问题」只能退到 entities 的 jieba+LIKE，实测跨维度定位 0/5
-		//（问「第181批的值班手册是第几版」完全答不出）。
 		//
 		// 混合而非替换：端口号（8328）、分机号（4324）这类纯数字串向量天然弱，
 		// 而它们恰是本项目最常问的。两条路都跑，块向量在前，符号路兜底。
@@ -389,7 +359,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 
 		// ★ fingerprint 必须传：这是 recallByBlocks 失败后的兜底路，
 		// 不传就等于让旧向量空间的块混进结果
-		// 。
 		result, err := g.RecallSorted(keywords, nil, int(depth), "", m.currentFingerprint(), sortMode)
 		if err != nil {
 			return fmt.Sprintf("memory recall failed: %v", err)
@@ -407,11 +376,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		var parts []string
 		parts = append(parts, fmt.Sprintf("Found %d related entities (sorted by %s):", len(result.Entities), sortLabel(sortMode)))
 		for _, e := range result.Entities {
-			// ★ 带出匹配层级：此前输出是同格式平铺，模型无从判断该信哪条。
-			//
-			// 实测 v4：193 个实体平铺（13744 tokens）后，模型放弃向量检索、
-			// 转去 grep 知识库文件，还把"没检索到"说成"库里不存在"。
-			// 层级标记让最相关的几条一眼可辨。
 			tag := ""
 			switch {
 			case e.MatchRank == 0:
@@ -424,10 +388,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		parts = append(parts, fmt.Sprintf("Found %d relations:", len(result.Relations)))
 		parts = append(parts, formatRecallRelations(result.Relations, 10)...)
 		// 命中的关系若挂着媒体块，把媒体说明附在结果末尾。
-		//
-		// 关系行只有实体名和关系类型，看不出"这条记忆当时还带了一张图"。
-		// 媒体块以结构边与句子相连，需经关系→句子反查。
-		// 不附上的后果：agent 显式查了图记忆，却仍然不知道有图。
 		if mc := m.mediaContextForRelations(result.Relations); mc != "" {
 			parts = append(parts, "", "关联媒体:", mc)
 		}
@@ -462,11 +422,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		// 两条路都为空则这条记忆不参与场景召回——不做猜测：猜错的场景会把
 		// 无关记忆钉死，之后每次进入该场面都会被注入，比漏标更难发现。
 		batchScene := agent.GetString(tc.Arguments, "scene")
-		// 写侧的场景是**两条路都挂**：
-		//   显式声明（模型在参数里点名）优先；
-		//   否则挂本轮解析出的场景集合——主动声明的 + 被动涌现的。
-		// 只挂一条会丢东西：只挂声明则细粒度唤起丢失，只挂涌现则首次交互
-		// （场景还没长出来）没有兜底。
 		var batchScenes []string
 		if batchScene == "" {
 			batchScenes = turnScenes
@@ -487,9 +442,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 				if len(t.Scenes) == 0 {
 					t.Scenes = batchScenes
 				}
-				// 模型显式关联的媒体：结构化字段随三元组一起提交，
-				// 由 commitTriplesWithMedia 变成 L3 一等块并与句子建边——
-				// 不再把 marker 写进句子文本。值是块 ID（或其唯一前缀）。
 				if refs := agent.GetStringSlice(tmap, "media_digests"); len(refs) > 0 {
 					t.MediaDigests = m.resolveMediaRefs(refs)
 					// 块边需要句子作端点。模型没给原句时用三元组本身拼一句
@@ -508,7 +460,7 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		}
 		// remember 工具是用户/模型显式写入，不涉及归档删除，
 		// 因此不需要 mediaBound——没有旧引用要释放。
-		// ★★ 写入前取块数基线（2026-10-04）
+		// ★★ 写入前取块数基线
 		//
 		// 旧表双写已停 ⇒ Commit 的 ec/rc 恒为 0，
 		// 拿它们判断「有没有写进去」会**永远判成没写进去**。
@@ -524,7 +476,7 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		// ★ 判「写了几条」只能用 written（真正走进 putTripleBlocksTx 的条数）。
 		//   ec/rc 恒为 0（旧表停写），块数差值也**不可靠** —— 块 ID 由内容
 		//   派生，同一实体第二次提交走 ON CONFLICT DO UPDATE，块数不涨。
-		//   两者都不涨时「幂等命中」与「全被拒」不可区分（2026-11-15 实测）。
+		//   两者都不涨时「幂等命中」与「全被拒」不可区分。
 		written, mb, err := m.CommitTriplesWithMedia(triples, string(m.a.ID()), 0, nil)
 		if err != nil {
 			return fmt.Sprintf("memory commit failed: %v", err)
@@ -539,45 +491,14 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		}
 		newBlocks := blocksAfter - blocksBefore
 		newEdges := edgesAfter - edgesBefore
-		// ★ 0 写入必须显式报告：提交了 N 条但一条都没落库（如实体名校验被拒）
-		// 却回「已写入 0 个」，模型会当成成功而永不重试 —— 实测（2026-10-01
-		// 跑分）：metrics 端口/分机号更新全部因此静默丢失。
-		// ★ 判定标准用**新增块数**，不是 ec/rc（2026-10-04）
-		//
-		// ★★ 这条提示曾经会让模型做错事：
-		//
-		//	旧表停写后 ec/rc 恒为 0 ⇒ 每次提交都被告知
-		//	「全部被拒，请检查实体名写法」——
-		//	而写入其实**成功了**。
-		//
-		//	模型据此去改不该改的东西（把正常实体名改短、
-		//	加字母数字），把记忆内容改坏。
-		//
-		//	⇒ 「报假失败」比「报假成功」危险：前者会诱发破坏性动作。
-		//
-		// ★★ 判定标准必须是 written，不是 newBlocks（2026-11-15 修正）：
+		// ★★ 判定标准必须是 written，不是 newBlocks：
 		//   重新提交同一件事（模型高频重试）时块与边都不涨，
 		//   用块数差值会把**成功**的幂等写入报成「全部被拒」，
 		//   而那条文案会诱导模型去改实体名、把记忆改坏。
 		if written == 0 {
 			return fmt.Sprintf("Submitted %d triples but all were rejected (nothing written). Common causes: empty entity name, longer than 50 chars, or no letters/digits. Check subject/object spelling and retry.", len(triples))
 		}
-		// ★★★ 成功分支也**不能用 ec/rc**（2026-10-05）
-		//
-		//	旧表停双写后 ec/rc 恒为 0，所以这里原本回
-		//	「已写入 0 个实体和 0 条关系」——**而实际写进去了**。
-		//
-		//	实测（隔离实例）：一次对话写入 7 块 9 边，工具却回
-		//	「已写入 0 个实体和 0 条关系」与「全部被拒（未写入）」。
-		//	模型据此认为记忆系统坏了，回复里明说
-		//	「the write is being rejected」并放弃重试。
-		//
-		//	★ 与上面那个「报假失败」是同一个病的两种表现：
-		//	  判定标准用 newBlocks（对）但文案用 ec/rc（错），
-		//	  于是同一份代码里两套口径打架。
-		//
-		//	唯一可信的信号是 newBlocks（块总量差值）——
-		//	它直接量「库里多了几个块」，不依赖任何旧表口径。
+		// ★★★ 成功分支也**不能用 ec/rc**
 		if mb > 0 {
 			return fmt.Sprintf("Wrote %d triples (%d new blocks, %d new edges), linked %d media items",
 				written, newBlocks, newEdges, mb)
@@ -621,11 +542,6 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		if err != nil {
 			return fmt.Sprintf("delete failed: %v", err)
 		}
-		// ★ 如实报告实际删掉多少，不说「已彻底删除…及其所有关联关系」。
-		//
-		//   旧文案是谎报：底层只碰旧表、活图谱 Δ0，却回「彻底删除」。
-		//   模型据此认为内容已消失（不再提及或重新写入），
-		//   而关联边还在、召回继续命中 —— 谎报会让模型的行为跟着错。
 		if res.Blocks == 0 {
 			return fmt.Sprintf("No block named \"%s\"; nothing deleted", name)
 		}
@@ -863,31 +779,22 @@ func (m *Module) executeDocTool(tc agentAPI.ToolCall) string {
 		if query == "" {
 			return "query is required"
 		}
-		// ★★ 两阶段：**先 Peek（只读），确认落地后才删 L2 副本**（2026-10-29 P4）。
-		//
-		// 原实现是 Consume（读+删一步）。删除是不可逆步骤，却发生在
-		// 「确认回灌真的成功」之前 —— 于是回灌路径上一旦失败（向量算错、
-		// panic、被中断），L1 没进、L2 已删，**三层都不在**，内容永久丢失。
-		// 这是第四个病：「取回即删除」把不可逆步骤放到了确认之前。
+		// ★★ 两阶段：**先 Peek（只读），确认落地后才删 L2 副本**。
 		//
 		// 现在：Peek → 逐条回灌 → 该条落进 L1 才 Remove 它。
-		// 失败的那条**留着**，下次还能再取（宁可重复回忆，不可静默丢失）。
 		docs := m.st.coldcontextStore.Peek(query, topK)
 		if len(docs) == 0 {
 			return "no relevant cold context found"
 		}
 
-		// ★★ 召回前**先估算**，超预算则按页相似度剔除（用户裁定，2026-10-29）
+		// ★★ 召回前**先估算**，超预算则按页相似度剔除
 		//
 		// 算法（逐字）：
 		//   召回过程中要先估算召回后的 token，如果整段召回不超预算，则直接召回，
 		//   若超了则对段内每一页算相似度，将最不相似的几个页标记为 inactive，
 		//   直到不超预算
 		//
-		// 为什么要"先估算"而不是"回灌完再裁"：
-		//   后者意味着先占满窗口、再剔除 —— 但那一步之前，
-		//   `formatMergedTimeline` 已经按预算把**更早的真实历史**丢掉了。
-		//   等于用"剔除刚召回的"去换"丢失原有的"，净亏。
+		// 为什么要"先估算"而不是"回灌完再裁"：后者意味着先占满窗口、再剔除 —— 但那一步之前，`formatMergedTimeline` 已经按预算把**更早的真实历史**丢掉了。
 		//
 		// 预算取 ContextTokens 减去当前时间线已占用：召回内容与已有事件
 		// 要一起渲染，只看整窗会在"加上原有内容"后才发现爆了。
@@ -913,10 +820,6 @@ func (m *Module) executeDocTool(tc agentAPI.ToolCall) string {
 		kept := 0 // 回灌失败、保留在 L2 的篇数
 		for i, d := range docs {
 			// 召回 = 把事件（连同它持有的块）迁回 L1，不是造一条新事件。
-			//
-			// ARCHITECTURE「记忆流转」② 冷上下文 Cold Context：
-			//   coldcontext_query → Consume(读取并删除)
-			//             → 逐条 context.Append{Timestamp: 原始时间戳, Source: 原来源}
 			n := m.restoreDocEvents(d, plan.Evict[d.ID])
 			restored := n > 0 // 是否真的落进了 L1
 			if n == 0 {
@@ -1031,21 +934,7 @@ func (m *Module) recallByBlocks(query string) string {
 	}
 	// ★ 走**融合**入口（向量 + 符号），而不是纯向量或仲裁-only
 	//
-	// 三层根因（生产快照 1391 块实测）：
-	//
-	//	1. 各向异性    已修（中心化，补上了生产调用者）
-	//	2. 精确串被稀释  向量模型固有限制：「13010/13011 而非 12011」
-	//	              含精确串却召不回，而「本地网关8081」召回了
-	//	3. 符号路无补位  本函数修的就是这个
-	//
-	// 旧实现是「块向量在前，符号路兜底」—— 块一旦有命中就直接 return，
-	// 符号路的 RecallSorted **根本没被调用**。设计注释写的
-	//「端口号、分机号这类纯数字串向量天然弱」是对的，但没有真正生效。
-	//
-	// 而仲裁仍必须在 topK 截断**之前**（RecallBlocksFused 内部
-	// 已按「放大 TopK → 符号融合 → 仲裁 → 截断」实现）：
-	// 实测旧号 4379 以 0.8127 排 top1 而新号进不了 top8，
-	// 事后仲裁无从挽回，因为被判取代的旧值和新值都不在候选里。
+	// 三层根因：
 	//
 	// ★ MinScore 传 0 而不是 blockRecallMinScore(0.5)：
 	//   融合分数的**量纲变了** —— 精确串命中是 1.0（布尔置顶），
@@ -1053,12 +942,6 @@ func (m *Module) recallByBlocks(query string) string {
 	//   留下，却把所有纯向量候选（0.35~0.45）全筛掉 ——
 	//   反而丢掉向量侧的有效召回。筛选改由融合内部按路处理。
 	// ★ 走**带拒答的**入口 RecallBlocksGuarded。
-	//
-	// 拒答在图库层而不是这一层，是有教训的：第一版把 AbstainCheck
-	// 写在这里（core 层），而探针在 memory 包内直连图库，
-	// 于是**探针完全绕过了拒答** —— 端到端跑出 abstention 0/3，
-	// 但生产路径其实是有拒答的，却没人能证明它。
-	// 「判定标准测不到被测路径 ⇒ 判定标准等于不存在」。
 	//
 	// 拒答为什么必须在召回之前：编造的成因正是「查询符号在库里零出现」
 	// ⇒ 向量却仍给 0.84+ 的高分（grafana/kafka/容灾演练 三类都是）。
@@ -1127,11 +1010,9 @@ func (m *Module) recallByBlocks(query string) string {
 }
 
 const (
-	// blockRecallTopK 是块召回的条数上限。与实体路的 20 条同量级：
-	// 实测 193 条平铺会把模型淹没（13744 tokens / 预算 436%）。
+	// blockRecallTopK 是块召回的条数上限。
 	blockRecallTopK = 8
 	// blockRecallMinScore 是入选下限。低于它的候选分数已无区分意义
-	// （生成模型主干的余弦普遍偏高，实测无关句也能到 0.83）。
 	blockRecallMinScore = 0.5
 )
 
@@ -1149,9 +1030,6 @@ const (
 //	库里只有旧空间的块时，多数取值就是旧指纹，
 //	拿它当过滤条件等于「不过滤」，旧块原样通过。
 //	（判定标准当场抓住：测试库里唯一的块是 old-fp，而当前空间是 fp1。）
-//
-//	隔离的语义是「只信任当前空间写入的块」，
-//	判定标准必须来自**空间对象**而不是库 —— 库只能说明过去，不能说明现在。
 func (m *Module) currentFingerprint() string {
 	if m == nil || m.a == nil || m.DenseCall() == nil {
 		return ""
@@ -1170,18 +1048,10 @@ func (m *Module) currentFingerprint() string {
 //
 // ARCHITECTURE「记忆流转」② 冷上下文 Cold Context 的读取分支：
 //
-//	coldcontext_query → Consume(读取并删除)
-//	          → 逐条 context.Append{Timestamp: 原始时间戳, Source: 原来源}
-//	          → 文档以原始时间戳写入 context 时间线, 从 coldcontextStore 删除
-//
 // L1 与 L2 结构同构，召回是**迁移**：事件连同它持有的块从 L2 换到 L1，
 // 块 ID 与向量全程不变（不重建、不重算）。
 //
 // ## 块为什么要一起回填
-//
-// Consume 已把文档从 L2 删掉，而块的字节只存在于那篇文档里。
-// 不回填块 = 块两层都不在 = 永久丢内容（生产实测这一敞口约 248MB）。
-// restoreDocEvents 把一篇 L2 文档的事件逐条迁回 L1。
 //
 // inactivePages 是本篇要**剔除**（标注不渲染）的页序号。
 // 传 nil 表示整篇完整回灌。剔除是标注而非删除：数据全在，
@@ -1208,10 +1078,7 @@ func (m *Module) restoreDocEvents(d *model.ColdDoc, inactivePages []int) int {
 			// 为什么要标记：它们的内容刚在 L2 里被向量化过一次，
 			// 再算一次会让同一内容在向量空间里被重复加权（自激）。
 			//
-			// ★★ 为什么仍要归档（不能顺手关掉）：
-			//   Consume 已经把 L2 副本删了，L1 是**唯一副本**。
-			//   裁掉时不归档 = 三层都不在 = 内容永久丢失。
-			//   （这个错犯过：曾用同一个 NoMemory 同时关掉计算与归档。）
+			// ★★ 为什么仍要归档（不能顺手关掉）：Consume 已经把 L2 副本删了，L1 是**唯一副本**。
 			NoMemory:  true,
 			ToolsUsed: append([]string(nil), ev.ToolsUsed...),
 			ToolResults: func() []ToolResultItem {

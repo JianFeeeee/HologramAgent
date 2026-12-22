@@ -38,7 +38,7 @@ var kernelHTTPClient = &http.Client{Timeout: 20 * time.Second}
 
 // downloadHTTPClient 用于**下载安装包**。
 //
-// ★ 为什么不能复用上面那个客户端（实测踩到）：发行包约 880MB，
+// ★ 为什么不能复用上面那个客户端：发行包约 880MB，
 // 而 Client.Timeout 是**整条请求**的上限（含读完 body）—— 20s 下必然
 // `context deadline exceeded (Client.Timeout ... while reading body)`。
 // 那会让"从 Release 自动更新"永远失败，而错误看起来像网络问题。
@@ -126,11 +126,7 @@ func CheckRelease(current *BinVersion) *ReleaseInfo {
 		}
 	}
 
-	// 找针对**当前本机 commit** 的 delta（可选）。
-	//
-	// 命名约定：...-from-<oldCommit8>.delta。带上来源 commit 而不是
-	// “随便挑一个 delta”：差分只能对特定旧版本应用，挑错基线会静默产出一份
-	// 看起来正常的垃圾（大小结构都对、就是内容错）。
+	// 命名约定：...-from-<oldCommit8>.delta。
 	//
 	// 找不到就不填 —— 调用方直接走整包，不是错误。
 	if info.CurrentC != "" && info.CurrentC != "unknown" {

@@ -49,12 +49,7 @@ func compressWeekly(logDir string) error {
 	for key, files := range groups {
 		dst := filepath.Join(logDir, fmt.Sprintf("week_%s.tar.gz", key))
 		sort.Strings(files)
-		// ★ 已存在同名归档 ⇒ **追加**，不 continue（2026-12-04 修）。
-		//
-		// 旧实现是 `if fileExists(dst) { continue }` —— 于是该周后续产生的
-		// 裸日志永远不会被收纳（future-plan §4.2 的「week_2026-W43 只含 1 个
-		// 文件，应为 22 个」就是这个）。裸日志从此既不在归档里、也不被保留
-		// 策略清（策略刻意不碰裸日志，见 retention.go 的注释），只能永远堆着。
+		// ★ 已存在同名归档 ⇒ **追加**，不 continue。
 		if err := appendTarGzFiles(logDir, dst, files); err != nil {
 			return fmt.Errorf("compress week %s: %w", key, err)
 		}
@@ -80,15 +75,7 @@ func compressMonthly(logDir string) error {
 		if m == nil {
 			continue
 		}
-		// ★ 月份必须**从日期算出**，不能用 ISO 周号截断（2026-11-15 修）。
-		//
-		// 原实现是 `key := "<年>-<周号前两位>"` —— 把 **ISO 周号的前两位
-		// 当月份**。产出形如 `month_2026-27`（"27" 是第 27 周，不是 7 月），
-		// 而 `cleanupBeforeMonths` 用 `time.Parse("2006-01", ...)` 解析
-		// ⇒ **month out of range ⇒ 解析失败 ⇒ 一个都不会被删**。
-		//
-		// 生产实测：17 个 `month_2026-27…43` 从 2026-08-01 起一直在，且因
-		// `fileExists` 判重而**永远不会被重建或清理**（磁盘只增不减）。
+		// ★ 月份必须**从日期算出**，不能用 ISO 周号截断。
 		//
 		// 判定月的口径：取该 ISO 周**周一所在月**。跨月的周（如 06-29 周一
 		// 到 07-05 周日）归到前一个月 —— 这只是命名约定，关键是它必须是
@@ -105,7 +92,7 @@ func compressMonthly(logDir string) error {
 	for monthKey, files := range groups {
 		dst := filepath.Join(logDir, fmt.Sprintf("month_%s.tar.gz", monthKey))
 		sort.Strings(files)
-		// ★ 与 compressWeekly 同一条修复（2026-12-04）：已存在归档时**追加**，
+		// ★ 与 compressWeekly 同一条修复：已存在归档时**追加**，
 		//   不 continue —— 否则该月后续产生的裸日志永远不会被收纳。
 		if err := appendTarGzFiles(logDir, dst, files); err != nil {
 			return fmt.Errorf("compress month %s: %w", monthKey, err)
@@ -139,7 +126,7 @@ func compressYearly(logDir string) error {
 	for yearKey, files := range groups {
 		dst := filepath.Join(logDir, fmt.Sprintf("year_%s.tar.gz", yearKey))
 		sort.Strings(files)
-		// ★ 同 weekly/monthly 的追加修复（2026-12-04）。
+		// ★ 同 weekly/monthly 的追加修复。
 		if err := appendTarGzFiles(logDir, dst, files); err != nil {
 			return fmt.Errorf("compress year %s: %w", yearKey, err)
 		}
@@ -195,10 +182,6 @@ func tarGzFiles(baseDir, dst string, filenames []string) error {
 // 实现：解出已有条目的**原始字节**→与目录里的新文件一起写进临时文件
 // →`os.Rename` 原子替换。不复制旧条目到内存字符串，避免大归档爆内存：
 // 逐条 `io.Copy` 到新 tar。
-//
-// ★ 为什么必须真追加而不是"覆盖重建"：已归档的那批裸日志早已被删，
-//
-//	它们只存在于归档里；覆盖重建会把它们连同归档一起丢掉。
 func appendTarGzFiles(baseDir, dst string, filenames []string) error {
 	if !fileExists(dst) {
 		return tarGzFiles(baseDir, dst, filenames)
@@ -221,7 +204,6 @@ func appendTarGzFiles(baseDir, dst string, filenames []string) error {
 	if err := copyTarGzEntries(dst, tw); err != nil {
 		return fail(err)
 	}
-	// ② 追加新文件（同名条目只写一次：先收集旧名字）。
 	existing, err := tarGzEntryNames(dst)
 	if err != nil {
 		return fail(err)
@@ -271,7 +253,6 @@ func appendTarGzFiles(baseDir, dst string, filenames []string) error {
 	return os.Rename(tmp, dst)
 }
 
-// tarGzEntryNames 返回归档里已有的条目名集合。
 func tarGzEntryNames(path string) (map[string]bool, error) {
 	f, err := os.Open(path)
 	if err != nil {

@@ -8,8 +8,6 @@ package agent
 //	槽    基座直接按差异呈现（父为子划定的范围）
 //	私有  类型自己执行、自己追加（基座不认识）
 //
-// 类型渲染本轮工具表 = `a.PublicToolDefs()` + 自己的私有表。
-//
 // ## 为什么必须由基座给
 //
 // 公有面的来源不止一处：
@@ -18,21 +16,8 @@ package agent
 //	IO 设备工具      通道与设备能力
 //	插件工具          插件经 ToolRegistry 注册的那些
 //
-// 此前**每个类型自己拼**这几处，结果各不相同：
-//
-//	mainagent  四处全取（789 行 buildToolDefs）
-//	resident   只取 registry（连 IO 设备工具都看不到）
-//	worker     取 registry 后自己再筛一遍
-//	插件类型   一处都不取
-//
 // 四个类型看得到的公有面因此互不相同 —— 而它们**本该同构**（docs §0.3：
 // 类型之间的差异来自声明，不来自各自拼装）。
-//
-// ## 过滤在这里，不在类型的出口
-//
-// 本函数返回的就是**已按 Side + allow/deny 过滤过**的清单（用户裁定
-// 2026-11-25：「基座给类型提供的是直接过滤后的清单」）。类型拿到之后
-// 只对自己的私有工具再判一次 —— 公有面不再经第二遍过滤。
 
 import (
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
@@ -48,22 +33,9 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	}
 	var tools []interface{}
 
-	// ★ 内核族工具的声明**不在这里**：它们在 `registry.Tool` 登记项里
-	//   （名字 + 声明 + 归属 + 执行体同一处），由 ④ 的 RegistryToolDefs 渲染。
-	//   此前这里另有一份 `KernelToolDefs(a)` ⇒ 同一工具名出现两次 ⇒
-	//   上游 400（`Tool names must be unique`）。真内核实测 112 条里 7 个重复。
+	// ★ 内核族工具的声明**不在这里**：它们在 `registry.Tool` 登记项里（名字 + 声明 + 归属 + 执行体同一处），由 ④ 的 RegistryToolDefs 渲染。
 
 	// ② 设备/通道工具（**经虚拟设备面**，与执行面同一把尺）。
-	//
-	// ★ 这里曾经读 `a.IOView()` —— 那是基座自己去 kstate 取**全局 io** 再
-	//   `VirtualIO` 派生一份视图。它等于"基座持有通道表"，与
-	//   `output_send__<ch>` 的执行体在 device 这一事实**分成两份答案**。
-	//
-	//   现在只认 `DeviceFace.Channels()`：通道表（含每条通道自带的 Tools）
-	//   是 device 按 agentID 算定的，基座只渲染它、不自己裁。
-	//
-	// ★ `output_send__<ch>` 与 `_help` 就在 `ch.Tools` 里（declDevice.Tools 报出），
-	//   所以第⑤段的手写 schema 循环已删 —— 它是同一件事的第二个实现。
 	if df := a.DeviceFaceOf(); df != nil {
 		seen := map[string]bool{}
 		for _, ch := range df.Channels() {
@@ -78,10 +50,6 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	}
 
 	// ③ 插件工具：**经虚拟设备面取**（本实例可见的那些）。
-	//
-	// ★ 这里曾经读 `a.ToolRegistry()`（全量表）—— 于是 `deny_plugins:["cli"]`
-	//   的实例渲染出来的清单里照样有 cli 的工具：模型看得见、调一次被拒一次。
-	//   面已按"工具归属 ∩ 本实例插件表"算定过，是唯一该用的来源。
 	for _, td := range a.pluginToolDefs() {
 		tools = append(tools, llmToolSchema(td.Name, td.Description, cleanParamsOf(td.Parameters)))
 	}
@@ -89,7 +57,7 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	// ④ registry 表（按本 agent 的侧别渲染）。
 	tools = append(tools, a.RegistryToolDefs()...)
 
-	// ⑤ `output_send__<通道>` 的工具声明**不在这里**（本轮删）。
+	// ⑤ `output_send__<通道>` 的工具声明**不在这里**。
 	//
 	// ★ 它们是通道的投影，由 `declDevice.Tools()` 报出，随 `ch.Tools`
 	//   在②段一起渲染。基座再手写一份 schema 就是同一件事的第二个实现 ——

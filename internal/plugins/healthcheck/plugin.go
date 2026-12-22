@@ -175,10 +175,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 			},
 		},
 		// 共享 p.mu 写锁，且 healthcheck_report 会 append p.reports
-		Serial: true,
-		// ★ 声明显式超时：LLM 驱动检查默认就要 120s（见 llm_timeout 配置），
-		// 而内核原先把所有工具一刀切 60s ⇒ 这个工具**天生**跑不完，
-		// 每次都报「执行超时（60秒）」。这里给到配置上限之上。
+		Serial:  true,
 		Timeout: "5m",
 	}, func(args map[string]interface{}) (interface{}, error) {
 		plugin, _ := args["plugin"].(string)
@@ -312,8 +309,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 func (p *Plugin) Stop() error {
 	// 幂等关闭：仅当 stopCh 未被关闭时 close。
 	// 用 safeclose 统一入口（本仓 close 纪律）。
-	// 原实现是 `select{case <-p.stopCh: default: close(...)}`：
-	// 单线程安全，但**并发**下两个 goroutine 可同时落到 default ⇒ 双 close panic。
 	safeclose.Safe(&p.stopOnce, p.stopCh)
 	return nil
 }
@@ -592,10 +587,6 @@ func (p *Plugin) selftestInst(s *sdk.PluginSDK) (*sdk.VirtualInstance, error) {
 }
 
 // checkGraphDB 按**公开路径规则**检查主图库（只读，不写生产库）。
-//
-// ★ 原实现走 sdk.Memory 的虚拟实例做「写→查→删」。按 docs §12 插件已无
-//
-//	记忆面，健康检查只回答"库在不在、有多大" —— 那才是它要的事实。
 func (p *Plugin) checkGraphDB(s *sdk.PluginSDK) checkResult {
 	dir := ""
 	if s != nil && s.Settings() != nil {

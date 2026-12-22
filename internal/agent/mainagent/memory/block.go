@@ -12,8 +12,6 @@ import (
 // BlockModality 是一等记忆块的原生模态。
 
 const (
-	// ★ 取值声明点已搬到 model（消费方不该为常量 import 实现包）；
-	//   这里是别名转发，既有 `memory.BlockText` 写法不变。
 	BlockText  = model.BlockText
 	BlockImage = model.BlockImage
 	BlockVideo = model.BlockVideo
@@ -22,11 +20,6 @@ const (
 
 // PageKind 是「页」的类型：一页 = 一次完整往返。
 //
-// 用户裁定（2026-10-29）：
-//
-//	对 toolcall 来说，页 = toolcall 与其对应的 toolresult
-//	对文本来说，    页 = llm 的 input 与其对应的 llm output
-//
 // 这两类是**渲染正确性的最小单位**：整页留下或整页剔除，
 // 永远不会产生"有 call 没 result"的破帧。
 
@@ -34,7 +27,6 @@ const (
 	// PageLLMRound 是一次模型往返（input → output）。
 	PageLLMRound PageKind = "llm_round"
 	// PageToolRound 是一次工具往返（call → result），靠 CallID 配对。
-	// ★ 声明点已搬到 model；这里转发。
 	PageToolRound = model.PageToolRound
 )
 
@@ -63,11 +55,7 @@ const (
 	//	  内心独白读成"我说过这话"）
 	//	· 各自语义不同，合成一块只能有一个向量，检索时无法单独命中"为什么"
 	//
-	// ## 为何 L2/L3 也要它（2026-11-11 用户裁定）
-	//
-	// 此前 L2 只落 Input/Response、L3 蒸馏也不带思考 —— 那是错的：
-	// 决策依据、排除掉的选项、"先查 A 再查 B"的因果链，常常**只**在思考里。
-	// 丢掉它，召回时就只剩"我做了 X"，答不出"为何是 X 而不是 Y"。
+	// ## 为何 L2/L3 也要它
 	//
 	// 与 L1 的取舍同理：思考是上下文的一部分，不是噪声。
 	RoleReasoning BlockRole = "reasoning"
@@ -211,11 +199,7 @@ func (g *GraphDB) PutDocumentNode(id, summary string) error {
 // MemoryBlocks 查询 Graph 层实际持有的一等记忆节点。
 // BlocksChangedSince 返回自 since 之后**创建或更新过**的块（供星图轻量轮询）。
 //
-// ★ 为何需要专方法，而不是复用 GraphData() 再过滤（2026-10-08 实测）：
-//
-//	/memory/graph/pulse 本应是**轻量**端点，原实现却先调 GraphData()
-//	（全量 3190 块 + 2692 边）→ json.Marshal 约 3.3MB → 再反序列化 → 才按时间
-//	过滤。实测它与全量端点**同价**（145ms vs 135ms），而它每 10s 被轮询一次。
+// ★ 为何需要专方法，而不是复用 GraphData() 再过滤：
 //
 // 这里直接用 SQL 在库侧过滤，响应体只含窗口内变动的块（几百字节～几 KB，
 // 与全量差两个数量级）。
@@ -272,19 +256,12 @@ func (g *GraphDB) MemoryBlocks() ([]MemoryBlock, error) {
 // scanBlockRow 读一行 memory_blocks。
 //
 // ★★ 列顺序与个数必须与**每个**调用它的 SELECT 完全一致
-// -----------------------------------------------
 // 共用扫描的代价是：SELECT 少列就整体读不出（不是某字段零值，而是
 // 整行 Scan 失败 ⇒ 该路径静默返回空）。
-//
-// 实测踩过：MemoryBlocks() 的 SELECT 少了 scene 列（14 列），
-// 而 block_recall.go / edge_entity.go 是 15 列，换成共用扫描后
-// 三处一起读不出块 —— 症状是「召回返回未找到相关记忆」，
-// 完全看不出是列数问题。
 //
 // ⇒ 改任何 memory_blocks 的 SELECT 时，**数一遍列**。
 //
 // ★ 提取成共用函数的原因
-// ------------------
 // BFSBlocks（edge_entity.go）也要读块。若它自己写一份 Scan，
 // 将来加列时**两处都要改** —— 而我只加了 schema 列忘了扩读取端
 // 已经犯过一次（属性静默变零值，被 相关行为承载关系属性 抓到）。
@@ -292,7 +269,7 @@ func (g *GraphDB) MemoryBlocks() ([]MemoryBlock, error) {
 // blockColumns 是 memory_blocks 的完整列清单，**必须与 scanBlockRow 的
 // Scan 顺序逐列一致**。
 //
-// ★★★ 加列时的必读（2026-10-04 实测踩了 6 次）
+// ★★★ 加列时的必读
 //
 // 加 semantic_type 那一次，**四处 SELECT 是手写列清单**（不是常量），
 // 两处 Scan 也是手写 —— 于是：
@@ -309,20 +286,10 @@ func (g *GraphDB) MemoryBlocks() ([]MemoryBlock, error) {
 //  1. `grep -rn 'FROM memory_blocks' --include='*.go'` 确认无手写清单
 //  2. `grep -rn '&b.Scene,\|&scene,' --include='*.go'` 确认所有 Scan 已同步
 //
-// ★ 为什么要提成常量：2026-10-04 修过一次由此引发的生产 bug ——
-//
-//	MemoryBlocks() 的 SELECT 漏了 scene 列，而它与 scanBlockRow 共用，
-//	结果媒体与召回测试大面积变红（列数不匹配 ⇒ 读失败）。
-//
-//	单靠“记得同步”不可靠；提成常量后新增查询直接复用。
-//
 // blockColumns 是 memory_blocks 的**元数据**列清单，供所有常规读取复用。
 //
-// ★ 为何**不含 data**：媒体负载动辄数 MB（生产实测：图均 495KB、最大 2.7MB），
-// 而 RecallBlocks 要全表扫描有向量的块。若把 data 列进来，每次召回都会把
-// 几十 MB 字节读进内存。块拥有自己的负载（同一行、同一生命周期），
-// 但负载**按需加载**（见 BlockData）——这与被淘汰的 CAS 有本质区别：
-// 那里字节归另一个存储层所有，这里归块自己。
+// ★ 为何**不含 data**：媒体负载动辄数 MB，而 RecallBlocks 要全表扫描有向量的块。
+// 若把 data 列进来，每次召回都会把几十 MB 字节读进内存。
 const blockColumns = `id, modality, text_content, mime, size, width, height,
 			vector, fingerprint, source, tool, scene, semantic_type, created_at, updated_at,
 			frame_ts, page_seq, page_kind, block_role, call_id, inactive, last_recalled_at`
@@ -420,8 +387,6 @@ func (g *GraphDB) AddMemoryBlockEdge(sourceKind, sourceID, targetKind, targetID,
 	// 而 OR IGNORE 的去重**正是靠那个 UNIQUE 实现的** ——
 	// 约束一去，重复调用就会插出两条一样的 contains 边。
 	//
-	// 实测后果：distill 幂等与迁移幂等两个判定标准当场红了。
-	//
 	// ⇒ 结构边（contains 等）在这里显式查；关系边走
 	//   AddRelationBlockEdge，它**刻意**不查重（可并存多条）。
 	var existing int
@@ -447,9 +412,7 @@ func (g *GraphDB) AddMemoryBlockEdge(sourceKind, sourceID, targetKind, targetID,
 func (g *GraphDB) MemoryBlockEdges() ([]MemoryBlockEdge, error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	// ★ 必须读全部 11 列 —— 只读旧 6 列会让关系边的属性
-	//   （session_id / confidence / status）静默变成零值。
-	//   这正是第一版加列时漏掉的地方：写了列但没扩读取端。
+	// ★ 必须读全部 11 列 —— 只读旧 6 列会让关系边的属性（session_id / confidence / status）静默变成零值。
 	rows, err := g.db.Query(`SELECT id, source_kind, source_id, target_kind, target_id,
 		edge_type, created_at, confidence, session_id, turn_id, status, merged_into
 		FROM memory_block_edges ORDER BY id`)
@@ -556,8 +519,7 @@ func addContainsEdgeTx(tx *sql.Tx, sentenceBlockID string, edgeID int64, weight 
 	return err
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  读方切换用的薄包装（2026-10-04）
+//  读方切换用的薄包装
 //
 //  这三个函数存在的唯一理由：让 indexer / social / distill / Purge
 //  能从旧表（entities/relations/sentences）迁到块体系。
@@ -568,7 +530,6 @@ func addContainsEdgeTx(tx *sql.Tx, sentenceBlockID string, edgeID int64, weight 
 //    否则同一个语义会散落在两处，然后各自漂移。
 //
 //  ★ 全部走 g.mu，所以调用方**不得**已持锁。
-// ═══════════════════════════════════════════════════════════════
 
 // BlockByText 按文本取块（精确匹配）。
 //
@@ -851,15 +812,7 @@ func (g *GraphDB) MemoryBlockCount() (int, error) {
 
 // MemoryEdgeCount 返回关系边数（不含 contains 结构边）。
 //
-// ★ 为什么需要它（2026-10-05）
-//
-//	旧表停双写后 Commit 的 ec/rc 恒为 0（graph.go 里
-//	relationsCreated = 0 是写死的），所以「写了多少条关系」
-//	唯一的可信来源只能是**实测边数差值**。
-//
-//	不含 contains：那是结构边（原句块 → 字段块 / 关系边），
-//	混进来会让「关系数」随原句数量翻倍 —— 与 Introspect 的
-//	relation_count 口径保持一致。
+// ★ 为什么需要它
 func (g *GraphDB) MemoryEdgeCount() (int, error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()

@@ -1,18 +1,11 @@
 package mainagent
 
-// maintenance.go —— 主 agent 的**后台维护任务注册**（用户裁定，§0 第 12 条）。
+// maintenance.go —— 主 agent 的**后台维护任务注册**。
 //
 // ## 为什么不再是 `RegisterMaintenanceTasks` 一个批量入口
 //
 // 「凡是"基座里写死一批 N 个条目、每个条目代表某种能力/任务"的形态，
 //   都要改成**类型注册、基座按需取**」。
-//
-// 原先 `agent.RegisterMaintenanceTasks` 在**基座**里列了 5 个任务
-// （distill / archive / merge / review / offload）。那意味着：
-//
-//	· 基座认识"蒸馏""归档""合并"这些**业务概念**
-//	· 驻留子/rt 只要不调它，就"恰好"没有这些任务 —— 靠调用与否表达类型差异
-//	· 想加第 6 个任务必须改基座
 //
 // 现在：每个任务**独立注册**（`RegisterPeriodic`），注册权属于类型。
 

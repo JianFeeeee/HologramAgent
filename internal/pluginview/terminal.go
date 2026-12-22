@@ -10,18 +10,6 @@ import (
 
 // TerminalView 是**插件侧**的终端会话与命令历史视图。
 //
-// 职责边界（2026-10-20 调整）：终端逻辑只归 agentcli ——PTY、会话、历史都在它
-// 那里；内核**不**再维护终端语义（旧的 internal/agent/agent/terminal_registry.go
-// 已删除）。插件要展示终端，就订阅事件总线自己攒视图：
-//
-//	EventTerminalOutput（agentcli 发）→ 会话输出 + 生命周期
-//	EventToolCall      （内核发）     → cmd_run 历史、terminal_create/close 归并
-//
-// 为什么放在一个共享包里而不是各写一份：WebUI 与 CLI 都需要同一份口径，
-// 且历史上两份推导踩过同一个坑（工具 result 是 Go map 文本，断言成
-// map[string]interface{} 永远失败 → /terminals 空空如也）。共享实现保证
-// 两边解析口径一致。
-//
 // ❗这是**视图**不是权威：状态真值在 agentcli。插件晚于会话启动时会缺早期
 // 会话（下次生命周期事件会补回），不要把这里当持久记录。
 type TerminalView struct {
@@ -38,7 +26,7 @@ type TermState struct {
 	Output    string `json:"output"`
 	CreatedAt string `json:"created_at"`
 	Uptime    string `json:"uptime"`
-	// AgentID 是发起该会话的 agent（2026-12-06）。terminal_output 事件
+	// AgentID 是发起该会话的 agent。terminal_output 事件
 	// 不带 agent_id，归属在 terminal_create 那一刻记下，后续按 id 继承。
 	AgentID string `json:"agent_id"`
 	created time.Time
@@ -52,7 +40,7 @@ type CmdExec struct {
 	ExitCode int    `json:"exit_code"`
 	Status   string `json:"status"`
 	Time     string `json:"time"`
-	// AgentID 是执行这条命令的 agent（2026-12-06）。
+	// AgentID 是执行这条命令的 agent。
 	AgentID string `json:"agent_id"`
 }
 

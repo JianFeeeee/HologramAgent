@@ -96,7 +96,7 @@ func NewScheduler(bus kstate.SyncState, launch func(PluginSpec) error) *Schedule
 // 插件调度器必须在**装配开始前**订阅 syncbus，否则"声明提前启动"不会生效
 // （提交时全部设施早已就绪 ⇒ 永远退化成"立即拉起"）。
 //
-// 但**拉起动作**依赖插件注册表，而那是 stage-host 模块的产物
+// 但**拉起动作**依赖插件注册表，而那是 plugin-host 模块的产物
 // ⇒ 装配前拿不到。所以分两段：
 //
 //	· 装配前：NewScheduler(bus, nil) 只订阅
@@ -223,11 +223,6 @@ func (s *Scheduler) evaluate() []string {
 	//
 	// ★★ 必须**就地去重**：pending 里可能有同一插件的多份副本，
 	// 因为并发 Submit 各自把同一批插件追加进来。
-	//
-	// 实测（并发压抢占场景）：
-	// 8 个 goroutine 并发提交 200 个插件 + 内核并发标记就绪
-	// ⇒ 同一插件在**同一次** evaluate 的 ready 列表里出现多次
-	// ⇒ `launched` 查重救不了（它只在**跨轮**生效）⇒ 被拉起 203 次。
 	//
 	// 后果：插件被重复加载（spawn 两个进程 / 工具注册冲突）。
 	//

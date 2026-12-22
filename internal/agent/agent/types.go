@@ -2,15 +2,10 @@ package agent
 
 // types.go —— 类型名常量（表本体在 `internal/agent/registry`）。
 //
-// ## 历史（2026-11-20 收敛）
-//
 // 本文件曾有第二张类型表：`typeRegistry map[string]Factory` +
 // `RegisterType` / `Instantiate` / `Types` + 两个 any 适配器。
 //
 // 它违反 docs/zh/target-architecture.md §7.1：
-//
-// > 「`internal/agent/registry` 解决的是「**基座不预设清单**」」
-// > 「一张表管五件事」
 //
 // 唯一那张表是 `registry.Descriptor`（`Actions` / `Reports` / `Sections` /
 // `Timers` / `Construct` / `Initialize` / `Admin` / `Help`）。

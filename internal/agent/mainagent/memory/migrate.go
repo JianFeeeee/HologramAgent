@@ -17,15 +17,11 @@ import (
 //	[image/png a1b2c3d4e5f6] 一张紫蓝红三色带图
 //	  → 实体「图片 a1b2c3d4e5f6」(type=Media) -内容-> 「一张紫蓝红三色带图」
 //
-// 这条路径把「媒体」伪装成实体 + 用生成的描述文本当语义索引，正是要废弃的
-// 将就机制。迁移做的事：把每条这类实体还原成原生记忆块，用
-// sentence --contains--> block 结构边挂到它当时所属的句子上，
-// 然后删掉旧实体与它的描述关系。块只按自己的向量被检索。
+// 这条路径把「媒体」伪装成实体 + 用生成的描述文本当语义索引，正是要废弃的将就机制。
 //
 // 迁移是幂等的：实体处理完即删除，重复运行不会重复建块。
 
 // legacyMediaDigestPattern 从旧媒体实体名尾部取出短 digest。
-// 名字形如「图片 a1b2c3d4e5f6」——旧实现刻意为每种模态加中文前缀。
 var legacyMediaDigestPattern = regexp.MustCompile(`([0-9a-f]{8,64})$`)
 
 // LegacyMediaEntityDigest 从旧媒体实体名里取出短 digest，取不到返回空串。
@@ -159,8 +155,6 @@ func insertMigratedBlock(tx *sql.Tx, block MemoryBlock) error {
 	return err
 }
 
-// attachBlockToLegacySentences 把迁移出的块挂到该旧实体当时所属的句子上，
-// 并保留那些句子（它们可能只有媒体关系，删实体后就再无关系引用）。
 func attachBlockToLegacySentences(tx *sql.Tx, entityID int64, blockID string) (int, error) {
 	// ★ 取 sentences.**text** 而不是 id —— 挂载点已从 sentences 表行号
 	// 改成原句块 ID（Commit 块化，sentences 表退场）。

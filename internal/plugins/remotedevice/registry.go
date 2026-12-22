@@ -45,7 +45,7 @@ type wconn struct {
 	// 两个角色会并发写同一连接：handleWS 主循环（读设备帧后的 hello_ack/
 	// bind_ack/pong 回写）与 PushJSON/PushData（agent→设备的下发路径，可能
 	// 来自任意 goroutine）。bufio.Writer 不是线程安全的，不加锁会在
-	// WriteByte/Flush 上产生 data race（生产实测触发）。
+	// WriteByte/Flush 上产生 data race。
 	wmu sync.Mutex
 }
 
@@ -89,7 +89,7 @@ type resultEntry struct {
 // 设备 hello 时声明自身能力（caps），服务端据此校验工具调用：
 // 摄像头只声明 camera 就不能被调 screensee/computeruse，避免无效下发。
 // 兼容历史值：cmd/cmdrun 视为 shell 命令能力；未声明任何已知能力的设备
-// （如旧版 GUI/waiter）视为全能力，保持向后兼容。
+// 视为全能力，保持向后兼容。
 var capabilityTools = map[string][]string{
 	// 屏幕显示/查看
 	"screen":    {"screensue", "screensee"},
@@ -150,8 +150,6 @@ func deviceSupportsTool(caps []string, tool string) bool {
 }
 
 // SetMediaDir 设置设备回传媒体的落盘目录。
-// 非空时 cmd_data_end 聚合完成后写入该目录，cmd_result 返回 file 路径
-// （大体积 base64 内联会撑爆 LLM 上下文与工具结果管道）；空则保持旧的内联行为。
 func (r *Registry) SetMediaDir(dir string) {
 	r.mu.Lock()
 	r.mediaDir = dir
@@ -160,7 +158,7 @@ func (r *Registry) SetMediaDir(dir string) {
 
 // SaveInlineMedia 把一段内联媒体（data URL 或裸 base64）落盘，返回文件元信息。
 //
-// ★ 为什么抽出来（2026-10-06）：screensee 之前只把 base64 塞给视觉模型，
+// ★ 为什么抽出来：screensee 之前只把 base64 塞给视觉模型，
 // 带来两个问题——
 //
 //	① **上下文成本**：96KB 的截图 = 约 13 万 token 的内联 base64；
@@ -169,10 +167,6 @@ func (r *Registry) SetMediaDir(dir string) {
 //
 // 落盘 + 回路径后，agent 可以**显式**调 describe_image(path=…)，
 // 且「图存在」这件事有可查证的落盘产物。
-//
-// 返回 meta（含 file/mime/size/sha256/width/height）；mediaDir 为空或
-// 写入失败时返回 error —— **不静默降级成内联**：调用方要据此决定是否
-// 退回旧行为，而静默回退正是「失败伪装成成功」的源头。
 func (r *Registry) SaveInlineMedia(name, payload, mimeHint string) (map[string]interface{}, error) {
 	r.mu.RLock()
 	dir := r.mediaDir
@@ -569,8 +563,7 @@ func (r *Registry) PushData(deviceID, reqID, kind, mime string, data []byte) err
 	return nil
 }
 
-// AwaitResult 等待某请求的结果（带超时）。快速回执会先留在 results，
-// 因而 PushCmd 后才开始等待也不会丢失。
+// AwaitResult 等待某请求的结果（带超时）。
 func (r *Registry) AwaitResult(reqID string, timeout time.Duration) (map[string]interface{}, error) {
 	ch := make(chan map[string]interface{}, 1)
 	r.mu.Lock()
@@ -615,9 +608,6 @@ func (r *Registry) deliverResult(reqID string, res map[string]interface{}) {
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 // wsAccept 计算 RFC6455 §4.2.2 握手响应值：base64(SHA1(key + GUID))。
-// 注意必须用 SHA-1——这是协议规定而非安全选择；此前误用 SHA-256 导致
-// 所有标准 WS 客户端（浏览器/Electron/各语言标准库）校验 Accept 失败
-// 后立即断开，设备永远无法完成 hello 注册（devicedetect 恒为空）。
 func wsAccept(key string) string {
 	h := sha1.Sum([]byte(key + wsGUID))
 	return base64.StdEncoding.EncodeToString(h[:])
@@ -751,11 +741,6 @@ func writeFrame(w *bufio.Writer, opcode byte, payload []byte) error {
 
 func writePong(w *bufio.Writer) error {
 	// 必须走 writeFrame（它 Flush）。
-	//
-	// 回归的 bug：这里原先是裸的 writeFrameHeader，**不 Flush**。设备空闲时
-	// 没有任何别的写会顺带把 bufio 缓冲刷出去，于是 pong 永远留在服务端缓冲里，
-	// 客户端等 2 倍 ping 间隔（默认 30s×2 = 60s）读超时断开、重连——
-	// 实测表现就是「设备通道每 60 秒掉线一次」，连带着 outputch 反复注销/注册。
 	return writeFrame(w, 0xa, nil)
 }
 
@@ -836,7 +821,7 @@ func (r *Registry) ServeWS(w http.ResponseWriter, req *http.Request) {
 // 必须共用同一把锁。handleWS 里拿到的是 rw.Writer（与 conns 存储的是
 // 同一个对象），回写前必须经此函数取锁，否则跟 Push* 依然会撞。
 //
-// 注意设备已离线（conns 中已删除）时直接报错——设备断开后仍尝试
+// 注意设备已离线时直接报错——设备断开后仍尝试
 // 回写没有意义，还可能在已关闭的 bufio 上写入。
 func (r *Registry) wsWriteLocked(deviceID string, fn func(w *bufio.Writer) error) error {
 	r.mu.RLock()
@@ -876,11 +861,6 @@ func (r *Registry) handleWS(conn net.Conn, rw *bufio.ReadWriter, handshakeAuthor
 		if err != nil {
 			if err == errPing {
 				// ★ 回 pong 绝不能因为「还没 bind」而失败。
-				//
-				// 原实现无条件走 wsWriteLocked(curID, writePong)，而 conns 表
-				// **只在 bind 成功后才写入**（bind 之前刻意不把连接暴露给查询/
-				// 命令路径）。于是握手完成、bind 尚未到达时来的 ping 找不到写
-				// 入口 → 返回错误 → 读循环 return → **连接被关掉**。
 				//
 				// 生产后果（日志实证）：客户端每 30s 一次 ping，只要有一次落在
 				// 未 bind 窗口就断连，表现为同一设备 20 秒内多次 ws connected、
@@ -1062,10 +1042,6 @@ func (r *Registry) handleWS(conn net.Conn, rw *bufio.ReadWriter, handshakeAuthor
 			} else {
 				log.Printf("[remotedevice] media save %s: %v", reqID, err)
 			}
-			// 未落盘时保持旧行为：base64 内联返回（小体积数据仍可用）。
-			// ★ 这里仍内联是可接受的退化——上面的 log 已记录原因。
-			//   screensee 那边不同：它把落盘失败当**工具失败**上抛，
-			//   因为「拿到了图却没落盘」会让 agent 拿不到路径也无从排查。
 			if _, hasFile := res["file"]; !hasFile {
 				res["data_base64"] = base64.StdEncoding.EncodeToString(data)
 			}

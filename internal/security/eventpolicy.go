@@ -2,7 +2,7 @@ package security
 
 // 事件总线策略：**谁能发/订阅什么事件**。
 //
-// ## 为什么它属于 security 模块（用户 2026-10-27）
+// ## 为什么它属于 security 模块
 //
 // 事件的边界不是"总线的一个参数"，而是**授权**：一个插件能发 skill_detected
 // 就等于能驱动 skillmgr 接管；能发 update_request 就等于能触发内核升级流程。
@@ -35,7 +35,7 @@ type EventPolicy struct {
 
 	// PublisherAllow 是「事件类型 → 允许发布的主体名」的**白名单子集**。
 	//
-	// ## 为何需要它（平表的缺陷）
+	// ## 为何需要它
 	//
 	// Publishable 是扁平的：进去一项就意味着**任何插件**都能发。
 	// 对 skill_detected 那种“职责链交接”无伤大雅，但对
@@ -44,10 +44,6 @@ type EventPolicy struct {
 	// 而实际上只有极少几个内置插件有资格：webui（有登录鉴权）、
 	// pluginmgr（插件升级通道）、cli（本地终端）。把这种能力发给每个
 	// 内置插件，等于整个攻击面 = 全部内置插件。
-	//
-	// 所以：事件同时在 Publishable 里且在 PublisherAllow 里有条目时，
-	// **只允许名单内主体**；PublisherAllow 无该项时退回原来的平表语义
-	// （向后兼容，不会让现有事件突然变严）。
 	PublisherAllow map[string][]string
 
 	// MaxPayloadKeys 是载荷顶层键数上限（事件是通知，不是数据通道）。
@@ -82,17 +78,12 @@ func DefaultEventPolicy() EventPolicy {
 
 			// ★ update_request：**有资格请求内核升级**。
 			//
-			// 这个事件以前被明确列为“不得发布”（见 （无自动守护，靠 review）
-			// 与 sdk/（无自动守护，靠 review） 的 RejectsUnlistedPublish）。那两个判定标准
-			// 的意图是“不能让任意插件驱动升级”，而实现手段是“全部禁止”，
-			// 结果连真正该发起的（WebUI 按钮 / agent 工具）也发不了。
-			//
 			// 现在改为**按主体授权**：事件在白名单里，但只有
 			// PublisherAllow 列出的主体能发。意图不变（不是谁都能发），
 			// 而合法调用方终于能工作。
 			EventUpdateRequest,
 
-			// ── 子 agent 类型的动态注册/撤销（用户裁定 2026-11-18）──
+			// ── 子 agent 类型的动态注册/撤销──
 			//
 			// ## 为什么在 Publishable 里而不是 PublisherAllow 里
 			//
@@ -130,7 +121,7 @@ func DefaultEventPolicy() EventPolicy {
 				"cli",
 			},
 
-			// ── 内置插件的发布面（2026-10-28 补齐）──
+			// ── 内置插件的发布面──
 			//
 			// ## 为何这些事件**不能**进扁平 Publishable
 			//
@@ -163,14 +154,12 @@ func DefaultEventPolicy() EventPolicy {
 			// device_ready：工具/设备数据面就绪
 			"device_ready",
 
-			// ── 只读的观测面（2026-10-28 补齐）──
+			// ── 只读的观测面──
 			//
-			// ## 为何必须开（否则装闸门就是事故）
+			// ## 为何必须开
 			//
-			// 闸门一旦生效，**所有**订阅都要过策略。而内置插件（webui / cli）
-			// 订阅了 agent_output / tool_call / stage 等十余种事件来驱动界面。
-			// 不开就等于把 WebUI 和 CLI 直接打瘫 —— 那是装监控造成的故障，
-			// 比不装更糟。
+			// 闸门一旦生效，**所有**订阅都要过策略。
+			// 而内置插件（webui / cli）订阅了 agent_output / tool_call / stage 等十余种事件来驱动界面。
 			//
 			// ## 为何订阅它们不构成提权
 			//
@@ -190,9 +179,8 @@ func DefaultEventPolicy() EventPolicy {
 
 			// update_check / update_progress / update_result：升级的三个通知事件。
 			//
-			// ★ 它们必须**可订阅**（之前不在名单里，而 WebUI 走裸总线订阅
-			//   所以没暴露）。升级是长耗时且会让进程消失的动作，WebUI 靠
-			//   这些事件才能在断线重连后补到"升到哪步 / 失败 / 已回滚"。
+			// ★ 它们必须**可订阅**：升级是长耗时且会让进程消失的动作，
+			//   WebUI 靠这些事件才能在断线重连后补到"升到哪步 / 失败 / 已回滚"。
 			//   它们只是通知（不改内核状态），订阅它们不构成提权。
 			"update_check",
 			"update_progress",
@@ -206,15 +194,7 @@ func DefaultEventPolicy() EventPolicy {
 			// 真正的隐私边界在 security 的凭据闸门与内容审查，不在这里。
 			"raw_input",
 
-			// ── 内部职责链事件（e2e 实测发现必须可订阅）──
-			//
-			// ★ 这两项是端到端测试跑出来的真实回归：
-			//
-			//	[bus] subscribe denied: publisher="pluginmgr" type="update_request"
-			//	[bus] subscribe denied: publisher="skillmgr" type="skill_detected"
-			//
-			// 前者让“内核升级执行器”收不到请求（请求静默丢失）；
-			// 后者让 clawhubadapter → skillmgr 的职责链断掉。
+			// ── 内部职责链事件──
 			//
 			// 它们都是**内置插件之间的协作通道**，不是对外 API。
 			// 错在把它们当成“对外只读事件”而拒了内部消费方。

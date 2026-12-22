@@ -1,11 +1,8 @@
 package device
 
-// virtualstage.go —— **按实例裁剪的虚拟 stagehost**（用户裁定 2026-11-27）。
+// virtualstage.go —— **按实例裁剪的虚拟 stagehost**。
 //
 // # 为什么 stagehost 也要虚拟化
-//
-// 用户原话：「stagehost 也要像 plghost 一样进行虚拟化改造，并由 device 内部持有
-// 虚拟 stagehost（agentid 索引）」。
 //
 // 理由与插件/工具完全同构：阶段处理器是**插件注册进来的**，而"某实例能不能用
 // 插件 P"已经由 Grant 表算出来了。若阶段管道跑全量条目，就会出现：
@@ -27,7 +24,7 @@ package device
 //	② 每条查询转给 real，再按该实例的表过滤
 //	③ 事实层一行不改
 //
-// # 过滤的三档语义（plan-new §二）
+// # 过滤的三档语义
 //
 //	条目 plugin = ""     ⇒ 内核自身注册，**不受任何实例授权收窄**，恒跑
 //	条目 plugin = P      ⇒ P ∈ 该实例插件表 才跑

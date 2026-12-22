@@ -13,13 +13,11 @@ import (
 // SentenceBlockID 由**原句文本**派生原句块的 ID。
 //
 // ★ 为什么在 memory 包而不是 distill
-// -------------------------------
 // 两条路径都需要它：迁移（MigrateLegacyTextEntities）与
 // 蒸馏（distill.WritePayload）。而 distill 已导入 memory，
 // 若放在 distill 会形成 memory → distill 的导入环。
 //
 // ★ 为什么 ID 必须由内容派生
-// --------------------------
 // 方案 A 要删 sentences 表，原句就得由块承载，而块 ID 必须**幂等**
 // —— 迁移与蒸馏都会重复跑同一条原句。
 // 迁移块自己用的是 blk_ent_<entityID>_<hash>（依赖行号，不是内容派生），
@@ -37,9 +35,7 @@ const SentenceBlockSource = "sentence"
 
 // NewSentenceBlock 构造承载原句的块。
 //
-// ★ 刻意**不带向量**
-// ------------------
-// 它是溯源锚点，不参与向量召回。理由是实测过的：
+// ★ 刻意**不带向量**它是溯源锚点，不参与向量召回。
 //
 //	「13000端口」(7字)               容易被召回
 //	「13010/13011 而非 12011」(20字)  召不回
@@ -60,7 +56,6 @@ func NewSentenceBlock(text string, createdAt, updatedAt time.Time) MemoryBlock {
 // TripleBlockID 由三元组内容派生「值块」的 ID。
 //
 // ★ 为什么三元组要变成**两个块 + 一条边**，而不是一个块
-// ------------------------------------------------
 // 三元组是「主语 --关系--> 宾语」。若压成一个块（`<主语>|<关系>=<宾语>`），
 // 就无法回答「X 的关系有哪些」「Y 被哪些主语指向」这类图查询 ——
 // 而那正是 Recall 的主要用法（`docs/zh/recall-capability-tiers.md`）。
@@ -78,23 +73,11 @@ func TripleBlockID(name string) string {
 // putTripleBlocksTx 把一条三元组写成「主语块 --关系--> 宾语块」。
 //
 // ★ 不带向量
-// ----------
 // Commit 这条路径上**没有 embedding provider**（Commit 的签名里就没有）。
 // 而编造零向量比不写更坏：零向量块会参与召回并永远排在最后，
 // 那是「静默的错误记忆」（见 ToMemoryBlock 的注释）。
 //
 // ⇒ 块先入库、无向量；召回侧按「有无向量」分别处理
-//
-//	（有向量的走语义召回，无向量的靠符号路按内容串匹配 ——
-//	实测跑分里 `[exact]` 那 14 条正是这类）。
-//
-// ★ 时间戳：不写 now，而是**留空**
-// --------------------------------
-// 第一版给块打了 time.Now()，结果被 putBlockTx 的 ON CONFLICT 覆盖了
-// 迁移块的时序 —— 实测迁移测试直接抓到：
-//
-//	blk_ent_edb5a71b11d814fdc36e8332 应继承实体时间 2026-01-01 10:00
-//	实际 2026-10-04 08:04（时序被抹平）
 //
 // 而时序是**仲裁的前提**（internal/memory/arbitration.go 靠
 // CreatedAt 判断「谁取代了谁」）。抹平时序会让仲裁失效。
@@ -106,32 +89,17 @@ func TripleBlockID(name string) string {
 //
 // putTripleBlocksTx 把一条三元组写成两端块 + 一条关系边。
 //
-// ★ 返回两端块 ID 与边 ID（2026-10-04）
+// ★ 返回两端块 ID 与边 ID
 //
-// 调用方需要它们来挂场景引用 —— 场景引用的端点必须是**块 ID**
-// （kind='block'）与**边 ID**（kind='edge'）。此前这些值无处可取，
-// 于是 Commit 只能传旧表的 relationID/entityID，
-// 写出一批退场后会悬空的引用。
+// 调用方需要它们来挂场景引用 —— 场景引用的端点必须是**块 ID**（kind='block'）与**边 ID**（kind='edge'）。
 //
 // 返回值顺序：sourceBlockID, targetBlockID, edgeID, createdBlockIDs（无块时为空/0）。
-//
-// ★ sessionID / turnID 来自 commit() 的参数而非 Triple ——
-//
-//	Triple 是「三元组内容」，会话是「这次写入的上下文」，
-//	两者本就不该混在一个结构里。
 func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (string, string, int64, []string, error) {
 	// created 收集本次**真正新建**的块 ID（已存在则为 UPDATE，不算新建）。
 	//
 	// ★ 为什么要细分到每个块：星图的「生长」动画只该在真·新块上播。
-	//   若按「本次 commit 有写入」就算新建，重复提交同一事实（LLM 高频重试）
-	//   会让旧块反复「长出来」—— 看着像新记忆，实际是同一个东西。
 	var created []string
-	// ★ SemanticType 必须带（2026-10-04）
-	//
-	//   Triple.SubjectType / ObjectType 此前只写旧 entities.type，
-	//   块侧完全丢 —— 于是 Commit 标注的「这是 Person / 那是 Animal」
-	//   在召回时读回来是 ("block","block")。
-	//   实测发现这个。
+	// ★ SemanticType 必须带
 	//
 	// ★ 留空是合法的（很多三元组不带类型），block.go 的 ON CONFLICT
 	//   对该列用「空值不覆盖」语义，后写的不带标注不会抹掉已有的。
@@ -158,7 +126,7 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 			created = append(created, b.ID)
 		}
 	}
-	// ★ status 必须显式写 'active'（2026-10-04）
+	// ★ status 必须显式写 'active'
 	//
 	//   边表的 status 有 DEFAULT，但那个默认值是**空串**。
 	//   而所有读取路径都按 status='active' 过滤 ——
@@ -170,15 +138,12 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 	// ★ 用**关系边**写入器（addBlockEdgeTx 是迁移专用的去重插入器：
 	//   INSERT OR IGNORE 会把同对节点的第二条同类型边静默吞掉，
 	//   而关系边按设计允许并存多条 —— 52e4596 已把全局 UNIQUE 移除）。
-	// ★★ 幂等：同 (source, target, edge_type, session_id) 必须收敛为一条（2026-10-04）
+	// ★★ 幂等：同 (source, target, edge_type, session_id) 必须收敛为一条
 	//
 	// 旧 relations 表靠 UNIQUE(source_id,target_id,relation_type,session_id) 保证；
 	// 而 52e4596 为支持「同类边并存」把边表的 UNIQUE **全部移除**了。
 	//
 	// ⇒ 后果：重复提交同一三元组会产生**重复的边**。
-	//   实测：同会话提交两次 → 2 条边。
-	//   而记忆写入是**高频重试**的（LLM 反复提交同一事实），
-	//   重复边会让召回刷屏、场景权重虚高。
 	//
 	// ★ 去重口径必须含 session_id：
 	//
@@ -201,12 +166,12 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 	}
 
 	res, err := tx.Exec(
-		// ★★ session_id / turn_id 必须写进去（2026-10-04）
+		// ★★ session_id / turn_id 必须写进去
 		//
 		//   Recall 的 sessionFilter 依赖边表的这两列。缺了它，
 		//   任何按会话过滤的召回都返回空 —— 而测试若不显式带
 		//   sessionFilter 就发现不了（无过滤时召回照常工作）。
-		// ★★ confidence 必须写进去（2026-10-04）
+		// ★★ confidence 必须写进去
 		//
 		//   它不只是「插件标注的置信度被丢弃」那么局部：
 		//   confidence 是边表里**唯一的质量信号**，被三处依赖 ——
@@ -237,18 +202,10 @@ func putTripleBlocksTx(tx *sql.Tx, t Triple, sessionID string, turnID int) (stri
 // MediaBlockID 由**媒体内容字节**派生媒体块的 ID。
 //
 // ★ 为什么媒体块的 ID 也必须内容派生
-// ---------------------------------
 // 块 ID 是本仓的记忆身份，既有约定一律内容派生：
 //   - 原句块 blk_src_<sha256(text)[:12]>
 //   - 实体块 blk_ent_<sha256(name)[:12]>
 //   - 蒸馏块 blk_<sha256(sentence+subject+dim+value)[:12]>
-//
-// 而媒体块此前用时间戳+序号（blk_<unixnano>_<n>），是唯一的例外。
-//
-// 淘汰 CAS 之后，块自己承载内容，于是「同一份内容只应有一个块」这条
-// 不再由外部的内容寻址层保证，而必须由**块 ID 本身**保证：
-// 同内容 ⇒ 同 ID ⇒ PutMemoryBlocks 的 ON CONFLICT 天然去重。
-// 顺带让跨插件边界的引用（只带 ID 前缀）也能唯一定位。
 //
 // ★ 为何把 MIME 也掺进去：同样字节在不同 MIME 下是不同的媒体
 // （同一段字节按 image/png 与 application/octet-stream 解读得到不同结果），

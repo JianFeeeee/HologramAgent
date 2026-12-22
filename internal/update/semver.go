@@ -10,7 +10,7 @@ package update
 //	internal/pluginupdate:  trimV / isNewer / semverNums
 //
 // 三份实现的差异是真实的 bug 温床：
-//   · kernel 侧只挡 len<2 ⇒ "1.4" 被当成 1.4.0（已修）
+//   · kernel 侧只挡 len<2 ⇒ "1.4" 被当成 1.4.0
 //   · plugin 侧用 map+正则另写一套，行为与 kernel 侧不一致
 //   · trimV / trimTagV 名字不同、逻辑相同
 //
@@ -34,9 +34,7 @@ var pureSemverRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
 // 返回 nil 表示"不是可比的三段式版本"——调用方应据此降级
 // （如退回字符串比较、或明确告知无法比较），而不是猜一个值。
 //
-// ★ 必须恰好三段。早期实现只挡 len<2，于是 "1.4" 漏过去、
-// 缺失的 patch 被零值填成 1.4.0 ⇒ "1.4 → 1.4.0" 被判成完全相同，
-// 进而说"无需升级"，而两者内容未必相同。
+// ★ 必须恰好三段。
 func ParseSemver(s string) *Semver {
 	m := pureSemverRe.FindStringSubmatch(s)
 	if m == nil {
