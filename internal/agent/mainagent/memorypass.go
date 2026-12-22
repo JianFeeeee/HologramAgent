@@ -13,8 +13,6 @@ import (
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
-// sceneKeysFor 推导本轮输入的**当前场景**。
-//
 // 场景是“这场面正在发生”的机器可读描述，用于把带条件的记忆（规则/约定）
 // 取回来。优先级：
 //  1. 注入点显式声明（payload.scene）——插件最清楚自己在什么场面里
@@ -70,10 +68,7 @@ func (m *Module) SceneKeysFor(evt *agentIO.InputEvent, toolName string) []string
 
 // mergeSceneKeys 把「声明路」与「涌现场景」两路合并成一个**无重复**的场景集合。
 //
-// 为什么需要它：两路各自都去重过（sceneKeysFor 内部有 seen、resolveTurnScenes
-// 内部也有），但**两路之间**没有共同的 seen。而声明路与通道派生路会产出
-// 同一个键（chan:qq 既是声明的、也是从 evt.Source 派生的）——现网日志实测到
-// `scenes=[chan:qq chan:qq]`。
+// 为什么需要它：两路各自都去重过（sceneKeysFor 内部有 seen、resolveTurnScenes内部也有），但**两路之间**没有共同的 seen。
 //
 // 功能上 RecallByScene 内部会再去重，所以这不是 bug，但有两个实际代价：
 // 日志里的 scenes=[...] 会误导排查；每次白走一遍前缀匹配。
@@ -139,8 +134,6 @@ func (m *Module) MemoryPass(query, trigger string, prune, recall bool, scenes []
 	return out
 }
 
-// pruneByQuery 按相关性把低相关 L0 事件归档进文档记忆，返回归档数。
-//
 // **不做声明判定**——声明已由调用方（pruneOnInput / stepToolAfter）解析，
 // 这里只负责执行。放在 memoryPass 内部是为了让裁剪与召回共享入口。
 func (m *Module) PruneByQuery(query string) int {
@@ -156,9 +149,6 @@ func (m *Module) PruneByQuery(query string) int {
 //
 //	声明式裁剪   `context_policy=prune` 声明的输入/工具触发 —— 业务策略
 //	超页处置     OverflowHandler（水位/上游报错/空中断）—— 容量保护
-//
-// 用户裁定「Prune 并入 OverflowHandler」指的是后者那条路径；声明式裁剪
-// 在这里，用基座的裁剪**原语**直接执行（它不再是一个 agent.Hooks 槽位）。
 func (m *Module) pruneWithHook(query string, protected int) int {
 	if m == nil || m.a == nil || m.ctx == nil {
 		return 0
@@ -183,11 +173,7 @@ func (m *Module) PruneForResume(query string, protected int) int {
 	if protected < 0 {
 		protected = 0
 	}
-	// ★ 不能直接复用 ContextTopK()：它内部会把 topK 抬到
-	// EffectiveProtectedCount()+1（全局末尾保护），而恢复场景的保护范围是
-	// **本帧现场**，两者不是同一个数。直接用会得到「按全局保护算出来的
-	// 下限 ≥ 实际条数」⇒ 裁不动（实测 protected=8、上下文 20 条时
-	// topK 被抬到 20，Prune 空转）。
+	// ★ 不能直接复用 ContextTopK()：它内部会把 topK 抬到EffectiveProtectedCount()+1（全局末尾保护），而恢复场景的保护范围是**本帧现场**，两者不是同一个数。
 	//
 	// 这里按**本帧保护条数**重新推导：先算 token 预算能装几条，
 	// 再保证下限是 protected+1（否则 Prune 会把 protected 之外的裁光）。
@@ -203,11 +189,7 @@ func (m *Module) ContextTopKForProtected(protected int) int {
 	if protected < 0 {
 		protected = 0
 	}
-	// ★ fallback 刻意是 **0**（不是 30）：未注入配置管理器时（独立工具/单测）
-	//   要保持改造前的零值语义 —— 那时 `mainState.maxContextSize` 因装配
-	//   短路而恒为 0，hardCap 落到 1。给 30 会**改变**未装配场景的行为
-	//   （实测发现）。
-	//   生产路径永远有配置管理器 ⇒ 读到的是真实值。
+	// 生产路径永远有配置管理器 ⇒ 读到的是真实值。
 	hardCap := m.a.CfgInt(agent.CfgKeyMaxContextSize, 0) - 1
 	if hardCap < protected+1 {
 		hardCap = protected + 1 // 保护范围本身超过运维上限时，保护优先
@@ -243,10 +225,7 @@ func (m *Module) ContextTopKForProtected(protected int) int {
 
 // contextTopK 推导裁剪后应保留的**条数**。
 //
-// ★ 为什么不能直接用 maxContextSize（2026-10-01 跑分实测出的根因）：
-// max_context_size 是**条数**、与窗口 token 毫无换算关系。实测 50k 窗口下
-// prompt 峰值达窗口 7 倍、每轮都在「超限→修剪→再超限」——容量 30 条对上
-// 实际占用毫无约束力。而只调 context_window 无效：改窗口不会改这30。
+// ★ 为什么不能直接用 maxContextSize：max_context_size 是**条数**、与窗口 token 毫无换算关系。
 //
 // 正确做法：用已按窗口算好的 ContextTokens 预算**反推条数**。
 // 一个事件平均占多少 token 由实际数据决定，不用常量猜：
@@ -256,11 +235,7 @@ func (m *Module) ContextTopKForProtected(protected int) int {
 // max_context_size 仍作为**上限**保留：它是运维给的「活跃条数」硬约束，
 // 预算算出来的条数超过它时以它为准（否则改了配置不生效会让人困惑）。
 func (m *Module) ContextTopK() int {
-	// ★ fallback 刻意是 **0**（不是 30）：未注入配置管理器时（独立工具/单测）
-	//   要保持改造前的零值语义 —— 那时 `mainState.maxContextSize` 因装配
-	//   短路而恒为 0，hardCap 落到 1。给 30 会**改变**未装配场景的行为
-	//   （实测发现）。
-	//   生产路径永远有配置管理器 ⇒ 读到的是真实值。
+	// 生产路径永远有配置管理器 ⇒ 读到的是真实值。
 	hardCap := m.a.CfgInt(agent.CfgKeyMaxContextSize, 0) - 1 // 运维配置的上限（历史语义：-1 因为要留 protected）
 	if hardCap < 1 {
 		hardCap = 1
@@ -292,12 +267,9 @@ func (m *Module) ContextTopK() int {
 	}
 	// ★ 下限必须是 protectedCount+1，否则裁剪会**无效**：Prune 里
 	//   keepCount = topK - len(protected)，若 topK <= protected 则 keep 为空、
-	//   全部事件被归档，裁完一轮上下文还是超页（实测 topK 被算成 1 时）。
+	//   全部事件被归档，裁完一轮上下文还是超页。
 	//
-	// 什么时候会算成 1：单条事件就超过整个 ContextTokens 预算（实测 v4 的
-	// 工具大回执型事件平均 48000 token，而预算只有 40000）。此时正确的做法
-	// 不是「只留 1 条」（等于清空记忆），而是至少留够 protected 条 ——
-	// 宁可暂时超页，等 budget 或事件尺寸回到正常区间再裁。
+	// 此时正确的做法不是「只留 1 条」（等于清空记忆），而是至少留够 protected 条 ——宁可暂时超页，等 budget 或事件尺寸回到正常区间再裁。
 	if min := m.EffectiveProtectedCount() + 1; topK < min {
 		topK = min
 	}
@@ -325,13 +297,11 @@ func (m *Module) protectedContextCount() int {
 // 宁可多裁也不要让积累量重新涨过窗口。
 const defaultAvgEventTokens = 2000
 
-// ──────────────────────────────────────────────
 // 场面指纹：场景**涌现**的原料
 //
 // 场景不是谁声明的，而是从交互流里长出来的。长出来的原料就是每轮可观察的
 // 场面指纹——在哪个通道、跟谁、在做什么、聊什么、什么时段。全部取自运行时
 // 已有量，不需要模型配合，也不需要人工标注。
-// ──────────────────────────────────────────────
 
 // sceneSuppressed 报告本次输入是否被声明为**不参与场面识别**。
 //
@@ -437,12 +407,6 @@ func partOfDay(t time.Time) string {
 	}
 }
 
-// resolveTurnScenes 解析本轮的场景集合，**同时走主动与被动两条路**：
-//
-//	主动（声明）：注入点/通道/工具声明了"这是哪个场面" → 场景存在化并喂入
-//	              本轮指纹（声明场景因此慢慢学会自己认自己）
-//	被动（涌现）：场面指纹聚类 → 同类指纹重复出现时自己长出场景
-//
 // 返回结果的 Primary 用于**写**（优先细粒度的涌现场景，首次交互退到声明场景
 // 兜底），Keys 用于**读**（两条路的并集，去重）。
 //

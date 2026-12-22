@@ -45,9 +45,7 @@ func (s *Services) initMemory(d Deps) {
 		RetentionDays: 7,
 		BatchSize:     50,
 	})
-	// ★ 必须在 distiller.Start() **之前**注入：Start 会起 distillLoop，
-	// 而第一次 tick 在 Interval 之后。若先 Start 再注入，头一个周期
-	// （实测配置 10 分钟）会白跑一次 jieba 路 —— 而那条路实测产出 0 条。
+	// ★ 必须在 distiller.Start() **之前**注入：Start 会起 distillLoop，而第一次 tick 在 Interval 之后。
 	if memDB != nil {
 		distiller.SetSplitter(initDistillSplitter(d.Cfg))
 	}
@@ -61,7 +59,7 @@ func (s *Services) initMemory(d Deps) {
 
 	// ★ 四个产物各自挂到**具名设施**上（不再打包成 kstate.MemoryBundle）：
 	// 「记忆子系统」的打包类型一旦住进挂载点，挂载点就持有模块知识
-	// （用户裁定 2026-11-17）。拆开之后"只填了 db 忘了 indexer"不再可能：
+	// 。拆开之后"只填了 db 忘了 indexer"不再可能：
 	// 每个名字要么装着、要么缺失（Require 返回 ok=false，消费方响亮报错）。
 	if memDB != nil {
 		s.Memory = memDB
@@ -69,28 +67,20 @@ func (s *Services) initMemory(d Deps) {
 	s.Indexer = memIdx
 	s.Social = socialStore
 	s.Distiller = distiller
-	// ★ 共享词嵌入**不再由本包构造**（2026-11-20）。
+	// ★ 共享词嵌入**不再由本包构造**。
 	//
 	// 它是内核设施（`FacEmbedder`，由 `kernelmod/multimodal` 提供、全进程一份），
 	// 装配点把它挂到基座上；本类型只经基座 syscall 用（docs §3.4）。
-	//
-	// 此前这里自己 `NewStaticEmbedder` ⇒ 同一个 fastText 模型被加载**两次**
-	// （实测日志里两组 "loaded 50000 words, dim=300"，各占数百 MB）。
-	// 蒸馏器的语义验证需要向量化能力，所以把基座的句柄交给它 ——
-	// 但**不在这里 new**。s.Embedder 置 nil：本类型不再持有实现对象。
 	//
 	// 蒸馏器的语义验证在装配完成后由 installState 接线（`SetEmbedder` 传
 	// 基座 syscall 的适配器）。这里不能做 —— 那一刻基座还没挂载语义设施。
 
 	// ★ 伪关机登记（迁移数据目录用，见 kernelboot/lifecycle.go）。
-	// 只登记**持有写句柄**的 distiller —— 它每 10min 写 memory/graph.db，
-	// 迁移期间一旦写入就会搬走"写了一半的库"。
 	s.quiesce("distiller",
 		func() error { return distiller.Pause() },
 		func() error { return distiller.Resume() })
 
 	s.Closers = append(s.Closers, func() {
-		// 与原本两个 defer 同序（LIFO）：先停蒸馏器，再关图库。
 		if memDB != nil {
 			distiller.Stop()
 			memDB.Close()

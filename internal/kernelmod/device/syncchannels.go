@@ -1,23 +1,15 @@
 package device
 
 // syncchannels.go —— 从**虚拟插件管理器**拉通道声明，自己往 IOManager 建表
-// （2026-12-03 用户裁定）。
 //
 // # 为什么是"拉"而不是 plghost "推"
-//
-// 用户原话：
-//
-//	「把 iomanager 持有的插件相关逻辑还给 plghost，iomanager 只是面向
-//	  plghost 的虚拟插件管理器的部分高层抽象（由 device 负责）」
 //
 // 所以：
 //
 //	plghost 只记"插件注册了什么"（`ChannelDecl`），不碰 IOManager
 //	device  经虚拟插件管理器**拉**声明，自己建设备表 / 通道表
 //
-// 此前 plghost 的 regOutput 直接 `iom.RegisterDevice(...)` —— 那是越权操作
-// device 持有的表，而且 IOManager 里因此混进了插件概念（`Plugin` 归属、
-// 插件 handler 包装）。现在归属清楚：声明归 plghost，表归 device。
+// 现在归属清楚：声明归 plghost，表归 device。
 
 import (
 	"log"
@@ -83,17 +75,12 @@ func (d *Device) SyncChannels() {
 	}
 	// ③ **多的摘**：声明里没有的，说明插件卸载/注销了 —— 表里的投影必须一起消失。
 	//
-	//    不摘的后果（本仓实测过同类）：插件崩溃后它的 output device 仍在表里，
+	//    不摘的后果：插件崩溃后它的 output device 仍在表里，
 	//    模型依旧看到 output_send__<ch> 并调用，只能拿到 ErrProcessExited；
 	//    插件重启时 RegisterDevice 又因同名已存在而报 already registered。
 	//
 	//    ★ 只摘"由声明投影而来"的那些：`declDevice` 是我们的类型，
 	//      别的实现（remotedevice 等自己注册的设备）不归这里管。
-	//
-	// ★ 判定标准是"**声明里没有它**"而不是"它是不是 declDevice"：
-	//   经 `RegisterChannel` 交出完整设备对象的，类型是插件自己的 ——
-	//   只认 declDevice 会漏摘（真内核实测：禁用 remotedevice 后 devicectl
-	//   通道仍留在表里）。
 	for _, dev := range d.io.ListDevices() {
 		if _, want := wantOut[dev.Name()]; want {
 			continue
@@ -163,7 +150,7 @@ func (x *declDevice) Execute(tool string, args map[string]interface{}) (interfac
 		result, _ := executeOutputSend(scope, tool, args)
 		return result, nil
 	}
-	// 无 scope：直接调声明时的 handler（与改造前一致）。
+	// 无 scope：直接调声明时的 handler。
 	if x.decl.Handler == nil {
 		return nil, nil
 	}

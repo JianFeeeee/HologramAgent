@@ -17,13 +17,6 @@ type ToolAPI interface {
 	GetAllTools() []ToolDef
 	// CanUse 报告「执行该工具是否被授权」。
 	//
-	// 存在的理由（D4）：设备类工具的授权闸原本只存在于 core 的
-	// executeToolCallInner，即**「agent 收到模型 tool_call」那条路径**。
-	// 而 ExecuteTool 是**另一条**独立入口，不经那道闸 —— 于是凡是走
-	// ToolAPI 的调用都能绕过 AllowedOutputs。实测范围不止序列：
-	// cli 插件的 /terminal 就直接经 ToolAPI 调 agentcli 的终端工具
-	// （cli/plugin.go:1038 自陈"ToolAPI 已允许跨插件调用工具"）。
-	//
 	// 语义与内核那道闸**必须一致**（两处判定分岔本身就是漏洞；无自动守护，靠 review
 	// 钉住这一点），否则两条路径判定不同同样是漏洞。
 	//
@@ -39,9 +32,7 @@ type ToolAPI interface {
 	ExecuteTool(name string, args map[string]interface{}) (interface{}, error)
 }
 
-// ---------------------------------------------------------------------------
 // 内核内置工具的注册面（方案 B）
-// ---------------------------------------------------------------------------
 //
 // 背景：`memory_*` / `knowledge_*` / `doc_*` / `person_*` 这 20+ 个工具是
 // **内核内置**的，在 core.executeToolCallInner 里按**前缀分派**，
@@ -65,10 +56,6 @@ type BuiltinToolDef struct {
 	Parameters  map[string]interface{}
 	// ParallelSafe 与 ToolDef.ParallelSafe 同义：声明此工具可被并发执行。
 	// 零值 false = 默认串行（保守）。
-	//
-	// ⚠️ 内核曾经没有这个字段，于是内置工具的并发声明无处安放 ——
-	// 先后试过"内核里一张硬编码 map"和"往 required 变参塞字符串"两种错做法。
-	// 声明项必须落在**工具自己的结构体**上，与 NoMemory 同构。
 	ParallelSafe bool
 	// Serial 声明此工具必须串行，优先于 ParallelSafe。
 	Serial bool

@@ -116,12 +116,6 @@ func (h *Handler) handleChatFile(w http.ResponseWriter, r *http.Request) {
 		attType = "audio"
 	}
 
-	// 图片/音频直接进多模态链路：读回字节拼 data URL，随本轮 message 发给模型。
-	//
-	// 此前只注入一句「文件已保存到 <路径>」，指望模型自己调 files_read——
-	// 但 files_read 返回的是文本，图片的字节对模型永远不可见，除非它想到再调
-	// describe_image。走 InjectInputMedia 后与用户在 qq 发图走同一条统一输入主干：
-	// 自动落进 CAS、挂上媒体记忆引用，且模型「本轮」就看得到图。
 	var mediaBlocks []sdk.ContentBlock
 	if attType == "image" || attType == "audio" {
 		if sz > maxInlineMediaBytes {
@@ -160,7 +154,6 @@ func (h *Handler) handleChatFile(w http.ResponseWriter, r *http.Request) {
 	}
 	fileNote := fmt.Sprintf("[用户通过 webui 发送了%s: %s (%s)]\n文件已保存到: %s\n可用 files_read 等工具读取此路径处理。",
 		typeLabel, base, humanSize, savePath)
-	// 媒体已随本轮发给模型时不再叫它去读文件：那只会读到一堆二进制字节。
 	if len(mediaBlocks) > 0 {
 		fileNote = fmt.Sprintf("[用户通过 webui 发送了%s: %s (%s)]\n原文件保存在: %s",
 			typeLabel, base, humanSize, savePath)
@@ -298,13 +291,7 @@ func (h *Handler) handleUploads(w http.ResponseWriter, r *http.Request) {
 
 // handleChatInterrupt 注入用户中断或「停止」。
 //
-// 两种语义分开（用户明确的设计）：
-//   - **停止**（message 为空，即停止按钮）：①立即结束当前 LLM 推理（不重试）；
-//     ②对停止那一刻已排队的 x 条消息，后续依次在 pre-action 阶段短路。
-//     只传 stop=true，不入中断队列——旧实现把空停止当普通中断入队，取消后
-//     还会以空内容重跑一轮，表现为“停了又活”。
-//   - **中断/补充指令**（message 非空）：取消当前流式请求 + 中断入队，
-//     模型看到被打断的上下文与用户新输入。
+// 两种语义分开：- **停止**（message 为空，即停止按钮）：①立即结束当前 LLM 推理（不重试）；②对停止那一刻已排队的 x 条消息，后续依次在 pre-action 阶段短路。
 func (h *Handler) handleChatInterrupt(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -334,8 +321,7 @@ func (h *Handler) handleChatInterrupt(w http.ResponseWriter, r *http.Request) {
 		"priority": sdk.PriorityL4,
 	}
 	if strings.TrimSpace(body.Message) == "" {
-		// 空消息 = 停止。必须带 stop 标记，否则空内容会被 interceptLoop
-		// 当成空操作丢掉（旧行为：接口回 200，实际什么都没发生）。
+		// 空消息 = 停止。
 		payload["stop"] = true
 	}
 	h.sdk.InjectInterrupt(source, "webui", "text", payload)

@@ -14,12 +14,12 @@ package update
 //
 // ## 为什么是「延迟挂载」而不是在 Init 里订阅
 //
-// update 模块必须在**第 0 层**（回滚判定要早于一切模块），但事件总线
-// 由 kernelapi 层产出 —— 第 0 层时它还不存在。
+// update 模块必须尽早（回滚判定要早于一切重模块，当前紧跟 config 在第 2 层），
+// 但事件总线由 security 模块劫持后产出 —— update 装配时它还不存在。
 //
 // 所以分两段：
 //
-//	Init（第 0 层）    : 回滚判定 + 能力探测（不需要总线）
+//	Init（第 2 层）    : 回滚判定 + 能力探测（不需要总线）
 //	Attach（总线就绪后）: 订阅 update_request，接管执行
 //
 // Attach 由调用方（cmd/homed）在 kernelapi 层完成后调用。它幂等：
@@ -41,8 +41,7 @@ type executor struct {
 	attached bool
 	unsub    func()
 
-	// running 防止并发升级：两个请求同时进来会互相覆盖备份目录、
-	// 交错替换 homed 与 depgraph。（旧实现完全没有互斥。）
+	// running 防止并发升级：两个请求同时进来会互相覆盖备份目录、交错替换 homed 与 depgraph。
 	running bool
 }
 

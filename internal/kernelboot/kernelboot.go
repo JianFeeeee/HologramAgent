@@ -2,19 +2,11 @@
 //
 // 设计权威：docs/zh/kernel-modularization-design.md §2.3。
 //
-// ## 要解决的问题（实测，2026-10-16）
+// ## 要解决的问题
 //
 // `cmd/homed/main.go` 里 277 行装配代码、11 处「必须早于 / 必须在之前」注释。
-// 这些**顺序依赖只写在注释里，没有任何机器校验** —— 错了不报错，
-// 而是静默降级，症状出现在很远的地方。
 //
-// 现场故障：安全模块装配晚于读 `core.llm.*` 的操作 ⇒ 密文解不开 ⇒
-// key 变空 ⇒ 所有 LLM 调用 401，而看起来像"key 配错了"。
-//
-// ## 本包提供的性质（用户指出的核心洞察）
-//
-// > 依赖图是一个由依赖关系生成的图，通过 BFS 遍历：当前遍历到的节点初始化后，
-// > 下一层 BFS 就可以安全地并行初始化 —— 这是依赖图的性质。
+// ## 本包提供的性质
 //
 // 形式化：设边 `a → b` 表示 b 依赖 a。BFS 从入度 0 的节点开始分层。
 // 第 k 层任意节点的**全部前驱都在 <k 层**，且**第 k 层内部两两无边**
@@ -114,7 +106,6 @@ func (e *UnresolvableError) Error() string {
 //	    layer := 所有 Requires ⊆ ready 的模块
 //	    if layer 为空 => 无解（缺依赖或环）=> 报错
 //	    ready ∪= 所有 layer 成员的 Provides
-//	}
 //
 // 返回的 Plan 可直接按层执行（层内可并行）。
 func Build(modules []Module) (*Plan, error) {
@@ -174,9 +165,6 @@ func Build(modules []Module) (*Plan, error) {
 			// 无解：区分"缺依赖"与"循环"
 			return nil, diagnoseUnresolvable(rest, declared, owner, ready)
 		}
-		// 同层内按名字排序：让分层结果**稳定可复现**（便于诊断断言与日志对照）。
-		// 并行执行顺序不影响正确性（同层无边），但稳定的输出让"层次变了"这类
-		// 隐式变更容易被发现。
 		sort.Slice(layer, func(i, j int) bool { return layer[i].Name() < layer[j].Name() })
 		layers = append(layers, layer)
 
@@ -275,7 +263,7 @@ type RunOptions struct {
 	// OnLayerDone 在每层完成后回调（层号从 0 起）。可为 nil。
 	OnLayerDone func(layerIndex int, modules []Module)
 
-	// State 是内核**唯一的公共数据结构体**（用户设计）：
+	// State 是内核**唯一的公共数据结构体**：
 	// 模块从中读依赖、往它写自己的产物。
 	//
 	// 为何由调用方传入而不是 Run 内部自建：产物在 Run 返回后**仍然要用**
@@ -284,11 +272,6 @@ type RunOptions struct {
 
 	// Bus 是状态同步总线。非 nil 时，Run 会在**每个层边界**把该层模块贡献的
 	// 设施标记为就绪（设计 §2.6.2）。
-	//
-	// ★ 为何由 Run 自动写而不是各模块自己写：
-	// 若模块自己 MarkReady，顺序取决于**层内并发的完成顺序** ⇒ 不可复现；
-	// 而且模块可能"忘记标记"（静默漏掉一个设施 ⇒ 插件永远等不到它就绪）。
-	// 由 Run 在层边界统一写，既确定又不可能漏。
 	Bus *kstate.SyncBus
 }
 
@@ -310,18 +293,15 @@ type RunResult struct {
 //	Build（构建期）      ：看**声明**——Requires 有没有人 Provides、有没有环。
 //	本错误（执行期，Run）：看**事实**——按这份 plan 真的跑完的层里，产出了什么。
 //
-// 两者不可互相替代：声明全对、图也自洽，plan 的**层顺序**仍可能被改坏
-// （手改 Layers / 旧图/新代码混装 / 有人把某层提前）。那时 Build 不会报错，
-// 模块的 Init 拿到 nil 依赖 → 崩在业务代码里。实测形态：把 lua 排到 llm 之后，
-// llm.buildProviderManager 收到 0x0 的 LuaVM，ConfigureConcurrency 里 SIGSEGV。
+// 两者不可互相替代：声明全对、图也自洽，plan 的**层顺序**仍可能被改坏（手改 Layers / 旧图/新代码混装 / 有人把某层提前）。
+// 那时 Build 不会报错，模块的 Init 拿到 nil 依赖 → 崩在业务代码里。
 //
 // ⇒ 这条判定标准的判定标准对象是**实际执行进度**，不是声明，所以它咬得住"顺序被破坏"。
 type DependencyNotReadyError struct {
 	// Layer 是出问题的层号（0 起）。
 	Layer int
 	// Missing 是 模块名 → 它缺的设施名（各自升序）。
-	Missing map[string][]string
-	// Produced 是此前各层**实际产出**的设施名（升序），供对照"哪些还没跑"。
+	Missing  map[string][]string
 	Produced []string
 }
 
@@ -385,14 +365,9 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 	if ks == nil {
 		ks = kstate.New()
 	}
-	// ★ 装入统一挂载点（2026-11-04）。
+	// ★ 装入统一挂载点。
 	//
-	// 这是**唯一**的挂载入口：底层包（agent/core 等）读不到 kernelboot
-	// （会成环），只能通过 kstate.Get() 拿共享数据。不在这里 Mount，
-	// Get() 就永远返回 nil —— 而"永远 nil"的症状是**静默不生效**
-	// （插件声明的系统提示词段全部不渲染），不是报错。
-	//
-	// 实测确认这一点。
+	// 这是**唯一**的挂载入口：底层包（agent/core 等）读不到 kernelboot（会成环），只能通过 kstate.Get() 拿共享数据。
 	kstate.Mount(ks)
 
 	// ★ 执行前把**全部**模块声明的设施登记为"内核注册过"。
@@ -410,7 +385,7 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 		opts.Bus.MarkDeclared(all)
 		// ★ 把 bus 放进 KernelState：模块的 Init 只能看到 ks，
 		// 而 plugin-host 需要订阅状态变化（挂"等 agent 就绪"的回调）。
-		// 不放这里 ⇒ 模块拿不到 bus（实测撞到）。
+		// 不放这里 ⇒ 模块拿不到 bus。
 		ks.Provide(kernelapi.FacSyncBus, opts.Bus)
 	}
 
@@ -419,9 +394,6 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 			continue
 		}
 
-		// ★ 装配前校验：本层每个模块要的设施，必须在**此前真正跑完**的层里产出过。
-		//   放在这里（而不是循环中途逐个模块查）⇒ 本层一个 Init 都不调就拒绝，
-		//   避免"前半层已经装了一半"的脏状态。
 		if err := verifyLayerDependencies(li, layer, produced); err != nil {
 			return res, err
 		}
@@ -499,7 +471,6 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 			}
 		}
 		// ★ 层边界：把本层贡献的设施标记就绪（设计 §2.6.2）。
-		//   在层内并发**全部完成之后**统一标记 ⇒ 就绪顺序确定、可复现。
 		if opts.Bus != nil {
 			var provides []string
 			for _, m := range layer {

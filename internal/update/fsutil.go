@@ -4,14 +4,6 @@ package update
 //
 // ## 为什么必须收敛到这里
 //
-// 全仓曾经有 5 处各自实现的「写临时文件 → rename」：
-//
-//	internal/memory/pipeline/pipeline.go  writeFileAtomic
-//	internal/security/store.go            写密钥库
-//	internal/update/release.go            downloadFile
-//	internal/update/kernel.go             CopyFile
-//	internal/update/rollback.go           （PR 前是直接 os.WriteFile）
-//
 // 它们的行为不一致，而且**只有一处**在 rename 前 fsync。不一致的方向
 // 恰恰是危险的那一侧：没有 fsync 的 rename 在掉电后可能留下**零长度**
 // 或**半截**的目标文件 —— rename 的原子性只保证"名字指向谁"，不保证
@@ -33,8 +25,7 @@ import (
 	"path/filepath"
 )
 
-// 临时文件后缀。刻意区分于 Apply 的 ".tmp-upgrade"：
-// 那个是旧实现的遗留命名，新代码统一用 WriteFileAtomic/CopyFileAtomic。
+// 临时文件后缀。
 const atomicTmpSuffix = ".tmp-atomic"
 
 // WriteFileAtomic 原子地写入文件（临时文件 → fsync → rename → fsync 目录）。

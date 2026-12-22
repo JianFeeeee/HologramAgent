@@ -1,25 +1,5 @@
 // Package multimodal 是多模态工具的内置插件实现。
 //
-// # 为什么从内核搬出来（2026-10-05/06）
-//
-// `ocr_image` / `describe_image` / `transcribe_audio` 原先是内核
-// `buildToolDefs()` 里硬编码的内置条件工具。两个问题：
-//
-//  1. **违反本仓第一原则**。README 写着「内核职责限定在 LLM 编排、记忆管理与
-//     知识检索；所有 IO 能力由插件实现」，而「文件读取」正在 IO 列表里。
-//     三个工具读本地文件（path 参数）却住在**内核进程内**——无沙箱、无能力面、
-//     无审计。这是整个 `internal/plugin/proc/capability.go` 那套权限梯度
-//     存在的意义所要防止的事。
-//  2. **名不副实**。`ocr_image` 里没有任何 OCR 引擎，它只是「换个 prompt
-//     再问 VLM 一次」（真 OCR 在 internal/nlp 的 ONNX，没接进来）。
-//     工具名承诺的能力大于实现，模型据此误判精度。
-//
-// # 搬走之后内核还剩什么
-//
-// **input 通路留在内核**：`processInput` 处理用户直接发来的图/音时，
-// 仍由内核把 media block 拼进本轮 LLM 请求（那是「输入即上下文」的一部分，
-// 不是工具调用）。留在内核的是 `pendingMedia` 那个 map。
-//
 // # 本插件如何拿到媒体（不依赖内核的 pendingMedia）
 //
 // 两条来源，都不经内核：
@@ -274,9 +254,6 @@ func (p *Plugin) audPromptOrDefault() string {
 // describe 解析媒体来源 → 切源（若指定）→ 发一次多模态请求。
 //
 // ★ 失败一律以 **error** 上抛，不渲染成普通文本。
-//
-//	这是从内核搬来时保留的纪律（见 internal/plugins/remotedevice 的
-//	describeScreen 同类修复）：失败与成功同形会让 agent 反复重试。
 func (p *Plugin) describe(args map[string]interface{}, prompt, prefix string,
 	maxTokens int, blockType string) (interface{}, error) {
 
@@ -356,7 +333,6 @@ func (p *Plugin) resolveMedia(args map[string]interface{}, kind string) (string,
 		return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), nil
 
 	case strings.TrimSpace(ref) != "":
-		// ★ CAS 淘汰：digest 参数现收**媒体块引用**，由记忆层按块取字节。
 		b, mime, ok, err := mediaBlockBytes(p.sdk.Settings().DataDir(), strings.TrimSpace(ref))
 		if err != nil {
 			return "", fmt.Errorf("按块引用取媒体失败 %s: %w", ref, err)

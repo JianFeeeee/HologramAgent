@@ -19,9 +19,6 @@ import (
 //  2. 能力集（本文件）：method 划入 capability 组，manifest 未声明的组被拒。
 //  3. RPC 边界：被拒时返回**明确错误**而非静默忽略——插件作者能立刻知道
 //     「这个能力没给我」，而不是调用成功但什么也没发生。
-//
-// 第 3 条针对的是一类真实故障：C ABI 时代 case 23/24（事件订阅）是空实现，
-// 返回成功但永远收不到事件（§1.3 的「给不了」而非「不给」）。
 
 // Capability 是一组相关 method 的权限单元。
 //
@@ -75,15 +72,14 @@ const (
 	// 关机之后服务不会自己回来（systemd Restart=always 由 guard 显式
 	// systemctl stop 压制），必须人工介入。因此默认**不授予**任何插件。
 	//
-	// ## 现状（2026-11-16 核实）：门留着，通道不通
+	// ## 现状：门留着，通道不通
 	//
 	// 这条能力**登记在 methodCapability 里**（kernel.restart / kernel.shutdown），
 	// 但 proc 桥从未实现这两个 method —— SDK 模板不设 SetKernelControlAPI、
 	// corehandler 没有 case、third_party 无发送者。所以外部插件声明了也调不通。
 	//
-	// ★ 那为什么保留登记？因为 `allows()` 对**未登记**的 method 返回
-	// `(true, CapCore)`（按基础能力放行）。删掉登记 = 把 kernel.restart
-	// 变成谁都能调；一旦将来补上 corehandler 的 case，通道就对外敞开了。
+	// ★ 那为什么保留登记？
+	// 因为 `allows()` 对**未登记**的 method 返回`(true, CapCore)`（按基础能力放行）。
 	//
 	// 正确形态是"可声明、默认拒、且真能用"，现在缺的是"真能用"那一段。
 	// 撤销登记是**降低**安全性，不是清理死代码。
@@ -320,7 +316,7 @@ func MethodNames() []string {
 
 // CapabilityOf 返回某 method 所需的能力组。
 //
-// 第二个返回值为 false 表示**漏登记**（调用方应视为缺陷，不是"基础能力"）。
+// 第二个返回值为 false 表示**漏登记**。
 // allows 在生产路径上对 false 采取放行（保守），但诊断面必须能看见它。
 func CapabilityOf(method string) (Capability, bool) { return capabilityOf(method) }
 
@@ -335,7 +331,7 @@ func KnownCapabilities() []string {
 		if c == CapCore {
 			continue // core 无需声明
 		}
-		// ★ kernel_control 不算「可声明的能力」（2026-11-16）。
+		// ★ kernel_control 不算「可声明的能力」。
 		//
 		// 它登记在 methodCapability 里（那是**权限门**：外部插件不声明
 		// kernel_control 就不能调 kernel.restart/shutdown —— 这条必须留着，
@@ -346,11 +342,6 @@ func KnownCapabilities() []string {
 		//
 		// 把它列进 KnownCapabilities 等于对外宣传一个**声明了也用不了**的能力，
 		// 外部插件作者照着声明，然后得到「未知 method」。这是主动误导。
-		//
-		// ⚠️ 别因为「反正是死代码」就把 methodCapability 里那两条也删掉：
-		//    allows() 对**未登记**的 method 返回 `true, CapCore`（按基础能力
-		//    放行）。删掉登记反而会让 kernel.restart 变成谁都能调 ——
-		//    一旦哪天有人补上 corehandler 的 case，通道就对外敞开了。
 		if c == CapKernelControl {
 			continue
 		}

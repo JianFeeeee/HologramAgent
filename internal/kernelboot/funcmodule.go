@@ -8,7 +8,7 @@ import "github.com/JianFeeeee/HologramAgent/internal/kstate"
 //
 // `init*` 函数是**既有代码**，各有不同签名（有的返回 1 个值、有的 2 个、
 // 有的带 close 函数、有的只做副作用）。逐个改签名意味着：
-//   · 大面积改动（评审困难、易引入回归）
+//   · 大面积改动
 //   · 且 `init*` 函数本身是清晰的（`initLuaVM(cfg) (*VM, func())`）——
 //     为迁就调度器的接口而把它改丑，是**倒置的取舍**
 //
@@ -27,15 +27,10 @@ import "github.com/JianFeeeee/HologramAgent/internal/kstate"
 //         ks.LuaVM = vm                       // 自己的产物：写回字段
 //         ks.AddCloser(closeFn)               // 关闭函数统一登记
 //         return nil
-//     },
-// })
-// ```
 //
 // ## 为什么"关闭函数"也要作为产物发布
 //
 // `init*` 常返回 `(value, func())`：value 要用，close 要在停机时调。
-// 若适配器只发布 value，**close 就丢了** ⇒ 资源泄漏（实测有先例：
-// tracker 的 overlay 挂载、memory stack 的关闭）。
 //
 // 把 close 也当产物（约定名 `<facility>.close`）的好处：
 // 停机时统一遍历容器调用所有 close，**不依赖人记得在 main 末尾手写**。

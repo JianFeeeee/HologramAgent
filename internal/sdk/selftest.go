@@ -14,7 +14,6 @@ import (
 // 由 Cleanup 统一销毁。
 type VirtualInstance struct {
 	// ★ 只保留 Knowledge（它本身就是内部插件、自己管存储）。
-	//   记忆三面已删（docs §12.1）：插件的记忆检查改为"按公开路径规则看库在不在"。
 	Knowledge KnowledgeAPI
 
 	dir     string

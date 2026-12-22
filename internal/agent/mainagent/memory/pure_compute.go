@@ -4,13 +4,10 @@ package memory
 //
 // ## 为什么它们不在本包
 //
-// 这些是 `kernelapi/semantic` 的事（docs §3.4 语义计算能力）。搬走的原因
-// 不是"更整洁"，是结构性的：
+// 这些是 `kernelapi/semantic` 的事（docs §3.4 语义计算能力）。
 //
 //	内核设施 `FacEmbedder` 要提供词嵌入 ⇒ 内核模块（kernelmod/multimodal）
 //	必须能 import 实现包 ⇒ 实现包不许带 SQLite（本包带）⇒ 实现必须搬家。
-//
-// 顺带解决另一个倒挂：`internal/nlp` 原先 import 本包只为拿 `GetJieba()`。
 //
 // ★ 这里保留同名转发（而不是让所有调用点改 import）：本包内部只有 4 处
 // 调用（indexer 的清洗与关键词、fusion 的分词、MemoryOps 适配器），
@@ -41,7 +38,7 @@ func ExtractKeywords(text string) []string { return semantic.ExtractKeywords(tex
 // SetJiebaDataDir 转调 semantic.SetJiebaDataDir（jieba 外置词库目录）。
 func SetJiebaDataDir(dir string) { semantic.SetJiebaDataDir(dir) }
 
-// ── 词嵌入（实现已搬进 semantic；本包只保留**装配**）──
+// ── 词嵌入──
 
 // StaticEmbedder 是本包对 semantic.StaticEmbedder 的持有形状。
 //

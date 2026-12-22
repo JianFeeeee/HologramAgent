@@ -37,8 +37,6 @@ func splitComma(s string) []string {
 //
 //	不接共享登记表 ⇒ 子看不到任何通道；不接父视图 ⇒ output_send__* 与设备工具全废。
 func childIOOf(root *agent.Agent) *agentIO.IOManager {
-	// ★ 只作队列：共享登记表与父回退已删（2026-11-30，用户裁定"全部删除"）。
-	//   与内置驻留子/rt 完全同一做法 —— 可见性经各自的设备面。
 	return agentIO.NewIOManager()
 }
 

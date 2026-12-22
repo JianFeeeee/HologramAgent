@@ -15,18 +15,11 @@
 //
 // ## ★ 它**不重启**服务
 //
-// 这一条原先做错了：CLI 曾直接 `systemctl restart hologramagent`，而
-// internal/update/kernel.go 的 Apply 文档专门论证过为什么不能这么做：
-//
-//	· 杀掉整个 cgroup（含 guard）—— 把监督者一起杀掉
-//	· 丢失 exit 42 语义：guard 的 failures / failbackRound 状态全丢
-//	· 发命令的进程正是被重启杀掉的进程 ⇒ 返回值不可靠
-//
 // 正确的重启决策在 guard 手里（只有它知道这次退出该不该重拉）。CLI 是
 // 外部管理命令，它的职责到"磁盘上的产物已就绪、pending 已写"为止；
 // 重启由**运行中的内核**经 KernelControlAPI 发起（restartCh → exit 42）。
 //
-// 若服务没在跑，连重启都不需要：下次启动自然加载新二进制并由第 0 层
+// 若服务没在跑，连重启都不需要：下次启动自然加载新二进制并由
 // update 模块确认或回滚。
 package main
 
@@ -95,11 +88,10 @@ func main() {
 	// ── 0. 探测：安装形态决定后面每一步该怎么做 ──
 	//
 	// 必须在**动任何文件之前**做：deb/rpm 形态下直接替换会破坏包管理器
-	// 数据库（下次 apt upgrade 覆盖回旧版，或 dpkg 拒绝后续升级）。
+	// 数据库。
 	bin := resolveBinPath(*binPath)
 	if bin == "" {
-		// ★ 拒绝，而不是猜。同目录没有 homed 时曾经兜底到 os.Executable()，
-		// 于是“升级 homed”实际变成“把 CLI 自己覆盖成新包里的 homed”。
+		// ★ 拒绝，而不是猜。
 		fmt.Fprintln(os.Stderr, "找不到内核二进制。")
 		fmt.Fprintln(os.Stderr, "本工具默认升级**与自己同目录**的 homed；找不到时请显式指定：")
 		fmt.Fprintln(os.Stderr, "  homed-upgrade -bin /usr/bin/homed ...")
@@ -113,7 +105,6 @@ func main() {
 	if *apply {
 		if ch := capab.Channel(); ch != update.ChannelSelfReplace {
 			// ★ 不是"不支持升级"，是"升级必须由别人执行"。
-			// 区分这两件事很重要：前者听起来像缺陷，后者是可执行的操作指引。
 			fmt.Printf("\n== 本机不能自替换 ==\n%s\n", capab.Reason)
 			if cmd := capab.UpgradeCommand(""); cmd != "" {
 				fmt.Printf("\n请执行：\n  %s\n", cmd)
@@ -186,9 +177,6 @@ func main() {
 	// ── 5. 插件兼容性预判 ──
 	//
 	// ★ 目录为空时**跳过并明说**，不再打印"无需重编"。
-	//   此前那个函数读 plugin.json 的 sdk_version 字段，而该字段根本
-	//   不存在（生产 32 个插件 grep 命中 0）⇒ 恒返回空 ⇒ 永远打印
-	//   "现有插件与新内核 SDK 主版本一致"。那是假话，比不检查更糟。
 	reportPluginCompat(*pluginsDir, nv.SDKVersion)
 
 	if !*apply {
@@ -216,14 +204,14 @@ func main() {
 		fmt.Printf("服务当前未运行：直接下次启动即生效（pending 标记会确认或回滚）。\n")
 		fmt.Printf("✅ 升级产物已就绪：%s → %s\n", out.From.Version, out.To.Version)
 	}
-	fmt.Printf("\n启动后若新内核起不来，第 0 层 update 模块会自动回滚到 %s。\n", out.From.Version)
+	fmt.Printf("\n启动后若新内核起不来，update 模块会自动回滚到 %s。\n", out.From.Version)
 }
 
 // resolveBinPath 决定“要升级的那个二进制”在哪。找不到时返回**空串**。
 //
 // ## ★ 为什么不兜底到 os.Executable()
 //
-// 这个兜底是真的会搞坏东西的（实测踩到）：
+// 这个兜底是真的会搞坏东西的：
 //
 //	本 CLI 叫 homed-upgrade，与 homed **不同名**。如果同目录没有 homed
 //	（比如开发机、或把 CLI 单独拷到一个空目录里跑），旧兜底会返回
@@ -262,11 +250,6 @@ func resolveBinPath(explicit string) string {
 // 都拿不到就返回**空串**，由调用方拒绝 -apply 并说明怎么修。
 //
 // ## 为什么不再自己开 sqlite
-//
-// 旧实现用 `sql.Open("sqlite3", ...)` 只读查配置。问题是打包脚本用
-// `CGO_ENABLED=0` 编这个 CLI，而 go-sqlite3 在无 cgo 时是 **stub**：
-// 查询返回 "requires cgo to work"，错误被吞掉、返回空串 ⇒ 发行包里
-// "自动发现 dataDir"这条路径**从未真正工作过**。
 //
 // 改为复用内核已有的 internal/config.ConfigRegistry：同一个打开逻辑、
 // 同一套 key 语义，不需要 CGO 时也能编（它在无配置时返回默认值）。
@@ -322,10 +305,6 @@ func printCapabilities(c update.Capabilities) {
 // reportPluginCompat 报告插件与新内核的兼容性预判。
 //
 // ★ 无数据时**明确说无数据**，不打印"无需重编"。
-//
-// 旧实现的判定标准是 plugin.json 的 sdk_version 字段，而内核 manifest 结构里
-// 根本没有这个字段（生产 32 个插件 grep 命中 0）⇒ ProbePluginCompat 恒
-// 返回空 ⇒ CLI 永远打印"现有插件与新内核 SDK 主版本一致，无需重编"。
 //
 // 用户读着这句话点 -apply，升完发现一半插件被自动禁用 —— 这不是"没实现"，
 // 是"实现了但在撒谎"。真实数据在握手时才有（proc/process.go 的 res.SDKVersion），

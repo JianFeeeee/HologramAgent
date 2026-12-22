@@ -11,7 +11,7 @@ package agentcli
 // 一部分，生命周期必须与插件同生共死。禁用插件后 skill 还留着，模型会
 // 看得到说明、点进去工具却不存在。
 //
-// ## 为什么 agentcli 必须有 skill（真实生产事故）
+// ## 为什么 agentcli 必须有 skill
 //
 // 用户报告：agent 把 terminal_create 当成一次性命令执行器用。
 //
@@ -26,10 +26,6 @@ package agentcli
 //	① cmd 插件 auto_start=false ⇒ 工具表里没有 cmd_run，需先 plugin_start cmd
 //	② terminal_create 的 command 参数描述写着"要执行的命令"，语义上像"跑一条命令"
 //	③ 没有一份文档说清"一次性命令该用 cmd_run、终端是给要持续输入的程序用的"
-//
-// ①③ 已分别修掉（cmd-tools skill + 本文件）。② 是设计上的引力：
-// 参数名叫 command、描述说"要执行的命令"，模型自然会塞复合命令进去。
-// 文档要正面抵消这个引力。
 //
 // ## description 的取值规则
 //

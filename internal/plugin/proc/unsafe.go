@@ -9,7 +9,7 @@ import "unsafe"
 // 因此该重解释是安全的。
 //
 // 这是本包唯一使用 unsafe 的地方，且**不涉及 cgo**——
-// 迁移的一个目标就是整个新架构零 cgo（§3.7 锁仲裁回归内核）。
+// 迁移的一个目标就是整个新架构零 cgo。
 func ptrU32(b []byte) unsafe.Pointer { return unsafe.Pointer(&b[0]) }
 
 func ptrU64(b []byte) unsafe.Pointer { return unsafe.Pointer(&b[0]) }

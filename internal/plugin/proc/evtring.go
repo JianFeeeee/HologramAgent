@@ -261,7 +261,7 @@ func (c *EvtConsumer) drainEvents() {
 		if seq != c.readSeq {
 			// slot 已被新事件覆盖——逐个扫太慢（溢出场景 readSeq=0 要跳 100+ 步），
 			// 直接跳到 writeSeq 附近找下一个可读 slot。
-			// 简化：溢出后直接跳到 writeSeq - cap（最旧的可读事件）。
+			// 简化：溢出后直接跳到 writeSeq - cap。
 			if writeSeq > cap {
 				c.readSeq = writeSeq - cap
 			} else {

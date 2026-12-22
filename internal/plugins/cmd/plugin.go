@@ -97,7 +97,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	p.maxOutput = 32000
 	if v, _ := s.Settings().Get("max_output_bytes"); v != nil {
 		if s, ok := v.(string); ok && s != "" {
-			// ★ 必须解析到临时变量再赋回（2026-11-04 修 staticcheck SA9003）。
+			// ★ 必须解析到临时变量再赋回。
 			//
 			// 原写法直接 Sscanf 到 &p.maxOutput 且分支体为空：
 			//   · 解析成功 → 值已写入，分支"什么都不做"看起来对
@@ -173,10 +173,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		// Linux/Unix 经 /bin/sh -c 执行完整 shell 语法：管道、分号、&&、
-		// 命令替换、heredoc、重定向全部可用。旧实现 shellUnquote 拆词后
-		// 直接 exec，导致 pwd; ls / 变成执行名为 "pwd;" 的程序（exit -1）、
-		// heredoc 被截断——agent 多次反馈"命令解析奇怪"即此。
+		// Linux/Unix 经 /bin/sh -c 执行完整 shell 语法：管道、分号、&&、命令替换、heredoc、重定向全部可用。
 		var cmd *exec.Cmd
 		if isWindows {
 			execCmd := "chcp 65001>nul & " + command

@@ -44,8 +44,6 @@ const maxImportErrors = 20
 //   - 文本经 Write 整份写入 <知识根>/<分类>/<名>/content.md
 //   - 媒体按 sha256 进媒体库（内容寻址，天然去重），条目只存 digest 引用
 //
-// 源目录之后删掉/改动都不影响已导入的副本。
-//
 // 目录约定（自动适配两种，不要求用户改造资料）：
 //  1. 目录里有 content.md ⇒ 整个目录是一个条目（与 scanDir 的既有语义一致，
 //     所以知识库自身的目录能被原样再导入而不会被拆散）；
@@ -101,8 +99,6 @@ func (s *Store) ImportDir(opt ImportOptions) (ImportStats, error) {
 		category = norm
 	}
 
-	// 先扫出全部候选（不写），再逐条导入：这样 MaxItems 的截断是
-	// "按确定顺序取前 N 条"，而不是"边走边停"导致结果不可复现。
 	var cands []importCandidate
 	walkErr := filepath.WalkDir(realSrc, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -155,7 +151,6 @@ func (s *Store) ImportDir(opt ImportOptions) (ImportStats, error) {
 		return st, walkErr
 	}
 
-	// 确定顺序：按 rel 排序 ⇒ 同一目录重复导入结果稳定可复现。
 	sort.Slice(cands, func(i, j int) bool { return cands[i].rel < cands[j].rel })
 
 	if len(cands) > maxItems {
@@ -329,10 +324,6 @@ func (s *Store) has(name string) bool {
 
 // putMediaFile 读一个媒体文件进条目引用（字节随 Data 瞬态携带，
 // 由 Write 落盘到条目目录）。
-//
-// ★ 2026-10-11 CAS 淘汰：不再写入全局媒体库 —— 字节是条目自带数据，
-// 与 content.md 同目录同生灭。读取失败返回错误，调用方只记警告跳过该媒体
-// （正文不该因为图片入不了库而整个条目失败）。
 func (s *Store) putMediaFile(path, kind string) (KnowledgeMediaRef, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -441,10 +432,6 @@ func mimeByExt(ext string) string {
 // saveDenseCacheLocked 是**全量序列化整个 items map 再重写整个文件**。
 // 于是导入 N 条的总写入量是 O(N²)：按 512 维 float64 估，
 // 单条约 10KB，导入 500 条累计要写约 1.4GB —— 慢且伤盘。
-//
-// 照抄既有的 indexDirty 模式（见 Store.indexDirty 注释：writeIndexLocked
-// 实测 6.7ms/次、占单条 Add 绝大部分）—— 索引已经这么处理了，
-// 稠密缓存却还是逐条全量重写，属于同一类开销只修了一半。
 //
 // 用法：defer s.endBatch()，中途即使 return 也会收口，
 // 绝不能因为提前返回就把派生数据丢在"标脏未写"状态

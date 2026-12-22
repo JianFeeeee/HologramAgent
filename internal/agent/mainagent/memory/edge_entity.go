@@ -9,26 +9,18 @@ import (
 
 // ★★★ 关系边：独立单位
 //
-// ============================================================
 // 为什么边必须是独立实体，而不是「两点 + 一个类型字符串」
-// ============================================================
 // 原 schema 有：
 //
 //	UNIQUE(source_kind, source_id, target_kind, target_id, edge_type)
 //
-// ⇒ 同一对节点间只能存**一条**同类型边。后果实测：
+// ⇒ 同一对节点间只能存**一条**同类型边。
 //
 //	写 A --属于--> B (session=1, conf=0.9)
 //	写 A --属于--> B (session=2, conf=0.5)
 //	⇒ 第二条被 INSERT OR IGNORE 静默丢弃，session/confidence 全丢
 //
-//	而这正是「报告边数 980、实际写入 959」的根因（dd2c996）——
-//	当时我把它当成「重复数据」报出来就完事了，
-//	**真正的问题是边表从设计上就存不下多条同类边**。
-//
-// ============================================================
 // 边作为独立单位的三条要求
-// ============================================================
 //	① 同类边可并存    —— 不同 session / turn / confidence 是不同的事实
 //	② 边承载属性      —— confidence / session_id / status 挂在边上而非关系上
 //	③ 边有自己的身份  —— 可以被引用（merged_into 指向它）而不只是被遍历
@@ -40,10 +32,7 @@ import (
 const (
 	// EdgeActive 是有效边。软删除/仲裁靠它判断旧值是否作废
 	// （与旧 relations.status='active' 语义一致）。
-	EdgeActive = "active"
-	// EdgeDeleted 是被取代/被删除的边。**保留而非物理删除** ——
-	// 「旧号 4379 停用」本身是有信息量的（它解释了为什么现在打不通），
-	// 与 arbitration.go 的 Superseded 同一套语义。
+	EdgeActive  = "active"
 	EdgeDeleted = "deleted"
 	// EdgeMerged 是源节点被合并后，其边重定向到目标块；
 	// 源块记 merged_into 指向目标块，历史边留在源块上。
@@ -183,7 +172,6 @@ func scanRelationEdges(rows *sql.Rows) ([]MemoryBlockEdge, error) {
 // ensureRelationEdgeUniqueness 处理**既有表**上的 UNIQUE 约束。
 //
 // ★ 为什么必须重建表
-// ------------------
 // SQLite 的 UNIQUE 约束是**表定义的一部分**，没有 ALTER TABLE ... DROP CONSTRAINT。
 // 而旧库（生产 98 块 / 590 边、测试库 448 块）建表时都带了这个约束，
 // 它让「边是独立单位」在既有库上无法生效 —— 同一对节点写第二条同类边会被丢。
@@ -320,11 +308,8 @@ func (g *GraphDB) BFSBlocks(startID string, depth int) ([]MemoryBlock, error) {
 		for _, cur := range frontier {
 			// ★ 正向 + 反向：前驱（谁指向我）与后继（我指向谁）都是邻居。
 			//
-			// ★★ 这里**不能**加 COALESCE(session_id,'')='' 的过滤 ——
-			//   那个条件是给结构边去重用的（结构边 session_id 恒空），
-			//   而关系边的 session_id 恰恰**非空**（它是边的属性）。
-			//   加上它会把所有关系边滤掉 ⇒ BFS 一个邻居都走不到。
-			//   实测：边写对了（session=s1 status=active）但 BFS 只返回起点。
+			// ★★ 这里**不能**加 COALESCE(session_id,'')='' 的过滤 ——那个条件是给结构边去重用的（结构边 session_id 恒空），而关系边的 session_id 恰恰**非空**（它是边的属性）。
+			// 加上它会把所有关系边滤掉 ⇒ BFS 一个邻居都走不到。
 			rows, err := g.db.Query(`SELECT target_id FROM memory_block_edges
 				WHERE source_kind='block' AND source_id=?
 				UNION
@@ -428,14 +413,11 @@ type BlockNeighbour struct {
 	RelationEdgeData
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  MergeBlocks —— 块合并（2026-10-04）
+//  MergeBlocks —— 块合并
 //
 //  这是旧表退场的最后一环：MergeEntities 只改 entities/relations，
 //  块侧完全不动 ⇒ 「张先生」改名后，块还叫「张先生」，
 //  召回照样命中它。
-//
-//  ★★ 与旧实现的本质差异
 //
 //  旧（entities/relations）
 //      改 relations.source_id / target_id 即可 —— 实体 ID 不变，
@@ -446,17 +428,11 @@ type BlockNeighbour struct {
 //      「张先生」与「张三」是两个不同的块，合并意味着**源块消失**，
 //      它的边改指向目标块。
 //
-//  ⇒ 所以本函数不能只重定向端点，还要：
-//      ① 删源块（不留 @merged_ 残留，与旧实现同款）
-//      ② 处理结构边（contains）—— 否则原句块指向已删的块，端点悬空
-//      ③ 同步 scene_refs —— 否则场景里挂一条永远召不回的幽灵
-//
 //  ★ 边的合并语义：**重定向 + 去自环**，不合并属性。
 //    「李四喜欢咖啡」+「李四讨厌咖啡」合并到「王五」后都变成
 //    「王五—喜欢/讨厌→咖啡」—— 这是**两条不同的关系**（edge_type 不同），
 //    都保留；而「李四喜欢咖啡」+「王五喜欢咖啡」合并后同端同类型，
 //    那才是重复，必须收敛（否则「王五喜欢咖啡」出现两次）。
-// ═══════════════════════════════════════════════════════════════
 
 // MergeBlocks 把 sourceText 块的边合并进 targetText 块，源块随之消失。
 //
@@ -465,8 +441,6 @@ type BlockNeighbour struct {
 func (g *GraphDB) MergeBlocks(sourceText, targetText string) (int, error) {
 	n, srcID, dstID, err := g.mergeBlocksLocked(sourceText, targetText)
 	// ★ 上报必须在锁释放后（见 GraphDB.onAccess 的死锁说明）。
-	//   合入事件驱动星图的「两节点消失又出现」：源块被删、目标块接纳，
-	//   所以 Removed 给 src、Blocks 给 dst（前端据此播「消失→出现」时序）。
 	if err == nil && srcID != "" {
 		g.emitAccess(AccessEvent{
 			Op:      "merge",
@@ -607,9 +581,6 @@ func (g *GraphDB) mergeBlocksLocked(sourceText, targetText string) (int, string,
 	}
 
 	// ── ⑤ 场景引用同步 ───────────────────────────────────────
-	//
-	// 源块的引用必须换成目标块 —— 而不是删掉：
-	// 「张先生那次值班」这个场景仍然存在，只是人换了名字。
 	if _, err := tx.Exec(
 		`UPDATE scene_refs SET ref_text = ?
 		 WHERE kind = 'block' AND ref_text = ?`,

@@ -19,10 +19,6 @@ package child
 //	· 要满足它就得以 `Entry` 为参数、在实现里做类型断言回 `*Agent`
 //	· 接口比被抽象的东西还大 ⇒ 只是把复杂度换个地方放
 //
-// 实测结果是它零实现、零调用（26 个导出符号里 20 个无人使用）。
-// 按"不留技术债"的要求，接口与其配套的 Host / ToolSpec / ToolResult 已删除，
-// 类型差异直接写在各自的文件里（rtchild.go / resident.go / spawn.go）。
-//
 // # 已确认的边界（不要为了"更统一"而抹掉）
 //
 //   - 驻留子的 `DestroyResident` 有三种 ChannelDisposition（释放/挂起/接回）
@@ -65,7 +61,6 @@ const (
 //	    *child.Child          // ID / Kind / Ctx / IO / InboundCh / stopped
 //	    agent   *Agent        // 载体（类型专属，不进公共结构）
 //	    slot    *rtSlot
-//	}
 //
 // 为什么不把 agent *Agent 放进本结构：本包不能 import core（否则成环），
 // 而 core 可以 import 本包。嵌入让公共部分与载体指针各归各位。
@@ -81,8 +76,6 @@ type Child struct {
 	// Kind 是本实例的类型标签（Add 时由 Entry.Kind() 写入）。
 	LogIdentity
 
-	// ★ 2026-12-04 删除 `IO` 字段。
-	//
 	// 它**零读取**（全仓 grep：只有 4 处写入），却是一条现成的旁路：
 	// 谁拿到 Child 就能拿到那个实例的 IOManager 本体。子实例的设施一律
 	// 经它自己的 `*agent.Agent`（面 / 窄口）取，登记表只留"身份与生命周期"。
@@ -189,9 +182,8 @@ func (li *LogIdentity) LogTag() string {
 //
 // ★ **这就是"基类自动记录"**：调用方只写业务内容，标签由基类补。
 //
-//	以前（每个调用点都得记得带）：
-//	    log.Printf("%s tool %s result: %s", a.logTag(), name, res)
-//	    ↑ 新加一处日志时忘了补 a.logTag() ⇒ 那一行又没有身份，且没人会发现
+// log.Printf("%s tool %s result: %s", a.logTag(), name, res)
+// ↑ 新加一处日志时忘了补 a.logTag() ⇒ 那一行又没有身份，且没人会发现
 //
 //	现在（嵌入即提升，调用方不必知道标签的存在）：
 //	    a.Logf("tool %s result: %s", name, res)

@@ -60,7 +60,7 @@ func (t *Tracker) LoadChangeSetsFromDisk() (int, error) {
 }
 
 // RollbackFromDisk 供 guard 在 worker 离线时执行 L2 agentfs 回滚：
-// 读回全部持久化 changeset 并按时间逆序逆应用（还原被改/被删文件、删除新增），
+// 读回全部持久化 changeset 并按时间逆序逆应用，
 // 然后删除这些 changeset 文件。返回还原的 changeset 数。
 func (t *Tracker) RollbackFromDisk() (int, error) {
 	if _, err := t.LoadChangeSetsFromDisk(); err != nil {

@@ -7,12 +7,6 @@
 //	agent/instances.go       recs             创建参数（软重启/持久化）
 //	agent/child/registry.go  存活实例登记      （保留：它管的是**对象**，不是事实）
 //
-// 同一个事件（"某个 agent 实例不在了"）原先要触发四处清理，散在三个包、
-// 三条路径。漏一处就是残留：同名重建继承上一代的输出授权、继承上一代的
-// 工具策略、表单调增长。今天的正确性**靠人记得**。
-//
-// 现在：一次 `Remove(id)` 删掉全部事实。
-//
 // ## 为什么实现住在 internal/agent 而不是内核模块里
 //
 // 它只依赖 `kernelapi` + `kernelapi/model`（纯数据与只读接口），
@@ -108,7 +102,7 @@ func (s *Store) Remove(id string) {
 // Present 报告某 agent 是否有记录。
 // ParentOf 返回某 agent 的父（`AgentRecord.ParentID`；根实例 ⇒ ok=false）。
 //
-// ★ 它是"谁是子"这个事实的**唯一来源**（用户裁定 A）：通道划分、
+// ★ 它是"谁是子"这个事实的**唯一来源**：通道划分、
 //
 //	子实例管辖范围、上行通路归属全部问它，不让调用方声明。
 func (s *Store) ParentOf(id string) (string, bool) {

@@ -10,8 +10,8 @@ package webui
 //	<data_dir>/memory/text/           文本记忆（JSONL）
 //	<data_dir>/memory/documents/      冷文档
 //
-// WebUI 是**只读观察者**：一律以 `mode=ro` 打开。写记忆（commit/purge）
-// 归 agent 的工具面（`graph_commit`）与内核自己的整理流水线，不是面板的职责。
+// WebUI 是**只读观察者**：一律以 `mode=ro` 打开。写记忆
+// 归 agent 的工具面与内核自己的整理流水线，不是面板的职责。
 
 import (
 	"bufio"
@@ -63,10 +63,6 @@ type memRelationRow struct {
 }
 
 // memBlockRow / memBlockEdgeRow 是星图（可视化）所需的最小块/边形状。
-//
-// 为何单列：真实记忆在 memory_blocks（旧 entities/relations 自 2026-10-04
-// 停双写，不再增长）。星图必须读块表，且只需渲染字段，不带稠密向量。
-// text 取 text_content（表里没有名为 text 的列）；不含 status（边表无此列）。
 type memBlockRow struct {
 	ID           string `json:"id"`
 	Modality     string `json:"modality"`
@@ -245,9 +241,6 @@ func graphDataFromDB(dataDir string) (map[string]interface{}, error) {
 		out["relations"] = rels
 	}
 	// ★ memory_blocks / memory_block_edges：星图**真正的数据源**。
-	//   旧 entities/relations 自 2026-10-04 停双写不再增长，星图读它们永远空
-	//   （前端按 memory_blocks 判空，见 loadChatStarmapData / smAdaptGraph）。
-	//   限制最近的 800 个块（按 updated_at 倒序）避免把 2.5 万块全量塞给 3D 图。
 	const blockLimit = 800
 	blockRows, berr := db.Query(`SELECT id, COALESCE(modality,''), COALESCE(text_content,''), COALESCE(mime,''), COALESCE(source,''), COALESCE(tool,''), COALESCE(scene,''), COALESCE(semantic_type,'')
 	    FROM memory_blocks ORDER BY updated_at DESC LIMIT ?`, blockLimit)
@@ -297,7 +290,6 @@ func blocksChangedSince(dataDir string, since int, limit int) ([]map[string]inte
 	}
 	defer db.Close()
 	// ★ 列名是 text_content（不是 text）—— 与 graphDataFromDB 一致。
-	//   旧代码写 COALESCE(text,'') ⇒ SQLite 直接 no such column: text ⇒ /pulse 500。
 	rows, err := db.Query(`SELECT id, COALESCE(modality,''), COALESCE(text_content,''), COALESCE(mime,''), COALESCE(source,''), COALESCE(tool,''), COALESCE(scene,'')
 	    FROM memory_blocks WHERE updated_at >= datetime('now', ?) ORDER BY updated_at DESC LIMIT ?`,
 		fmt.Sprintf("-%d seconds", since), limit)

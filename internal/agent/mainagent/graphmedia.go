@@ -19,8 +19,7 @@ import (
 // 这里不再有任何 marker 文本、正则反解或"描述文本当索引"的路径：
 // 媒体只按自己的统一空间向量被检索，图库/文档只记录它的结构归属。
 //
-// ★ 2026-10-11：块自带负载（CAS 已淘汰）。因此本文件不再有
-// "按 digest 去 CAS 取块"这一步——块就是它自己，按块 ID 直接引用。
+// 因此本文件不再有"按 digest 去 CAS 取块"这一步——块就是它自己，按块 ID 直接引用。
 
 // migrateLegacyGraphMedia 把 marker 反解出来的旧媒体实体迁移成原生一等块。
 //
@@ -30,7 +29,7 @@ import (
 // 迁移幂等（实体处理完即删除），因此在每个 agent.Agent 启动时跑一次是安全的。
 //
 // ★ 旧实体的名字里带的是**内容短 digest**；块自带负载后没有 CAS 可按
-// digest 取回字节，所以旧媒体实体的字节若已无从取得（CAS 已删），
+// digest 取回字节，所以旧媒体实体的字节若已无从取得，
 // 该实体只能如实删除而不建块——不造一个没有内容的空块。
 func (m *Module) MigrateLegacyGraphMedia() {
 	if m.graphDB() == nil {
@@ -53,11 +52,6 @@ func (m *Module) MigrateLegacyGraphMedia() {
 }
 
 // attachBlocksToSentenceBlock 把一组媒体块引用挂到**原句块**上。
-//
-// ★ 参数从 digests 改为 refs（块 ID 或其前缀）：CAS 淘汰后，媒体由块自身
-// 承载，引用单位就是块 ID。seed 允许复用调用方已持有的块（L2→L3 迁移
-// 保持块身份不变）。
-// ★ sentenceBlockID 是**原句块 ID**（原为 sentences 表行号）。
 func (m *Module) attachBlocksToSentenceBlock(sentenceBlockID string, refs []string, seed map[string]model.MemoryBlock, scene string) int {
 	if m.graphDB() == nil || sentenceBlockID == "" {
 		return 0
@@ -134,12 +128,10 @@ func (m *Module) LinkBlocksToDocument(docID string, blocks []model.MemoryBlock, 
 	return bound
 }
 
-// commitTriplesWithMedia 提交三元组并把三元组显式携带的媒体变成 L3 一等块。
-//
 // seed 是调用方已持有的一等块（如 L2 文档的 Blocks），用于保持块身份；
 // 普通对话路径传 nil。blocks 是本次按原句挂接的媒体块数。
 //
-// ★ 返回值语义（2026-11-15 修正）：entities / relations 保持恒 0（旧表停写后
+// ★ 返回值语义：entities / relations 保持恒 0（旧表停写后
 // 已无意义，签名是 SDK 契约不改），但要判断「这次到底写没写进去」，必须看
 // **written**（真正通过校验并落库的三元组条数）。不要再用块数差值 ——
 // 块 ID 由内容派生，幂等命中时块数根本不涨（详见 memory.CommitReady 的注释）。
@@ -158,9 +150,6 @@ func (m *Module) CommitTriplesWithMedia(triples []model.Triple, sessionID string
 		// 「提交了且无错误」计 —— 那是它的真实语义边界（见 memoryface.go）。
 		return len(triples), 0, nil
 	}
-	// ★ 媒体桥与写入条数必须**同一次 commitLocked**产出。
-	//   分成 CommitWithMedia + 单独查写入条数会走两遍写库：关系边虽然幂等，
-	//   但 sentenceIDs 与 emitAccess 会多报一轮（星图会闪两次）。
 	sentenceIDs, written, err := m.graphDB().CommitReady(triples, sessionID, turnID)
 	if err != nil {
 		return 0, 0, err
@@ -197,9 +186,6 @@ func (m *Module) RecallBlocksForSentence(sentenceBlockID string) ([]model.Memory
 }
 
 // resolveMediaRefs 把模型给的（多为短）块引用补全成唯一的块 ID。
-//
-// 补不上或歧义就丢弃那一条并记日志：模型可能凭印象编了个 ID，
-// 也可能内容已被删除。宁可不解析也不猜（猜错 = 挂错媒体）。
 func (m *Module) resolveMediaRefs(refs []string) []string {
 	if m.graphDB() == nil || len(refs) == 0 {
 		return nil
@@ -308,9 +294,6 @@ func (m *Module) BlockLabelsForDoc(d *model.ColdDoc) string {
 }
 
 // mediaContextForSentences 给一组句子附上其持有的一等块标签。
-//
-// 标签只含 MIME 与短块 ID：图片按向量检索，标签的作用是告诉模型
-// "这条记忆当时带着哪份媒体、可用该块 ID 取回"。
 func (m *Module) mediaContextForSentences(sentenceBlockIDs []string) string {
 	if m.graphDB() == nil || len(sentenceBlockIDs) == 0 {
 		return ""

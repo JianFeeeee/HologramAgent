@@ -14,7 +14,7 @@
 ```text
 仓库   /home/program/TrueAgent
 模块   github.com/JianFeeeee/HologramAgent
-分支   refactor/kernel-decoupling-agent-modules
+分支   main
 
 export GOPATH=/var/tmp/gop GOCACHE=/var/tmp/goc ONNXRUNTIME_DIR=/opt/onnxruntime
 ```
@@ -23,29 +23,33 @@ export GOPATH=/var/tmp/gop GOCACHE=/var/tmp/goc ONNXRUNTIME_DIR=/opt/onnxruntime
 
 ---
 
-## 一、装配：14 个模块 / 6 层
+## 一、装配：17 个模块 / 9 层
 
 ```text
-第 0 层（3，可并行）  config · kernel-bus · update
-第 1 层（7，可并行）  lua · migration · multimodal · onnx-parser · security · supervisor · tracker
-第 2 层（1）          llm
-第 3 层（1）          plugin-host        ← plghost 的创建者（工具表 + 阶段管道 + SDK + proc）
-第 4 层（1）          device             ← 内化层（本文第三节）；IOManager 的主人
-第 5 层（1）          agent              ← 基座 + 类型构造 + 记录表
+第 0 层（2，可并行）  bootstrap-args · kernel-bus
+第 1 层（1）          config
+第 2 层（3，可并行）  logging · security · update
+第 3 层（1）          config-snapshot
+第 4 层（6，可并行）  lua · migration · multimodal · onnx-parser · supervisor · tracker
+第 5 层（1）          llm
+第 6 层（1）          plugin-host        ← plghost 的创建者（插件表/授权/工具表/阶段管道/提示词段 + SDK + proc）
+第 7 层（1）          device             ← 内化层（本文第三节）；IOManager 的主人
+第 8 层（1）          agent              ← 基座 + 类型构造 + 记录表
 ```
 
 **取数**：
 
 ```bash
 go run ./cmd/homed-depgraph -print
-# → 14 个模块，6 层
+# → 17 个模块，9 层（2026-12-08 实测）
 ```
 
 **与真内核一致**（启动日志实测）：
 
 ```text
-[homed] kernel assembly complete: 6 layers / 14 modules (peak concurrency 4, previously 17 serial steps)
+[homed] kernel assembly complete: 9 layers / 17 modules (peak concurrency 4, previously 17 serial steps)
 ```
+
 
 ### 一·补二、工具表与阶段管道合入 plghost（2026-12-03 用户裁定）
 
@@ -55,7 +59,7 @@ go run ./cmd/homed-depgraph -print
 > 它对 device 提供的是**虚拟插件管理器对象**，device 内部的 IOManager 是面向这个
 > 虚拟对象工作的。」
 
-所以**插件注册进来的一切事实**（插件表 / 授权表 / 工具表 / 阶段管道）都由 plghost
+所以**插件注册进来的一切事实**（插件表 / 授权表 / 工具表 / 阶段管道 / 提示词段表）都由 plghost
 内建并持有，对外只暴露**虚拟插件管理器对象**（`VirtualPlugins(agentID)`，含插件、
 工具、阶段三维可见性）。device 持有该对象 + IOManager，面向它裁表，对外只暴露
 **虚拟 device 对象**（`DeviceView`，每实例一份）—— 基座只持这一个字段，
@@ -67,22 +71,25 @@ go run ./cmd/homed-depgraph -print
 
 ### 各模块的设施
 
-| 模块 | Name() | Provides | 备注 |
+| 模块 | Name() | Provides（`Provides()` 声明） | 备注 |
 | --- | --- | --- | --- |
-| `kernelmod/config` | `config` | `FacConfig` | 配置中心（SQLite + 加密 codec） |
+| `kernelmod/bootstrapargs` | `bootstrap-args` | `FacBootArg` | 启动参数挂载点 |
 | `kernelmod/kernelbus` | `kernel-bus` | `FacEventBusRaw` | 只做裸总线（§7.5 拆分后的另一半） |
-| `kernelmod/update` | `update` | `FacUpdate` 等 | 内核/插件升级 |
+| `kernelmod/config` | `config` | `FacCfgReg` / `FacDataDir` | 配置中心（SQLite + 加密 codec）；**不 Provide FacConfig** |
+| `kernelmod/configsnapshot` | `config-snapshot` | `FacCfg` / `FacConfig` | 配置快照（`*types.Config`） |
+| `kernelmod/logging` | `logging` | `FacLogDir` | 日志目录 |
+| `kernelmod/security` | `security` | `FacSecurity` / **`FacEventBus`** / `FacEventDispatch` | 闸门 + 劫持裸总线后注册**代理面** |
+| `kernelmod/update` | `update` | `FacUpdate` / `FacUpdateCapabilities` | 内核/插件升级 |
 | `kernelmod/lua` | `lua` | `FacLua` | Lua VM |
 | `kernelmod/migration` | `migration` | `FacMigrationPreflight` | 启动期数据迁移 |
-| `kernelmod/multimodal` | `multimodal` | `FacMultimodal` / `FacEmbedder` / `FacMultimodalStatus` | 稠密空间 + 稀疏词向量 |
+| `kernelmod/multimodal` | `multimodal` | `FacMultimodal` / `FacEmbedder`（Init 另 Provide `FacMultimodalStatus`） | 稠密空间 + 稀疏词向量 |
 | `kernelmod/onnx` | `onnx-parser` | `FacONNX` | 依存句法分析器 |
-| `kernelmod/security` | `security` | `FacSecurity` / **`FacEventBus`** / `FacEventDispatch` | 闸门 + 劫持裸总线后注册**代理面** |
 | `kernelmod/supervisor` | `supervisor` | `FacSupervisor` | 进程守护 |
 | `kernelmod/tracker` | `tracker` | `FacTracker` | 变更追踪 + 写前归档 |
-| `kernelmod/llm` | `llm` | `FacLLM` / `FacLLMClient` | 重试/回退/活动源 |
-| `kernelmod/pluginhost` | `plugin-host` | `FacPluginRegistry` / `FacPluginCatalog` / `FacPluginScheduler` / `FacPluginHostReady` / **`FacToolReg`** / **`FacStageHost`** / `FacPromptSections` | **plghost 在此创建**；工具表 + 阶段管道由它内建并 provide |
+| `kernelmod/llm` | `llm` | `FacLLM`（Init 另 Provide `FacLLMClient` / `FacLLMDefault` / `FacBaseAPIKey`） | 重试/回退/活动源 |
+| `kernelmod/pluginhost` | `plugin-host` | `FacPlugins` / `FacPluginRegistry` / **`FacToolReg`** / **`FacStageHost`** / **`FacPromptSections`**（Init 另 Provide `FacPluginCatalog` / `FacPluginScheduler` / `FacPluginHostReady`） | **plghost 在此创建**；插件表/授权/工具表/阶段管道/提示词段由它内建并 provide |
 | `kernelmod/device` | `device` | `FacDevice` / **`FacKernelIO`** / **`FacIO`** | 全文重点；**IOManager 的主人** |
-| `kernelmod/agent` | `agent` | `FacAgent` / `FacAgentTypeHost` / `FacAgentRegistry` / `FacAgentIndex` | 三合一（见 §一·补） |
+| `kernelmod/agent` | `agent` | `FacAgent` / `FacAgentTypeHost`（Init 另 Provide `FacAgentRegistry` / `FacAgentIndex`） | 三合一（见 §一·补） |
 
 > `kernelmod/all` **不是模块**，它只 import 各模块触发 `init()` 注册。
 
@@ -91,7 +98,9 @@ go run ./cmd/homed-depgraph -print
 用户裁定：「agent / agent-type / agent-registry 应该合入一个 agent 模块即 agent 基座模块」。
 
 ```text
-18 模块 8 层  →  16 模块 7 层
+历史：18 模块 8 层  →  16 模块 7 层（2026-11-27）
+此后又有拆出/新增（bootstrap-args / logging / config-snapshot 等），当前为 17 模块 9 层
+（以上表与 `homed-depgraph -print` 的取数为准）。
 ```
 
 | 原模块 | 现在 | 做法 |
@@ -99,13 +108,13 @@ go run ./cmd/homed-depgraph -print
 | `agent-type` | `kernelmod/agent/agenttype/`（子包） | 文件整体迁入；`Init` 里的两件事（造组装器 + 订阅类型事件）搬进 `agent.Init` |
 | `agent-registry` | 并入 `agent.Init` | 记录表在本模块创建，**推注**给 security |
 
-**为什么记录表能搬进第 6 层**（这是唯一的硬障碍）：
+**为什么记录表能搬进最高层（agent 模块）**（这是唯一的硬障碍）：
 
 ```text
-security（第 1 层）判工具策略；输出/工具授权已归 device（2026-12-07）
+security（当前第 2 层）判工具策略；输出/工具授权已归 device（2026-12-07，当前第 7 层）
 ```
 
-若记录表随模块搬到第 6 层，security 装配时它还不在 ⇒ 全部 fail-open（比改前更差）。
+若记录表随模块搬到最高层，security 装配时它还不在 ⇒ 全部 fail-open（比改前更差）。
 
 解法是**方向反转**：security 在装配期只需要**持有**这张表（判定发生在运行期），
 所以 `agent.Init` 里：
@@ -218,7 +227,7 @@ kernelapi.SecurityGate  输出授权判定点（唯一实现）
 
 ### 3.2 它对外只暴露一个面
 
-`kernelapi.DeviceFace`（26 个方法，实测 `go doc ./internal/kernelapi DeviceFace`）：
+`kernelapi.DeviceFace`（28 个方法，实测 `go doc ./internal/kernelapi DeviceFace`）：
 
 ```go
 AgentID() string
@@ -236,10 +245,12 @@ InputChannel(name) (InputChannel, bool)                // 单条可见通道
 GetChannelCapabilities(channel) OutputCapability
 ReturnEvents(events, channel) (moved, failed int)      // 退回通道
 PluginTools() []agentIO.ToolDef                        // 插件工具（算定）
+ToolVisible(name) bool                                 // 工具级授权（渲染过滤用）
 ToolDefOf(name) *agentIO.ToolDef                       // O(1)
 ToolOwnerOf(name) string                               // 归属（不在表里 ⇒ ""）
 PluginToolParallelSafe(name) (safe, found bool)
-KernelToolDefs() []sdk.ToolDef                         // 内核族工具（算定，按 side）
+KernelToolDefs() []KernelToolDef                       // 内核族工具（算定，按 side）
+IsOutputGateTool(name) bool                            // 输出门工具判定（唯一实现）
 RegisterExtSlot(owner string, tools []registry.Tool) error // 槽内工具唯一写入口
 SlotTools() []registry.Tool                            // 按 side 裁，不按 owner
 RunStage(stage pubsdk.Stage, ctx *pubsdk.StageContext)  // 按实例插件表过滤
@@ -280,10 +291,15 @@ DeviceView{
     pluginTools / pluginToolIndex   ← 按 ToolPlugin 归属 ∩ 实例插件表 ∩ 工具授权表，算一次
     channels    / channelIndex      ← 按 device 的输出授权表（outputGrantTable），算一次
     inputs                          ← 按 Owner，算一次
+    kernelTools / slotTools         ← 按 side 懒算定一次（首次取用时）
 }
 ```
 
-查询 = 读字段（O(1)），**不再每次转 real 遍历**。
+`PluginTools` / `ToolDefOf` / `KernelToolDefs` / `SlotTools` 读算定切片（O(1)）。
+`Channels` / `InputChannels` 每次按当前 `IOView` + 授权表重算；`OutputAllowed` /
+`PluginVisible` / `ToolVisible` 是实时判定（查 `outputGrantTable` / `toolGrantTable` /
+虚拟 plghost 的 `Grant`），不是快照字段 —— 底层变化经 `EventDevicesChanged` 触发
+基座重挂视图、重新算定上述三张表。
 
 **为什么必须这样**（不是性能优化）：
 
@@ -363,7 +379,7 @@ device.onPluginsChanged
 
 ---
 
-## 五、持久化：三张表三个所有者
+## 五、持久化：四张表四个所有者
 
 | 表 | 所有者 | 路径 |
 | --- | --- | --- |
@@ -445,7 +461,7 @@ IOManager 只存数据：设备表 / 通道登记表 / 队列 —— **不知道
 
 | 之前 | 现在 |
 | --- | --- |
-| `InputChannel.Plugin` 字段（IOManager 记插件归属） | **删**；`DeviceView.InputChannels()` 返回时由 device 从虚拟管理器填 |
+| `InputChannel.Plugin` 字段（IOManager 记插件归属） | IOManager 不再记录；字段保留在数据结构上，`DeviceView.InputChannels()` 返回时由 device 从虚拟管理器填 |
 | `IOManager.RegisterInputChannelFrom(plugin, ...)` | **删**；`RegisterInputChannel(name, def)` 不带插件概念 |
 | `DeviceFace.Plugins() PluginHost` | **删** → `PluginVisible(name) bool`（agent 包零处碰管理器本体） |
 
@@ -474,7 +490,7 @@ device 持有虚拟插件管理器对象 —— 平时要通道表就**直接读
 | 项 | 内容 |
 | --- | --- |
 | 脱敏入口 | `security.Runtime.ScrubLog(text, where)` —— **唯一实现**；`SecurityGate.ScrubLog` 是面。`Agent.scrubForLog` 只是委托 |
-| 记录体积 | 工具结果 / 原始参数**脱敏后全量**记录，不再 `TruncateStr(…, 100/300)` |
+| 记录体积 | 工具结果 / 原始参数**脱敏后全量**记录（部分诊断摘要预览仍使用 `TruncateStr`） |
 
 ### 为什么
 
@@ -488,13 +504,14 @@ device 持有虚拟插件管理器对象 —— 平时要通道表就**直接读
 
 ## 六、类型侧与插件侧
 
-### 六个内置类型（用户空间，不 Register 进依赖图）
+### 五个内置类型（用户空间，不 Register 进依赖图）
 
 ```text
 internal/agent/mainagent    主 agent（可替换，core.agent.main_type）
 internal/agent/resident     驻留子
 internal/agent/rtchild      rt 子
 internal/agent/worker       工作式子
+internal/agent/safemode     安全模式（safemode）
 ```
 
 它们只经 `init() → registry.Register(Descriptor)` 登记进类型表。
@@ -541,8 +558,8 @@ security 的 per-agent 判定读 AllowedTools/DenyTools（无 Add）
 ③ AgentRecord（ID/Type/ParentID/Arg/WorkDir/Lifecycle/Created）  agent.New 登记实例身份
    ★ AgentFacts 已删（2026-12-07）：六档授权表归 device，LongtimeProfile 归 AgentScope
 ④ 两个消费方读同一份：
-     plghost  GrantOf = Facts ∪ 运行期叠加层   → PluginTable / ToolTable
-     security factsPolicy 带 AddTools          → authz.Visible 判定
+     device   toolGrantTable（六档，DeclareToolGrant 写入）→ PluginVisible / ToolVisible
+     security PrincipalPolicy 带 AddTools                  → authz.Visible 判定
 ```
 
 表运算**只有一份实现**：`internal/authz`（叶子包）。
@@ -556,20 +573,18 @@ rg -n "AddTools" internal/ --glob '!*_test.go'   # 解析/写入/判定三处都
 rg -n "authz.Visible|authz.Table" internal/       # 三方共用一份实现
 ```
 
-**诚实补充（不要让本文读成“ToolVisible 已有调用方”）**：
-
-`Grant.ToolVisible` 仍**没有生产调用方**（仍是 0 处），但它的**返回值语义**
-已被三方实际使用：
+**生产调用方现状**（2026-12-08 复核）：
 
 ```text
-plghost  Grant.ToolTable(all)      → 表运算（调 authz.Table）
-security per-agent 判定           → authz.Visible（同一个函数）
-基座渲染 toolAllowedForRender     → authz.Visible
+plghost  Grant.ToolTable(all)        → 表运算（调 authz.Table）
+virtualHost.ToolVisible(name)        → v.grantOf().ToolVisible(name)
+DeviceView.ToolVisible(name)         → toolGrantTable.toolVisible（虚拟面）
+基座渲染 toolAllowedForRender        → DeviceFace.ToolVisible(name)
+security per-agent 判定              → authz.Visible（同一个函数）
 ```
 
-⇒ 工具三档**已生效**，但生效路径不是"某人调 ToolVisible"，而是三方共调 `authz`。
-`ToolVisible` 现在是 `authz.Visible` 的一层名字（留作窄判定的单一入口），
-可以删，但删它不是本轮目的 —— 诚实地把它留在“零调用方”状态。
+⇒ `Grant.ToolVisible` 已有生产调用方（虚拟 plghost），`DeviceFace.ToolVisible`
+被基座渲染过滤调用；判定与表运算仍共用 `internal/authz` 一份实现。
 
 **守护现状**：授权三档的**双消费方一致性**（`add_tools` 同时被 security 与
 plghost 看到、两表结果一致）**无自动守护，靠 review**；e2e 明确无覆盖
@@ -645,8 +660,8 @@ if !v.visible(name) { return fmt.Errorf("插件 %q 不在本实例的可见范�
 return v.real.StopPlugin(name)      // ← 执行仍委托 plghost
 ```
 
-`virtualHost` 现在实现完整 `sdk.PluginManager`（17 个方法），编译期钉住：
-`var _ sdk.PluginManager = (*virtualHost)(nil)`。
+`virtualHost` 实现完整 `sdk.PluginManager`（17 个方法）；编译期钉住的是
+`var _ kernelapi.PluginHost = (*virtualHost)(nil)`（`internal/plugin/virtual.go:62`）。
 
 **取数**：
 
@@ -771,7 +786,7 @@ FacEventBusRaw        裸事件总线     ← 消费方：只有 security
 | 谁 | 提供 | 为什么 |
 | --- | --- | --- |
 | `kernelmod/kernelbus`（第 0 层） | `FacEventBusRaw` | 只做裸总线；security 劫持后注册代理面 |
-| **device**（第 4 层） | `FacKernelIO` / `FacIO` | **IOManager 归 device**（设计 §"device 接管 IOManager"：devices=出站设备表、channelReg=入站通道表，两者都在 IOManager 上）。device 创建它并提供设施名，Init 时注入 plghost 供 SDK 晚绑定。 |
+| **device**（第 7 层） | `FacKernelIO` / `FacIO` | **IOManager 归 device**（设计 §"device 接管 IOManager"：devices=出站设备表、channelReg=入站通道表，两者都在 IOManager 上）。device 创建它并提供设施名，Init 时注入 plghost 供 SDK 晚绑定。 |
 
 ⇒ plghost 对外提供**虚拟插件管理器对象**（插件/工具/阶段三维），device 持有它 +
 IOManager，对外提供**虚拟 device 对象**。`kernelio` 这个模块**不再存在**。
@@ -792,7 +807,7 @@ kernelmod/pluginhost  FacKernelIO   ← 它现在**自己提供**该设施 ⇒ �
 **取数**：
 
 ```bash
-go run ./cmd/homed-depgraph -print     # → 16 个模块 7 层（第 0 层含 kernel-bus）
+go run ./cmd/homed-depgraph -print     # → 17 个模块 9 层（第 0 层含 kernel-bus）
 ls internal/kernelmod/ | grep -E "iobus|kernelio"   # 应为空
 grep -n "func (r \*Registry) IOManager" internal/plugin/registry.go
 ```
@@ -803,7 +818,7 @@ grep -n "func (r \*Registry) IOManager" internal/plugin/registry.go
 [homed] kernel bus ready: raw EventBus (security will hijack it)
 [device] ready: tool+ch manager (tools=0, secured=true)
 [pluginhost] tools_ready published (12 plugins)
-[homed] kernel assembly complete: 7 layers / 16 modules
+[homed] kernel assembly complete: 9 layers / 17 modules
 ```
 
 ### 7.6 `stagehost` 改插件的包级全局 —— **已消除**（2026-11-28，2026-11-29 重建复核）
@@ -819,7 +834,7 @@ webui.SetListenOverride(resolveWebUIOverride(ks.CfgReg, ks.HTTPAddr))
 
 ```text
 ① 内核设施改另一个设施（插件）的**包级变量** —— 没有唯一写入者，谁都能改
-② 为了让这两行编译，内核模块（第 3 层）必须 import internal/plugins/* 
+② 为了让这两行编译，内核模块（当时第 3 层的 stagehost）必须 import internal/plugins/* 
    ⇒ **层序倒置**：内核不该知道任何具体插件
 ```
 
@@ -1226,10 +1241,10 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 - `pluginhost` 把 `FacKernelIO` 列在 `Requires` 里，而它自己就是 IOManager 的
   产出者 ⇒ 自依赖，装配期报"循环依赖"。已改为 `Provides`。
 
-验收：四项绿（build / vet / gofmt / test -race）+ 干净 worktree 复验 +
+验收（2026-11-29 当时，删测试前）：四项绿（build / vet / gofmt / test -race）+ 干净 worktree 复验 +
 真内核三套 e2e（`e2e-structure` 13 条 / `e2e-round7` 12 条 / `e2e-extreme` 20 子并发）全 PASS。
 
-### 7.7 待裁定（不许自己定）
+### 7.7 已裁定（历史记录，三项均已关闭）
 
 1. ~~**`allowed_outputs` 是否搬进 device**~~ —— **已裁定（用户 2026-12-03）：
    事实搬进 device，判定留 security 一处**（commit `29a32bf4`）。
@@ -1258,7 +1273,7 @@ ALL PASS —— 本轮五条判定在真实内核上均生效
 | --- | --- | --- |
 | 模块依赖方向 / 环 / 设施缺失 | `Module.Requires/Provides` + 编译期 `depgraph.bin`（双重 hash，改了 Requires 不重生成图 ⇒ 拒绝启动） | `go run ./cmd/homed-depgraph -print` |
 | 格式 / 静态缺陷 | CI：gofmt 门、staticcheck、go vet | push 前 `gofmt -l` + `go vet ./...` |
-| 运行期行为 | **唯一**：`scripts/kernel-stress/` 的 mock LLM 黑箱 e2e（5 套 77 条） | 每套独立 DATA 目录，见 §九 |
+| 运行期行为 | **唯一**：`scripts/kernel-stress/` 的 mock LLM 黑箱 e2e（5 套，脚本 `check()` 调用共 72 处） | 每套独立 DATA 目录，见 §九 |
 | 内置插件清单完整性 | pluginhost 启动时对账，缺失 ⇒ **panic 拒绝启动**（见 §五·补三） | 变异验证：删一个空白 import ⇒ 进程 panic、不进 provider |
 | 其余内部约定（命名 / 结构 / 注释里的约定） | **无自动守护，靠 review** | 人工 |
 
@@ -1311,7 +1326,7 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 ★ **每套必须独立数据目录**：`e2e-structure` 会把 `cli` 通道划给子，后续套的输入
 全被那个子抢走 ⇒ 假红（实测过）。
 
-**e2e-structure 5 条**：
+**e2e-structure（5 类路径 / 12 个 `check()`）**：
 
 | 输入 | 验的是 |
 | --- | --- |
@@ -1324,7 +1339,7 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 **e2e-io 13 条**（§五·补 的守护）：出站通道建表 / 入站通道建表 /
 插件归属已填 / `output_send__cli` 真发出 / 插件工具面仍通 / `plugin_list` 走实例视图。
 
-**e2e-mechanism 8 条**（机制边界，2026-12-04）——每条都钉"机制真的接线生效"，
+**e2e-mechanism（8 类机制 / 20 个 `check()`，2026-12-04）**——每条都钉"机制真的接线生效"，
 不是"代码里有个 if"：
 
 | # | 输入 | 验的是 | 变异证据 |
@@ -1348,11 +1363,11 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 
 | 套 | 条数 | 覆盖 |
 | --- | --- | --- |
-| e2e-structure | 5 | 执行路径通不通（基座工具 / input_channels / 插件工具 / 建子 / 通道归属） |
-| e2e-round7 | 12 | 授权三档 / skill 归属 / 插件门禁 / 通道划分 |
-| e2e-extreme | 20 | 并发与队列（N 子并发上行 / 抢占 / 混批） |
+| e2e-structure | 12（5 类路径） | 执行路径通不通（基座工具 / input_channels / 插件工具 / 建子 / 通道归属） |
+| e2e-round7 | 17 | 授权三档 / skill 归属 / 插件门禁 / 通道划分 |
+| e2e-extreme | 10 | 并发与队列（N 子并发上行 / 抢占 / 混批） |
 | e2e-io | 13 | IO 声明链路（建表 / 归属 / 真发出） |
-| e2e-mechanism | 8 | 插件禁启 / 子不能建孙 / 通道摘除与回滚 / 通知定向 / 落盘 |
+| e2e-mechanism | 20（8 类机制） | 插件禁启 / 子不能建孙 / 通道摘除与回滚 / 通知定向 / 落盘 |
 
 **明确无覆盖**（承认比假装好）：
 
@@ -1438,7 +1453,7 @@ internal/sdk/caller.go                               插件侧读"本次调用�
 ```text
 internal/plugin/grant.go            tableOf/visibleIn 改为调 authz（删掉第二份实现）
 internal/plugin/registry.go         GrantOf = 本实例 grant 快照（virtualHost 实例化时取一次）；+
-                                   PluginVisibleAt / SetAgentIndex
+                                   PluginVisibleAt / PromptSections
 internal/security/principal.go      PrincipalPolicy 加 AddTools（+IsZero）；
                                    per-agent 判定改读 authz.Visible
 internal/security/principals_facts.go factsPolicy 带上 AddTools

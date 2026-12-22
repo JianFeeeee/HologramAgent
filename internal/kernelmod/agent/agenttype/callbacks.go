@@ -66,7 +66,7 @@ func startLoop(def pubsdk.AgentTypeDef, a *agent.Agent) {
 		return
 	}
 	queue := def.Spec.Scheduler == pubsdk.SchedulerStandard
-	// ★ 不 catch Loop 的 panic（用户裁定：内置插件零崩溃是上线标准）。
+	// ★ 不 catch Loop 的 panic。
 	go runLoop(def, a, queue)
 }
 

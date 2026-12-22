@@ -2,14 +2,11 @@ package security
 
 // 把 **SDK 的声明面** 桥接到内核的 security.Runtime。
 //
-// 分工（用户 2026-10-26 的模型）：
+// 分工：
 //
 //	插件（子进程/动态库）
 //	  │  DeclareProfile(...) / InjectOptions.SecurityProfile = "qq.guest"
-//	  ▼
 //	proc 桥 / SDK 转发
-//	  │
-//	  ▼
 //	security.Runtime.DeclareProfile / ActivateProfile   ← 内核持有与执行
 //
 // 为什么必须由内核持有：插件崩溃或被重载时，声明不能跟着消失

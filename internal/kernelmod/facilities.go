@@ -34,7 +34,7 @@ const (
 	FacEmbedder   = kernelapi.FacEmbedder
 	FacONNX       = kernelapi.FacONNX
 	FacStageHost  = kernelapi.FacStageHost
-	// FacToolReg 是**插件工具登记簿**（tool-reg 模块提供，2026-11-25 拆出）。
+	// FacToolReg 是**插件工具登记簿**（plugin-host 模块提供；表由 plghost 内建）。
 	FacToolReg       = kernelapi.FacToolReg
 	FacAgent         = kernelapi.FacAgent
 	FacAgentRegistry = kernelapi.FacAgentRegistry
@@ -61,7 +61,7 @@ const (
 	//   Core → 外部、外部 → Core 的每一条数据流都要经过它（显式代理）。
 	FacSecurity = kernelapi.FacSecurity
 
-	// FacPluginRegistry 是插件注册表（stage-host 模块提供）。
+	// FacPluginRegistry 是插件注册表（plugin-host 模块提供）。
 	FacPluginRegistry = kernelapi.FacPluginRegistry
 
 	// FacDevice 是**设备/工具数据面**设施（device 模块提供）。
@@ -71,11 +71,6 @@ const (
 )
 
 // MustValue 从挂载点取一个**具名设施**并断言到目标类型。
-//
-// ★ 取不到时返零值：调用点由模块的 Requires 声明保证（依赖图先验），
-// 若仍为 nil 就是**装配缺陷**，由消费方自己的 nil 检查/构造期校验响亮暴露。
-// 刻意不做 panic：模块装配期 panic 会让整机启动失败却丢失"哪个设施缺"的
-// 精确信息（判定标准也不好写）。
 func MustValue[T any](ks *kstate.State, name string) T {
 	var zero T
 	if ks == nil {

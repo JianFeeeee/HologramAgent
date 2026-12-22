@@ -1,6 +1,6 @@
 package kit
 
-// 发送前的消息配对自检（2026-11-04）。
+// 发送前的消息配对自检。
 //
 // ## 要解决的是什么
 //
@@ -15,8 +15,6 @@ package kit
 //
 // ## 为什么光是修渲染层不够
 //
-// 2026-11-04 修了两处（并发批次漏记 ToolCalls、L1 预算截断切开配对），
-// 用生产 context.json 验证历史已干净（0 个 result 多于 call 的帧）。
 // 但 A2A 新会话**仍然报同一个 400**。
 //
 // 原因：`f.Msgs` 是**多条路径**拼出来的 ——
@@ -108,7 +106,6 @@ func DropUnpairedToolCalls(msgs []agentAPI.Message) []agentAPI.Message {
 		out = append(out, m)
 	}
 
-	// 第二遍：删掉找不到 call 的孤立 tool 消息。
 	declared := make(map[string]bool)
 	for _, m := range out {
 		for _, tc := range m.ToolCalls {

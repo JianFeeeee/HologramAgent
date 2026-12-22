@@ -169,7 +169,7 @@ func (t *Tracker) mountOverlay() error {
 
 	data := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", t.lowerDir, t.upperDir, workDir)
 
-	// ★ 直接走 mount(2)，**不要** exec `/bin/mount`（2026-10-26）。
+	// ★ 直接走 mount(2)，**不要** exec `/bin/mount`。
 	//
 	// 原因：util-linux 的 mount 在 euid != 0 时会**提前**拒绝
 	// （"must be superuser to use mount"），即使进程持有 CAP_SYS_ADMIN
@@ -179,7 +179,7 @@ func (t *Tracker) mountOverlay() error {
 	// 而 systemd 已给 AmbientCapabilities=CAP_SYS_ADMIN。
 	// 换成 syscall.Mount 后同一能力集即可生效。
 	if err := unix.Mount("overlay", t.mergeDir, "overlay", 0, data); err != nil {
-		// ★ 区分"没权限"与"不支持"（2026-10-26 迁移后实测）：
+		// ★ 区分"没权限"与"不支持"：
 		// 服务降权到非 root 时，即使持有 CAP_SYS_ADMIN，overlay mount 仍可能
 		// 返回 EPERM。此时上层若统一报 "no overlayfs support?" 会误导排查
 		// （看起来像内核不支持，实际是权限模型选择）。
@@ -215,8 +215,6 @@ func (t *Tracker) saveChangeSet(cs *ChangeSet) {
 		log.Printf("[tracker] write changeset %s: %v", cs.ID, err)
 	}
 
-	// Content 字段是 json:"-"，不随 JSON 落盘；为保证 L2 离线回滚（guard 重启后）
-	// 仍能还原被改/被删文件，把回滚原文作为伴随 blob 单独持久化。
 	t.saveContentBlobs(cs, dir)
 }
 
@@ -312,7 +310,7 @@ func (t *Tracker) cleanupChangeSets() {
 }
 
 // Rollback 全量回滚：按时间逆序应用每个 changeset 的逆操作，把工作区恢复到
-// 首条 changeset 之前的状态（用捕获的原文还原被改/被删文件、删除新增文件）。
+// 首条 changeset 之前的状态。
 // 无任何 changeset 时退回整目录重置（移除 upper 重建，丢弃全部变更）。
 func (t *Tracker) Rollback() error {
 	t.mu.Lock()

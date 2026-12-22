@@ -12,16 +12,8 @@ package mainagent
 //	EvictOversizedPages       页级剔除原语
 //	PruneForQuery             裁剪原语（按 query 走注册的 Prune）
 //
-// ## 这里**没有**什么（全部搬走了，别再搬回来）
-//
-//	阈值 1.25 / 恢复预算 2         → mainagent（主 agent 的上下文哲学）
-//	HasOversizedFrame             → mainagent（"frame/水页"是 TaskFrame 的抽象）
-//	SingleEventFitsBudget         → mainagent
-//	OverflowStat / NoteOverflow*  → mainagent.OverflowLedger（记的是"我的策略做了什么"）
-//	RaiseContextOverflow / 空中断 → mainagent（类型自己投 self input，基座只透传标签）
-//	"超页入口的薄封装"那一族      → 已删（task.go 三处调用点直调 OverflowHandler）
-//	"上游错误是不是超页"的判定    → api.IsContextFull（识别归上游调用的发出者）
-//
+// 阈值 1.25 / 恢复预算 2         → mainagent（主 agent 的上下文哲学）HasOversizedFrame             → mainagent（"frame/水页"是 TaskFrame 的抽象）
+// SingleEventFitsBudget         → mainagent
 import (
 	mainctx "github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/ctx"
 )
@@ -49,22 +41,9 @@ func (m *Module) AccumulatedTokens() int {
 
 // eventTokens 估算单条上下文事件的 token 占用。
 //
-// ★ ToolResults 必须计入 —— 这是实测踩过的坑：v4 与 T10 的 prompt 峰值
-// （17 万~40 万 token）几乎全部来自工具回灌，而 agenttypes.ContextEvent 里工具输出是
-// **独立字段**（ToolResults []ToolResultItem），不算它的话 accumulatedTokens
-// 会返回 0，超页该情形永远不触发（诊断日志 ratio=0.00/ events=1 就是这么来的）。
+// ## 必须排除 InactivePages
 //
-// resident.go 的 checkContextFull 有同样缺陷，但它只对驻留子生效、一直没暴露；
-// 现在两处共用本函数，口径不会再漂移。
-//
-// ## 必须排除 InactivePages（2026-11-02 实测修复）
-//
-// 段页式淘汰（P5）把某些**工具页**标成 InactivePages，渲染时整页不出现
-// （process.go:597 的 buildTimeline）。但本函数此前仍按全量 ToolResults 统计 ——
-// 于是「渲染的少了、统计的没少」：页剔了，水位却不动，L4 空中断反复触发，
-// 最终把 overflowRecoverBudget 耗尽并报「上下文超限」。
-//
-// 生产实例实证（2026-11-02 19:10:45 / 20:58:24）：
+// 生产实例实证：
 //
 //	air-interrupt prune: 12→5 events (44185→39714 tokens), ratio=1.21
 //

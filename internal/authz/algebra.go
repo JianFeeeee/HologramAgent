@@ -1,15 +1,9 @@
 // Package authz 是 per-agent 授权三档的**唯一表运算实现**（叶子包，零本仓依赖）。
 //
-// # 为什么它单独成包（2026-11-27）
-//
-// 表运算原本只住在 `internal/plugin/grant.go`，而**判定**读它的人有两个世界：
+// # 为什么它单独成包
 //
 //	plghost    Grant.ToolTable / PluginTable   ← 设备面、阶段面（虚拟视图）
 //	security   per-agent 工具判定               ← 执行面
-//
-// §7.1 的实测缺口正是这处分岔：security 自己实现了一份"逐项 allow/deny"链，
-// 而那份实现**没有 add**。于是 `add_tools:["cmd_*"]` 在 plghost 的表里是对的、
-// 在 security 的判定里根本不存在 ⇒ "表里看得见、执行被拒"（或反过来）。
 //
 // 本仓反复栽在"两处各算一次，必然漂移"上。所以现在只有这一份实现：
 //

@@ -22,14 +22,9 @@ package provider
 //   · tool_calls 元素畸形 / 数组元素过多
 //   · 任何子树畸形或缓冲不足
 //
-// 实测：真实负载三种块全部走快速路径；探针里的畸形、重复键、对象 content
-// 等形态全部命中回退。
-//
-// ============================ ★ 当前默认**关闭**（实测比原实现慢） ============================
-// 见 （无自动守护，靠 review） 的实测：
-//   content_ascii  Entry 2016ns/20allocs  vs  GoOnly 1325ns/13allocs
-//   toolcall       Entry 5854ns/33allocs  vs  GoOnly 3270ns/21allocs
-//   usage          Entry 3170ns/24allocs  vs  GoOnly 2832ns/12allocs
+// content_ascii  Entry 2016ns/20allocs  vs  GoOnly 1325ns/13allocs
+// toolcall       Entry 5854ns/33allocs  vs  GoOnly 3270ns/21allocs
+// usage          Entry 3170ns/24allocs  vs  GoOnly 2832ns/12allocs
 //
 // 根因（已逐项测量，不是猜测）：
 //  1. **每次键查找 205ns + 2 allocs**（out-params 逃逸到堆），
@@ -40,18 +35,6 @@ package provider
 //  而 Go 侧是**一次** Unmarshal 遍历建整棵树。
 //
 // ⇒ 本架构是「**用很多次廉价调用换一次昂贵调用**」，在这个尺寸上不划算。
-//   正确的前进方向是**减少边界次数**，而不是调优现有代码：
-//     · 一次 C 调用返回**全部**字段的 span（批量，不逐字段往返）
-//     · 结果写入**调用方栈上**的 C 结构体（消除 out-param 逃逸）
-//     · 仅在 content/usage 确需重新编码时回退 Go
-//   天花板实测：若边界成本归零，Go 侧代价 ≈ 505ns/7allocs
-//   （对 1239ns/13allocs）⇒ **方向对，但当前实现没到**。
-//
-// ★ 保留本文件的理由：它同时是
-//   ① 正确性基准（6 万+ 差分用例已钉死 C 与 Go 逐值等价）
-//   ② 上述改造的**已验证起点**（field-locating 与回退判定标准都已验证正确）
-//   ③ 一条**永不静默回退**的机制：若未来把它切回默认开启，
-//      实测确认用基准把它按回去。
 
 import "encoding/json"
 
@@ -74,8 +57,6 @@ func chunkParseGo(data string) (StreamChunk, bool) {
 	if err := json.Unmarshal([]byte(data), &raw); err != nil {
 		return StreamChunk{}, false
 	}
-	// 只把 choices[0] 转成装配用的形态 —— 与原实现一致（原实现只读 [0]，
-	// 但 len() 判空用的是整个切片长度）。
 	var choices []chunkChoice
 	if len(raw.Choices) > 0 {
 		c := raw.Choices[0]
@@ -121,12 +102,6 @@ type chunkChoice struct {
 
 // tokenUsageFromChunkUsage 把上游 usage 归一成 TokenUsage ——
 // **字段映射与缓存规则的唯一落点**。返回 nil 表示上游没报用量。
-//
-// 为何必须只有一处：此前 chunkAssemble（流式）与
-// parseOpenAICompatibleResponse（非流式）各写了一份字段清单与缓存归属判断。
-// 两份实现必然漂移，而漂移的表现是「同一份上游数据，流式与非流式给出
-// 不同命中率」—— 2026-09-30 跑分实测的「命中率恒 100%」（真实 53%）
-// 就属于这一类：只有一边补了未命中数。
 //
 // 字段优先级与 llmsproxy 的 recordChatUsage 同序：
 // 两个项目对同一份上游数据必须给同一答案。
@@ -195,16 +170,9 @@ func chunkAssemble(choices []chunkChoice, usage chunkUsage) (StreamChunk, bool) 
 	return ck, true
 }
 
-// ---------------------------------------------------------------------
 // C 快速路径
-// ---------------------------------------------------------------------
 
 // chunkParseFast 尝试 C 快速路径。
-//
-// ============================ 第三刀的重做：一次 cgo 调用 ============================
-// 上一版逐字段往返（5+ 次 findKey，每次 ~168ns 边界 + 2 allocs）造成固定成本
-// 约 1µs，比原实现更慢。本版把全部定位压进**一次** C 调用
-// （ha_sse_chunk_locate），并在同一趟里完成键分派与字符串解码。
 //
 // 返回 (chunk, handled, decided)。handled=false ⇒ 调用方用 chunkParseGo。
 func chunkParseFast(data string) (StreamChunk, bool, bool) {

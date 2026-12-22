@@ -1,16 +1,5 @@
 // Package registry 是**子 agent 类型的注册表 + 管理调用分发**（内核侧）。
 //
-// ## 用户裁定（2026-11-18）
-//
-// > 「注册子 agent 类型的接口只对内置插件暴露，内置插件通过 eventbus，
-// >    向 agent 基座（或者说是 agent 管理器）发布行为动态注册撤销新的 agent 类型」
-//
-// > 「是内核提供一个全参数化的 adminchild（type，meta，action，arg）调用，
-// >    各个子 agent 注册各自的管理行为，并和 outputch 设计一样有 help 调用
-// >    与 skill 指导主 agent 如何使用」
-//
-// > 「创建子 agent 执行在主 agent？不应该在内核吗？」
-//
 // ## 归属划分（本包的存在理由）
 //
 //	内核（本包）    类型注册表 · 通用动作（list/create/destroy/restart/send）
@@ -67,7 +56,7 @@ type Meta struct {
 	// ★ 与父的六档授权是两个来源：这是"这个类型天生不许用什么"
 	//   （如 worker 禁 output_send__* / admin_child / plgreload），
 	//   父的授权是"这个实例被授予什么"。device 创建实例时合并，类型
-	//   不在每次 construct 时抄、也不自己判（2026-12-07 用户裁定）。
+	//   不在每次 construct 时抄、也不自己判。
 	DenyTools []string
 }
 
@@ -92,12 +81,9 @@ type Descriptor struct {
 
 	// Construct 装配**本类型**的一个实例。
 	//
-	// ⚠️ **不要直接调它** —— 用 `Instantiate(d, host, arg)`：后者在它之后
-	//   统一跑 `Initialize` 并负责回滚。直接调 Construct 会跳过 Initialize，
-	//   症状是"实例建好了但调度器/上下文全没装"（四个类型各自踩过一次）。
+	// ⚠️ **不要直接调它** —— 用 `Instantiate(d, host, arg)`：后者在它之后统一跑 `Initialize` 并负责回滚。
 	//
-	// ★ 为什么私有（2026-11-25）：装配有两个阶段——"把实例造出来"与
-	// "把它的运行时服务装进去"。此前**每个类型自己决定怎么衔接**：
+	// ★ 为什么私有：装配有两个阶段——"把实例造出来"与"把它的运行时服务装进去"。
 	//
 	//	主 agent    在 `New()` 里自己调 `Runtime.Initialize`
 	//	resident    在自己的 Construct 里 `registry.Lookup(kind)` 再调 `.Initialize`
@@ -182,9 +168,7 @@ type Host interface {
 //
 // ★ 为什么在 registry 收口：五个 agent 类型（main/resident/rtchild/
 //
-//	safemode/worker）全经 Instantiate 创建，arg 里都带 `allowed_outputs`。
-//	让每个类型自己抄进 AgentConfig 是**事故源** —— worker 漏抄就静默全开。
-//	在这里一处转交，类型完全不参与授权搬运。
+// safemode/worker）全经 Instantiate 创建，arg 里都带 `allowed_outputs`。
 //
 // registry 不 import device（会倒挂）⇒ 只认这个窄接口；宿主（InstanceManager）
 // 实现它并转给 device。
@@ -198,8 +182,7 @@ type OutputGrantHost interface {
 //
 // ★ 与 OutputGrantHost 同一收口点：六档也不再由类型抄 AgentConfig，
 //
-//	而是 registry.Instantiate 一处解析后交给宿主 → plghost.SetGrant（唯一事实源）
-//	+ security 判定面。worker 漏抄导致"无约束"的事故由此从根上消除。
+// 而是 registry.Instantiate 一处解析后交给宿主 → plghost.SetGrant（唯一事实源）+ security 判定面。
 type ToolGrantHost interface {
 	DeclareToolGrant(agentID, typeName string, g GrantArg, typeDeny []string)
 }
@@ -213,9 +196,6 @@ var (
 )
 
 // Register 登记一个类型（内置插件经 EventBus 收到的注册请求最终走到这里）。
-//
-// 同名重复登记被拒：两个实现声称同一类型意味着"到底哪个生效"取决于
-// 调用顺序 —— 那是不可判定的故障（与 agent 的类型注册表同一纪律）。
 func Register(d Descriptor) error {
 	if strings.TrimSpace(d.Type) == "" {
 		return fmt.Errorf("registry: 类型名不能为空")
@@ -266,10 +246,7 @@ func Unregister(typeName string, alive []string) error {
 //	① construct   把实例装配出来（父的决定 + 通道划拨 + 登记）
 //	② Initialize  把它的运行时服务装进去（失败必须回滚，否则留下僵尸）
 //
-// ★ 为什么必须由 registry 保证顺序（而不是各类型自己调）：
-// Initialize 失败时实例已经建好（可能已 children.Add、已 Assign inputch），
-// 回滚的责任在**谁造的**。此前四种类型各自决定去哪一步、失败怎么收，
-// 于是"Initialize 失败留僵尸"在一条路径上被修过、另一条没修。
+// ★ 为什么必须由 registry 保证顺序（而不是各类型自己调）：Initialize 失败时实例已经建好（可能已 children.Add、已 Assign inputch），回滚的责任在**谁造的**。
 //
 // ★ 主 agent 不是特例：它也走这里（`Construct` 里交回根实例，Initialize
 // 照常对它跑）。「所有 agent 对内核一致」于是真正落在代码上。
@@ -291,12 +268,9 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 		return out, nil, nil
 	}
 
-	// ★ 授权转交（用户裁定 2026-12-07）：五个类型都不参与搬运。
+	// ★ 授权转交：五个类型都不参与搬运。
 	//
-	// ★★ 必须在 **construct 之后**、用**实例的真 id**：
-	//   `arg["id"]` 对某些类型是**任务 id** 而不是实例 id —— worker 的实例
-	//   id 由它自己分配（`child_N`），与 arg 里的任务 id 不同。用 arg["id"]
-	//   写授权表会让该实例查不到自己的授权（fail-open 全量）—— 实测踩到。
+	// ★★ 必须在 **construct 之后**、用**实例的真 id**：`arg["id"]` 对某些类型是**任务 id** 而不是实例 id —— worker 的实例id 由它自己分配（`child_N`），与 arg 里的任务 id 不同。
 	if id := instanceAgentID(instance); id != "" {
 		grant := ParseGrantArg(arg)
 		if gh, ok := host.(OutputGrantHost); ok {
@@ -316,7 +290,7 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 		}
 		return "", nil, fmt.Errorf("registry: 类型 %q 的 Initialize 失败（实例已回滚）: %w", d.Type, err)
 	}
-	// ★ 这里**只做装配，不做启动**（2026-11-25）。
+	// ★ 这里**只做装配，不做启动**。
 	//
 	// `Start` 需要一个前置：**面已挂好**（IO / 阶段管道 / 安全闸）。
 	// 面由装配点在实例建好后挂（`MountSurface`），所以启动必须排在它之后，
@@ -342,7 +316,7 @@ func instanceAgentID(instance any) string {
 //
 // 顺序不可换：`Instantiate`（construct + Initialize）→ 装配点挂面
 // （`MountSurface` 等）→ 本函数。把 Start 塞进 Instantiate 会让 IO/
-// StageHost 还是 nil 时运行期就起来了（实测 panic）。
+// StageHost 还是 nil 时运行期就起来了。
 func StartInstance(instance any) {
 	if st, ok := instance.(Starter); ok && st != nil {
 		st.Start()
@@ -479,15 +453,13 @@ func Dispatch(host Host, typeName, action string, arg map[string]interface{}) (s
 	case ActionList:
 		return listOf(host, typeName), nil
 	case ActionCreate:
-		// ★ 工作目录由**内核**在建实例之前分配好（用户裁定 2026-11-19）：
+		// ★ 工作目录由**内核**在建实例之前分配好：
 		//   「内核持有的 agent 表里就有 agent 的工作数据目录」。
 		//   调用方给的 work_dir 一律覆盖 —— 目录不是调用方的参数。
 		if wd := host.WorkDirOf(typeName, strOf(arg, "id")); wd != "" {
 			arg[ArgWorkDir] = wd
 		}
-		// ★ 统一两阶段（construct → Initialize）。此前这里直接调 `d.Construct`，
-		//   于是 `admin_child(create)` 造出来的实例**没有 Initialize** ——
-		//   插件的运行期钩子没挂、Loop 永远不跑，而创建动作返回成功。
+		// ★ 统一两阶段（construct → Initialize）。
 		out, _, err := Instantiate(d, host, arg)
 		if err != nil {
 			return "", err
@@ -543,21 +515,13 @@ func Dispatch(host Host, typeName, action string, arg map[string]interface{}) (s
 		typeName, action, actionNames(d))
 }
 
-// restartChild 是**软重启**（用户裁定 2026-11-18：只重启这一个实例）。
+// restartChild 是**软重启**。
 //
 // 语义：销毁该实例（不带残余转回，因为它可能已经跑飞）→ 用**同类型同参数**
 // 重建。参数由 Host 保存（创建时记录），所以调用方只需要给 id。
 // restartChild 完成一次**软重启**（停掉某实例并用它的创建参数重建）。
 //
 // ★ 整个动作委托给宿主的 `RecreateChild`，**不在本包拆成“先销毁再重建”**
-//
-//	（2026-11-26 实测缺陷）。
-//
-// 原先这里的分步写法：
-//
-//	DestroyChild(id, "drop")   → 末尾 Forget(id) —— 创建参数快照被删
-//	RecreateChild(type, id)    → 读快照 —— 已经不在了
-//	⇒ 「实例 %q 没有创建参数快照（无法重建）」
 //
 // 于是**软重启永远不可能成功**，而报错指向“没有快照”，看起来像记录没写。
 //

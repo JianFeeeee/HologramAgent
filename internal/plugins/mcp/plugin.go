@@ -166,7 +166,6 @@ func (p *Plugin) loadConfig(s *sdk.PluginSDK) ([]serverConfig, error) {
 		}
 	}
 
-	// 回退：从旧版 JSON blob 读取
 	raw, err := s.Settings().Get("servers")
 	if err == nil {
 		switch v := raw.(type) {

@@ -2,8 +2,7 @@ package agent
 
 // promptsec_surface.go —— 基座暴露**插件声明的系统提示词段**读取面。
 //
-// 段注册表是内核设施（`FacPromptSections`，stage-host 提供）。
-// 类型要渲染它，但不能拿 kstate —— 用户裁定：类型包看不到内核。
+// 段注册表是内核设施（`FacPromptSections`，plugin-host 模块提供）。
 // 所以由基座转一次：类型问基座要，基座问内核要。
 
 import (
@@ -17,17 +16,15 @@ import (
 
 // PromptSections 返回**本实例可见**的插件提示词段（已按插件可见性裁剪）。
 //
-// ★ 裁剪在**基座**（2026-12-07 用户裁定）：被禁插件的段不该出现在模型面前
+// ★ 裁剪在**基座**：被禁插件的段不该出现在模型面前
 //
-//	（工具侧已裁，渲染侧不裁就成了"看得见、调不了"）。此前这段裁剪只在
-//	mainagent 里做，resident/rtchild/worker 完全没有 ⇒ 子的 skill 索引
-//	要么全量、要么整块缺失。
+// （工具侧已裁，渲染侧不裁就成了"看得见、调不了"）。
 //
 // 语义（三条）：
 //
 //	段无 SourcePlugins   ⇒ 恒渲染（内核/用户声明的段不受实例授权影响）
 //	段有来源且任一不可见  ⇒ 剔除（段是最小可裁单位）
-//	无 device 面但有来源  ⇒ 保守剔除（装配缺陷不该静默降级成"不裁剪"）
+//	无 device 面但有来源  ⇒ 保守剔除
 func (a *Agent) PromptSections() []model.PromptSection {
 	ks := kstate.Get()
 	if ks == nil {

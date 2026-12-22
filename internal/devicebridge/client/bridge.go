@@ -51,7 +51,7 @@ type Bridge struct {
 
 	// bound 表示服务端已确认 bind（设备真正登记进网关）。
 	// 与「连接已建立」是两件事：连接成功但 bind 被拒时设备是**失联**的，
-	// 必须能区分（原实现完全不看 bind_ack 的 ok，失败静默）。
+	// 必须能区分。
 	mu2          sync.RWMutex
 	bound        bool
 	lastBind     string // 最近一次 bind 失败原因（空 = 未失败过）
@@ -472,10 +472,6 @@ func (b *Bridge) readLoop() {
 				continue
 			}
 			// 超时或其他错误，退出。
-			//
-			// **必须记日志**：此前这里静默 return，设备断线的真因（读超时 / 对端
-			// 关闭 / 帧错）在设备侧完全不可见，只能靠对端日志倒推。
-			// 2 倍 ping 间隔内的读超时通常是“心跳没人回”——查服务端 writePong 是否真发出。
 			log.Printf("[devicebridge] read loop exit (opcode=%#x, close=%v): %v", opcode, isClose, err)
 			return
 		}
@@ -525,11 +521,6 @@ func (b *Bridge) handleMessage(msg map[string]interface{}) {
 
 	case "hello_ack", "bind_ack":
 		// ★ 必须分别处理，且要判失败。
-		//
-		// 原实现只打一行 `device=%v`，而服务端**成功**时回的是
-		// {"op":"bind_ack","ok":true} —— 根本没有 device 字段，于是日志
-		// 永远显示 `bind_ack device=<nil>`。这会让人误判成「绑定失败」，
-		// 而实际上连接是好的（实测：同一现象经直连与经反代完全一致）。
 		//
 		// 更严重的是失败无人处理：服务端 bind 被拒时回
 		// {"op":"bind_ack","ok":false,"error":"bind rejected"} 并**关闭连接**，

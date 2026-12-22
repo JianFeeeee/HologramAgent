@@ -11,15 +11,9 @@ import (
 
 // 存量实体迁移为块节点（entities 退场第 3 步）。
 //
-// 为什么需要
-// --------
-// entities 是旧形态：只有 name/type/mention_count，没有向量；而块节点
-// (memory_blocks) 带 vector+fingerprint/modality，是节点的正统形态。
-// MigrateLegacyMediaEntities 已经把「媒体类实体」迁过一次（见 migrate.go），
-// 本函数处理剩下的**文本类实体**——生产库实测 1277 个。
+// 为什么需要entities 是旧形态：只有 name/type/mention_count，没有向量；而块节点(memory_blocks) 带 vector+fingerprint/modality，是节点的正统形态。
 //
 // 迁成什么形态
-// ------------
 //	sentence(实体名作为一句「陈述」) --contains--> block(实体名, 带向量)
 //
 // 关系则转成 block 边：
@@ -30,7 +24,6 @@ import (
 // 召回变好还是变坏。拆分留给迁移后单独跑（有独立的探针判定标准）。
 //
 // 回滚
-// ----
 // 全程单事务，任何一步失败整体回滚：半途中断会留下既没有实体也没有块的
 // 关系，信息静默消失（与 MigrateLegacyMediaEntities 同款考量）。
 // 另：调用方应在迁移前自行快照 graph.db —— 本函数**不删数据**，
@@ -42,9 +35,7 @@ type MigrateResult struct {
 	Blocks        int `json:"blocks"`
 	Edges         int `json:"edges"`
 	SkippedOrphan int `json:"skipped_orphan"`
-	// DedupedEdges 是**被去重**的边数：relations 表里有完全重复的
-	// (source,target,type) 三元组，边表按唯一键存 ⇒ 实际写入少于遍历数。
-	// 必须显式报出来，否则「报告数 ≠ 实际写入数」会被当成数据丢失。
+	// DedupedEdges 是**被去重**的边数：relations 表里有完全重复的(source,target,type) 三元组，边表按唯一键存 ⇒ 实际写入少于遍历数。
 	DedupedEdges int `json:"deduped_edges"`
 	SkippedNoVec int `json:"skipped_no_vector"`
 }
@@ -64,17 +55,10 @@ type EntityEmbedder func(entityName string) (vec []float64, fingerprint string)
 // 中间态：结构对了，向量可以后续回填（RecallBlocks 对无向量的块直接跳过）。
 //
 // ★ 三个阶段，慢操作不进事务
-// ----------------------------
 //
 //	阶段一 读快照（RLock，短）    取出全部实体与关系到内存
 //	阶段二 算向量（无锁）          embed 回调可能很慢
 //	阶段三 写事务落库（Lock）      句子 + 块 + 边
-//
-// 分阶段的原因：embed 是 ONNX 前向，实测 0.3~1s/条，生产库 1277 实体
-// = 6~21 分钟。若在写事务内调用 embed，graph.db 会被锁住那么久 ——
-// 它是单文件、所有记忆操作共用一把 g.mu，期间召回与写入全部阻塞。
-// 第一版就是这么写的，症状是测试直接卡死 600s（测试在 embed 回调里
-// 反过来拿锁，构造出真实场景的等价死锁）。
 func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult, error) {
 	var res MigrateResult
 
@@ -114,10 +98,6 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 		// 实体名同时充当「句子」（陈述）与「块文本」：迁移期 1:1 对应，
 		// 不做内容改写 —— 改写属于拆分，不属于迁移。
 		// ★ 不再建 sentences 行（方案 A 退场）。
-		//
-		// 原来的 sentence 节点**没有独立价值**：它的 text 就是实体名，
-		// 而下面那个块的 Text 也是 e.name —— 两者完全重复，
-		// 而 sentences 表一退场这个节点就悬空了。
 		//
 		// 现在：原句块（blk_src_<hash>）--contains--> 迁移块
 		// 与蒸馏路径（0586f6b）用同一套原句块形态。
@@ -162,32 +142,13 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 			edgeType = "related_to"
 		}
 		// ★ 只在**真的新增**时计数 —— 否则报告会多算被去重的那些。
-		//   实测：980 行 relations（含 21 组重复三元组）报告 980 而实际 959。
 		//
-		// ★★ 用 addMigratedRelationTx 而不是 addBlockEdgeTx（2026-10-04）：
-		//   后者是**结构边**写入器，去重条件带 `session_id=''`
-		//   ⇒ 每一条带 session 的要迁移的关系都会被判成「已存在」而跳过。
-		//   而且它不写 confidence —— 生产迁移实测 959 条边 confidence 全 0。
-		// ★★ status 要与**块侧**取交集（2026-10-04）
+		// ★★ 用 addMigratedRelationTx 而不是 addBlockEdgeTx：后者是**结构边**写入器，去重条件带 `session_id=''`⇒ 每一条带 session 的要迁移的关系都会被判成「已存在」而跳过。
 		//
 		// 读侧切块之后 Purge 只改块侧，旧 relations 行**仍停在 active**。
-		// 于是迁移看到 active 的旧行会当成活跃关系搬过去 ——
-		// 而它在块侧早就被软删了 ⇒ **已删除的记忆复活**。
-		//
-		// 生产库实测有 14 条 deleted 关系；若迁移前跑过 memory_purge
-		// 工具（它走 Purge），这批会被全部复活。
 		//
 		// ⇒ 迁移时额外查一次块侧：块侧已 deleted 的旧行不迁成 active。
-		// ★★ 判定标准：**精确**匹配块侧那条边（2026-10-04）
-		//
-		// 第一版写成 `source_id IN (src,tgt) AND target_id IN (src,tgt)`
-		// —— 那是**交叉匹配**：任一端相同就算命中。
-		// 于是「A→B 被删」会让「A→C」「B→A」都被误判成 deleted。
-		//
-		// 而且它掩盖了真正的问题：块侧被删的边是
-		// `blk_ent_<hash(A)>` → `blk_ent_<hash(B)>`（块化时写的），
-		// 而迁移用的是旧表行号映射出的块 ID ——
-		// 两套 ID 不同，只有**按块文本**才能对上。
+		// ★★ 判定标准：**精确**匹配块侧那条边
 		effectiveStatus := r.status
 		if effectiveStatus == "" || effectiveStatus == "active" {
 			var blockDeleted int
@@ -221,13 +182,6 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 	}
 
 	// ★ 为 sentences 表的原文补建原句块。
-	//
-	// 实测（清理前置判定标准，生产快照）：sentences 66 条，原句块 **0 个**。
-	// 而迁移只从 `entities` 读（readLegacySnapshot 里只有 entities 查询），
-	// 从没为 sentences 建过载体 ⇒ 直接清理该表会**丢 66 条原句**。
-	//
-	// 而 sentences 表的价值就在原文本身（entities 是提炼后的名字），
-	// 所以原句块是它唯一的迁移出口 —— 不补这一段，清理就是数据丢失。
 	//
 	// 形态与迁移块的父节点一致：blk_src_<sha256(Text[:12])>，无向量。
 	// 已有原句块（entities 迁移建的）会被 putBlockTx 的 ON CONFLICT 跳过，
@@ -272,22 +226,15 @@ type legacyEnt struct {
 	createdAt, updatedAt time.Time
 }
 
-// MemoryBlock 的时间戳来自源实体 —— 值覆盖维度（同一属性先后给两个值）
-// 靠的就是时序。迁移时若统一写 NOW()，就把 188 个块的先后关系抹平成
-// 同一时刻，`overwrite` 检索就退化成「新旧并列，取谁全靠向量相似度」——
-// 实测 chineseclip 对新旧号短句给 0.9298 vs 0.9284，数值上根本区分不了。
+// MemoryBlock 的时间戳来自源实体 —— 值覆盖维度（同一属性先后给两个值）靠的就是时序。
 type legacyRel struct {
 	id, src, tgt int64
 	typ          string
 	createdAt    time.Time
-	// ★ 以下四列 2026-10-04 补：旧 relations 的属性列此前**根本没被读取**，
-	//   于是迁移出的边全是空属性 —— 而边表把 confidence 当唯一的质量信号
-	//   （RecallSorted 的相关性排序、场景权重、蒸馏置信度传播都靠它）。
-	//   实测生产迁移后 959 条边 confidence 全为 0。
-	confidence float64
-	sessionID  string
-	turnID     int
-	status     string
+	confidence   float64
+	sessionID    string
+	turnID       int
+	status       string
 }
 
 // readLegacySnapshot 在短读锁内取全部实体与关系。
@@ -362,10 +309,7 @@ func shortHash(s string) string {
 
 // legacyTimeLayouts 是旧库里时间列出现过的格式。
 //
-// entities.created_at 声明为 TIMESTAMP 但 SQLite 是弱类型：经由
-// COALESCE 或历史写入路径存进去的可能是裸字符串，driver 会把它作为
-// string 返回（直接扫进 time.Time 会报 unsupported Scan）。实测就是
-// 卡在这里 —— 所以扫到 string 自己解析，而不是赌 driver 的类型推断。
+// entities.created_at 声明为 TIMESTAMP 但 SQLite 是弱类型：经由COALESCE 或历史写入路径存进去的可能是裸字符串，driver 会把它作为string 返回（直接扫进 time.Time 会报 unsupported Scan）。
 var legacyTimeLayouts = []string{
 	"2006-01-02 15:04:05.999999999-07:00",
 	"2006-01-02 15:04:05-07:00",
@@ -412,11 +356,6 @@ func ensureSentenceTx(tx *sql.Tx, text string) (int64, error) {
 // 为何要区分：星图的「生长」动画只该在**真·新块**上播。若把「写过了」
 // 也算新建，重复提交同一事实（LLM 高频重试）会让旧块反复长出来 ——
 // 看着像新记忆，实际是同一个东西。
-//
-// 判定标准走「先 SELECT 存在性」而不是 `RETURNING (xmax = 0)`：后者在
-// **事务 + ON CONFLICT** 组合下报 `no such column: xmax`
-// （实测：autocommit 下可用，套上 tx.Begin() 后不可用），而本函数只在事务里被调用。
-// 代价是多一次主键点查，开销可忽略。
 func putBlockTx(tx *sql.Tx, b MemoryBlock) (bool, error) {
 	vectorJSON := ""
 	if len(b.Vector) > 0 {
@@ -429,22 +368,10 @@ func putBlockTx(tx *sql.Tx, b MemoryBlock) (bool, error) {
 	// 时间戳显式写入（COALESCE 兜底 NOW()）：值覆盖维度依赖块间先后，
 	// 全部落成同一时刻就等于把时序抹平。
 	//
-	// ★★ 但「零值」要区分两种语义（实测 Commit 块化后踩过）
+	// ★★ 但「零值」要区分两种语义
 	//
 	//	① 迁移/蒸馏显式指定时间  → 用它
 	//	② 调用方未指定（零值）    → 填 now，但**绝不覆盖已有时间**
-	//
-	// 第一版对②也用 now + 无条件 ON CONFLICT SET created_at，于是
-	// Commit 块化之后：
-	//
-	//	Commit 写 blk_ent_<hash>（无时序）→ 填 now
-	//	  → 迁移处理同名实体 → ON CONFLICT 覆盖 created_at
-	//	  → 迁移块继承的实体时序被抹平
-	//
-	// 实测迁移测试直接抓到：
-	//
-	//	blk_ent_edb5a71b11d814fdc36e8332 应继承实体时间 2026-01-01 10:00
-	//	实际 2026-10-04 08:05（时序被抹平）
 	//
 	// 而时序是**仲裁的前提**（arbitration.go 靠 CreatedAt 判断谁取代谁）。
 	// ⇒ 零值时 UPDATE 分支**不碰时间列**。
@@ -467,11 +394,6 @@ func putBlockTx(tx *sql.Tx, b MemoryBlock) (bool, error) {
 		tsUpdate = "updated_at = memory_blocks.updated_at"
 	}
 	// ★ 先用 SELECT 判定「是否已存在」，而不是靠 RETURNING (xmax = 0)。
-	//
-	// 为什么不用 xmax：它在**事务 + ON CONFLICT** 组合下直接报
-	// `no such column: xmax`（实测：同样的语句在 autocommit 下可用，
-	// 一句 tx.Begin() 包起来后就不可用）。而本函数**只在事务里**被调用
-	// （调用方全部持 tx）⇒ xmax 在这里永远不可用。
 	//
 	// 代价：多一次主键查找。这是索引点查，开销可忽略；
 	// 而它换来的是可靠的「新建 vs 更新」判定标准 —— 星图的生长动画依赖它，
@@ -512,8 +434,6 @@ func putBlockTx(tx *sql.Tx, b MemoryBlock) (bool, error) {
 //
 //	`INSERT OR IGNORE` 静默去重时它为 false。
 func addBlockEdgeTx(tx *sql.Tx, sourceKind, sourceID, targetKind, targetID, edgeType string) (error, bool) {
-	// 端点存在性校验：与 AddMemoryBlockEdge 同款，但共用当前事务 ——
-	// 分开校验会在并发下出现「校验通过后节点被删」的窗口。
 	for _, ep := range []struct{ kind, id string }{
 		{sourceKind, sourceID}, {targetKind, targetID}} {
 		var n int
@@ -536,7 +456,6 @@ func addBlockEdgeTx(tx *sql.Tx, sourceKind, sourceID, targetKind, targetID, edge
 	// ★ 显式查重：边表升格去掉了 UNIQUE 约束（关系边要能并存多条），
 	// 而 INSERT OR IGNORE 的去重正是靠那个 UNIQUE 实现的。
 	// 不查重的话迁移跑第二遍会插出重复的 contains 边
-	// （实测 相关行为幂等 当场红了）。
 	var existing int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM memory_block_edges
 		WHERE source_kind=? AND source_id=? AND target_kind=? AND target_id=?
@@ -555,11 +474,6 @@ func addBlockEdgeTx(tx *sql.Tx, sourceKind, sourceID, targetKind, targetID, edge
 		return err, false
 	}
 	// ★ 返回「是否真的新增了一行」。
-	//
-	// `INSERT OR IGNORE` 在冲突时**既不报错也不新增**，调用方若只看
-	// error 就会把「被去重」当成「写入成功」——
-	// 生产快照实测：relations 980 行（含 20 组完全重复的三元组），
-	// 报告写「边 980」而边表实际 959。
 	n, err := res.RowsAffected()
 	if err != nil {
 		return err, false
@@ -580,11 +494,6 @@ type LegacyEntity struct {
 //
 // limit <= 0 表示不限。分批是为了让拆分能增量推进（CPU 上 1.7b 模型
 // 每条约 1~2 秒，全量 188 条要 3~6 分钟）。
-//
-// minLen > 0 时跳过过短的实体名：标题类实体（「order-gw 运维进展」「每天」
-// 「老大」）本来就没有可拆字段，实测对它们跑拆分 8/8 全零字段 ——
-// 那是正确结果，但会让报告看起来像「拆分坏了」。按长度预筛能把注意力
-// 放在真有字段的记录上。
 func (g *GraphDB) LegacyEntities(limit, minLen int) ([]LegacyEntity, error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -643,7 +552,7 @@ func (g *GraphDB) CountLegacyEntitiesByType(entityType string) (int, error) {
 
 // LegacyRowCount 执行一条**只读**的 COUNT 查询并返回行数。
 //
-// ★ 为什么需要它（2026-10-04）
+// ★ 为什么需要它
 //
 //	Introspect 的 entity_count / relation_count 在读侧切块之后
 //	数的是**块侧**。而迁移报告要的是「旧表还剩多少没迁走」——
@@ -665,12 +574,6 @@ func (g *GraphDB) LegacyRowCount(query string) (int, error) {
 	rest := q[len("SELECT COUNT(*) FROM "):]
 	up := strings.ToUpper(rest)
 	// ★ 关键字一律按「子串」判定，不要按「前缀/后缀长度」判定。
-	//
-	//   我第一版写的是 `rest[len(rest)-12:] == " GROUP BY "`，
-	//   而 " GROUP BY " 只有 **10** 个字符 —— 长度判断让它永远不成立，
-	//   于是 `GROUP BY type` 直接穿过守卫。
-	//   ★ 这类「用长度近似关键字」的写法在判定标准里看着能过，
-	//     因为测试数据恰好没踩到 —— 直到判定标准专门去试它。
 	for _, banned := range []string{" JOIN ", " GROUP BY ", " UNION ", ";"} {
 		if strings.Contains(up, banned) || strings.HasPrefix(up, strings.TrimSpace(banned)) {
 			return 0, fmt.Errorf("LegacyRowCount: 不允许 %q", strings.TrimSpace(banned))
@@ -695,19 +598,15 @@ func (g *GraphDB) LegacyRowCount(query string) (int, error) {
 //
 //	而迁移的关系边**恰恰要带 session_id** —— 于是那个去重条件
 //	会让**每一条**要迁移的边都被判成「已存在」而跳过。
-//	（实测若不改：生产 959 条边一条都迁不进去。）
 //
 // ★ 去重口径：同 (source, target, edge_type, session_id) 视为同一条。
 //
-//	生产 relations 里有 21 组完全重复的三元组（实测）——
+//	生产 relations 里有 21 组完全重复的三元组——
 //	它们是**迁移期历史重复**（同一事实被记了两次，同一会话内），
 //	按 session 收敛掉是对的；而**跨会话**的重复是真实的多次陈述，
 //	必须各存一条（关系边按设计允许并存多条）。
 //
 // ★ status：旧表有 deleted/archived 的关系不应迁成 active ——
-//
-//	否则一条已删除的记忆会在召回里复活。
-//	只迁 status='active'；其余映射为 'deleted' 保留痕迹。
 func addMigratedRelationTx(tx *sql.Tx, src, tgt, edgeType string,
 	confidence float64, sessionID string, turnID int, status string) (error, bool) {
 	if src == "" || tgt == "" || edgeType == "" {
@@ -749,10 +648,7 @@ func addMigratedRelationTx(tx *sql.Tx, src, tgt, edgeType string,
 //
 // ★★ 为什么需要它
 //
-// 迁移的输入是旧表 `entities WHERE type='Media'`。而测试原先靠
-// `CommitWithMedia` 造这份旧表数据 —— 但旧表双写已停（2026-10-04），
-// Commit 不再写它，于是迁移的输入**天然为空**，测试变成假通过
-// （断言「迁出 0 条 0 实体」竟然成立）。
+// 迁移的输入是旧表 `entities WHERE type='Media'`。
 //
 // ★ 这比直接失败更糟：它让「迁移还对不对」这个问题**无法回答**。
 //
@@ -804,7 +700,7 @@ func (g *GraphDB) LinkLegacyEntityToSentence(entityID, sentenceID int64) error {
 
 // SeedLegacyEntity 为**测试**在旧表 entities 造一行。
 //
-// ⚠ 仅供测试。迁移的输入是旧表，而旧表双写已停（2026-10-04）
+// ⚠ 仅供测试。迁移的输入是旧表，而旧表双写已停
 //
 //	⇒ Commit 不再产生这份数据 ⇒ 测试必须能直接构造它。
 //	否则「迁移输入为空 ⇒ 迁出 0 条」会假通过。

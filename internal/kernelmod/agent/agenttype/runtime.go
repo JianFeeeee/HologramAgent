@@ -86,7 +86,7 @@ func (r *pluginRuntime) Complete(req *pubsdk.CompletionRequest) (*pubsdk.Complet
 //
 // ★ 结果里带**工具声明**（`Tool`），标记（NoMemory / ContextPolicy / RecallPolicy）
 //
-//	由插件的 Loop 自己消费 —— 内核只执行、不解释（用户裁定 2026-11-19）。
+//	由插件的 Loop 自己消费 —— 内核只执行、不解释。
 func (r *pluginRuntime) RunTools(calls []pubsdk.ToolCall) []pubsdk.ToolResult {
 	if r.a == nil || len(calls) == 0 {
 		return nil

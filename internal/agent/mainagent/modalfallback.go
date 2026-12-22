@@ -24,9 +24,6 @@ import (
 
 const (
 	// modalFallbackTimeout 单次转写调用的上限。
-	//
-	// 为何是 180s：生产实测经网关转 claude-opus-5 看一张 400x400 图要 ~81s，
-	// 90s 阅则定时贴着上限，多帧批量请求更慢。宁可等也不要徒劳一趟。
 	modalFallbackTimeout = 180 * time.Second
 
 	// modalFallbackMaxTokens 转写输出上限。描述一组图/一段音频不需要长文，
@@ -143,11 +140,6 @@ func (m *Module) modalFallbackPrompt(kind string) string {
 //
 // blocks 里的 text 块原样保留（它们本来就能被理解）；image_url/audio_url
 // **按模态批量合包，每类只发一次请求**。
-//
-// 为何必须批量而不是逐块：生产实测 see_video 注入 6 帧时，逐帧调用让
-// 4 帧里 3 帧超时，整轮拖到 363 秒。而视觉模型本来就能在一条消息里看
-// 多张图——一次调用不仅快上一个数量级，模型还能看到帧与帧的时间推进
-// 关系，分析质量更好。
 //
 // 返回的 Text 已带来源标注，让模型知道这是转写而非自己直接看到的。这点
 // 很重要：模型据此能判断细节可靠性，也不会在用户追问像素级细节时编造。
@@ -299,10 +291,6 @@ func (m *Module) prepareToolBlocks(blocks []agentAPI.ContentBlock) ([]agentAPI.C
 }
 
 // chatModalFallbackBatch 向回退 provider 发**一次**请求，带上该模态的全部媒体。
-//
-// 多张图合包而非逐张调用：既为避开 N 倍往返延迟（生产实测逐帧调用使
-// see_video 6 帧拖到 363 秒且 3/4 帧超时），也因为视觉模型看到成组帧时能
-// 描述帧间变化，而逐帧转写只能得到 N 段互不相关的静态描述。
 func (m *Module) chatModalFallbackBatch(srcName, kind string, urls, details []string) (string, error) {
 	if len(urls) == 0 {
 		return "", fmt.Errorf("no media to transcribe")

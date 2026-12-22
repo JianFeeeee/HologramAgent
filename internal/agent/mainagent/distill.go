@@ -31,9 +31,7 @@ func (m *Module) enqueueConsolidationTask(task ConsolidationTask) {
 	log.Printf("[agent] enqueued consolidation task: %s", task.Reason)
 }
 
-// ──────────────────────────────────────────────
 // 四个独立心跳循环，各自拥有独立的 ticker 和配置
-// ──────────────────────────────────────────────
 
 // distillLoop 上下文裁剪（L1→L2），使用 distillInterval
 
@@ -43,9 +41,7 @@ func (m *Module) enqueueConsolidationTask(task ConsolidationTask) {
 
 // reviewLoop 关系复审（GraphDB → ClearSentenceID → CleanupOrphanedSentences），使用 reviewInterval
 
-// ──────────────────────────────────────────────
 // 蒸馏逻辑
-// ──────────────────────────────────────────────
 
 func (m *Module) distillContext() {
 	if m.st.coldcontextStore == nil {
@@ -61,18 +57,9 @@ func (m *Module) distillContext() {
 }
 
 // 归档尝试上限。超过就**降级**（保留块成果、丢弃文档），而不是无限重试。
-//
-// 为什么必须有上限（2026-11-15 实测）：此前失败只是 `continue`（保留待下一轮），
-// 没有计数、没有退避、没有死信。生产日志显示 50 个文档每小时重试一次，
-// 从 2026-11-11 起连跑了 3 天共 2950 次，输入完全相同 ⇒ 必然失败的无限循环。
 const maxArchiveAttempts = 5
 
-// archiveStats 是一轮归档的汇总。每轮只落一条日志 ——
-// 此前只有失败逐条记、成功什么都不记，运维看不出「这轮扫了多少、成了多少」。
-//
-// 更要命的是 `len(triples) == 0` 那条分支完全静默：生产实测每轮
-// `FindColdContexts` 选出 199 个候选，日志只出 37 条 —— **162 个文档
-// 走进了那个分支就消失得无影无踪**，看起来像「每轮只处理 37 个」。
+// archiveStats 是一轮归档的汇总。
 type archiveStats struct {
 	Scanned   int // FindColdContexts 选出的候选数
 	Archived  int // 完全搬完并已删除的文档数
@@ -87,16 +74,9 @@ type archiveStats struct {
 
 // archiveOneColdDoc 归档**一篇**冷文档。
 //
-// ## 为什么要把「块迁移」与「三元组」拆开（2026-11-15 修正）
-//
-// 此前是一个前置门：
-//
-//	写三元组 → 块数差值==0 ⇒ continue（扣住文档）
-//	                        ⇒ 后面的 linkBlocksToDocument **永远轮不到**
+// ## 为什么要把「块迁移」与「三元组」拆开
 //
 // 于是「三元组抽不出来」连带「文档自带的块也全部被扣在 L2」。
-// 生产实测：702 个文档持有 11994 块，图库里命中 **0** 个。
-// 这不是重试浪费，是 L2→L3 的整条块迁移路径被一个前置判断堵死。
 //
 // 现在的语义：**正文（块）是主资产，三元组（关系）是派生加工**。
 //
@@ -128,14 +108,11 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 
 	// ── 第一步：三元组（关系层，派生加工）──
 	triples := coldDocToTriples(coldDoc, m.extractor, m.norm, m.toolDeclaresNoMemory)
-	// ★ 噪音闸门必须在**自动填充的入口**（2026-11-26 实测：这条闸门从未接线）。
+	// ★ 噪音闸门必须在**自动填充的入口**。
 	//
 	// `memory.FilterNoiseTriples` 的注释写明「闸门开在产生噪声的那一端」，
 	// 而这一句以下就是那端 —— 归档是无人在环的批量产出，三元组里
 	// 「结果 --是--> X」这类模板串与代词主语没有任何人在筛。
-	//
-	// 为什么不放 `CommitTriplesWithMedia` 里：它同时是 `graph_commit`
-	// 工具（模型显式写入）的落库口，模型主动写什么是它的自由。
 	if before := len(triples); before > 0 {
 		triples = memory.FilterNoiseTriples(triples)
 		if after := len(triples); after < before {
@@ -147,7 +124,6 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 	if len(triples) > 0 {
 		w, _, err := m.CommitTriplesWithMedia(triples, string(m.a.ID())+"_doc_archival", 0, coldDoc.Blocks)
 		if err != nil {
-			// 写库失败是**瞬时故障**（值得重试）；「抽不出来」不是，两者必须分开。
 			log.Printf("[agent] coldcontext->graph: %s commit failed (%d triples): %v",
 				coldDoc.ID, len(triples), err)
 			m.noteArchiveFailureWith(coldDoc, st, fmt.Sprintf("commit error: %v", err), false)
@@ -156,16 +132,10 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 		written = w
 		st.Triples += written
 	} else {
-		// ★ 这条分支此前**完全静默**。它是「NLP 在这段原文上抽不出东西」的
-		// **常态**（归档上下文以工具输出/终端日志为正文），不是异常。
-		// 静默会让运维误判吞吐（实测 199 候选 / 37 条日志，差 162 条无人知晓）。
 		st.NoTriples++
 	}
 
 	// 空文档：既没抽出三元组、也没有任何块 ⇒ 本来就没有内容可搬。
-	//
-	// 这不是失败：删掉它不丢任何东西。此前它会走「全部被拒」那条失败路径，
-	// 白白重试 5 次才进 STUCK，日志里还会被当成「关系层建不起来」。
 	if len(triples) == 0 && len(coldDoc.Blocks) == 0 {
 		m.st.coldcontextStore.Remove(coldDoc.ID)
 		st.Empty++
@@ -177,16 +147,10 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 	// 这是**防误删**的唯一判定标准：交付到 L3 的是「三元组（关系）」或
 	// 「文档自带的块（正文）」，任一成功即安全。
 	//
-	// ★ 为什么不能用块数差值：块 ID 由内容派生，幂等命中时块数根本不涨
-	//   （详见 memory.CommitReady 的注释）。生产实测 259 条误判里 77 条
-	//   其实写了一两条。
+	// ★ 为什么不能用块数差值：块 ID 由内容派生，幂等命中时块数根本不涨（详见 memory.CommitReady 的注释）。
 	//
 	// ★ 为什么 written>0 就够：那些三元组已经通过 putTripleBlocksTx 落库，
 	//   它的端点块与原句块都在 L3 里了。
-	//
-	// ★ 「全部被拒」**不是**可重试故障：coldDocToTriples 是确定性的，
-	//   同一段文本重跑必然得到同一批被拒的三元组。此前把它当失败无限重试，
-	//   正是 3 天 2950 次的来源。
 	contentSafe := written > 0 || len(coldDoc.Blocks) > 0
 	if !contentSafe {
 		// 三元组全被拒、且文档没有块 ⇒ 真的什么都没进 L3，删了就是丢数据。
@@ -215,12 +179,9 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 		if bound != len(coldDoc.Blocks) {
 			// 迁移不完整：此时 L3 里已有一部分块，L2 仍是全量。
 			// 重试是靠 PutMemoryBlocks/AddMemoryBlockEdge 的幂等性收敛的
-			// （已迁的块不会二次插入，缺的边会补上）。
 			log.Printf("[agent] coldcontext->graph: %s block migration incomplete (%d/%d)",
 				coldDoc.ID, bound, len(coldDoc.Blocks))
-			// contentLanded=false：**必须**。bound>0 说明部分块进了 L3，
-			// 但 bound<len 说明还有 (len-bound) 块只在 L2 —— 到上限时删掉
-			// 文档就丢那部分正文。二者不是"差不多"，是一条数据丢失线。
+			// contentLanded=false：**必须**。
 			m.noteArchiveFailureWith(coldDoc, st,
 				fmt.Sprintf("block migration incomplete (%d/%d)", bound, len(coldDoc.Blocks)), false)
 			return
@@ -236,16 +197,9 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 
 // noteArchiveFailureWith 记一次失败尝试；超过上限则**放弃重试**。
 //
-// ## 为什么必须带 contentLanded（这是唯一会造成数据丢失的分支）
-//
 // 到上限时的处置只有两种，选错的代价完全不同：
 //
-//	contentLanded = true   至少一部分内容已在 L3 ⇒ L2 这份是重复的，删掉安全
-//	contentLanded = false  **什么都没进 L3** ⇒ L2 是唯一副本，删掉就是数据丢失
-//
-// 此前只有一条路径（无条件 Remove），因为旧代码里「块迁移」是第一步、
-// 一定已经成功。现在块迁移排在判定之后（为了不在 L2/L3 双重持有块），
-// 于是「一块都没迁成」变成可达状态 —— 那就**必须保留**。
+// 现在块迁移排在判定之后（为了不在 L2/L3 双重持有块），于是「一块都没迁成」变成可达状态 —— 那就**必须保留**。
 //
 // 「静默卡住」与「每小时重试一次、永远失败」都不可观测，两者都不是答案：
 // 前者丢数据，后者把问题推给日志量。所以到上限一律响亮记录，分层处置。
@@ -281,9 +235,7 @@ func (m *Module) noteArchiveFailureWith(coldDoc *model.ColdDoc, st *archiveStats
 		coldDoc.ID, attempts, reason)
 }
 
-// ──────────────────────────────────────────────
 // 冷文档归档：coldcontextStore → GraphDB (L2→L3)
-// ──────────────────────────────────────────────
 
 func (m *Module) archiveColdDocs() {
 	if m.graphDB() == nil {
@@ -313,10 +265,6 @@ func (m *Module) archiveColdDocs() {
 
 	if m.st.coldcontextStore != nil {
 		// 文档有变化才重建 TF-IDF 索引。
-		//
-		// 此前每轮无条件 Reindex：它重置 sync.Once、重建 8.3MB 训练文本、
-		// 全量 Train 一次并持写锁 —— 每小时一次的 O(全库) 停顿，
-		// 与「这轮到底有没有新文档」无关。721 个文档时那是纯浪费。
 		if m.st.coldcontextStore.Dirty() {
 			m.st.coldcontextStore.Reindex()
 		}
@@ -339,9 +287,7 @@ func (m *Module) archiveColdDocs() {
 	}
 }
 
-// ──────────────────────────────────────────────
 // 实体合并检测：GraphDB → LLM 裁决
-// ──────────────────────────────────────────────
 
 func (m *Module) detectEntityMerge() {
 	if m.graphDB() == nil {
@@ -359,9 +305,6 @@ func (m *Module) detectEntityMerge() {
 	maxCandidates := 5
 
 	// ★ 语义向量**一次批量算完**（docs §3.4）：N 个实体名 → N 个向量。
-	// 此前是 N×N 循环里逐对调 entitySemanticSimilarity，每对又各算两次
-	// 向量化 —— 同一实体名被重复向量化 O(N) 次，而它是个无状态的纯计算。
-	// 拿到向量后配对打分仍在类型这边做（那是语义）。
 	semVecs := make(map[string]map[string]float64, len(result.Entities))
 	simCache := make(map[string]float64)
 	if m.a.EmbedderLoaded() {
@@ -450,12 +393,7 @@ func (m *Module) detectEntityMerge() {
 
 // dedupeScenes 是图整备的场景侧去重：把「同一个场面的两个键」合成一个。
 //
-// 为什么与 detectEntityMerge 分开而不塞进它的双重循环：
-//   - 实体：全库两两 bigram + LLM 裁决。1 万实体实测 5000 万次配对、
-//     ~224GB 瞬时分配每轮（见 plan「不做的事」），已是独立问题。
-//   - 场景：判重口径是**归一化后是否同名**——同名即同一场面，**不需要 LLM
-//     裁决**（键相同本身就是证据）。且 declared 场景不进相似度空间，
-//     场景之间「像不像」由 EnterScene 的聚类负责，不是这里的事。
+// 为什么与 detectEntityMerge 分开而不塞进它的双重循环：- 实体：全库两两 bigram + LLM 裁决。
 //
 // 所以这里只做确定性的同键合并，不做相似度合并：把「chan:qq 与
 // chan:webui 很像」也合并是危险的，那会把不同场面糊成一个。
@@ -473,9 +411,7 @@ func (m *Module) dedupeScenes() {
 	}
 }
 
-// ──────────────────────────────────────────────
 // 关系复审：GraphDB → ClearSentenceID → CleanupOrphanedSentences
-// ──────────────────────────────────────────────
 
 func (m *Module) reviewRelations() {
 	if m.graphDB() == nil {
@@ -532,9 +468,6 @@ func (m *Module) reviewRelations() {
 	}
 }
 
-// ★ 已删 entitySemanticSimilarity（单发逐对调用）：向量由 detectEntityMerge
-// 一次性批量算好，相似度走基座 syscall `a.Similarity`（docs §3.4）。
-
 func entitySimilarity(a, b string) float64 {
 	if a == "" || b == "" {
 		return 0
@@ -587,24 +520,14 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 		return nil
 	}
 
-	// 文档归档的知识是有**来源场面**的：来自 QQ 的对话归档，其三元组就该
-	// 钉在 chan:qq 上。这样「又来一条 QQ 消息」时，这批知识靠场景就能取回，
-	// 不必指望本轮措辞与它们字面重合。
+	// 文档归档的知识是有**来源场面**的：来自 QQ 的对话归档，其三元组就该钉在 chan:qq 上。
 	docScene := memory.ChannelScene(coldDoc.Source)
 
 	isArchivedContext := coldDoc.Meta != nil && coldDoc.Meta["is_archived_context"] == "true"
 
 	// 文档元数据:仅当 summary 合理(非空、非模板化、**能落库**)时才写「主题」
 	//
-	// ★ 阈值必须与落库闸门同口径（2026-11-15 修正）。
-	//
-	// 此前写的是 `< 80`，而 validEntityName 要求 `len <= 50`：
-	// 长度 51~79 的 summary 会稳定产出一条**必然被拒**的三元组，
-	// 每轮刷一行 reject 日志，且让「抽不出来」与「抽出来全被拒」在日志里
-	// 长得一样（归档判定标准因此分不清该重试还是该只迁块）。
-	//
-	// 实测样本：`文档 --主题--> 排查 106 飞牛是否存在 Tailscale 内置 SSH
-	// 提权漏洞：未装 tailscale，不适用`（这条超 50 字，被拒）。
+	// ★ 阈值必须与落库闸门同口径。
 	if !isArchivedContext && coldDoc.Summary != "" && len([]rune(coldDoc.Summary)) < 80 && !isTemplateSummary(coldDoc.Summary) &&
 		// 再按**落库闸门**判一次：能被 FilterNoiseTriples 留下才值得造。
 		// 两处口径（80 是「值不值得是主题」的语义阈值，50 是「能不能落库」
@@ -628,10 +551,6 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 	// NLP 通用提取。
 	//
 	// ★ 输入必须是**原文**，不能是视图。
-	//
-	// 旧代码抽的是 coldDoc.Content —— 那在 Events 引入前是对事件的压缩渲染
-	// （Response 截 100 rune、工具输出截 200）。拿压缩过的文本做三元组抽取，
-	// 等于在丢失的信息上再丢一次：句子被截断后依存句法往往解析不出主谓宾。
 	//
 	// 现在优先用事件里的完整正文；存量文档没有 Events 才退回 Content。
 	// ★ 提取器是**注入**的（契约在 internal/artifacts，实现在 nlp）：
@@ -668,10 +587,7 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 		})
 	}
 
-	// 噪音闸门：NLP 提取器不认常用词（「结果 / 什么 / 待命」都能当主语），
-	// 而落库闸门 validEntityName 只管名字像不像名字。这一层是防止
-	// 「每个文档的常用词都变成实体」的唯一防线（CutExact 时代的那层已随
-	// 提取器换代丢失，见 memory.IsNoiseEntity 的说明）。
+	// 噪音闸门：NLP 提取器不认常用词（「结果 / 什么 / 待命」都能当主语），而落库闸门 validEntityName 只管名字像不像名字。
 	//
 	// ★ 判定经 `artifacts.Norm` 注入（基座不 import memory，判定标准 §8 第 3 条）；
 	//   未装配时零值放行（多写几条噪声可清理，而不是让归档一条都建不起来）。
@@ -688,11 +604,6 @@ func isTemplateSummary(s string) bool {
 	return strings.HasPrefix(s, "来自 ") && strings.Contains(s, "条对话")
 }
 
-// reasoning 是本轮模型的思考内容（thinking 模式）。空串表示无思考。
-//
-// ★ 为何是参数而不是从 a 上读字段：本轮思考属于**这个 TaskFrame**
-// （f.TurnReasoning），不是 agent 的全局状态。agent 级字段在并发任务下
-// 会互相覆盖 —— 而记忆候选一旦写错就是持久化的错。
 func (m *Module) emitMemoryCandidate(source, input, response, reasoning string, toolResults []ToolResultItem, toolsUsed []string) {
 	payload := map[string]interface{}{
 		"source":       source,
@@ -703,7 +614,7 @@ func (m *Module) emitMemoryCandidate(source, input, response, reasoning string, 
 		"agent_id":     string(m.a.ID()),
 		"timestamp":    time.Now().Unix(),
 	}
-	// ★ 思考内容也要进记忆候选（2026-11-11 用户裁定：L2/L3 都包含 reasoning）。
+	// ★ 思考内容也要进记忆候选。
 	//
 	// memory_candidate 是**不经 context** 的另一条持久化侧路，所以它不会
 	// 从 ctx.ContextEvent 那里自动带上 reasoning —— 必须显式放进去。
@@ -717,10 +628,6 @@ func (m *Module) emitMemoryCandidate(source, input, response, reasoning string, 
 	mainctx.ScrubMemoryCandidate(payload, m.a.SecretStore())
 
 	// ★ 直调自己的服务（docs §9：agent 侧没有事件总线，输出通道只对外）。
-	//
-	// 原先这里是 `m.a.IO().EmitOutput("memory", "memory_candidate", payload)`，
-	// 再由 `cmd/homed` 的常驻消费者拦回来 —— 那是把**本类型自己的内部事务**
-	// 伪装成"输出到通道"，多两跳、还让装配侧必须认识"谁是主 agent"。
 	m.writeMemoryCandidate(payload)
 }
 
@@ -790,12 +697,7 @@ func (m *Module) processConsolidation(evt *agentIO.InputEvent, input string) {
 // 有 Events 时按事件顺序拼正文（原文来自文本块）；存量文档退回 Content 视图。
 // 这是「视图不是记忆」在蒸馏侧的落地：抽取必须基于原文。
 //
-// ## 工具输出也受 NoMemory 约束（2026-11-15 修正）
-//
-// `textForVector`（L1 计算层）会按 `ToolDef.NoMemory` 跳过该工具的输出，
-// 而本函数此前**无条件**把全部 ToolResults 拼进蒸馏原文 —— 同一个问题、
-// 两条路径两种待遇。后果是声明了 NoMemory 的工具（如 coldcontext_query 的
-// 回填内容）在第二次蒸馏时被放行，构成自激回路的另一个入口。
+// ## 工具输出也受 NoMemory 约束
 //
 // 声明查询由调用方注入（toolNoMemory），因为它依赖 agent 的工具表；
 // nil 时按「无声明」处理（与 SDK 零值语义一致，保守参与）。
@@ -808,14 +710,11 @@ func coldcontextOriginalText(coldDoc *model.ColdDoc, toolNoMemory func(name stri
 	}
 	var b strings.Builder
 	for _, ev := range coldDoc.Events {
-		// ★ NoMemory 事件不参与蒸馏（2026-11-15 修正）。
+		// ★ NoMemory 事件不参与蒸馏。
 		//
-		// 声明（InjectOptions.NoMemory / ChannelDef.NoMemory）说的是
-		// 「不参与记忆计算（向量化/关键词/**蒸馏**）」。L1 的 textForVector
-		// 照做了，但 L3 这条路径此前**完全无视声明**：它把 L2 里的事件原文
-		// 无条件拼起来重抽三元组。
+		// 声明（InjectOptions.NoMemory / ChannelDef.NoMemory）说的是「不参与记忆计算（向量化/关键词/**蒸馏**）」。
 		//
-		// 生产后果（实测 2026-11-15）：归档上下文以终端日志 / ADB 截图回执
+		// 生产后果：归档上下文以终端日志 / ADB 截图回执
 		// 为正文，NLP 抽出「、」「（」「，」当主语（82% 是单字标点），
 		// 被 validEntityName 全数拒掉 ⇒ 一条都没落库 ⇒ 文档被永久扣在 L2，
 		// 每小时重试一次、连跑 3 天 2950 次。
@@ -825,7 +724,7 @@ func coldcontextOriginalText(coldDoc *model.ColdDoc, toolNoMemory func(name stri
 		if ev.NoMemory {
 			continue
 		}
-		// ★ 思考内容必须进蒸馏原文（2026-11-11 用户裁定）。
+		// ★ 思考内容必须进蒸馏原文。
 		//
 		// 只取 Input/Response 会丢掉决策依据："排除掉了 B，因为 B 的接口
 		// 不返回时间戳"这类判断就只在思考里。丢掉它，蒸馏出的三元组就只剩

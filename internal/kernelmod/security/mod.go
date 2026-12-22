@@ -1,10 +1,6 @@
 // Package security 是 security 模块：**安全防火墙**（Secret Firewall + 边界闸门）。
 //
-// ## 它是什么（用户裁定 2026-10-26）
-//
-// > 安全模块不是独立的模块吗？core 发出的请求和 device 返回的请求都会
-// > 经过安全模块审查，通过才能进行下一步，否则会被拦截 —— 相当于安全模块
-// > 就是横在其他所有模块与 core 之间的一堵墙。
+// ## 它是什么
 //
 // 所以本模块不是"某项能力"，而是**数据面边界**：
 //
@@ -23,13 +19,7 @@
 //
 // ## 与 Group 0 的关系（重要）
 //
-// 密钥与变量库必须在**任何读 core.llm.* 的操作之前**就绪（config 模块的
-// 注释记录了 401 invalid api key 的实测故障）。而读 `core.llm.*` 发生在
-// `cfgReg.ToConfig()`（Group 0）里，**早于**本调度器。
-//
-// ⇒ 本模块把密钥与 Store 的装配放进 Init，但**同时**提供
-// `Prepare()` 供 Group 0 在 ToConfig 之前调用（幂等）。
-// 这正是原先 cmd/homed 里那段"必须前移"的代码的归宿。
+// ⇒ 本模块把密钥与 Store 的装配放进 Init，但**同时**提供`Prepare()` 供 Group 0 在 ToConfig 之前调用（幂等）。
 package security
 
 import (
@@ -47,12 +37,6 @@ import (
 )
 
 // 出参槽：Prepare 的幂等缓存（**装配器私有**，不对外暴露）。
-//
-// ★ 与已删除的 security.RuntimeGlobal() 的区别：
-//
-//	· 那个是**公开访问器**，任何包都能取 ⇒ 成了绕过 kstate 的第二条通道
-//	· 这个是**本模块私有**，只用于"Prepare 只跑一次"，产物同时挂到
-//	  ks.Security —— 外部一律从 ks 取，没有第二条通道
 var (
 	preparedMu sync.RWMutex
 	prepared   *sec.Runtime
@@ -85,7 +69,7 @@ func (Module) Provides() []string {
 }
 
 func (Module) Init(ks *kstate.State) error {
-	// ★ 从设施取（2026-12-04，Group 0 进图）：本模块 Requires FacCfgReg +
+	// ★ 从设施取：本模块 Requires FacCfgReg +
 	//   FacDataDir，config 模块已 Provide。不再读 ks.CfgReg/ks.DataDir 裸字段。
 	cfgReg, _ := kernelmod.MustValueAny(ks, kernelmod.FacCfgReg).(*config.ConfigRegistry)
 	if cfgReg == nil {
@@ -109,9 +93,6 @@ func (Module) Init(ks *kstate.State) error {
 	}
 	ks.Provide(kernelapi.FacSecurity, rt)
 
-	// ★ 把安全策略注入**总线本体**（用户 2026-10-28 指正：「eventbus 上所有
-	// 事件都要接受安全模块的监控」）。
-	//
 	// 为何必须在总线上而不是只在 internal/sdk/events.go：
 	// 后者只盖住了 s.Events() 那**一条**路径，而插件还有 s.Publish /
 	// s.Subscribe / s.EventBus() 三条能拿裸总线的路。不装在这里，
@@ -163,11 +144,6 @@ func init() { kernelmod.Register(Module{}) }
 func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error) {
 	// 幂等：Group 0 与模块 Init 都会调它，但只能装一次。
 	//
-	// ★ 为什么幂等状态放在**本模块**而不是 security 包（2026-11-04）：
-	// 原先靠 `security.RuntimeGlobal()` 判断"装过没有"，那让 security 包
-	// 持有一份进程级单例 —— 而单例绕开了内核统一挂载点
-	// （kstate.State.Security），导致"哪一份才是权威"取决于装配顺序。
-	//
 	// 现在幂等状态是**装配器的私有状态**：它只保证 Prepare 只跑一次，
 	// 产物交给内核挂到 ks.Security，其它模块一律从 ks 取。
 	if rt := preparedRuntime(); rt != nil {
@@ -214,11 +190,7 @@ func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error
 		log.Printf("[security] loaded %d historical/extra key(s) (smooth rotation + embedded migration)", len(oldKeys))
 	}
 
-	// ★ 2026-11-04：改用 sec.New + Load，不再走 InitGlobal（包级单例已删）。
-	//
-	// 变量库的唯一事实来源是**模块产出的 Runtime**（挂在 ks.Security 上），
-	// 各消费方从自己的注入面取（AgentConfig.Security / ProviderManager /
-	// plugin.Registry）。这条路径取代了原先"单例 + 各处 Global()"的双轨。
+	// 变量库的唯一事实来源是**模块产出的 Runtime**（挂在 ks.Security 上），各消费方从自己的注入面取（AgentConfig.Security / ProviderManager /plugin.Registry）。
 	store, err := sec.MustStore(sec.Options{
 		Path:    filepath.Join(dataDir, "security", "variables.json"),
 		KeyFn:   func() ([]byte, error) { return key, nil },
@@ -230,9 +202,6 @@ func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error
 	}
 
 	// 配置落盘用的子密钥（域隔离：与别名密钥不共用）。
-	//
-	// ★ 2026-11-04（T3.2）：不再装全局单例，构造后**注入 cfgReg**。
-	// 注入必须早于下面的 EncryptExistingSecrets —— 它要靠 codec 加密存量明文。
 	cfgCodec, err := sec.NewConfigCodec(key, oldKeys)
 	if err != nil {
 		return nil, fmt.Errorf("config-encryption subkey derivation failed: %w", err)
@@ -245,7 +214,7 @@ func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error
 		log.Printf("[security] encrypted %d existing sensitive config entries", n)
 	}
 
-	// E-2：备份跨机器恢复的诊断（症状极具误导性，一次性说清事实）。
+	// E-2：备份跨机器恢复的诊断。
 	if okN, badN, aerr := cfgReg.AuditSecrets(); aerr == nil && badN > 0 {
 		log.Printf("[security] WARNING: %d ciphertext entries cannot be decrypted with current master key (%d decryptable) — "+
 			"likely a config.db restored from another machine without its master key", badN, okN)
@@ -255,7 +224,7 @@ func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error
 	rt.SetCodec(cfgCodec)
 	setPreparedRuntime(rt)
 
-	// ★ 全局策略基线（部署方兵底，用户 2026-10-29 裁定选项 B）。
+	// ★ 全局策略基线。
 	//
 	// 它必须在这里装（而不是等模块 Init）：`Prepare` 可能在 Group 0 被
 	// 提前调一次，而工具可能在那之后任意时刻被执行 —— 策略若晚一步生效，

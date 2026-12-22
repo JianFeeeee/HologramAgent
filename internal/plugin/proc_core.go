@@ -29,10 +29,6 @@ func newProcCore(s *isdk.PluginSDK) procCore { return procCore{sdk: s} }
 func (c procCore) PluginName() string { return c.sdk.PluginName() }
 
 // ---- 能力访问器：内部超集接口 → 公开 SDK 接口 ----
-//
-// nil 保护是必要的：corehandler 用 `if xxx == nil` 判断能力不可用并返回
-// errUnavailable，若把「类型化的 nil」透过去，判空会失效——插件收到的是
-// panic 而不是"能力不可用"。
 
 // Secrets 转发到内核的**全局**变量库（进程级单例，不是 per-plugin 配置）。
 func (c procCore) Secrets() pubsdk.SecretsAPI {
@@ -217,9 +213,6 @@ func (c procCore) SetToolBlocks(blocks []pubsdk.ContentBlock) {
 // RegisterProxy 把插件的运行期反代声明送到内核。
 //
 // ★ 转调 internal/sdk 的同名方法 ⇒ 落到**内置声明表**（RegisterBuiltinProxy）。
-// 那份表原先只有内置插件会写（外部插件没有协议入口），现在外部插件经
-// `proxy.register` 也写它 —— 反代层（webui.currentProxyTable）只认这一张表，
-// 两种入口因此收成一源。
 func (c procCore) RegisterProxy(name string, def pubsdk.ProxyDef) {
 	c.sdk.RegisterProxy(name, def)
 }

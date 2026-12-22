@@ -1,13 +1,5 @@
 // Command homed-kb-migrate 迁移存量知识库的目录名到规范名。
 //
-// 背景：旧版 Add 对名字**整串** sanitize、对路径**逐段** sanitize，
-// 于是知识名（内存键 / LLM 可见的名字）与盘上目录从第一次落盘起就对不上。
-// 典型残留：
-//
-//	tech/_go_/note    分类段内的空格未被 TrimSpace 掉
-//	Tech/Upper        未小写化
-//	a/b with space    空格未替换成下划线
-//
 // 迁移把它们重命名到规范名，使三者一致。
 //
 // 安全设计：

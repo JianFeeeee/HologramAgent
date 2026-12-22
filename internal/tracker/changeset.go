@@ -11,7 +11,6 @@ import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
-// DTO 已迁入内置 SDK，此处保留别名以兼容现有调用方。
 type ChangeType = sdk.ChangeType
 
 const (
@@ -81,7 +80,7 @@ func captureFSState(root string) (*FSState, error) {
 	return state, err
 }
 
-// captureFSStateWithContent 额外捕获文件原文（用于"之前"基线，供回滚还原被改/被删文件）。
+// captureFSStateWithContent 额外捕获文件原文。
 func captureFSStateWithContent(root string) (*FSState, error) {
 	state, err := captureFSState(root)
 	if err != nil {

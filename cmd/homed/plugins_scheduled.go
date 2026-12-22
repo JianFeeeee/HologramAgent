@@ -46,6 +46,3 @@ func resolveFailbackAllowlist(cfgReg *internalConfig.ConfigRegistry,
 	log.Printf("[homed] failback boot: plugin allowlist = %v (parsed before assembly)", names)
 	return names
 }
-
-// ★ 原来的 `applyFailbackPluginAllowlist` 是死代码（0 调用），已删（2026-12-04）。
-//   failback 白名单现在由 resolveFailbackAllowlist 产出、装配前 apply 到 pluginReg。

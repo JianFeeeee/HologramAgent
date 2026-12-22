@@ -1,19 +1,13 @@
 package update
 
-// 二进制差分：用「旧版本 + 小补丁」重建新版本，避免每次升下载 88MB。
-//
-// ## 为什么必须做（实测数据）
+// ## 为什么必须做
 //
 // 两次构建（同 tag、同参数、-trimpath）：
 //
 //	基线   88,036,432 字节
 //	改一行逻辑  88,036,432 字节，但**逐字节差异只有 80 字节**
 //
-// 而 OTA 现在下的是整个 tar.gz。也就是说 99.9999% 的流量在传
-// 与上一版完全相同的字节。
-//
-// 前提是可复现构建 —— 本项目已满足（实测两次构建 sha256 相同），
-// 这是差分能成立的基础：同一份源码必须产出同一份字节。
+// 而 OTA 现在下的是整个 tar.gz。
 //
 // ## 算法选择：为什么不直接用 bsdiff
 //
@@ -37,9 +31,7 @@ package update
 //
 // ## 安全边界
 //
-// 差分的结果**必须**用全部内容的 sha256 校验。patch 应用成功不等于
-// 内容正确（旧版本不同、磁盘损坏、patch 被截断都会"成功"应用出
-// 一份错误的二进制）。校验失败就丢弃，回退到完整包。
+// 差分的结果**必须**用全部内容的 sha256 校验。
 
 import (
 	"bytes"
@@ -82,10 +74,6 @@ type DeltaHeader struct {
 	// NewSHA256 是**新文件的完整 sha256**，应用后必须校验。
 	NewSHA256 string
 	// OldSHA256 是**旧文件的完整 sha256**，应用前必须校验。
-	//
-	// ★ 为什么记旧文件的哈希：差分只能对"特定旧版本"应用。
-	// 用错基线（例如两个版本之间的跨版本 delta）会静默产出一份垃圾，
-	// 而它的大小、结构都"看起来正常"。
 	OldSHA256 string
 }
 
@@ -225,16 +213,13 @@ func ParseDeltaHeader(patch []byte) (*DeltaHeader, error) {
 
 // ApplyDelta 用旧数据 + 补丁重建新数据，并**校验两端的 sha256**。
 //
-// 校验是硬性的：patch 应用"成功"不代表内容正确。旧版本不匹配、
-// 磁盘损坏、patch 被截断，都会产出一份"看起来正常"的错误二进制。
-// 唯一可信的判定标准是全内容 sha256。
+// 校验是硬性的：patch 应用"成功"不代表内容正确。
 func ApplyDelta(oldData, patch []byte) ([]byte, error) {
 	hdr, err := ParseDeltaHeader(patch)
 	if err != nil {
 		return nil, err
 	}
 
-	// ① 先验旧文件：差分只对**特定旧版本**成立。
 	oldSum := sha256.Sum256(oldData)
 	if got := hex.EncodeToString(oldSum[:]); got != hdr.OldSHA256 {
 		return nil, fmt.Errorf("基线不匹配：补丁针对 %s，本地是 %s",

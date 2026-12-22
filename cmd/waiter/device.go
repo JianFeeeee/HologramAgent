@@ -656,9 +656,7 @@ func pint(params map[string]interface{}, def, max int, keys ...string) int {
 	return n
 }
 
-// normKeySpec 归一化按键组合写法，让模型自然输出（"Ctrl+C"、"ctrl + c"、
-// "CTRL-C"）都能工作。原实现把字符串原样丢给 xdotool key，
-// 上面几种写法全部无效。
+// normKeySpec 归一化按键组合写法，让模型自然输出（"Ctrl+C"、"ctrl + c"、"CTRL-C"）都能工作。
 func normKeySpec(spec string) string {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
@@ -710,7 +708,6 @@ func execComputeruseLinux(reqID, action string, params map[string]interface{}) {
 		sendBridgeResult(reqID, "ok", fmt.Sprintf("computeruse doubleclick@%d,%d", x, y), "")
 
 	case "tripleclick":
-		// 三击选中整行：旧实现没有，模型无法选中一整段文本
 		_ = xdo("mousemove", fmt.Sprint(x), fmt.Sprint(y), "click", "--repeat", "3", "--delay", "60", "1").Run()
 		sendBridgeResult(reqID, "ok", fmt.Sprintf("computeruse tripleclick@%d,%d", x, y), "")
 
@@ -725,7 +722,6 @@ func execComputeruseLinux(reqID, action string, params map[string]interface{}) {
 		sendBridgeResult(reqID, "ok", fmt.Sprintf("computeruse hover@%d,%d", x, y), "")
 
 	case "scroll":
-		// 旧实现固定用 click 4/5（向上/向下），且忽略 dx 横向滚动。
 		// 现在：正 dy 向上、负 dy 向下，支持 dx 横向。
 		dy := int(pnum(params, "dy", "y"))
 		dx := int(pnum(params, "dx", "x_delta", "scrollx"))
@@ -783,7 +779,6 @@ func execComputeruseLinux(reqID, action string, params map[string]interface{}) {
 
 	case "drag":
 		// 一步拖拽：按下 → 分步移动 → 释放。
-		// 旧实现没有拖拽，模型无法完成"拖文件/拖滑块/调整窗口"这类操作。
 		tx := int(pnum(params, "tox", "tx", "to_x"))
 		ty := int(pnum(params, "toy", "ty", "to_y"))
 		btn := "1"

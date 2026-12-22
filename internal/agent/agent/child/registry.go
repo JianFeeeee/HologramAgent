@@ -4,13 +4,7 @@ package child
 //
 // # 它替换了什么
 //
-// 此前 core.Agent 上有**两张**互不知情的表：
-//
-//	residentMu + residents  map[string]*residentChild
-//	rtMu       + rtChildren map[string]*rtChild
-//
-// 于是每加一种类型就多一张表、一把锁、一段路由分支。实测新增一种子 agent
-// 需要改 18 个生产文件（逐文件清单见 docs/zh/kernel-modularization-design.md）。
+// 于是每加一种类型就多一张表、一把锁、一段路由分支。
 //
 // 现在只有一把锁、一张表，类型差异全部下沉到 Entry 实现。
 //
@@ -22,9 +16,7 @@ package child
 //
 // 差异（输入投递/上下文/输出/工具/残余/通道处置/父工具）一律不进骨架。
 //
-// ★ 历史教训：`StopRTChild`（单数）注销入站登记，`StopRTChildren`（复数）漏了，
-// 残留随 create/destroy 单调累积且只能重启清（engineering-lessons.md §2.3）。
-// 现在单数与复数是**同一个函数**，这个形态在结构上不可能复现。
+// ★ 历史教训：`StopRTChild`（单数）注销入站登记，`StopRTChildren`（复数）漏了，残留随 create/destroy 单调累积且只能重启清（engineering-lessons.md §2.3）。
 
 import (
 	"log"
@@ -58,11 +50,7 @@ type Entry interface {
 	// Dispose 按本类型语义收尾（关闭记忆句柄、丢弃过期输入等）。
 	// 返回给父看的摘要（可为空）。
 	//
-	// ★ 签名里**没有**残余策略：残余处置（keep/drop）走的是另一条路径
-	// （ApplyResidual / FinishResidentWith），它们在 Dispose 之前就已经把
-	// 任务取走或丢弃了。曾在这里放过 `policy ResidualPolicy` 参数，
-	// 但两个实现都没读它 —— 那是误导性签名（看签名以为这里会处理残余），
-	// 按"不留技术债"删掉。
+	// ★ 签名里**没有**残余策略：残余处置（keep/drop）走的是另一条路径（ApplyResidual / FinishResidentWith），它们在 Dispose 之前就已经把任务取走或丢弃了。
 	Dispose() string
 
 	// Agent 返回本类型的载体 agent（骨架用它读写"这个子 agent 本身"）。
@@ -89,9 +77,6 @@ type Entry interface {
 	//	"orphan"   —— 悬空（通道不归还，输入进 stash）※ 驻留子默认 / rt 固定
 	//	"handover" —— 显式交接给指定目标（需要 target）
 	//	""         —— 无通道
-	//
-	// ★ 原先是 `ChannelDisposition` 常量 + 驻留子专属的类型断言；
-	// 现在每种类型自己回答，骨架不 import 任何类型知识。
 	Disposition() string
 
 	// OffloadOwned 报告本实例是否由**内核为转投而拉起**
@@ -208,14 +193,10 @@ type StopDeps struct {
 	// 类型收尾（如驻留子把接回的暂存任务转入父队列）。
 	OnDispose func(e Entry)
 	// UnregisterInbound 注销该子在父侧的入站 inputch。
-	//
-	// ★ 这一步曾经在"复数路径"上漏过 —— 就是本包要消灭的形态。
 	UnregisterInbound func(channelName string)
 }
 
 // Cleanup 对一个已摘出登记表的实例执行**骨架级**清理。
-//
-// 单数与复数路径**共用**它，这是"单数改了复数漏了"那个缺陷的结构性预防。
 func (r *Registry) Cleanup(e Entry, deps StopDeps) {
 	if e == nil || e.Base() == nil {
 		return

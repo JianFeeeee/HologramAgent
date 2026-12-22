@@ -14,11 +14,6 @@ import (
 // Host 持有**被全部子进程插件共享的统一内存区域**，是共享数据面的
 // 所有权中心（§3.3/§3.4）。
 //
-// ❗ 为什么必须共享一块区域：
-// 若每个插件各持一块段，则「内核 ctx → 段 → 插件改 → 回读 ctx」退化成
-// 副本模型——两个插件各写各的段、各自回读，最后回读者覆盖前者，
-// lost update 原样复现（§8.4 实测 35.8~36.8%）。
-//
 // 统一区域（§13.1）：单 memfd 包含 SuperBlock + StageContext + EvtRing
 // + Exchange Arena。子进程经 fd 3 mmap 同一 memfd → 同一份物理页，
 // 区域头 SuperBlock 告知各 segment 的偏移与大小。
@@ -192,23 +187,13 @@ func (h *Host) Close() error {
 		c.Close()
 	}
 
-	// ★ 等正在进行的 stage 收尾（2026-10-08 修 shutdown use-after-free）。
+	// ★ 等正在进行的 stage 收尾。
 	//
 	// 上面的注释只处理了**事件环**一路写者，但漏了 **stage 数据面**：
 	//
 	// 上面的注释只处理了**事件环**一路写者，但漏了 **stage 数据面**：
 	// beginStage 的首进者会在 stageMu 保护下调 Segment.WriteAll（写共享段），
 	// 而这条路径**不在**事件环订阅里，退订阅根本不影响它。
-	//
-	// 实测后果：每次关闭都 SIGSEGV（栈：stageCoordinator.enter →
-	// Segment.WriteAll → writeLocal → descOffset），
-	// 即首次进入的新进程日志里必然带一份“fatal error: fault”。
-	// 这还使部署验证门形同虚设——分不清“新版本崩了”还是“旧版本关闭时崩”。
-	//
-	// 为何用 stageMu 而不是另加 done 通道：stageMu 的语义已经是
-	// 「本轮 stage 独占共享段」（首进者取、最后离开者放，见 beginStage/
-	// endStage）。取到它就意味着“此刻没有 stage 在写段”，正是我们要等的东西，
-	// 不必再造一个会与它失去同步的并行状态。
 	//
 	// 锁序：stageMu 是这组锁的最后一级（beginStage 是 coordMu → stageMu，
 	// endStage 不取锁），此处独占获取不会成环。
@@ -294,8 +279,6 @@ func (h *Host) beginStage(sc *pubsdk.StageContext) (*stageCoordinator, error) {
 // 最后离开者：把共享段结果读回内核 StageContext → 压实 arena → 释放 stageMu。
 //
 // coordMu 必须覆盖「递减 inflight → 判定最后离开者 → 摘除 h.coord」全过程。
-// 旧码把 leave() 放在 coordMu 之外，留出了这个窗口（即 2026-09-04 06:56:18
-// 线上 fatal error: sync: unlock of unlocked mutex 的真因）：
 //
 //	A.endStage: leave() → inflight 1→0, last=true，尚未摘除 h.coord
 //	B.beginStage: 看到 h.coord != nil，以「后到者」身份 enter，inflight 0→1
@@ -321,13 +304,9 @@ func (h *Host) endStage(coord *stageCoordinator) error {
 	// 在回读未完时就改写共享段。
 	err := coord.finish(sc, written)
 	h.stageMu.Unlock()
-	// ★ 先代为释放可能泄漏的锁，再摘除路由（2026-10-07）。
+	// ★ 先代为释放可能泄漏的锁，再摘除路由。
 	//   顺序很重要：先释放才有意义（锁已无人持有时本就没东西可释放），
 	//   而摘除必须最后——否则释放期间来的 stage.lock 会打到 nil 上。
-	//
-	//   这两件事缺一不可：
-	//     · releaseIfLeaked —— 插件异常路径未 unlock 时，锁不会毒化下一轮
-	//     · unbind       —— 下一轮的 stage.lock 不得再打到本轮的旧锁上
 	if h.locks.releaseIfLeaked(coord.lock) {
 		log.Printf("[proc] stage coordinator cleaned up a leaked stage lock at exit")
 	}
@@ -416,11 +395,7 @@ func (h *Host) Arena() *arenaRegion { return h.arena }
 
 // Generation 返回统一区域当前 generation（SharedRef 校验用）。
 //
-// ★ 必须判空（2026-10-26 真机实测）：关机/重启时 unified 段会先被拆掉，
-// 而此时仍有在途的工具调用（stage handler、cleaner）走到这里 ——
-// 直接解引用会 panic（每次 OTA 重启必现两条：
-// `[stage] tool xxx handler panic: invalid memory address`）。
-// panic 虽被 recover 住，但会污染日志、并把"正常关闭"伪装成故障。
+// ★ 必须判空：关机/重启时 unified 段会先被拆掉，而此时仍有在途的工具调用（stage handler、cleaner）走到这里 ——直接解引用会 panic（每次 OTA 重启必现两条：`[stage] tool xxx handler panic: invalid memory address`）。
 func (h *Host) Generation() uint64 {
 	if h == nil || h.unified == nil {
 		return 0

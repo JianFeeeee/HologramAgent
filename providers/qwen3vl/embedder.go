@@ -187,27 +187,18 @@ func (e *Embedder) EmbedImageDense(raw []byte, mime string) ([]float64, error) {
 // groups = len(frames)/2 必须恰好是导出时固定的某一档（Vision_g{G}.onnx），
 // 否则本方法明确报错并告知已导出哪些档位。
 //
-// 为何必须精确匹配而不能“差不多就行”：视觉塔的注意力按 grid 划分，
-// 用 G=2 的图喂 G=3 的数据是未定义行为。实测（onnxruntime）会因维度不符
-// 报 InvalidArgument，因此不会静默算错——但也不该依赖那次报错来兜底。
+// 为何必须精确匹配而不能“差不多就行”：视觉塔的注意力按 grid 划分，用 G=2 的图喂 G=3 的数据是未定义行为。
 //
 // 帧数为奇数时只用得上前 2×floor(n/2) 帧，多余一帧被丢弃（不补重复帧：
 // 那会改变跨帧注意力看到的运动）。
 func (e *Embedder) EmbedVideoDense(frames [][]byte, mime string) ([]float64, error) {
 	// 暂时硬失败，而不是算出一个「看起来正常但语义错」的向量。
 	//
-	// 原因：本 provider 的 Go 侧视频提示词模板与 HuggingFace processor 不等价
-	// ——processor 会按时间组插入字面时间戳文本
-	//（`<0.0 seconds>` / `<1.0 seconds>`），而 Go 侧只拼
-	// `<|vision_start|>{G×576 pads}<|vision_end|>`。实测同一输入 Python seq=1190
-	//（1152 视觉 + 38 文本）、Go 只有 22 个文本 token；而这些时间戳文本也会
-	// 占用 M-RoPE 位置。
+	// 原因：本 provider 的 Go 侧视频提示词模板与 HuggingFace processor 不等价——processor 会按时间组插入字面时间戳文本（`<0.0 seconds>` / `<1.0 seconds>`），而 Go 侧只拼`<|vision_start|>{G×576 pads}<|vision_end|>`。
 	//
 	// 差异的后果是向量整体偏移，**不报错**：检索出来的相似度没有任何意义，
 	// 而且看不出是谁的错。视觉图本身（Vision_g2/g3/g4）已逐档对过 PyTorch
 	//（cos≥0.999999），差的只是模板。
-	//
-	// 修复后删掉这个硬失败，并让 TestEmbedderVideoMatchesONNXReference 不再跳过。
 	return nil, fmt.Errorf("%w: Qwen3-VL 视频路径尚未完成（Go 模板缺 processor 的分组时间戳文本，"+
 		"会静默产生语义错的向量）；详见 docs/zh/multimodal-space.md 与 providers/qwen3vl/embedder_onnx_test.go",
 		embedding.ErrUnsupportedModality)

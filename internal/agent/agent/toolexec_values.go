@@ -10,10 +10,6 @@ package agent
 // 所以它们与 `ToolExecutor` 是同一份契约的两面，声明点必须在一起：
 //
 //	类型 ──▶ 基座（ToolExecutor + 这三个值） ◀── kernelmod/device
-//
-// ★ 为什么不能放 `kernelapi`：那是叶子层，而本文件经 `sdk` → `agent/provider`
-//   是长链（`sdk` 又 import `kernelapi`）—— 放进去实测直接成环。
-//   基座本来就 import 这两样，放这里零代价。
 
 import agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 
@@ -33,7 +29,7 @@ const (
 	//
 	// 与上面两者同一格钩子：主 agent 超页时投一条无正文自输入，
 	// 该任务被调度时回到这里 —— 于是"抢占"与"裁剪"仍是同一条策略的两步，
-	// 而不是基座替它发中断（用户裁定：「空中断由内核发是妥协」）。
+	// 而不是基座替它发中断。
 	OverflowAir
 )
 
@@ -50,10 +46,7 @@ type OverflowRequest struct {
 // ToolCall 是一次工具调用（与 agent/api 的模型同源）。
 type ToolCall = agentAPI.ToolCall
 
-// ★ `BatchOpts` 已删除（2026-11-27）：它携带的 7 个字段里，
-//   `Host`（实例句柄）与 `Ctx` 走了函数参数，其余 5 个是死字段或逃逸 ——
-//   详见 `kernelmod/device/toolexec_batch.go` 的注释。
-//   现在执行链的入参只有 `(ctx, 实例句柄, calls)`。
+// 现在执行链的入参只有 `(ctx, 实例句柄, calls)`。
 
 // BatchResult 是单条工具的执行结果 —— 别名到叶子契约（只有一份定义）。
 //

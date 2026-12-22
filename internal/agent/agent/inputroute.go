@@ -25,11 +25,6 @@ func (a *Agent) RouteInputByOwner(evt *agentIO.InputEvent) bool {
 	if evt == nil || evt.OutputChannel == "" || a.io == nil {
 		return false
 	}
-	// ★ 路由的**推动者**是内核事件循环（2026-11-17 裁定：「处理输入事件路由」
-	//   是 eventloop 的核心职责）。本函数只做两件 agent 侧的事：
-	//   ① 判定归属（它读的是通道登记表，这是内核数据，不是 agent 私有状态）
-	//   ② 把事件交给循环登记的投递口
-	//   —— rt 的"单槽覆盖"等语义由 rtchild 的投递口自己实现（类型知识不进内核）。
 	reg := a.channelReg()
 	if reg == nil {
 		return false
@@ -39,19 +34,17 @@ func (a *Agent) RouteInputByOwner(evt *agentIO.InputEvent) bool {
 		return false // 通道不存在 ⇒ 走兜底（下面有日志）
 	}
 
-	// ★ 悬空通道（2026-11-17 新增）：**不归任何人**，输入写进 stash。
+	// ★ 悬空通道：**不归任何人**，输入写进 stash。
 	//
-	// 这是"释放"与"悄悄接回"的分水岭。此前 Owner 清空后这里直接
-	// `return false` ⇒ 输入落给根 agent，而根以为通道已经放手了 ——
-	// 同一个状态、两种相反的预期，日志里还什么都看不到。
+	// 这是"释放"与"悄悄接回"的分水岭。
 	//
 	// 现在：悬空 ⇒ 暂存，等父显式接回（AssignAndDrainStash）或划给别的子时
 	// 一并交出。悬空期间**既不丢输入，也不让别人偷偷处理**。
 	//
 	// （无自动守护，靠 review）。
-	// ★ 悬空通道（agent0 持有 + Orphaned）⇒ 输入写 stash（2026-11-17 契约）。
+	// ★ 悬空通道（agent0 持有 + Orphaned）⇒ 输入写 stash。
 	//   "未分配"（agent0 持有但 !Orphaned）⇒ 仍由根兜底处理 —— 这是输入
-	//   路由契约，与"通道列表的可见性归 agent0"是两件事（2026-12-07 澄清）。
+	//   路由契约，与"通道列表的可见性归 agent0"是两件事。
 	if entry.Orphaned {
 		if err := reg.Stash(evt.OutputChannel, []*agentIO.InputEvent{evt}); err != nil {
 			log.Printf("[route] orphaned inputch %s: stash failed (%v)", evt.OutputChannel, err)
@@ -95,7 +88,7 @@ func delivered(owner string, evt *agentIO.InputEvent) bool {
 //
 // ★ 它与 `RouteInputByOwner` 是一对：一个是"这条输入归谁"，一个是
 //
-//	"归我之后放哪"。扣在同一个文件里，因为删掉任何一半另一半都没有意义。
+// "归我之后放哪"。
 //
 // ★ 它不做分拣：`io.pushLocal` 只有一条通道，`priority` 标签由**接收方**
 //

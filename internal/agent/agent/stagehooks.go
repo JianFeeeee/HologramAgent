@@ -2,16 +2,6 @@ package agent
 
 // stagehooks.go —— **阶段钩子槽位 + 分层调度**（基座持有，类型注册）。
 //
-// ## 用户裁定（2026-11-19，三段话）
-//
-// > 「stage 钩子默认对所有 agent 生效，怎么处理通过 agent 内部实现；
-// >    基座暴露一组回调让 agent 注册收到对应 stage 时的行为，基座保证并发安全」
-//
-// > 「stage 是面向对应阶段的钩子，有些面向 LLM 中间态、有些面向 toolcall，
-// >    需要分层次地依次处理」
-//
-// > 「有些 stage 是面向工具的，还有 stage 是面向输出的，它们需要被分层化处理」
-//
 // ## SDK 定义的 7 个 stage → 4 个层次
 //
 //	sdk.StageOnInput        → LayerInput   整条输入一次

@@ -24,12 +24,6 @@ import (
 //
 // ## 为什么是 Host 路由而不是路径前缀
 //
-// 插件自带 UI 普遍使用根绝对路径（实测 huawei_smarthome 的前端是
-// `api('/api/status')` → `fetch('/api/status')`）。若挂在 `/p/huawei/` 下，
-// 这些请求会打到 HologramAgent 自己的 `/api/status`，**静默错路由**。路径前缀方案
-// 要么要求所有插件改前端，要么做 HTML/JS 内容重写——后者对拼进 JS 字符串的
-// 绝对路径只是"按概率能用"，会产生「页面能开、某个按钮就坏」的静默故障。
-//
 // Host 路由下，插件前端的根路径天然正确，**插件零改动**。且它正好匹配
 // 「只穿透一个端口」：webui 监听 0.0.0.0:8080，按 Host 分发；外层 frp/nginx
 // 是单端口隧道，**不需要为每个插件加一条映射**。
@@ -161,7 +155,7 @@ func proxyHostLabel(host, base string) string {
 
 // proxyBaseDomains 返回**全部**应当被当子域基座接受的基域，按优先级排列。
 //
-// ## 为什么需要多个（2026-11-04 生产实测缺陷）
+// ## 为什么需要多个
 //
 // 生成链接与路由匹配之前用了**两个不同的源**：
 //
@@ -171,9 +165,6 @@ func proxyHostLabel(host, base string) string {
 // 生产实例上 base_url=https://homeagent.jianfgit.xyz、base_domain=localhost，
 // 于是面板里给出的子域链接**100% 进不了反代**（落到门户 mux → 302 /login），
 // 而按 localhost 手拼的链接却能进反代。用户看到的是「点开是登录页」。
-//
-// 修法不是二选一（改成只认 base_url 会让 *.localhost 失效，而那是 RFC 6761
-// 的零配置基座），而是**两者都认**：明确列出本次部署可能用到的基域。
 //
 // 顺序有意义：configBase 在前（用户显式配置的 base_domain），
 // 其次是 base_url 的主机名，最后回落到 localhost。
@@ -213,10 +204,6 @@ func proxyBaseDomains(settings sdk.SettingsAPI) []string {
 }
 
 // proxyHostLabelAny 在多个基域中任一个匹配时返回子域标签。
-//
-// 为什么不是「先算 base 再调用 proxyHostLabel」：基域是**一组**候选，
-// 调用方（serveProxyHost）不该自己拼循环，否则它一改就会与生成链接的
-// 逻辑再次分叉 —— 那正是本次缺陷的形成方式。
 func proxyHostLabelAny(host string, bases []string) string {
 	for _, b := range bases {
 		if label := proxyHostLabel(host, b); label != "" {
@@ -355,17 +342,6 @@ func parseUpstream(target string) (*url.URL, error) {
 }
 
 // newReverseProxy 构造一个 httputil.ReverseProxy。
-//
-// 一次性消除手写反代的历史缺陷：
-//  1. **逐帧 Flush**：httputil.ReverseProxy 在响应带 FlushInterval 或识别到
-//     text/event-stream 时会 Flush；这里显式设 -1（立即 flush），否则上游的
-//     SSE/流式响应会被缓冲到上游关闭才下发（旧实现实测：3 帧 200ms 间隔的
-//     流，客户端在 +600ms 一次性收到全部）。
-//  2. **不跟随上游 3xx**：旧实现用 http.DefaultClient（默认跟最多 10 跳），
-//     上游 302 到内网地址时反代自己跟过去、失败就回 502，并把内网 URL
-//     泄给客户端。ReverseProxy 默认不跟随重定向，3xx 原样透传。
-//  3. **补齐转发头**：SetXForwarded 注入 X-Forwarded-For/Host/Proto，
-//     旧实现完全不注入，上游无法判断真实来源。
 func newReverseProxy(u *url.URL, auth, stripPrefix string) *httputil.ReverseProxy {
 	stripCredentials := auth == sdk.ProxyAuthHomeAgent
 	rp := &httputil.ReverseProxy{
@@ -397,10 +373,6 @@ func newReverseProxy(u *url.URL, auth, stripPrefix string) *httputil.ReverseProx
 			//     上游不需要也不该看到它们 ⇒ 剥掉，避免把门户凭证泄漏给插件。
 			//   auth=none：请求就是要原样交给上游的，凭证本来就是给**上游**的
 			//     （设备网关的接入令牌正是通过 X-API-Key 传的）⇒ 必须保留。
-			//
-			// 这里踩过一次真实故障：无条件剥 X-API-Key 导致 auth=none 的设备
-			// 链路全部 401（直连 9890 是 200，经反代却 401）。单测用的是不校验
-			// 凭证的假上游，抓不到；是**真实端到端**（真设备网关 + 真令牌）发现的。
 			if stripCredentials {
 				pr.Out.Header.Del("Cookie")
 				pr.Out.Header.Del("Authorization")
@@ -428,13 +400,8 @@ func newReverseProxy(u *url.URL, auth, stripPrefix string) *httputil.ReverseProx
 			}
 			// ★ 前缀模式下必须把上游的**根绝对路径重定向**改回挂载前缀下。
 			//
-			// 实测（2026-11-04，NapCat）：
-			//	  GET 上游 /        → 301 Location: /webui
-			//	  浏览器跟随       → https://<门户>/webui  ← 已经跑出 /napcat 挂载点
-			//	  门户 mux 接住    → 302 /login          ← 用户看到登录页，以为是认证问题
-			//
 			// 这就是「路径形态白屏」的直接成因。httputil.ReverseProxy
-			// **不**改写 Location（实测反向确认过），必须自己做。
+			// **不**改写 Location，必须自己做。
 			//
 			// 只改**以 / 开头的相对绝对路径**：
 			//   - "http://..." 绝对 URL 可能指向上游之外，原样保留；
@@ -516,11 +483,6 @@ func currentProxyTable() *proxyTable {
 
 // portalHostWithPort 把「主机」与「端口」合成恰好带一个端口的 host。
 //
-// 必须做这一步：请求的 Host 头**可能已经带端口**（实测生产实例的 Host 是
-// 127.0.0.1:8080），此时再无脑追加 hostPort 就会得到
-// "127.0.0.1:8080:8080" —— 链接点不开，而且这个 bug 只在真实服务器上出现
-// （单测的 Host 通常不含端口，抓不到）。
-//
 // 规则：
 //   - host 已含端口 → 原样返回（尊重调用方看到的真实入口）；
 //   - host 不含端口 → 追加监听端口（否则 http 场景下链接缺端口）；
@@ -565,9 +527,7 @@ func baseURLSetting(settings sdk.SettingsAPI) string {
 //     就一律以它为准 —— 这是「webui 应当支持配置 baseurl」的直接诉求：
 //     外部入口是**部署事实**，服务端不该靠猜。
 //
-//  2. **X-Forwarded-Proto / X-Forwarded-Host**（反代层正确设置时可靠）。
-//     实测本项目外层 nginx/WAF 会带 X-Forwarded-Proto=https 与
-//     X-Forwarded-Host=<外部域名>，于是不需要任何配置也能推出正确链接。
+// 2. **X-Forwarded-Proto / X-Forwarded-Host**（反代层正确设置时可靠）。
 //
 //  3. **请求自身**（直连时的正确来源）。
 //
@@ -653,7 +613,6 @@ func (h *Handler) serveProxyHost(w http.ResponseWriter, r *http.Request) bool {
 	// 否则它会被 /api/v1/device 这类前缀接走：声明该前缀的服务通常
 	// auth=none（凭设备令牌），于是发现请求会被当成设备请求转给上游，
 	// 上游对 /api/v1/device/gateway 回 401 —— 客户端再也发现不到网关。
-	// （真实实测踩到：waiter 用门户地址发现时拿到 401 unauthorized。）
 	if r.URL.Path == "/api/v1/device/gateway" {
 		return false // 交给 mux 上的 requireAPI 处理
 	}
@@ -1161,11 +1120,6 @@ func (h *Handler) handleDeviceGatewayDiscovery(w http.ResponseWriter, r *http.Re
 	}
 	// 两种形态都要给，因为**能解析 *.localhost 的只有浏览器**：
 	//
-	//   实测：浏览器 ✓ / curl ✓（各自内置 RFC 6761 特例），
-	//   但 getent 与 Go/Node 的解析器 ✗（系统 nsswitch 是 files,dns，
-	//   没有 nss-myhostname，也没有通配条目）。设备客户端（waiter / GUI
-	//   主进程 / 嵌入式固件）用的正是系统解析器。
-	//
 	// 所以：
 	//   url        —— 子域形态。浏览器用；基域名配成真实通配域名时通用。
 	//   url_portal —— **门户同源形态**（同一 host、同一端口，走路径挂载）。
@@ -1199,7 +1153,7 @@ func (h *Handler) handleDeviceGatewayDiscovery(w http.ResponseWriter, r *http.Re
 // 为什么需要：相对路径的解析基准是「当前文档所在目录」。没有尾斜杠时
 // 浏览器把最后一段当**文件名**，目录退回上一级 —— 页面里的
 // fetch('api/status') 于是打到 /p/api/status 而不是 /p/app/api/status。
-// 表现为：页面能打开，但所有数据加载失败（很容易误判成插件故障）。
+// 表现为：页面能打开，但所有数据加载失败。
 //
 // 用 301 而不是 302：这是稳定的规范形态，浏览器与中间层都可以长期缓存。
 func (h *Handler) redirectToTrailingSlash(w http.ResponseWriter, r *http.Request, prefix string) {
@@ -1208,6 +1162,5 @@ func (h *Handler) redirectToTrailingSlash(w http.ResponseWriter, r *http.Request
 		target += "?" + r.URL.RawQuery
 	}
 	// 保留门户可能挂载的额外前缀（如外层网关又套了一层 /ha）。
-	// 这里以请求的真实路径为准做相对拼装，避免绝对路径丢失上下文。
 	http.Redirect(w, r, target, http.StatusMovedPermanently)
 }

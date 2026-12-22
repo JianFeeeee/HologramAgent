@@ -4,25 +4,17 @@ package update
 //
 // ## 为什么必须有 GC
 //
-// 每次 Apply 都在 dataDir 下留一个 homed-upgrade-backup-<ts>（homed +
-// depgraph.bin，通常几十 MB），每次启动时回滚坏二进制还会多一个
-// homed-broken-<ts>。旧代码里 Outcome.BackupDir 的注释写着
-// "确认稳定后可删"，但**全仓没有一行删除逻辑** —— 注释承诺了一个
-// 不存在的机制，而这类注释比没注释更糟：读代码的人会以为已经处理了。
+// 每次 Apply 都在 dataDir 下留一个 homed-upgrade-backup-<ts>（homed +depgraph.bin，通常几十 MB），每次启动时回滚坏二进制还会多一个homed-broken-<ts>。
 //
 // 不删的后果不是"占点磁盘"这么温和：dataDir 和 pending 标记在同一个
 // 文件系统上，磁盘被备份吃满之后 pending 标记就写不进去 ⇒ Apply 拒绝
-// 升级（H1 的保护是对的，但保护频繁触发本身就是故障）。
+// 升级。
 //
 // ## 保留策略：upgrade 备 3 个，broken 备 1 个
 //
 // 为什么不对称：
 //
-//	· homed-upgrade-backup-* 是**回滚源**，可能被任意一次"上次升级的
-//	  pending 标记"引用。多留几个才能覆盖"升级→重启→再升级"的连环操作，
-//	  避免 GC 把当下那次升级还需要的那一份删掉。留 3 个够。
-//	· homed-broken-* 是**事后现场**，只有人工排查时才看，且总是看最近
-//	  一次。留 1 个（而非 0 个）是为了不丢现场。
+// · homed-upgrade-backup-* 是**回滚源**，可能被任意一次"上次升级的pending 标记"引用。
 //
 // 排序用目录名而不是 mtime：名字里的 ts 是 NowStamp() 的
 // "20060102-150405"（定长、字典序 == 时间序），不依赖文件系统时间戳的
@@ -61,7 +53,7 @@ func BrokenDirPath(dataDir, ts string) string {
 // 保留最近 keepUpgradeBackups 个 homed-upgrade-backup-* 与最近
 // keepBrokenDirs 个 homed-broken-*，其余 RemoveAll。
 //
-// 设计上的克制（这几条都是为了"GC 本身不能造成故障"）：
+// 设计上的克制：
 //
 //	· dataDir 为空 ⇒ 直接返回。空值曾被当作"当前目录"，在这类函数里
 //	  那就是灾难（会去删 CWD 下匹配前缀的东西）。
@@ -117,11 +109,6 @@ func pruneByPrefix(dir, prefix string, keep int) {
 			continue
 		}
 		// ★ 后缀必须是时间戳形态。
-		//
-		// 只查前缀不查后缀的话，一个名字碰巧以该前缀开头的目录（如手工建的
-		// homed-upgrade-backup-manual）会被当成备份，且因为 'm' > '9' 会排在
-		// 时间戳**前面**当作"最新" ⇒ 它挤掉真正的备份、然后真正的最新备份
-		// 反被删。GC 只应动它自己造的东西。
 		if !isBackupStamp(n[len(prefix):]) {
 			continue
 		}

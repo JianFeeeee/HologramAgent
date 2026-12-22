@@ -39,19 +39,13 @@ type BinVersion struct {
 //
 // ★ 为什么用"跑它自己"而不是读文件里的字符串：
 //
-//	版本是 ldflags 注入的，从 ELF 里 grep 只能撞运气；而 --version 是内核
-//	自己算出来的，还能一并拿到 commit（"同版本号不同 commit"很难察觉）。
-//
-// ★★ 注意：这个回退使 ReadBinVersion **不能**用作回滚校验。推断出来的
-// 版本可能来自**另一个文件**（或运行中的老进程），拿它当“刚拷过去的
-// 文件能执行”的证词，会让一个零字节的坏备份“校验通过”。回滚路径用
-// digest（见 rollback.go 的 verifyRestored），不用版本。
+// ★★ 注意：这个回退使 ReadBinVersion **不能**用作回滚校验。
 func ReadBinVersion(bin string) (*BinVersion, error) {
 	v, err := readBinVersionStrict(bin)
 	if err == nil {
 		return v, nil
 	}
-	// ★ 回退：老版本内核没有 --version（它是 2026-10-25 才加的）。
+	// ★ 回退：老版本内核没有 --version。
 	//
 	// 这正是 OTA 的**第一次**升级必然撞到的情况：新版工具要读线上版本，
 	// 而线上那个版本还不支持被读。此时不能失败退出——否则所有人第一次
@@ -59,9 +53,6 @@ func ReadBinVersion(bin string) (*BinVersion, error) {
 	// 诚实地说"未知"，让版本比较降级（其余预检照常）。
 	//
 	// ★★ 注意：这个回退使 ReadBinVersion **不能**用做回滚校验。
-	// 推断出来的版本可能来自**另一个文件**（或运行中的老进程），拿它当
-	// "刚拷过去的文件能执行"的证词，会让一个零字节约的坏备份"校验通过"。
-	// 回滚路径必须用 readBinVersionStrict（见 rollback.go）。
 	if iv := InferVersionFromRunning(); iv != nil {
 		return iv, nil
 	}
@@ -289,13 +280,8 @@ func FileSize(p string) int64 {
 //
 // 本包若自己调 `systemctl restart`，会带来三个问题：
 //
-//	· 杀掉整个 cgroup（含 guard）—— 把监督者一起杀掉
-//	· 丢失 exit 42 语义：guard 的 failures/failbackRound 状态全丢
-//	· 发命令的进程正是被重启杀掉的进程 ⇒ 返回值不可靠，
-//	  一次成功的升级会被误判成失败而触发回滚
-//
 // 所以这里只承诺到"磁盘上的产物已就绪，pending 标记已写"。
-// 后续重启 → 新内核启动 → update 模块（第 0 层）确认或回滚。
+// 后续重启 → 新内核启动 → update 模块（紧跟 config）确认或回滚。
 //
 // ## 每一步都是可撤销的（顺序不可换）
 //
@@ -326,8 +312,7 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 
 	// ── ★ 安装形态闸门：包管理器拥有的文件不允许直接替换 ──
 	//
-	// 「能写」不等于「该写」。dpkg/rpm 记录了受管文件的校验和，绕过它
-	// 替换的后果是下次 apt upgrade 覆盖回旧版，或 dpkg 拒绡后续升级。
+	// 「能写」不等于「该写」。
 	capab := Detect(binPath, dataDir)
 	if !capab.CanWriteBin {
 		return nil, fmt.Errorf("本机不允许直接替换二进制（%s/%s）：%s\n"+
@@ -353,13 +338,8 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 		return nil, fmt.Errorf("建备份目录: %w", err)
 	}
 
-	// targets 是本轮会动的**全部**文件。每个都记录 digest —— 回滚时那
-	// 一组 digest 就是“已完整还原”的判定标准。
 	targets := []string{binPath}
 	dgPath := filepath.Join(filepath.Dir(binPath), "depgraph.bin")
-	// ★ hadDepGraph 必须在**备份之前**取：若原本没有、而新包带了，
-	//   回滚时必须把它删掉。留着会让旧 homed 的内嵌 digest 对不上，
-	//   而那时 marker 已清 ⇒ 进崩溃循环且无第二次自愈。
 	hadDepGraph := FileExists(dgPath)
 	if hadDepGraph {
 		targets = append(targets, dgPath)
@@ -403,16 +383,9 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 	fmt.Printf("已写升级确认标记 → %s\n", pendingPath(dataDir))
 
 	// replaceState 记录“替换阶段已经动过哪些文件（以及新包是否带了 depgraph）”。
-	//
-	// ★ 为什么不用 targets/resources 推断：旧实现直接用 targets 还原，于是
-	//   “新包带了 depgraph、原机器没有”这种情况会多出一条无源可还原的项，
-	//   以及“原本有、新包没带”会被误删。动作记录才是事实。
 	var touchedDepGraph bool
 
 	// restore 在替换失败时把已动的文件还原（尚未重启，机器仍可启动）。
-	//
-	// ★ restore 完整才清 marker：旧实现先清 marker 再还原，于是“还原也
-	//   失败”时磁盘上可能是半新半旧、而 marker 已经没了 ⇒ 失去第二次自愈。
 	restore := func(cause error) (*Outcome, error) {
 		publishProgress(bus, "kernel", "", "rollback", cause.Error())
 		fmt.Printf("\n❌ %v\n== 就地还原（尚未重启，机器仍可启动）==\n", cause)
@@ -421,8 +394,6 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 		for _, t := range targets {
 			src := filepath.Join(backup, filepath.Base(t))
 			// ★ 用 digest 判“已还原”：比“CopyFile 没报错”强。
-			//   CopyFileAtomic 成功只说明字节搬完了，不说明内容与当时一致
-			//   （备份本身可能已损坏）。
 			if err := CopyFileAtomic(src, t); err != nil {
 				failed = append(failed, fmt.Sprintf("%s: %v", t, err))
 				continue
@@ -433,7 +404,6 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 			}
 			fmt.Printf("  已恢复并校验 %s\n", t)
 		}
-		// 新包装了 depgraph 而原机器没有 ⇒ 回滚时必须删掉它。
 		if touchedDepGraph && !hadDepGraph {
 			if err := os.Remove(dgPath); err != nil && !os.IsNotExist(err) {
 				failed = append(failed, fmt.Sprintf("%s: 删除失败 %v", dgPath, err))
@@ -472,10 +442,6 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 	publishProgress(bus, "kernel", "", "ready", "新内核已就位，等待重启")
 
 	// ★ 成功路径也必须发 result 事件。
-	//
-	// 此前只有失败路径（restore）发 result，成功路径什么都不发 ⇒ 订阅方
-	// 只能靠"进度停在最后一步且没看到 failed"来猜成功，猜错的方向是
-	// "以为还在升级"。先发事件再返回：返回后调用方可能立刻重启，进程消失。
 	publishResult(bus, "kernel", "", true, curVer.Version, nv.Version, false, "")
 
 	// 备份必须 GC：否则每次升级都在 dataDir 下留几十 MB，旧注释写
@@ -498,8 +464,6 @@ type Outcome struct {
 
 // CopyFile 是**向后兼容的别名**，内部走 CopyFileAtomic（含 fsync）。
 //
-// ★ 保留它而不是删：旧调用点（含测试）仍在用这个名字，而旧实现在
-//
 //	rename 前**没有 fsync** —— 掉电后会留下半截文件。统一到原子实现，
 //	调用方无需改一行。
 func CopyFile(src, dst string) error { return CopyFileAtomic(src, dst) }
@@ -521,14 +485,6 @@ func NowStamp() string {
 //
 // 都失败则返回 nil，调用方把比较降级为"未知"，**不阻断**升级。
 // 推断逻辑读的两个路径。
-//
-// ★ 提为变量（而不是写死在函数体里）的唯一目的是**可测**：
-// 以前它们直接内联在 InferVersionFromRunning 里，导致“确认分支不得使用
-// 推断值”这条判定标准只能在**装了 homed/waiter 且 /usr/local/bin 可写**的机器上
-// 验证。那是典型的“CI 假绿、生产真红”形状：跑不到就 Skip，跳着跳着就没人看。
-//
-// 生产行为完全不变（默认值就是原来那两个绝对路径，没人会改它们）；
-// 只有测试会临时指向自己造的假文件，从而能**稳定复现**“借到别人版本”的场景。
 var (
 	inferHomedPath  = "/usr/local/bin/homed"
 	inferWaiterPath = "/usr/local/bin/waiter"
@@ -536,17 +492,14 @@ var (
 
 func InferVersionFromRunning() *BinVersion {
 	// 手段 1：从二进制里找注入的版本串。
-	//
-	// ldflags 注入的字符串在 rodata 里是裸的，形如 "1.4.0dev"；
-	// 配合 "commit=" 一起找才有意义，所以这里只认成对出现的情况。
 	if v := scanBinaryForVersion(inferHomedPath); v != nil {
 		return v
 	}
 	// 手段 2：问 waiter。
 	//
-	// ★ 这条最可靠：waiter 与 homed **同批构建**（同一个版本、同一个 commit），
+	// ★ 这条最可靠：waiter 与 homed **同批构建**，
 	//   而且它一直支持 --version（输出形如
-	//   `waiter 1.4.0 (commit 98850e1, built 2026-10-17T09:20:25Z)`）。
+	//   `waiter 1.4.0 `）。
 	//   老内核没有 --version，但同批的 waiter 有 —— 用它反推。
 	if v := versionFromWaiter(inferWaiterPath); v != nil {
 		return v
@@ -556,7 +509,7 @@ func InferVersionFromRunning() *BinVersion {
 
 // versionFromWaiter 解析 waiter 的版本行反推内核版本。
 //
-// 只认 "waiter X.Y.Z (commit ABC, built ...)" 这一种形态；
+// 只认 "waiter X.Y.Z " 这一种形态；
 // 格式变了就返回 nil（宁可说"未知"，不可瞎猜）。
 func versionFromWaiter(path string) *BinVersion {
 	if _, err := os.Stat(path); err != nil {
@@ -594,10 +547,7 @@ func scanBinaryForVersion(path string) *BinVersion {
 	n, _ := io.ReadFull(f, buf)
 	buf = buf[:n]
 
-	// 找 SDKCompatibleVersion 附近的三元组：本仓 meta 变量相邻存放，
-	// 命中 "1.3.0" 且附近有语义化版本形态时，取最近的一个当内核版本。
-	// ★ 这是**尽力而为**：可能撞到别的版本号，所以只作为"未知"的替代，
-	//   且返回的 commit 恒为 unknown（无法可靠恢复）。
+	// 找 SDKCompatibleVersion 附近的三元组：本仓 meta 变量相邻存放，命中 "1.3.0" 且附近有语义化版本形态时，取最近的一个当内核版本。
 	idx := strings.Index(string(buf), "SDKCompatibleVersion")
 	if idx < 0 {
 		return nil

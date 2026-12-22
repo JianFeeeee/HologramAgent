@@ -2,10 +2,6 @@ package promptsec
 
 // 插件**声明式系统提示词段**：插件只声明内容，内核每轮重建时渲染。
 //
-// ## 用户模型（2026-11-04）
-//
-// > 每个插件都可以声明 systemprompt，可运行时更新，内核每轮重建。
-//
 // 于是"某个插件想告诉模型怎么用自己的工具"变成**插件自己声明的一段文本**：
 //
 //	skillmgr 声明 "skillmgr.skills" → 技能索引 + "调工具前先读同名 skill"
@@ -17,20 +13,11 @@ package promptsec
 //
 // ## 为什么必须由内核持有（不能是 Agent 字段）
 //
-// 本仓已有一处栽在这上面：技能索引曾经是 `Agent.skillIndex` 字段，
-// 由 `cmd/homed/bootstrap.go` 手工接线到**根 agent**。于是 rtchild、驻留子
-// 各自 `New(AgentConfig{...})` 时都得记得再传一遍 —— 漏传不报错、不崩，
-// 只是"那个 agent 看不到任何 skill"，然后模型凭工具名瞎猜。
-//
-// 生产症状：A2A 分诊助手（驻留子）手上没有 cmd_run（cmd 插件按需拉起），
-// 也看不到 cmd-tools skill 里"先 plugin_start cmd"的说明，于是把
-// terminal_create 当成一次性命令执行器，一条命令开一个终端。
-//
 // 教训：**能力归属内核，插件只声明**。放在 Registry 里，任何 agent
 // （含未来新类型）零改动自动可见；放在 Agent 字段里，每个构造点都是一根
 // 要记得接的线 —— 那正是"洋葱"退化成"莲藕"的形态。
 //
-// ## 幂等语义（用户明确要求"可运行时更新"）
+// ## 幂等语义
 //
 // 同一 Section 重复声明 ⇒ **覆盖**，不是追加。
 //
@@ -68,9 +55,6 @@ func NewRegistry() *Registry {
 //
 //	· 段名不符合 `<owner>.<名字>` 形式
 //	· Owner 与段名前缀不一致（试图声明别人的段）
-//
-// ★ 不做"静默接受"：拼错段名却悄悄生效，是这个仓库反复吃过亏的
-// 一类故障（参见 security 档位未声明即报错的理由）。
 func (r *Registry) Declare(s Section) error {
 	if r == nil {
 		return fmt.Errorf("promptsec: registry 未初始化")

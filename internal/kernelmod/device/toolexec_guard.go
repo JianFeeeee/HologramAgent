@@ -73,9 +73,7 @@ func guardDeclaredArgs(deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (too
 		}
 		// 写方向：判定通过后立刻留档 —— 必须在真正写之前。
 		//
-		// 留档是**数据面动作**、与判定同层（安全模块的 `Archive`），基座把它
-		// 暴露成 `ToolHost.ArchiveBeforeWrite`。漏掉它的后果实测过：受保护路径
-		// 被写掉之后 guard 没有基线可还原。
+		// 留档是**数据面动作**、与判定同层（安全模块的 `Archive`），基座把它暴露成 `ToolHost.ArchiveBeforeWrite`。
 		if direction == "write" {
 			if _, err := h.ArchiveBeforeWrite(path); err != nil {
 				logTool(h.AgentID(), "[security] 写前留档失败 %s: %v（继续执行）", path, err)
@@ -89,8 +87,7 @@ func guardDeclaredArgs(deps *ExecDeps, h AgentHandle, tc agentAPI.ToolCall) (too
 //
 // ★ 判定标准是**工具名前缀**，不是参数内容：`fs_write` / `files_write` /
 //
-//	`cmd_*` 里的写命令无从解析（未来由声明的 `WriteArgs` 取代 —— 见 todo）。
-//	当前规则与改造前逐字一致，避免新增误拒。
+// `cmd_*` 里的写命令无从解析（未来由声明的 `WriteArgs` 取代 —— 见 todo）。
 func pathDirection(toolName string) string {
 	switch {
 	case strings.HasPrefix(toolName, "fs_write"),

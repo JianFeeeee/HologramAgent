@@ -52,20 +52,11 @@ type ChannelCleaner = kernelapi.ChannelCleaner
 //
 // 存量文档（Events 引入之前归档的）没有它 —— 调用方必须据此降级到
 // 「把 Content 塞进一条事件」，而不是假装能回填。
-//
-// ★ 它原本是 `ColdDoc` 的方法。DTO 声明已搬到 internal/kernelapi/model
-// （纯数据），而 Go 不允许跨包定义方法 ⇒ 按用户裁定（«funcs_in_memory»）
-// 降为本包的**包级函数**，行为逐字不变。
-// HasEvents 转发 colddoc.HasEvents（规则住在叶子包，基座与本包共用一份）。
 func HasEvents(d *ColdDoc) bool { return colddoc.HasEvents(d) }
 
 // coldcontextVectorAlgoVersion 是**文档向量算法**的版本标记。
 //
 // 为什么必需：DenseFP 只记录"哪个向量空间（模型）"，不记录"用什么文本算的"。
-// 2026-10-22 把输入从 `Summary + Content` 改成"事件正文"后，指纹不变
-// ⇒ 存量文档全部命中 `DenseFP == 指纹` 的跳过条件 ⇒ **永不重算**，
-// 修复对已有数据完全无效（实测：1055 篇存量仍是旧分数 0.78/0.79/0.76，
-// 区分度 0.003，与新算法的判定标准结果不符）。
 //
 // 所以把算法版本编进 DenseFP：算法一变，指纹后缀变，存量自动重算一次。
 //
@@ -87,7 +78,6 @@ const coldcontextVectorAlgoVersion = "v2"
 //	明确保留这条降级链：模型不可用时服务不能整个失去检索能力。
 //
 //	★ 但它**绝不能**是主路径：一旦稠密空间可用，jieba 词袋就不该参与
-//	  （实测主题不同的文档两两余弦 0.85~0.95，检索等同失效 —— 见 denseFor 注释）。
 type Store struct {
 	dir   string
 	mu    sync.RWMutex
@@ -185,7 +175,7 @@ func (s *Store) BuildDenseIndex(ds kernelapi.MultimodalSpace) {
 	if count > 0 {
 		// 迁移结果必须落盘。否则磁盘上的 DenseFP 永远对不上当前空间，
 		// 判定条件永远成立：每次启动都重算同一批文档，磁盘状态永不收敛。
-		// 迁移是一次性的昂贵操作（实测 200 篇约 7s），所以当场写盘，
+		// 迁移是一次性的昂贵操作，所以当场写盘，
 		// 而不是只依赖关停时的 flush——被 kill -9 也不会白算。
 		s.dirty = true
 		s.flushLocked()
@@ -197,14 +187,8 @@ func (s *Store) BuildDenseIndex(ds kernelapi.MultimodalSpace) {
 //
 // ## 为什么不能用 Summary
 //
-// 旧实现是 `VectorizeDense(doc.Summary + " " + doc.Content)`，而 Summary
-// 由 summarizeEntries → jieba 词袋生成，同一来源的摘要**逐字同质**：
-//
 //	来自 1 个来源的 1 条对话 (src0) 涉及: 用户, 提问
 //	来自 1 个来源的 1 条对话 (src1) 涉及: 用户, 提问
-//
-// 实测（真实 chineseclip，4 篇主题完全不同的短正文）两两余弦 0.85~0.95 ——
-// 几乎同向；查询分数全挤在 0.70~0.78，区分度 0.08 ⇒ 检索等同失效。
 //
 // 这与设计直接矛盾：ARCHITECTURE 写的是「统一多模态空间（主）」，而
 // Summary 属于主路径的输入，却由最末一级的词法分词产出。
@@ -217,11 +201,6 @@ func (s *Store) BuildDenseIndex(ds kernelapi.MultimodalSpace) {
 //
 // 若将来要「按图搜图」，那是视觉路（RecallBlocks 读块自己的向量）的职责，
 // 已有独立通路，与本函数无关。
-//
-// ## 存量兼容
-//
-// 无 Events 的旧文档（本次改动前归档的）退回 Content —— 那是当时唯一的
-// 原文载体，虽然它是渲染视图，但比 Summary 更接近内容。
 func (s *Store) denseFor(doc *ColdDoc) []float64 {
 	if s.denseSpace == nil || !s.denseSpace.Loaded() {
 		return nil
@@ -254,7 +233,7 @@ func (s *Store) denseFor(doc *ColdDoc) []float64 {
 // vectorFingerprint 返回「向量空间指纹 + 文档向量算法版本」。
 //
 // 只比空间指纹不够：换算法（同一模型、不同输入文本）时必须触发重算，
-// 否则存量数据永远停留在旧算法的结果上（实测后果见 coldcontextVectorAlgoVersion）。
+// 否则存量数据永远停留在旧算法的结果上。
 func (s *Store) vectorFingerprint() string {
 	if s.denseSpace == nil {
 		return ""
@@ -359,8 +338,6 @@ func (s *Store) ContextToColdContext(source string, entries []ContextEntry, embe
 
 	// ★★ 原文落位：正文进块，事件列表成为文档主体（L1/L2 同构）
 	//
-	// 此前这里把每条事件拍平成一行字符串，并对正文 truncate(..,100)、
-	// 对工具输出 truncate(..,200) —— 原文在落库那一刻就不存在了。
 	// 现在事件逐条保留，正文各自成为文本块（内联在块的 Text 里）。
 	//
 	// Content 只是渲染视图（见 contentFromEvents），不是原文载体。
@@ -424,20 +401,13 @@ func (s *Store) ContextToColdContext(source string, entries []ContextEntry, embe
 // Consume 向量相似度查询并移除文档
 // Peek 检索匹配的文档，**只读不删**。
 //
-// ## ★ 为什么必须有它（2026-10-29 修「先删后灌」）
-//
-// 原实现 `Consume` 是**读+删一步完成**：
-//
-//	docs := coldcontextStore.Consume(query, topK)   // 此刻 L2 副本已没了
-//	for _, d := range docs {
-//	    n := a.restoreDocEvents(d)          // 若这里失败（panic/向量算错/被中断）
-//	}                                       // ⇒ L1 没进、L2 已删 ⇒ 三层都不在
+// ## ★ 为什么必须有它
 //
 // 「消费式检索」把「取回」和「删除」绑成一个不可分的动作，于是删除这个
 // **不可逆步骤**发生在确认之前。这正是第四个病：回灌失败
 // 就三层都不在了。
 //
-// 现在拆成两阶段（用户裁定 P4）：
+// 现在拆成两阶段：
 //
 //	docs := coldcontextStore.Peek(query, topK)      // ① 只读
 //	...确认每条都真的落进 L1...            // ② 校验
@@ -542,11 +512,6 @@ func (s *Store) QueryScored(text string, topK int) []ColdHit {
 	}
 
 	// 访问计数是**写**：必须离开读锁后再取写锁更新。
-	//
-	// 此前在 RLock 下直接 `d.AccessCount++` / `d.LastAccess = time.Now()`，
-	// 与 FindColdContexts / flush 的读并发构成数据竞争（-race 实测），且不置脏 ——
-	// 计数只在内存里涨，优雅关停也不落盘，FindColdContexts 的「≤2 次访问」
-	// 冷度判定标准跨重启失真。
 	s.markAccess(hits)
 	return hits
 }
@@ -677,10 +642,6 @@ func (s *Store) RecentColdContexts(n int) []*ColdDoc {
 }
 
 // Dirty 报告自上次重建索引以来是否有文档变化。
-//
-// 用途：归档循环此前**每轮无条件** Reindex（重置 sync.Once、重建全部训练
-// 文本、全量 Train 并持写锁）—— 每小时一次 O(全库) 停顿，与「这轮有没有
-// 新文档」无关。有了这个查询，调用方可以只在真变化时重建。
 func (s *Store) Dirty() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -688,11 +649,6 @@ func (s *Store) Dirty() bool {
 }
 
 // NoteArchiveFailure 记录一次归档失败，返回累计次数。
-//
-// ★ 为什么计数必须落盘（2026-11-15）：归档失败此前只是「保留待下一轮」，
-// 没有计数、没有退避、没有死信。生产实测 50 个文档每小时重试一次，
-// 连跑 3 天 2950 次 —— 输入完全相同，所以必然失败的无限循环。
-// 内存计数会在重启时归零，于是「永不过期」。
 //
 // 同时把 dirty 置真，让下一次 flush 把新计数写进文档 JSON。
 func (s *Store) NoteArchiveFailure(id, reason string) int {
@@ -790,9 +746,6 @@ func (s *Store) flushLocked() {
 // ——— 内部工具函数（从上下文提炼文档所需）———
 
 // ToolResultItem 是一条工具结果。
-//
-// ★ CallID 与 internal/agent/agent 的同名字段必须**逐字一致**（JSON 键名
-// 都是 call_id）：L1↔L2 之间靠它配对，键名不一致会在归档/回填时静默丢失。
 
 // ToolCallItem 是一次工具调用的完整记录（含参数与配对键）。
 //
@@ -817,16 +770,6 @@ func blocksFromEntries(entries []ContextEntry) []memory.MemoryBlock {
 }
 
 // summarizeEntries 生成文档摘要 —— **纯展示用**，不参与任何向量计算。
-//
-// ★ 这里曾经调用 memory.ExtractKeywords（jieba Tag 分词 + 停用词），
-//
-//	产出形如「来自 1 个来源的 1 条对话 (agent) 涉及: map, content, 是不是」。
-//	两个后果都是实测的：
-//
-//	1. **不是摘要，是词袋清单**：模型与人都无法从中知道这篇讲什么；
-//	2. **全库同质**：同一来源的摘要逐字相同，一旦被当作向量输入
-//	   （denseFor 曾用 doc.Summary），四篇主题完全不同的文档两两余弦
-//	   达到 0.85~0.95，检索等同失效。
 //
 // 现在改为取**首条事件的正文开头**：那是真实内容，可读、可判断。
 // 仍然只是展示视图 —— 原文在 Events 的文本块里，摘要是它的短引用。
@@ -890,18 +833,8 @@ func truncateRunes(s string, max int) string {
 
 // simpleHash 是用于「内容是否同一份」比对的快速摘要。
 //
-// ★ 旧实现是 O(n²) 且哈希串长度正比于内容长度：
-//
 //	h := fmt.Sprintf("%x", len(s))
 //	for _, c := range s { h += fmt.Sprintf("%x", c) }   // 每 rune 一次 Sprintf + 字符串拼接
-//
-// 两个后果都是实测出来的：
-//
-//  1. **性能**：1.25MB 正文归档耗时 270 秒（压力测试实测）。
-//     字符串 `+=` 每轮重新分配并拷贝整个累积串 ⇒ 总拷贝量 O(n²)。
-//  2. **体积**：哈希串本身是内容的 2.2 倍
-//     （生产实测 content 52072 字符 → content_hash 114491 字符）。
-//     它存在每篇文档的 meta 里，等于把正文又存了一遍还更胖。
 //
 // 换成 sha256 前 16 字节：定长 32 hex、O(n) 一次遍历。
 // 用途不变（仅在同一批归档里去重），不需要密码学强度之外的任何性质。
@@ -910,13 +843,11 @@ func simpleHash(s string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// ──────────────────────────────────────────────
 // L1 ↔ L2 的块级互转
 //
 // 设计前提：正文（含多媒体正文）内联在块里，事件只是块的容器。
 // 因此归档 = 把事件正文落成文本块 + 保留事件原有的媒体块；
 // 召回 = 从块读回正文，按原时间戳插回 L1。
-// ──────────────────────────────────────────────
 
 // entryTextBlockID 由「事件身份 + 正文角色」派生文本块 ID。
 //
@@ -945,8 +876,6 @@ func entryTextBlockID(evtTS time.Time, source, role, text string) string {
 // 正文各自一块（不是 Input+Response 合成一块），为的是两段内容能
 // **分别按自己的向量被检索**：用户的提问与模型的回答语义常常不同。
 const (
-	// ★ 取值声明点已搬到 internal/colddoc（基座与本包共用）；
-	//   这里是别名转发，既有 `coldcontext.TextBlockRoleInput` 写法不变。
 	TextBlockRoleInput    = colddoc.RoleInput
 	TextBlockRoleResponse = colddoc.RoleResponse
 	// TextBlockRoleReasoning 标记 llm_round 页里的**思考内容**块。
@@ -976,7 +905,7 @@ func docBlocksForEntry(e ContextEntry) []memory.MemoryBlock {
 	// 为什么不在这里算向量：L2 的检索向量由 ColdDoc.denseFor 用整篇文档文本算一次，
 	// 单条事件的文本块不参与 L2 召回（它是回填用的载体）。
 	// 这与「向量只算一次」一致 —— 不在迁移路径上重算。
-	// ★★ 段页式身份（P2，2026-10-29）
+	// ★★ 段页式身份
 	//
 	// 段 Frame = 一条事件（一次完整任务），用事件时间戳作帧号（不另造自增 id）。
 	// 页 Page  = 一次完整往返：
@@ -1022,7 +951,7 @@ func docBlocksForEntry(e ContextEntry) []memory.MemoryBlock {
 	}
 	// 思考块：与 Response 同属 llm_round 第 1 页，但**单独一块、独立向量**。
 	//
-	// 为何必须落进 coldcontext（2026-11-11 用户裁定）：
+	// 为何必须落进 coldcontext：
 	// 决策依据、排除掉的选项、"先查 A 再查 B"的因果链常常只在思考里。
 	// 只存 Response ⇒ 召回后只能答出"做了什么"，答不出"为何这么做"。
 	//
@@ -1047,9 +976,6 @@ func docBlocksForEntry(e ContextEntry) []memory.MemoryBlock {
 	// 工具轮：每个 toolcall 与它的 result 构成一页。
 	//
 	// call 侧正文 = 参数（JSON 形式）；response 侧正文 = 工具输出。
-	// 参数此前根本没被记录（见 core.ToolCallItem 的注释），
-	// 所以这里必须容忍「只有 result 没有 call」的存量情形：
-	// 那种情况仍按 result 建页，只是 call 侧缺失（渲染时按位置配对）。
 	for i := range e.ToolCalls {
 		tc := &e.ToolCalls[i]
 		page := i + 2 // 第 1 页是 llm_round
@@ -1219,15 +1145,12 @@ func docEventsFromEntries(entries []ContextEntry) []ColdEvent {
 	}
 	out := make([]ColdEvent, 0, len(entries))
 	for _, e := range entries {
-		// ★ 时间戳先归一化，否则块 ID 与事件时间会失配（既有缺陷，2026-11-11 修）。
+		// ★ 时间戳先归一化，否则块 ID 与事件时间会失配。
 		//
 		// 成因：docBlocksForEntry 内部的 now 在 e.Timestamp 为零时退化成 time.Now()，
 		// 而 ColdEvent.Timestamp 保持零值 ⇒ 块 ID 是基于“现在”算的，
 		// 回读却拿零值时间重算 ⇒ 哈希不等 ⇒ isEntryTextBlock 永远不认，
 		// 表现为“块就在那里但一个字段也读不回来”。
-		//
-		// 线上因为 L1 事件总是带 Timestamp 而没暴露，但它是真缺陷：
-		// 任何入口漏填时间戳，事件内容就静默丢失（不报错、不掍日志）。
 		if e.Timestamp.IsZero() {
 			e.Timestamp = time.Now()
 		}

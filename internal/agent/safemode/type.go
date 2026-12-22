@@ -2,23 +2,10 @@
 //
 // ## 它为什么是一个"类型"，而不是 failback.go 里的一段过程式分支
 //
-// 用户裁定：根 agent 由配置 `core.agent.main_type` 选出 ⇒ **安全模式 =
-// 一套把 `main_type` 指向 `safemode` 的配置集**。于是安全模式启动走的是与
-// 主 agent **完全同一条**路径：
-//
-//	kernelmod/agent.buildAgent → registry.Lookup("safemode") →
-//	registry.Instantiate(Descriptor, RootHost, arg) → RootHost.SetRoot
-//
 // 这与 `main` / `resident` / `rtchild` / `worker` 完全同构（一张类型表、
 // 一个入口）。安全模式不再是"另一条启动路径"，而是"另一种根类型"。
 //
 // ## 它做什么 / 不做什么
-//
-//	做：作为一个**存活的根实例**存在，让运行期（事件循环 + webui 插件）
-//	    真正转起来 —— 于是 webui 才能在安全模式下常驻、渲染"蓝屏页"，
-//	    等用户选择"继续尝试 / 重启"。
-//	不做：不起主 agent 那一整套记忆/蒸馏/归档/维护循环（那是主 agent 的职责，
-//	    安全模式要的是"最小可用、能显示状态、能承接用户选择"）。
 //
 // 系统提示词来自配置 `core.agent.safemode.trigger_prompt`（回退到
 // `core.agent.safemode.system_prompt`，再回退到内置文案）：安全模式 agent

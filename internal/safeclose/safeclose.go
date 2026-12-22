@@ -1,12 +1,6 @@
 // Package safeclose 提供**幂等**的 channel 关闭。
 //
-// ## 为什么需要它（本仓实测事故）
-//
-// 2026-10-17 真机 SIGTERM 实测崩溃：
-//
-//	panic: close of closed channel
-//	main.startHeartbeat.func3()  bootstrap.go:259
-//	main.main()                  main.go:293
+// ## 为什么需要它
 //
 // 根因：`startHeartbeat` 返回的 stop 是**裸的 `close(hbStop)`**，而它有
 // **两个调用点**（`main.go` 的 `defer` + `waitForShutdown` 的显式调用）
@@ -19,13 +13,6 @@
 // ## 为什么"前置检查"必须是**统一纪律**而不是逐处判断
 //
 // 全仓有 37 处 `close(chan)`。逐处人工判断"这里会不会被调两次"是**不可持续**的：
-//
-//	· 今天只被调一次，明天加一条错误路径就变成两次 —— 而那次改动看起来
-//	  与 close 无关，评审不会注意；
-//	· 并发场景下 `select { case <-ch: default: close(ch) }` **也不安全**
-//	  （两个 goroutine 可同时落到 default，然后都 close）；
-//	· 判断依据往往是"隐式的"（这个函数只在退出时调一次），这种隐式前提
-//	  正是未来修改最容易破坏的东西。
 //
 // ⇒ 所以本包把"幂等"做成**唯一入口**：只要调 close 就走 Safe，
 //
@@ -54,9 +41,7 @@ import "sync"
 //
 // ## 为什么用 sync.Once 而不是 `select { case <-ch: default: close(ch) }`
 //
-// select 写法在**并发**下不安全：两个 goroutine 都可能是"未关闭"，
-// 都落到 default，然后都执行 close ⇒ 第二次 panic。
-// （实测过这种形态：`healthcheck` 的 `Stop()` 就是用 select 判的，
+// select 写法在**并发**下不安全：两个 goroutine 都可能是"未关闭"，都落到 default，然后都执行 close ⇒ 第二次 panic。
 //
 //	单线程安全，但若将来 Stop 被并发调用就会炸。）
 //

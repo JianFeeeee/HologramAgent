@@ -164,17 +164,7 @@ func (t *TerminalSession) appendOutput(data []byte) {
 //	进程自己结束 → 是新闻，要告诉 agent
 //	我们主动关掉   → 是回声，绝不能再注入
 //
-// 旧实现只看 r.err / terminalRunning，而主动关闭恰好也会让两者成立
-// （Close 会 Kill 进程），于是 agent 在关闭终端后仍会收到
-// 「读取结束: read /dev/ptmx: input/output error」「进程已退出」，
-// 而此时 terminal_list 已是 0 个会话——这就是用户看到的
-// "关闭终端后反复注入过期状态"。
-// removeSession 从 sessions 表里摘掉一个终端（幂等）。
-//
-// 为什么单独成方法：readLoop 有三条退出路径（主动关闭 / 进程自己结束 /
-// 超时），三条都必须清表。散落着写 delete 容易漏——实测漏的就是
-// 「主动关闭」那条，后果是 cleanupLoop 每 30 秒把同一终端当成
-// "进程已退出"再上报一次，形成持续回声。
+// 为什么单独成方法：readLoop 有三条退出路径（主动关闭 / 进程自己结束 /超时），三条都必须清表。
 func (p *Plugin) removeSession(id string) {
 	p.mu.Lock()
 	delete(p.sessions, id)
@@ -269,7 +259,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	// agentcli 通道：终端生命周期/输出事件经它注入 agent（见本文件 InjectText* 调用）。
 	//
-	// ★ 不吞错误（2026-11-03）：注册失败时这条通道根本不存在，之后所有
+	// ★ 不吞错误：注册失败时这条通道根本不存在，之后所有
 	// InjectText("agentcli", ...) 都会投进虚空 —— 通知静默消失，日志里
 	// 一点痕迹都没有。宁可让插件启动失败，也不要静默降级。
 	if err := s.RegisterInputChannel("agentcli", sdk.ChannelDef{}); err != nil {
@@ -481,13 +471,8 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 }
 
 func (p *Plugin) Stop() error {
-	// 幂等：Stop 可能被多条路径调到（StopAndUnload 后再 StopAll、
-	// 停机与热重载交错）。close 一个已关闭的 channel 会 panic，
-	// 故用 Once 兜住。
-	// ★ 不能写成 p.stopOnce.Do(func(){ safeclose.Safe(&p.stopOnce, ...) })：
-	// sync.Once 不可重入 ⇒ 外层 Do 持锁、内层 Do 等同一把锁 ⇒ **自锁死锁**
-	// （实测：agentcli 测试 600s 超时，栈显示 sync.(*Once).Do 嵌套）。
-	// 正确做法：close 的守卫用**独立的** once。
+	// 幂等：Stop 可能被多条路径调到（StopAndUnload 后再 StopAll、停机与热重载交错）。
+	// close 一个已关闭的 channel 会 panic，故用 Once 兜住。
 	p.stopOnce.Do(func() {
 		safeclose.Safe(&p.stopChOnce, p.stopCh)
 		p.shutdown()
@@ -498,12 +483,7 @@ func (p *Plugin) Stop() error {
 func (p *Plugin) shutdown() {
 	// 必须**先**关掉活跃终端，再等 wg。
 	//
-	// 为什么顺序不能反：readLoop 自己也记在 p.wg 上，而它的退出条件
-	// 是「t.stopCh 收到信号」或「进程自行结束／超时」——它不监 p.stopCh。
-	// 旧实现在这里先 p.wg.Wait() 才 Close 终端：只要还有任何一个终端开着，
-	// readLoop 永远等不到 t.stopCh，wg.Wait() 就永返回不了。
-	// 后果是插件卸载 / 热重载（StopAndUnload / ReloadOne）与停机全挂在
-	// 这一步，且持有 registry 锁时就是全内核一起挂。
+	// 为什么顺序不能反：readLoop 自己也记在 p.wg 上，而它的退出条件是「t.stopCh 收到信号」或「进程自行结束／超时」——它不监 p.stopCh。
 	p.mu.Lock()
 	sessions := make([]*TerminalSession, 0, len(p.sessions))
 	for _, t := range p.sessions {
@@ -551,7 +531,7 @@ func (p *Plugin) handleCreate(s *sdk.PluginSDK, args map[string]interface{}) (in
 		cols = uint16(c)
 	}
 
-	// 通知模式：**默认不推送**（用户裁定 2026-11-03）。
+	// 通知模式：**默认不推送**。
 	//
 	//	「agentcli 没必要进行直接推送，因为本质它就类似人类开启的终端窗口」
 	//
@@ -632,8 +612,8 @@ func notifyModeString(w terminalWatch) string {
 
 // terminalGoneResult 是「终端已不存在」的**结构化**答复。
 //
-// 为什么不能只回一句文本（2026-11-03）：模型拿到普通失败会继续用同一个 id
-// 重试（实测 browser 插件同形态：连续 3 次失败仍用旧 id）。给出可执行的
+// 为什么不能只回一句文本：模型拿到普通失败会继续用同一个 id
+// 重试。给出可执行的
 // 下一步，它才会停下来重建。
 func (p *Plugin) terminalGoneResult(id string) map[string]interface{} {
 	return map[string]interface{}{
@@ -659,10 +639,7 @@ func (p *Plugin) handleWrite(s *sdk.PluginSDK, args map[string]interface{}) (int
 	input, _ := args["input"].(string)
 	key, _ := args["key"].(string)
 
-	// ★ input 与 key **可以同时提供**（2026-11-03 修复）。
-	//
-	// 旧实现是 `if key != "" { ... } else if input != "" { ... }` 的互斥结构：
-	// 同时传两者时 input 被**静默丢弃**，只发出 key。于是
+	// ★ input 与 key **可以同时提供**。
 	//
 	//	{"input":"ls","key":"enter"}   ⇒ 只发了 \r
 	//
@@ -1025,16 +1002,8 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 	defer safeclose.Safe(&t.doneOnce, t.done)
 
 	// 无论从哪个分支退出，都释放进程与 PTY。
-	//
-	// 旧实现只在「超时」和「进程退出」两个分支 delete(sessions) 后直接
-	// return：超时分支完全不碰 session，一个 sleep 999 超时后进程、PTY fd
-	// 与 reader 協程全数泄漏（readLoop 已经从 sessions 里删掉了，cleanupLoop
-	// 也再看不到它，没人能回收）。defer 保证「只要退出就释放」。
 	defer t.releaseResources()
 
-	// reader 协程独享这个读缓冲：结果随 readResult 携带，
-	// readLoop 不再从其中做 copy（见 reader 注释，那是对共享缓冲
-	// 的并发读写，-race 实测触发）。
 	buf := make([]byte, ReadBufSize)
 	pollInterval := 200 * time.Millisecond
 
@@ -1054,15 +1023,12 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 	defer emitTermState(s, t, false)
 	defer flushTermStream(s, t)
 
-	// ★ 不注入「终端已启动」通知（2026-10-25 移除）。
+	// ★ 不注入「终端已启动」通知。
 	//
 	// 理由：terminal_create 的**返回值本身**已经告知 agent 终端已建立，
 	// 且带 id/command/timeout/rows/cols/notify_mode —— 信息完整。
 	// 再用「用户输入」的形式注入一遍，等于同一条信息告知两次，
 	// 而每次注入都会唤醒**一整轮 LLM 推理**。
-	//
-	// 实测代价（WSL2 真机）：开一个终端 → 一轮推理；关一个 →
-	// 又一轮。agent 反复向用户解释"终端怎么又没了"，真正要做的活一件没做。
 	//
 	// 设计依据（本插件自己的 notify 参数）：什么该通知，本来就由 agent
 	// 在创建时通过 notify=exit/interval/buffer 指定。无条件旁路注入
@@ -1074,7 +1040,6 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 	t.lastFeedback = now
 	t.mu.Unlock()
 
-	// 硬上限：未读输出积累达到该值也通知一次（防大输出静默丢失），频率极低
 	hardNotifyBytes := 64 * 1024
 	hardNotifyInterval := 10 * time.Second
 	// 输出停止判定：超过该时长无新数据则视为输出停止
@@ -1090,7 +1055,7 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 		}
 
 		if t.IsExpired() {
-			// ★ 只记日志，**不注入**（2026-10-25 修正）。
+			// ★ 只记日志，**不注入**。
 			//
 			// 两条理由：
 			// ① 超时时长已在创建时由 terminal_create 的 timeout 字段告知，
@@ -1143,13 +1108,6 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 		select {
 		case <-t.stopCh:
 			// ★ 主动关闭：静默退出，且**必须清掉 sessions 条目**。
-			//
-			// 旧实现只 return 不删表。于是已关闭的终端仍留在 sessions 里，
-			// cleanupLoop 每 30s 扫到它时发现 !terminalRunning，
-			// 又注入一条「[终端 X 中的进程已退出]」——而 agent 早已
-			// 从 close 工具得到"已关闭"，terminal_list 也显示 0 个。
-			// 这就是"关闭终端后反复注入过期状态"的直接成因：
-			// 不是一次回声，而是**每 30 秒一次**的持续性回声。
 			p.removeSession(t.id)
 			return
 		case <-flushTicker.C:
@@ -1159,26 +1117,14 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 			if r.err != nil {
 				// 读取错误/EOF：只在**进程自己结束**时通知。
 				//
-				// ★ 主动关闭（close 工具 / 超时清理 / 插件停机）必须静默：
-				// 那条路径先关 stopCh → Kill 进程 → PTY 读端立刻返
-				// 「read /dev/ptmx: input/output error」。若这里照样注入，
-				// agent 会收到一条"读取结束"的**回声**——它对应的终端早已
-				// 从 sessions 里删掉，terminal_list 显示 0 个，但这条消息
-				// 仍会被当成新事件唤醒一轮推理（用户看到的就是
-				// "关闭终端后反复注入过期状态"）。
+				// ★ 主动关闭（close 工具 / 超时清理 / 插件停机）必须静默：那条路径先关 stopCh → Kill 进程 → PTY 读端立刻返「read /dev/ptmx: input/output error」。
 				//
 				// 判定标准用 closed/stopCh 而不是 r.err 的文本：错误文案随平台
 				// 与内核版本变化，靠匹配字符串判断"是不是正常关闭"必然腐烂。
 				if p.isClosing(t) || t.IsExpired() {
 					return // 主动关闭 / 超时清理：不注入
 				}
-				// ★ 不把 r.err 原文灌进 prompt（2026-10-25 修正）。
-				//
-				// 原来注入的是 `[终端 X 读取结束: read /dev/ptmx: input/output error]`。
-				// agent 会把它当成需要排查的技术问题，花好几轮去查
-				// /dev/ptmx 是否存在、devpts 挂载是否正常——虽然结论是对的
-				// （EIO 是 pty 主端关闭后 read 的正常返回），但这根本不该
-				// 成为 agent 的活，而且每一轮查询都在烧上下文。
+				// ★ 不把 r.err 原文灌进 prompt。
 				//
 				// 改为：给**结论**（进程已结束）而不是**机制**（什么 errno）。
 				// 原始错误只进日志，需要时人工看得到。
@@ -1263,7 +1209,7 @@ type readResult struct {
 // 读到的数据**随结果一起传**而不是复用外层共享的 buf：
 // reader 是唯一写 buf 的 goroutine，readLoop 又常在 reader 尚未
 // 写完下一段时就从 buf[:r.n] 做 copy——同一个 shared buf 被并发
-// 读写就是 data race（-race 实测触发）。改为每个结果自带切片后，
+// 读写就是 data race。改为每个结果自带切片后，
 // 读与拷贝天然隔离，不再共享可变状态。
 func (p *Plugin) reader(t *TerminalSession, buf []byte, ch chan<- readResult) {
 	for {
@@ -1294,9 +1240,6 @@ func (p *Plugin) cleanupLoop(s *sdk.PluginSDK) {
 		case <-p.stopCh:
 			return
 		case <-ticker.C:
-			// 先持锁筛选出待关闭的终终并移出 map，再在锁外逐个关闭。
-			// 旧实现在持锁期间 go func 调 term.Close()（内部会 Kill 进程并等
-			// <-t.done），临界区被拉长且与 TerminalSession 的退出路径交错。
 			var expired []*TerminalSession
 			p.mu.Lock()
 			for id, t := range p.sessions {

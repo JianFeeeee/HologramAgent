@@ -76,8 +76,7 @@ type Host interface {
 //
 // ★ 为什么知识库需要它：`knowledge_create` 的 media_digests 是**块引用**
 //
-//	（模型给的短前缀），媒体字节住在图记忆的块里。知识条目自带一份副本
-//	（CAS 淘汰不影响它），所以必须取一次原始字节。
+// （模型给的短前缀），媒体字节住在图记忆的块里。
 type MediaSource interface {
 	MediaBytes(ref string) (data []byte, mime string, ok bool, err error)
 }

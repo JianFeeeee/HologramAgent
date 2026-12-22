@@ -7,7 +7,6 @@ package ctx
 // 它们是**上下文本身的属性**：一条事件占多少 token、工具结果怎么配对成页。
 // 基座（`agent/overflow.go` 的超页数字）与类型（主 agent 的策略）都要用它们，
 // 而实现只该有一份 —— 两份必然漂移，且漂移的后果是"渲染剔了、统计没剔"
-// （实测：事件少 7 条、token 只降 10%，恢复预算 2/2 用尽）。
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
@@ -18,10 +17,6 @@ import (
 // ★ ToolResults 必须计入 —— v4 与 T10 的 prompt 峰值（17 万~40 万 token）
 // 几乎全部来自工具回灌，而 ContextEvent 里工具输出是**独立字段**，
 // 不算它的话水位会返回 0，超页该情形永远不触发。
-//
-// ★ 必须排除 InactivePages：段页式淘汰把某些工具页标成不可见，渲染时整页
-// 不出现。若统计仍按全量算，「渲染的少了、统计的没少」⇒ 页剔了水位却不动
-// ⇒ L4 空中断反复触发直到恢复预算耗尽。
 //
 // 判定口径：**统计视图必须等于渲染视图**。
 func EventTokens(e ContextEvent) int {

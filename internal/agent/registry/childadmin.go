@@ -2,12 +2,6 @@ package registry
 
 // childadmin.go —— **admin_child 三件套**的工具表生成（镜像 outputch 的设计）。
 //
-// ## 用户裁定（2026-11-18）
-//
-// > 「是内核提供一个全参数化的 adminchild（type，meta，action，arg）调用，
-// >    各个子 agent 注册各自的管理行为，并和 outputch 设计一样有 help 调用
-// >    与 skill 指导主 agent 如何使用」
-//
 // ## 与 outputch 的对应关系
 //
 //	output_send__{ch}        ↔  admin_child(type, action, meta, arg)
@@ -42,10 +36,6 @@ func ChildAdminTools() []ToolDef {
 	var out []ToolDef
 
 	// ① admin_child：**顶层只有四个参数**（type / action / meta / arg）。
-	//
-	// ★ 用户裁定（2026-11-18）："id / text / residual 以及某个动作要的任何键，
-	//   全在 arg 里"。此前 schema 里把它们摊在顶层，执行侧又跟着兜底收 ——
-	//   于是同一个动作有两种写法，参数合并顺序成了隐性约定。
 	actionEnum := []string{}
 	typeEnum := []string{}
 	var typeDocs []string

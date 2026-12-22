@@ -2,12 +2,11 @@ package agent
 
 // pluginvirtual.go —— 基座对**虚拟插件管理器**的取用面。
 //
-// ## 架构位置（用户裁定 2026-11-27）
+// ## 架构位置
 //
-//	真实 plghost（唯一物理事实）= kernelapi.FacPluginRegistry（stage-host 提供）
+//	真实 plghost（唯一物理事实）= kernelapi.FacPluginRegistry（plugin-host 提供）
 //	         ↓ 按 agentID 派生
 //	虚拟插件管理器（每实例一个，接口与 PluginHost 一致）
-//	         ↓
 //	基座 a.PluginHost() 返回**本实例**的那一个
 //
 // ## 为什么按 agentID 从设施取，而不是从父派生
@@ -20,9 +19,7 @@ package agent
 //
 // ## 为什么字段 `pluginReg` 消失了
 //
-// 它曾是装配期注入的裸句柄 ⇒ 每实例一份指向**同一个全局对象**，等于
-// "所有实例看见同一个世界"。装配期只能给根实例注入，子实例拿到 nil
-// （四处 `MountSurface(..., nil, ...)`）—— 那些 nil 就是这个设计缺陷的表征。
+// 它曾是装配期注入的裸句柄 ⇒ 每实例一份指向**同一个全局对象**，等于"所有实例看见同一个世界"。
 //
 // 现在改为**按 ID 现取**：不存在"谁注入了、谁忘了注入"的问题。
 //
@@ -75,11 +72,6 @@ func (a *Agent) pluginViewFor(agentID string, writable bool) kernelapi.PluginHos
 	if d, ok := impl.(virtualPluginDeriver); ok {
 		return d.VirtualPlugins(agentID, writable)
 	}
-	// 设施存在但没实现派生口（测试桩/旧实现）：退回裸读面。
-	//
-	// ★ 这不是"优雅降级"，是把"一个实例看见全部插件"的旧行为保留给**未装配
-	//   授权子系统的环境**（单测）。生产装配下 FacPluginRegistry 一定是
-	//   plugin.Registry，走上面的分支。
 	if h, ok := impl.(kernelapi.PluginHost); ok {
 		return h
 	}

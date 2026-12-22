@@ -2,19 +2,10 @@ package kernelapi
 
 // llmclient.go —— **LLM 设施**的对外契约（§3.2.1）。
 //
-// ## 归属（用户裁定）
+// ## 归属
 //
 // 重试、fallback、可用性标记、活动源选择、用量记账**永远在内核**。
 // 基座只描述「这一轮我要一个补全」，并收到**可分类的错误**。
-//
-// 改造前这些全在 `internal/agent/agent`（`callLLMWithFallback` 120 行 +
-// `chatStreamWithFallback` 110 行 + `streamWithFallback` 45 行 + 各类型的
-// 裸 `a.provider.Chat` 调用）：
-//
-//	· 同一套回退语义在四个地方各写一遍（主 / rt / spawn / resident）
-//	· 基座知道"有两个源"这件事 —— 而它本该只知道"我要一次补全"
-//	· `a.provider = fbProvider` 把活动源变成**基座字段**，
-//	  于是"现在到底在用哪个源"有两个来源（manager 的排序 + 那个字段）
 //
 // 现在：基座只持一个 `LLMClient` 句柄并转发。
 

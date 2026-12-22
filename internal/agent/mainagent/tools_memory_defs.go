@@ -1,13 +1,8 @@
 package mainagent
 
-// memoryToolDefs 声明**主 agent 私有**的记忆族工具（stablemem_recall / commit / introspect）。
+// memoryToolDefs 声明**主 agent 私有**的记忆族工具。
 //
 // ## 为什么声明在这里而不是 internal/memory
-//
-// 用户裁定（2026-11-19）：渲染归类型。`stablemem_*` 读的是**主 agent 的私有状态**
-// （它的图记忆 `*GraphDB` / 索引器），执行体也在这个包里（`toolcall.go`）——
-// 声明留在 `internal/memory` 等于「schema 在一个包、执行体在另一个包」，
-// 声明的门控与执行的可用性会各自漂移。
 //
 // ★ `internal/memory.Indexer.GetToolDefinitions()` 仍保留，但它的用途降级为
 //

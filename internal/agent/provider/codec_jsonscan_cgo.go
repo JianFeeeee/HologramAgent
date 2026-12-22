@@ -5,7 +5,7 @@ package provider
 // codec_jsonscan_cgo.go — ha_json_scan（C）的 cgo 桥接。
 //
 // ============================ 为什么桥接在非测试文件里 ============================
-// Go **不允许在 _test.go 里用 cgo**（实测：use of cgo in test ... not supported）。
+// Go **不允许在 _test.go 里用 cgo**。
 // 而 C 侧静态链接函数没有对应的 Go 声明就没法调用 ⇒ 桥接必须落在这里，
 // 由 （无自动守护，靠 review）（纯 Go 测试）来验证其语义。
 //
@@ -40,7 +40,7 @@ static int go_members_complete(const ha_json_members *m) {
 //   cgo 规则禁止「Go 指针指向的 Go 指针」。把 C 结构体声明成 Go 变量
 //   递给 C 时，若该变量因逃逸分析被堆分配，运行时无法证明它不含
 //   Go 指针 ⇒ 直接 panic
-//   （实测报 cgo argument has Go pointer to unpinned Go pointer）。
+//   （报 cgo argument has Go pointer to unpinned Go pointer）。
 //   正确做法是「只传裸指针 + 长度给 C，让 C 自己持有游标」——
 //   这也与库本身「零分配、调用方栈上持有」的设计一致。
 static int go_skip_strict(const char *s, size_t n) {
@@ -203,9 +203,7 @@ func cjsWalkMembers(s string) (inited bool, count int, complete bool) {
 //
 // ★ 为什么测试不能只调 ha_json_skip：skip 的语义是「跳过这里的一个值」，
 //
-//	它成功返回并不能证明「整串就是这一个值」。实测 `{"a":1}{"b":2}`
-//	在 skip 下成功，而 json.Valid=false —— 这正是两者职责的差别。
-//	内核协议层要的是严格语义，故这里显式做尾部校验。
+// 它成功返回并不能证明「整串就是这一个值」。
 func cjsSkipStrict(s string) bool {
 	p, n := cstr2(s)
 	return C.go_skip_strict(p, n) == 1

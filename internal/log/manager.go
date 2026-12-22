@@ -24,16 +24,8 @@ type Manager struct {
 	//
 	// ## 为什么必须等它
 	//
-	// 那个 goroutine 不受 done 控制：Stop() 只关 done、不中断它。于是
-	// `Stop()` 返回时压缩可能仍在写归档 —— 而调用方通常紧接着用**新的**
-	// Manager 接管同一目录（热重载、测试的两段式）。新实例的 Start 会立刻
-	// 跑 applyRetention，看见的是**半成品目录**：只压缩了一半的月归档，
-	// 于是按 n_months 删掉它们，剩下那些还没生成的归档一个都没有。
-	//
-	// 实测（CI 覆盖率门偶发红，本机连跑 15 次全绿）：
-	//
-	//	（曾在该处出现 FAIL 日志）
-	//	    ★ 本月的月归档被误删
+	// 那个 goroutine 不受 done 控制：Stop() 只关 done、不中断它。
+	// 于是`Stop()` 返回时压缩可能仍在写归档 —— 而调用方通常紧接着用**新的** Manager 接管同一目录（热重载、测试的两段式）。
 	//
 	// 判定标准本身只是在"压缩完成"这个前提下才成立，而 Stop 不保证那个前提。
 	wg sync.WaitGroup
@@ -47,8 +39,7 @@ func NewManager(logDir string, cfg ConfigProvider) *Manager {
 //
 // ## 为什么需要它（不是测试专用开关）
 //
-// 三个循环的**首次 tick 是「下一个周一 01:00 / 下月 1 日 02:00 / 次年 1 月 1 日
-// 03:00」**，不是「从现在起 24 小时」。实测（2026-11-15 周日 22:51 启动）：
+// 三个循环的**首次 tick 是「下一个周一 01:00 / 下月 1 日 02:00 / 次年 1 月 1 日03:00」**，不是「从现在起 24 小时」。
 //
 //	weekly  首次 tick = 2h 后
 //	monthly 首次 tick = **363h 后**（约 15 天）
@@ -68,7 +59,7 @@ func NewManager(logDir string, cfg ConfigProvider) *Manager {
 //	"yearly"       只跑 compressYearly
 //	"all"          三层依次全跑
 //
-// ## `all` 的固有语义（不是缺陷）
+// ## `all` 的固有语义
 //
 // 三层是**逐级收敛**的：裸日志→`week_`→`month_`→`year_`。跑完 `all` 之后
 // 任何足够老的东西都塌进 `year_<年>.tar.gz`，于是按周/按月的保留粒度对它
@@ -82,8 +73,7 @@ func (m *Manager) Start(ctx context.Context) {
 	//
 	// ## 为什么不能只在压缩 tick 之后清理
 	//
-	// 三个循环的首次 tick 是「下一个周一 01:00 / 下月 1 日 02:00 / 次年 1 月 1 日
-	// 03:00」，不是「从现在起 24 小时」。实测（2026-11-15 周日 22:51 启动）：
+	// 三个循环的首次 tick 是「下一个周一 01:00 / 下月 1 日 02:00 / 次年 1 月 1 日03:00」，不是「从现在起 24 小时」。
 	//
 	//	weekly  首次 tick = 2h 后
 	//	monthly 首次 tick = **363h 后**（约 15 天）
@@ -108,10 +98,6 @@ func (m *Manager) Start(ctx context.Context) {
 }
 
 // Stop 幂等（本仓 close 纪律：见 internal/safeclose）。
-//
-// 原先裸 `close(m.done)`：只在"单次停机"这一**隐式前提**下安全。
-// 一旦将来多一条调用路径（重载、热更新、defer + 显式），就会
-// `panic: close of closed channel` —— 而那种改动看起来与 close 无关。
 func (m *Manager) Stop() {
 	safeclose.Safe(&m.doneOnce, m.done)
 	// 等启动期的压缩/清理 goroutine 收尾（理由见 Manager.wg 的注释）。
@@ -173,17 +159,12 @@ func (m *Manager) runLoop(ctx context.Context, name string, tickInterval time.Du
 
 // applyRetention 执行一次归档清理。
 //
-// ## ★ 兜底值为什么必须是 n_months（2026-10-29 修正）
+// ## ★ 兜底值为什么必须是 n_months
 //
 // `core.log.retention` 是用 `regMeta` 登记的（只登记、不播种），而
 // `defDefault` 要求 `seeded[key]` 为真才回退 `ConfigDef.Default` ——
 // 所以 **GetString 返回的永远是这里传的兜底值**，registry 里写的
 // Default="n_months" 对实际行为没有任何作用。
-//
-// 此前这里写的是 "forever"，后果是：压缩照做、**永不清理**。
-// 生产实测 /home/hologramagent/log 涨到 590MB / 504 个文件。
-// 而本包另一处注释还写着"每天一个文件，从不自动清理" ——
-// 注释描述了 bug，代码却没修。
 //
 // 现在兜底与 registry 的 Default 对齐（n_months / 3），两边由
 // `internal/kernelmod/security` 的同型判定标准哲学钉住：默认值只允许有一处事实来源。

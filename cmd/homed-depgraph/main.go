@@ -1,9 +1,5 @@
 // homed-depgraph 产出内核模块的**启动依赖图制品**（设计 §2.5）。
 //
-// ## 用户的设计（原话）
-//
-// > 启动顺序是编译期间按照声明的依赖顺序生成的启动依赖图排列的
-//
 // 本工具就是那个"编译期生成器"：
 //
 //	① import 模块登记表（internal/kernelmod/all ⇒ 各模块 init 自注册）
@@ -53,7 +49,7 @@ func main() {
 	}
 	mods := kernelmod.Registered()
 
-	// ★★ SDK Facility 契约校验（2026-12-04）：公开 SDK 声明的每个设施名
+	// ★★ SDK Facility 契约校验：公开 SDK 声明的每个设施名
 	//   必须有内核模块 Provide，否则插件声明 requires_facilities 时
 	//   **静默永不启动**（本仓反复吃亏的形态）。与模块查账进同一份制品 hash。
 	{
@@ -69,10 +65,6 @@ func main() {
 		}
 	}
 
-	// ★★ 编译期查账：声明的设施必须真的 Provide（2026-12-04，用户裁定
-	//   「对账写进编译脚本，不要运行期 grep」）。缺一个 ⇒ 构建失败。
-	//   FacConfig 曾空了一整个重构周期、update/onnx 各有一个假声明，
-	//   全靠这道理查出来。
 	{
 		var bad []string
 		for _, m := range mods {

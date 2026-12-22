@@ -17,10 +17,7 @@ package sdk
 
 // callerAgentArgKey 是「本次调用的发起实例」的旁路键。
 //
-// ⚠️ 必须与 `internal/agent/kit` 的 `callerAgentArgKey` **逐字一致**：
-// 那里是**写入方**（内核执行链，`ExecuteToolCtx` 把它放进 args），
-// 这里是**读取方**。两侧不一致的症状是"过滤静默失效"——
-// 插件永远读到空串 ⇒ 按不裁剪处理 ⇒ 看起来一切正常。
+// ⚠️ 必须与 `internal/agent/kit` 的 `callerAgentArgKey` **逐字一致**：那里是**写入方**（内核执行链，`ExecuteToolCtx` 把它放进 args），这里是**读取方**。
 //
 // ★ 为什么不从 kit 导入：`kit` 依赖本包（它要 `sdk.ToolHandler`），
 // 反向导入会成环。复制一个私有约定常量是既有的做法

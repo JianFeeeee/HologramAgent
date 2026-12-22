@@ -4,10 +4,6 @@ package resident
 //
 // 背景与设计见 docs/zh/input-scheduler-design.md。
 //
-// M1 只做一件事：把原先「一个 425 行的 process() 大函数」拆成
-// **显式 step 游标 + ResidentFrame**。目的不是加能力，而是让「现场」变成数据——
-// 之后 M3 才能把帧存进 suspendStack 并在安全点恢复。
-//
 // 行为等价的判定标准：既有全部 agent 测试通过，且 R3/X3（见设计文档 §11）通过。
 //
 // 本文件**不引入**优先级、抢占、队列与并发；那些在 M2 起逐层加上。
@@ -80,10 +76,6 @@ func (m *M) newResidentFrame(input string, stageCtx *sdk.StageContext) *Resident
 
 // runTaskSteps 把一帧交给**类型注册的 loop**（基座不假设任何 loop 样式）。
 //
-// ## 用户裁定（2026-11-17）
-//
-// > 「基座标准骨架？基座不假设任何 agentloop 样式」
-//
 // 所以基座这里**没有任何**内置状态机：它只做一次转发。loop 由类型模块在
 // 装配点注册（`agent.Hooks.Loop`），未注册即装配错误（`agent.Hooks.Validate` 拦住）。
 //
@@ -103,15 +95,12 @@ func (m *M) RunTaskSteps(f *ResidentFrame) Outcome {
 //	base.SetHooks(agent.Hooks{Loop: agent.LoopStandard, …})
 //
 // ★ 为什么不作为基座默认：那会让"这个 agent 用哪种 loop"变成隐式事实
-//
-//	（rt 的异步 loop 就只能靠覆盖默认值来表达），而用户要求基座**不假设**
-//	任何样式。注册是显式的、可审计的。
 func RunTaskSteps(a *agent.Agent, f *ResidentFrame) Outcome {
 	m := Wrap(a)
 	// 步数上限只是防"转移缺失导致死循环"的护栏；正常任务远达不到。
 	const maxSteps = 1 << 20
 	for i := 0; i < maxSteps; i++ {
-		// ★ **驻留子不让位**（2026-11-25 实测缺陷修复）。
+		// ★ **驻留子不让位**。
 		//
 		// 本类型的策略是「高优先级入队 + **不挂起**」（driver.go:10 的注释、
 		// marks.go:5 的标记解释）。但这里曾从主 agent 抄来一段让位判断：
@@ -153,9 +142,6 @@ func RunTaskSteps(a *agent.Agent, f *ResidentFrame) Outcome {
 		case outcomeSuspended:
 			// ★ 本类型**没有** suspended 的语义（driver 遇到它会丢弃任务）。
 			//
-			// 保留这条透传就等于留一条"回复永远发不出去"的路径 —— 而它
-			// 曾经真实发生过（task.go 的让位分支 + 这里透传 ⇒ 任务被 Done 丢弃）。
-			//
 			// 现在改为**响亮失败**：某个 step 若产出 suspended，那是实现 bug，
 			// 必须报出来而不是静默丢任务。
 			f.Err = fmt.Errorf("resident: step 返回了 outcomeSuspended —— " +
@@ -167,8 +153,6 @@ func RunTaskSteps(a *agent.Agent, f *ResidentFrame) Outcome {
 	return outcomeFailed
 }
 
-// process 是保留给 processConsolidation 与测试的薄壳，返回与原实现相同的四元组。
-//
 // 注意：M3a 起**不再持 m.A.mu**——调度器是唯一执行者，而挂起不能持锁。
 func (m *M) process(input string, stageCtx *sdk.StageContext) (response string, toolsUsed []string, toolResults []ToolResultItem, err error) {
 	if m.A.LLM() == nil && m.A.LLMSources() == nil {
@@ -199,7 +183,7 @@ func (m *M) RunInputTask(evt *agentIO.InputEvent) (*ResidentFrame, Outcome) {
 	// interceptLoop 读它来决定“能不能取消”，因此必须是原子的。
 	defer m.sched.SetCritical(false)
 
-	// ★ 安全轮次边界（2026-10-31 收敛）。
+	// ★ 安全轮次边界。
 	//
 	// 一条输入 = 一个安全轮次。这里把**原始事实**交给 security，
 	// 由它自己解析档位、自己判定主体类别；本 agent 不参与任何策略判断。
@@ -214,7 +198,7 @@ func (m *M) RunInputTask(evt *agentIO.InputEvent) (*ResidentFrame, Outcome) {
 		defer round.End()
 	}
 
-	// ★ 内容审查（敏感词 / 注入迹象）接线（2026-11-02，用户裁定 B 档）。
+	// ★ 内容审查（敏感词 / 注入迹象）接线。
 	//
 	// 必须在 beginSecurityRound **之后**：敏感词来自插件声明的档位
 	// （SecurityProfile.SensitiveWords），而档位是 BeginRound 按 payload
@@ -249,7 +233,7 @@ func (m *M) RunInputTask(evt *agentIO.InputEvent) (*ResidentFrame, Outcome) {
 
 // rebaseFramePrefix 把被挂起任务的上下文现场「加载回中断任务之上」。
 //
-// 语义（用户明确）：
+// 语义：
 //   - 中断打断时，被挂起任务自到达以来累积的全部现场（含 toolcall）被保护；
 //   - 中断在上一个任务之前的**完整状态**上开始运行（所以中断看不到本任务的部分进展）；
 //   - 中断结束后，把被挂起任务与其现场加载回中断任务**之上**再继续——
@@ -359,9 +343,7 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 		// ★ 自循环输入的标签由**类型**解释：基座只把它交给该类型注册的
 		//   OverflowHandler（未注册 ⇒ 什么都不做，那是明确的策略）。
 		//
-		// 此前这里写着"按最后一条用户输入裁剪"—— 那是主 agent 的策略，
-		// 而基座不认识主 agent。现在：标签 → handler → 类型自己决定裁不裁、
-		// 用哪个 query 裁。
+		// 现在：标签 → handler → 类型自己决定裁不裁、用哪个 query 裁。
 		if h := m.A.Hooks().OverflowHandler; h != nil {
 			// Query 留空：相关性基准是**策略的知识**（主 agent 取"最后一条
 			// 用户输入"，别的类型可能不同），基座不替它推导。
@@ -373,10 +355,6 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 	// ★ 记忆整理（`_consolidation_` 通道）是**主 agent 的**记忆事务：
 	//   驻留子没有整理面（没有蒸馏器/索引器/冷文档）⇒ 这里没有这条路径。
 	//   真到了这条通道，它按普通任务处理（不特殊对待）。
-
-	// pendingMedia 让 describe_image / transcribe_audio / ocr_image 拿到本轮媒体的
-	// 原始 data/url，也是这三个工具是否出现在工具表里的开关。仅对用户直接上传成立
-	//（payload 里才有 data/url）；插件注入的是成品 block，取不到原始数据。
 
 	// 媒体先变成一等块（字节进块的 Data）。不存的后果是 rctx.ContextEvent.Input
 	// 只剩一句 alt 文本，base64 随 message 数组发给模型后就丢了。
@@ -393,15 +371,7 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 
 	// ★★ 空中断（kernel/overflow）：不做任何对话处理，只做语义相关性裁剪。
 	//
-	// 这是 contextoverflow 的**原始设计**（2026-10-25 按用户口径修正）：
-	// L4 中断本身不携带消息，唯一用途是把当前任务抢占下来，好在任务边界
-	// 做一次语义相关性裁剪。此前实现把它反过来了（先裁剪、再发一条
-	// 「已裁剪 N 条…」的通知），那等于把调度信号变成了回执。
-	//
-	// 因此这里：裁剪 → 结束本轮，**不进 LLM、不写上下文、不发回复**。
-	// 用 terminalSkipped（不是 terminalError）：这是正常完成，不是故障。
-	// 工具提醒/中断（terminal_watch、timer 等）不是用户发言：
-	// 以 system 角色注入 LLM，且不写入用户对话履历。
+	// 这是 contextoverflow 的**原始设计**：L4 中断本身不携带消息，唯一用途是把当前任务抢占下来，好在任务边界做一次语义相关性裁剪。
 	isInterrupt, _ := evt.Payload["interrupt"].(bool)
 	m.setInterruptInput(isInterrupt)
 	if isInterrupt {
@@ -421,7 +391,6 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 	m.InjectSourceContext(stageCtx, evt)
 
 	if m.A.RunStage(sdk.StageOnInput, stageCtx) {
-		// 插件在 OnInput 短路：本轮一个 LLM 都没跑，用量为零是如实的。
 		m.EmitResponse(evt, *stageCtx.Response, agentAPI.TokenUsage{})
 		return nil, terminalStageShortCircuit
 	}
@@ -444,9 +413,6 @@ func (m *M) prepareInputTask(evt *agentIO.InputEvent) (*ResidentFrame, taskTermi
 
 	// 裁剪与审计统一在 memoryPass 内（日志已带 trigger）。
 	m.PruneOnInput(evt, cleanInput)
-
-	// ★ 本轮 inputch 记账是**驻留子自己的**语义（它有处理表），
-	//   主 agent 没有这张表 —— 所以这里不做（归 resident 包的 Loop）。
 
 	if !isInterrupt {
 		m.ctx.Append(rctx.ContextEvent{
@@ -483,25 +449,12 @@ func (m *M) FinishInputTask(f *ResidentFrame, out Outcome) {
 
 	// ★ 这里**没有**"自动写 inputch 处理表"：那张表是驻留子自己的语义。
 	//   它由驻留子的 agentloop（`resident.Loop`）在轮次结束时自己写 ——
-	//   基座不认识"谁有处理表"（2026-11-19 删掉这里的具名调用）。
+	//   基座不认识"谁有处理表"。
 
 	elapsed := time.Since(f.StartedAt)
 	log.Printf("[agent] %s from %s → response (%dms, tools=%v)",
 		evt.Type, evt.Source, elapsed.Milliseconds(), f.ToolsUsed)
 
-	// 本轮捕获的媒体一起挂到这条事件上：用户上传的、插件注入的，以及模型调
-	// multimodal_see_picture / see_video 时经 SetToolBlocks 注入的。
-	// ★ 把插件声明落到事件上（2026-10-27）：`NoMemory` 只影响**计算层**
-	//（不向量化 / 不提关键词 / 不蒸馏）与**记忆视图**，而**归档照常** ——
-	// 这是 rctx.ContextEvent.NoMemory 的既有契约（见 context.go 的字段注释：
-	// coldcontext_query 的 Consume 已从 L2 删掉原文，回填事件必须能落回 L2，
-	// 否则三层都不在，内容被永久丢弃）。
-	//
-	// 此前这个位从来没被赋值：插件声明 InjectOptions.NoMemory=true（QQ 那句
-	// "来自「X」的私聊消息(message_id=…) 先用 qq_get_message 取正文…"），
-	// 经 payload.no_memory 合进 stageCtx.NoMemory 后，却只有
-	// emitMemoryCandidate 一处消费它 —— 于是这句样板每轮都进计算层。
-	//
 	// 声明来源：payload["no_memory"]（插件注入）或 ChannelDef.NoMemory（通道）。
 	turnEvt := rctx.ContextEvent{
 		Timestamp: time.Now(),
@@ -551,7 +504,6 @@ func (m *M) step(f *ResidentFrame) Outcome {
 	}
 }
 
-// stepPrepare 构建本轮任务的初始帧。
 func (m *M) stepPrepare(f *ResidentFrame) Outcome {
 	budget := m.ComputeTokenBudget()
 
@@ -560,8 +512,6 @@ func (m *M) stepPrepare(f *ResidentFrame) Outcome {
 	f.Tools = m.BuildToolDefs()
 
 	f.Msgs = m.BuildMessages(sysPrompt, f.Input, m.A.ContextTokenBudget(budget))
-	// ★ 插件声明的**本轮提示**（SDK InjectOptions.TurnHint）。
-	//
 	// 以**独立 system 消息**注入，绝不拼进用户消息正文：
 	//   · 用户说的话与"给模型的操作说明"必须可区分（也让审计能分辨来源）
 	//   · 拼进正文时模型常把说明当成人话的一部分，回复里会复述"我先调 xxx"
@@ -599,7 +549,7 @@ func (m *M) stepPrepare(f *ResidentFrame) Outcome {
 		f.Response = *f.StageCtx.Response
 		return outcomeDone
 	}
-	// 停止的第二个半边（用户明确的设计）：对**停止那一刻已排队**的消息，
+	// 停止的第二个半边：对**停止那一刻已排队**的消息，
 	// 依次在这里短路——不进 LLM、不执行工具，直接以一条说明收尾。
 	// 配额是停止时的快照，消费完即止；停止之后新到的输入不受影响。
 	if m.sched.ConsumeCancel() {
@@ -627,9 +577,6 @@ func (m *M) stepPrepare(f *ResidentFrame) Outcome {
 }
 
 // stepLLM 是轮次顶部与 LLM 调用。
-//
-// 取消（context.Canceled 且 agent 未退出）时**留在本 step 并 Turn++**——等价于
-// 原实现的 `continue`：重新排空中断、补占位、重新请求。抢占挂起将在 M3 从这里接管。
 func (m *M) stepLLM(f *ResidentFrame) Outcome {
 	// ★ 类型自己的**策略巡检**：每次发 LLM 请求**之前**问一次。
 	//
@@ -666,9 +613,6 @@ func (m *M) stepLLM(f *ResidentFrame) Outcome {
 	// 上游对这个约束是硬拒绝（HTTP 400），一句错误信息带不出任何定位信息，
 	// 而 f.Msgs 是**多条路径**拼出来的（prepare 重建、rebase 中断恢复、
 	// 批末 flush、占位补全），任何一条漏掉配对都表现为同一个 400。
-	//
-	// 实测（2026-11-04）：历史 context.json 已经干净（0 个 result 多于 call
-	// 的帧），但 A2A 新会话仍报 400 ⇒ 问题不在 L1 历史渲染，在 f.Msgs。
 	//
 	// 这里做的是**止损 + 定位**：把没有配对结果的 tool_calls 剔掉（连同
 	// 该 assistant 消息里其余仍有效的 call 一起重排），并记录被剔的是谁。
@@ -727,9 +671,7 @@ func (m *M) stepLLM(f *ResidentFrame) Outcome {
 			}
 			// 用户按下的「停止」：取消必须**终结本任务**，不是重跑。
 			//
-			// 默认行为（下面的 outcomeContinue 重跑本步）是给「被更高中断抢占」用的：
-			// 取消只是把现场交出去，稍后还要继续。而停止是用户明确的“不要了”，
-			// 重跑会让停止按钮看起来没反应（已实测：取消后又发了一次完整请求）。
+			// 默认行为（下面的 outcomeContinue 重跑本步）是给「被更高中断抢占」用的：取消只是把现场交出去，稍后还要继续。
 			if m.sched.TakeStop() {
 				log.Printf("[agent] stop: LLM cancelled, task terminated without retry")
 				if strings.TrimSpace(f.Response) == "" {
@@ -783,8 +725,6 @@ func (m *M) stepLLM(f *ResidentFrame) Outcome {
 	// 为何把累计也带上：要回答的是「这个会话花了多少、缓存省了多少」，
 	// 只有单次数字就得消费方自己一条条加。放在同一事件里，消费方无需另建状态。
 	m.A.UsageLedger().Record(resp.TokenUsage)
-	// 本轮任务内的合计（一个 ResidentFrame 可能多轮 LLM：工具回环）。
-	// 它与 kit.Ledger 的口径不同（本次请求 vs 会话累计），两者都要留。
 	f.TurnUsage.Add(resp.TokenUsage)
 
 	if resp.TokenUsage.Total > 0 {
@@ -822,9 +762,6 @@ func (m *M) stepLLM(f *ResidentFrame) Outcome {
 		chainPayload["usage_session"] = sessPayload
 	}
 
-	// ★ 必须放在分支**之前**：下一行的 len(ToolCalls)==0 会直接 return，
-	// 那条路径也要记下 reasoning（否则纯文本收尾轮的思维链丢失，而它同样
-	// 属于“带 tools 的请求历史”，DeepSeek 照样要它）。
 	f.TurnReasoning = resp.ReasoningContent
 
 	if len(resp.ToolCalls) == 0 {
@@ -907,12 +844,9 @@ func (m *M) stepToolBatch(f *ResidentFrame) Outcome {
 		f.CurResult = r.text
 		f.CurRaw = r.raw
 		f.ToolIdx = i
-		// ★ 必须先记录**调用**，再记结果（2026-11-04 生产故障修复）。
+		// ★ 必须先记录**调用**，再记结果。
 		//
-		// 此前的缺陷：并发路径只 append ToolResults，**从不调
-		// appendToolCallRecord** ⇒ 上下文里 ToolResults 多于 ToolCalls。
-		//
-		// 后果链（实测）：
+		// 后果链：
 		//   渲染时每个 tool result 都会产生一条 role="tool" 消息，
 		//   而与其配对的 assistant(tool_calls) 里没有这个 call_id
 		//   ⇒ 上游 400：An assistant message with 'tool_calls' must be
@@ -976,17 +910,7 @@ func (m *M) runOneTool(f *ResidentFrame, idx int) batchItemResult {
 	if f != nil && f.SceneDone {
 		turn = f.TurnScene
 	}
-	// ★ **唯一分岔点**（用户裁定 2026-11-19）。
-	//
-	// 本函数是并发批路径，此前它直调 `ExecuteToolCallOutcome`（那是
-	// "本类型私有族"的执行入口）⇒ 任何**不属于本类型**的工具都在那里撞上
-	// "不属于本类型私有工具"的兜底报错。
-	//
-	// 实测后果（真二进制）：`output_list_channels` / `llm_list_sources` /
-	// `secret_list` / `get_plugin_tools` 四个工具全部返回同一句"归属声明缺失"
-	// —— 而它们的归属本来就是内核。串行路径（stepToolExec）走的是
-	// `executeOrDelegateTool`，所以**两条路径的判定标准不一致**：
-	// 批路径能用的只有恰好落在私有 switch 里的那几个。
+	// ★ **唯一分岔点**。
 	//
 	// 现在两条路径都走这里：判定只有一处。
 	outcome := m.executeOrDelegateTool(tc, f.OutputChannel, turn.Keys)
@@ -1034,8 +958,6 @@ func (m *M) stepToolBegin(f *ResidentFrame) Outcome {
 		ensureBatchAssistant(f)
 		f.Msgs = append(f.Msgs, agentAPI.Message{Role: "tool", ToolCallID: tc.ID, Content: result})
 		// ★ 必须与 f.Msgs 同步落 context（见 appendToolResultRecord 的说明）。
-		// 漏掉这行的实测后果：qq_call_state 被权限策略拒绝后，rctx.ContextEvent 里
-		// 有 call 没有 result，每一轮都触发上游 400，直到发送前自检把它剔掉。
 		appendToolResultRecord(f, tc.ID, tc.Name, result)
 		f.ToolIdx++
 		return outcomeContinue
@@ -1052,9 +974,7 @@ func (m *M) stepToolBegin(f *ResidentFrame) Outcome {
 
 // denialResultText 返回「工具被插件拒绝」时交给模型的工具结果。
 //
-// 插件在 before_toolcall 里用 ctx.Response 写的是**拒绝理由**（为什么被拒、
-// 能不能重试）。此前这里一律丢成通用文案，模型看不到原因就会反复重试同一个
-// 调用——权限门精心写的"请不要重试"等于白写。有理由就用理由。
+// 插件在 before_toolcall 里用 ctx.Response 写的是**拒绝理由**（为什么被拒、能不能重试）。
 func denialResultText(ctx *sdk.StageContext, toolName string) string {
 	if ctx != nil && ctx.Response != nil {
 		if reason := strings.TrimSpace(*ctx.Response); reason != "" {
@@ -1076,7 +996,7 @@ func denialResultText(ctx *sdk.StageContext, toolName string) string {
 // ## 为什么要脱敏
 //
 // 参数由模型给出，正常是别名（sec_xxx），但插件工具可能被直接传明文
-// （实测：模型自己拼了一个 key 传进 enc_shell）。落盘后永久留存、
+// 。落盘后永久留存、
 // 且每轮被召回，所以必须过与 Input/Response 同一条闸。
 // 脱敏在 Append 内还会再走一次（scrubEventSecrets），这里是落 ToolCalls
 // 之前的第一道（因为 ToolCalls 是结构化的，Append 的文本闸看不到字段内部）。
@@ -1101,7 +1021,7 @@ func appendToolCallRecord(f *ResidentFrame, tc agentAPI.ToolCall) {
 
 // appendToolResultRecord 追加一条工具结果记录（与 appendToolCallRecord 成对）。
 //
-// ★ 为什么不变量必须由**每一次**调用 path 维护（2026-11-04 生产故障）
+// ★ 为什么不变量必须由**每一次**调用 path 维护
 //
 // task.go 顶部的注释写着「ToolCalls 与 ToolResults 通过 CallID 配对；
 // 两者都由 appendToolCallRecord 同步追加」。但"跳过执行"的三条提前返回
@@ -1115,11 +1035,6 @@ func appendToolCallRecord(f *ResidentFrame, tc agentAPI.ToolCall) {
 //	⇒ 渲染出 assistant(tool_calls=[c1,c2]) 但只有 c1 的结果
 //	⇒ 上游硬拒绝（HTTP 400）：insufficient tool messages following tool_calls
 //	⇒ 脏数据持久化进 context.json，之后**每一轮**都带着它
-//
-// 实测（qq 插件的来源权限策略拒绝了 qq_call_state）：
-//
-//	[42] tool_calls=[qq_call_state, output_send__qq]
-//	     tool_results=[output_send__qq]        ← call_state 的结果从未落盘
 //
 // 判定"被拒绝/被跳过"≠"没有结果"：拒绝原因本身就是结果，而且模型
 // 确实看到了它（f.Msgs 里那条 tool 消息）。落 context 的必须与发给模型的一致。
@@ -1137,7 +1052,7 @@ func appendToolResultRecord(f *ResidentFrame, callID, name, output string) {
 // stepToolExec 执行工具。**临界区**：见设计文档 §4.3。
 func (m *M) stepToolExec(f *ResidentFrame) Outcome {
 	// ★ 没有"场景"这一步（驻留子无场景记忆面）⇒ 工具执行不挂场景标签。
-	// ★ 流向（用户裁定 2026-11-19）：
+	// ★ 流向：
 	//   ① 类型**自己定义的工具** → 本类型自己执行（它持有记忆/文档/人格句柄）
 	//   ② 其余 → 基座 RunToolBatch → 内核执行设施（安全闸/并发/超时/脱敏/审查）
 	//   两条路的返回值形状一致（toolOutcome 带 Raw，BatchResult 带 Tool 声明），
@@ -1147,15 +1062,9 @@ func (m *M) stepToolExec(f *ResidentFrame) Outcome {
 	f.CurResult = result
 	f.CurRaw = outcome.Raw
 	f.ToolResults = append(f.ToolResults, ToolResultItem{CallID: f.CurTool.ID, Name: f.CurTool.Name, Output: result})
-	// ★ 工具输出可能含服务端回显的凭据（实测场景：enc_shell 跑 curl 拿 200，
-	// 响应体里带着上游 key 的完整值）。这一行以前原样打印。
 	m.A.Logf("tool %s result: %s", f.CurTool.Name,
 		m.A.ScrubForLog(result, "tool_result:"+f.CurTool.Name))
 
-	// Success 此前是**唯一**赋值点且硬编码 true ⇒ 该字段恒真、结构上不可能为
-	// false。工具失败是以 nil error + 错误**值**返回的，所以判定标准必须看返回值。
-	// ⚠️ kit.IsToolError 必须同时覆盖存量插件的两种失败约定与「成功不误判」，
-	// 否则升级会把存量插件的成功判成失败（见 （无自动守护，靠 review）。
 	toolCtxFor(f, f.ToolIdx).ToolResults = []sdk.ToolResult{{
 		CallID: f.CurTool.ID, Name: f.CurTool.Name, Plugin: f.CurToolPlugin,
 		Success: !kit.IsToolError(outcome.Raw), Result: outcome.Raw,
@@ -1171,9 +1080,6 @@ func (m *M) stepToolAfter(f *ResidentFrame) Outcome {
 
 	tctx := toolCtxFor(f, f.ToolIdx)
 	if len(tctx.ToolResults) > 0 {
-		// 此前是 `Result.(string)` 类型断言，而插件返回的多是 map ⇒ 断言几乎
-		// 恒失败，after_toolcall 阶段对结构化结果的改写**静默失效**。
-		// 改为：字符串就替换文本；结构化值则保留其原值并按契约渲染。
 		switch r := tctx.ToolResults[0].Result.(type) {
 		case string:
 			result = r
@@ -1196,14 +1102,7 @@ func (m *M) stepToolAfter(f *ResidentFrame) Outcome {
 
 	// 多模态工具结果：插件通过 SDK.SetToolBlocks 注入 image_url/audio_url block。
 	//
-	// 媒体不挂在 tool message 上，而是另起一条紧随其后的 user message——
-	// 这也是插件文案一直在说的「注入后续对话」。
-	// 为何不能挂 tool message：同一张图、同一模型、三轮实测——
-	//   图在 user message      → 3/3 读到
-	//   图在 tool message      → 0/3（模型答「没能读到这张图」）
-	//   tool 纯文本 + 后接 user → 3/3 读到
-	// tool message 那轮 prompt_tokens 反而更高（7967 vs 7089），base64 确实
-	// 进了上游，但 role=tool 上的多模态 content 数组不被当作可视内容。
+	// 媒体不挂在 tool message 上，而是另起一条紧随其后的 user message——这也是插件文案一直在说的「注入后续对话」。
 	//
 	// 主模型不支持该模态时更不能直接塞：网关会把 image_url 静默剥离后仍
 	// 返回 200，模型回答「我没有看到图片」而内核以为注入成功。改走回退链。
@@ -1251,8 +1150,6 @@ func (m *M) stepToolAfter(f *ResidentFrame) Outcome {
 		f.BatchAttachments = append(f.BatchAttachments, *mediaMsg)
 	}
 	// 召回同样延迟到批末：它是 system 消息，同样会断开 tool 配对。
-	// （语义与原先一致：同一批内多条召回仍是最后一条生效，因为
-	//  appendOrReplaceRecall 本就是替换而非累加。）
 	if recallText != "" {
 		f.BatchRecall = recallText
 	}
@@ -1336,7 +1233,7 @@ func buildToolContexts(f *ResidentFrame) {
 		// ★ **工具调用帧必须带来源标识**（comefrom）：
 		// 通道插件的权限门（before_toolcall）靠它区分"这是用户请求"还是
 		// "这是 agent 内部委派"。缺了它，驻留子的工具调用会被按**用户**
-		// 权限模型判定 ⇒ 合法工作全被拦（2026-10-16 现场实证，见 comefrom.go）。
+		// 权限模型判定 ⇒ 合法工作全被拦。
 		//
 		// 从 base 继承（StageCtx 已由 stageCtxFromInput 标过）；copyExtraMap
 		// 会把该键一并复制，这里只在因某种路径缺失时补一个**保守值**

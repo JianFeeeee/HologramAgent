@@ -37,10 +37,9 @@ type StaticEmbedder struct {
 	jieba     *gojieba.Jieba
 	stopWords map[string]bool
 
-	// words 是词向量表。**用 float32 存**：源文件（fastText 文本格式）本身就是 float32，
-	// 用 float64 存等于把 578 万……不，是 57.8 万词 × 300 维的常驻内存凭空翻倍
-	// （实测生产：float64 → 1.29GB，float32 → 0.65GB）。相似度计算仍在 float64 里累加，
-	// 精度不受影响。改回 float64 会被 实测确认。
+	// words 是词向量表。
+	// **用 float32 存**：源文件（fastText 文本格式）本身就是 float32，用 float64 存等于把 578 万……不，是 57.8 万词 × 300 维的常驻内存凭空翻倍。
+	// 相似度计算仍在 float64 里累加，精度不受影响。
 	words  map[string][]float32
 	dim    int
 	loaded bool
@@ -432,7 +431,7 @@ func (e *StaticEmbedder) VectorizeClean(text string) SparseVector {
 
 // EmbedTexts 是**批量**入口：一次输入 N 个句子，返回 N 个向量。
 //
-// ★ 为什么是批量而不是单发（用户裁定 2026-11-20）：内核侧退化成**无状态
+// ★ 为什么是批量而不是单发：内核侧退化成**无状态
 // call-reply** 之后，N 个句子的向量化是 N 个独立计算 —— 一次 call 拿到
 // 全部结果，调用方不再为每句话往返一次。索引一一对应，空串 ⇒ 空向量。
 //

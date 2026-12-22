@@ -2,8 +2,6 @@ package security
 
 // Runtime 是安全模块的**运行时对象**：横在 Core 与全部外部模块之间的边界。
 //
-// ## 形态（用户确认：显式代理）
-//
 // 业务模块看到的仍是它们熟悉的公共挂载点（IO / EventBus / 工具分发），
 // 但那些挂载点在装配时被换成了本 Runtime 产出的代理：
 //
@@ -69,20 +67,13 @@ type Runtime struct {
 
 	// scopesByAgent 是**每 agent 一个**策略执行视图（见 agentscope.go）。
 	//
-	// ★ 为何需要（2026-10-31 用户裁定）：每个 agent / 子 agent 一个实例，
+	// ★ 为何需要：每个 agent / 子 agent 一个实例，
 	// 因为轮次档位（sessionProfile）是**该 agent 独有**的状态。
 	// 放在 Runtime 单例上会让并发 agent 互相覆写（主 agent 的 guest
 	// 被驻留子的 owner 盖掉，或反之）。
 	//
-	// ★ 为何不把整个 Runtime 复制一份：`profiles` / `principals` / `scopes`
-	// 是**插件声明出来的注册表**，每个 agent 各持一份就会变成
-	// “插件往 A 声明了档位，B 看不见”—— 那是最难查的一类缺陷。
 	// 所以切分是「共享注册表 + per-agent 执行视图」。
 	// codec 是配置落盘加密执行者（独立域，与变量库不共用密钥派生）。
-	//
-	// ★ 2026-11-04（T3.2）：此前是包级单例 `globalCodec`（ConfigCodec()）。
-	// 那个单例绕开了内核统一挂载点，且让"哪个 codec 生效"取决于
-	// "最后谁调了 InitConfigCodec"。
 	//
 	// 现在它归 Runtime：config 模块从 ks.Security.Codec() 取，
 	// 与变量库（ks.Security.Store()）同源同生命周期。
@@ -96,8 +87,6 @@ type Runtime struct {
 	// ★ 为什么安全模块只读它：输出授权、子工具策略、长期档位都成了**同一条
 	//   记录**上的字段。安全模块不再自己维护三张表 ⇒ 清理点只剩一处
 	//   （记录消失），"同名重建继承上一代授权"这类残留从结构上不可能。
-	//
-	// nil = 未接入（裸 Runtime / 单测）⇒ fail-open，与改造前逐字一致。
 	agentIndex kernelapi.AgentIndex
 	// agentRegistry 是同一张表的**写面**（授权/子策略声明转写到它）。
 	agentRegistry kernelapi.AgentRegistry
@@ -137,19 +126,12 @@ func NewDisabledRuntime() *Runtime {
 	}
 }
 
-// ★ 2026-11-04：进程级单例 `runtime *Runtime` 已删除（用户裁定
-// 「所有共享数据统一挂载一个 kernel 提供的挂载点上暴露」）。
-//
 // 防火墙的产物现在是 `kstate.State.Security`：security 模块产出它，
 // 消费方（agent / plugin-host / llm）各自从注入面取：
 //
 //	AgentConfig.Security          → a.security
 //	plugin.Registry.SetSecurityRuntime
 //	ProviderManager.SetSecretStore（变量库）
-//
-// 原先的 `RuntimeGlobal()` / `SetRuntimeGlobal()` 是**公开**访问器，
-// 任何包都能绕开 ks 直接取 —— 那正是"两处各存一份、哪份权威取决于
-// 装配顺序"的来源。装配器内部的幂等缓存改为 kernelmod/security 私有变量。
 
 // Enabled 报告安全审查是否真的生效。
 func (r *Runtime) Enabled() bool { return r != nil && r.enabled && r.gate != nil }
@@ -253,8 +235,6 @@ func (r *Runtime) Scopes() *ScopeRegistry {
 }
 
 // DeclareTurnPolicy 是**插件声明轮次策略**的入口（SDK 转发到这里）。
-//
-// 语义：声明在**本轮之后**生效，到期自动回收（内核持有，不依赖插件存活）。
 func (r *Runtime) DeclareTurnPolicy(opts ScopeOptions) error {
 	if r == nil || r.scopes == nil {
 		return fmt.Errorf("security: security runtime is not initialized")
@@ -268,14 +248,11 @@ func (r *Runtime) DeclareTurnPolicy(opts ScopeOptions) error {
 //
 //	全局 deny → 作用域 deny → 全局 allow（非空则必须命中）→ 作用域 allow
 //
-// ## 与 per-agent 视图的关系（2026-10-31 用户裁定）
+// ## 与 per-agent 视图的关系
 //
 // 本函数用 `Runtime.active`（**进程级**）上的档位 —— 新代码不要依赖它。
 // 新调用方应走 `Runtime.ForAgent(id, isChild)` 拿 `*AgentScope`：
 // 那里的档位是**该 agent 独有**的，不会与其他 agent 串。
-//
-// 保留本函数是为了：独立工具（memgc 等，进程内只有一个执行体）、判定标准、
-// 以及尚未按 agent 切分的旧路径。
 func (r *Runtime) CheckTool(name string) Decision {
 	if r == nil {
 		return allowed()
@@ -287,9 +264,7 @@ func (r *Runtime) CheckTool(name string) Decision {
 //
 // `profileName` 为空 = 不使用档位（零影响）。
 //
-// ★ 为什么档位作参数、而不是读全局 `r.active`：
-// per-agent 视图必须传入**它自己的**档位（session 或 longtime）。
-// 若这里读 `r.active`，per-agent 视图就白做了 —— 那正是本轮要修的缺陷。
+// ★ 为什么档位作参数、而不是读全局 `r.active`：per-agent 视图必须传入**它自己的**档位（session 或 longtime）。
 func (r *Runtime) checkToolWithProfile(p Principal, profileName, name string) Decision {
 	if r == nil {
 		return allowed()
@@ -389,37 +364,23 @@ func (r *Runtime) Content() ContentPolicy {
 
 // effectiveContent 把作用域里追加的敏感词并进基础策略。
 //
-// ⚠️ 它读的是**进程级 active 档位**（`profilePolicy`）。这是旧路径，
-// 只适用于单执行体场景。多 agent 并发时必须用 effectiveContentFor(profileName)，
-// 否则会话档（session）声明的敏感词根本并不过来 —— 见下面的说明。
+// ⚠️ 它读的是**进程级 active 档位**（`profilePolicy`）。
 func (r *Runtime) effectiveContent() ContentPolicy {
 	return r.effectiveContentFor("")
 }
 
 // effectiveContentFor 按**指定档位**合并敏感词（per-agent 视图用）。
 //
-// ## 为什么必须拆出来（2026-11-02 实测）
-//
-// 2026-10-31 用户裁定「每个 agent 一个档位，分 sessionProfile 与
-// longtimeProfile」后，档位状态从进程级 `Runtime.active` 迁到了
-// `AgentScope`。工具策略同步改了（checkToolWithProfile 走
-// profilePolicyByName），**但内容审查没改** —— 它仍读 profilePolicy()。
+// ## 为什么必须拆出来
 //
 // 后果：插件在 session 档里声明的敏感词，永远并不进审查词表。
-// 而 ScanContent 本身又没有调用方，两个缺陷叠在一起，
-// 表现为"敏感词声明了完全没反应"，且没有任何报错。
-//
-// profileName 为空时退回旧行为（进程级 active），保持兼容。
 func (r *Runtime) effectiveContentFor(profileName string) ContentPolicy {
 	return r.effectiveContentForTool(profileName, "")
 }
 
 // effectiveContentForTool 按**指定档位 + 指定工具**合并敏感词。
 //
-// ## 为什么按工具再加一层（用户裁定 2026-11-03）
-//
-// > 「敏感词策略也应该是插件声明啊，每个插件声明自己轮次以及**自己工具**的
-// >   敏感词策略」
+// ## 为什么按工具再加一层
 //
 // 不同工具带回来的外部内容风险不同：web_fetch 拿的是网页正文（间接提示词
 // 注入的主入口），qq_get_message 拿的是聊天记录。插件最清楚自己每个工具的
@@ -443,7 +404,6 @@ func (r *Runtime) effectiveContentForTool(profileName, toolName string) ContentP
 	if ok && len(prof.SensitiveWords) > 0 {
 		p.SensitiveWords = append(append([]string{}, p.SensitiveWords...), prof.SensitiveWords...)
 	}
-	// 注入迹象：档位可为本轮显式开启（默认 false，理由见 Profile.DetectInjection）。
 	if ok && prof.DetectInjection {
 		p.DetectInjection = true
 	}
@@ -491,10 +451,7 @@ func (r *Runtime) ScanContentFor(ins Inspection, text, profileName string) ([]Fi
 // toolName 是该结果出自哪个工具：档位可以为它单独追加敏感词。
 // ScanContentForAgent 按**执行体身份**审查内容（工具结果路径的正路）。
 //
-// ## 为什么这是正路（2026-11-03，用户裁定）
-//
-// > 「敏感词策略也应该是插件声明啊，每个插件声明自己轮次以及自己工具的
-// >   敏感词策略」
+// ## 为什么这是正路
 //
 // 工具结果属于某个执行体，属于某一轮；但**调用方不该把轮次句柄搬过来**：
 //

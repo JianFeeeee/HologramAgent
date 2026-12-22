@@ -76,10 +76,7 @@ const (
 	//
 	// ## 为什么取消必须跨进程
 	//
-	// 内核超时到点后自己不再等（toolcall.go 用 select + time.After），但
-	// **插件侧的 handler 还在跑**：它不知道没人要这个结果了，会继续占着
-	// 连接/子进程/文件句柄直到自己跑完。旧实现里内核只能把该请求从 pending
-	// 表里删掉——结果被丢弃，成本照付。
+	// 内核超时到点后自己不再等（toolcall.go 用 select + time.After），但**插件侧的 handler 还在跑**：它不知道没人要这个结果了，会继续占着连接/子进程/文件句柄直到自己跑完。
 	//
 	// ## 为什么不能让插件作者改签名
 	//
@@ -124,7 +121,7 @@ const (
 	MethodOutputRegister = "output.register" // 3  CORE_REGISTER_OUTPUT_CH
 	MethodAPIRegister    = "api.register"    // 4  CORE_REGISTER_PLUGIN_API
 	MethodInputRegister  = "input.register"  // 46 CORE_REGISTER_INPUT_CH
-	// MethodProxyRegister 是**运行期反代声明**（2026-11-16 新增）。
+	// MethodProxyRegister 是**运行期反代声明**。
 	//
 	// ★ 为什么现在才有：设计上外部插件一直只能写 plugin.json 的 proxies，
 	// 运行期 RegisterProxy 对它们是个**空实现**（proc 协议没有这个方法）。
@@ -257,7 +254,7 @@ const (
 	MethodPluginMgrStart            = "plugin.mgrStart"            // 52
 	MethodPluginMgrIsRuntimeStopped = "plugin.mgrIsRuntimeStopped" // 53
 
-	// ---- 内核控制（重启/关机）：**登记留着，通道未实现**（2026-11-16 核实）----
+	// ---- 内核控制（重启/关机）：**登记留着，通道未实现**----
 	//
 	// ⚠️ 这两个常量**没有发送者，也没有接收者**：
 	//   · SDK 模板里 SetKernelControlAPI 出现 0 次
@@ -303,7 +300,7 @@ type HandshakeParams struct {
 	EvtRingSize int `json:"evt_ring_size,omitempty"`
 	// ArenaVersion 是共享内存 arena 的协议版本。
 	//
-	// ★ 破坏性变更必须靠它拦在**握手阶段**（2026-11-14）：
+	// ★ 破坏性变更必须靠它拦在**握手阶段**：
 	// 旧插件把 SharedRef.Offset 当真实偏移用，而新内核的 ref 只存分配表
 	// 下标 —— 旧插件会按错误地址读写共享内存，表现为**段错误**而不是报错。
 	// 段错误无法诊断（崩在插件进程里，内核只看到"进程没了"），
@@ -319,7 +316,7 @@ type HandshakeResult struct {
 	PID        int    `json:"pid"`
 	// ArenaVersion 是插件编译期绑定的 arena 协议版本。
 	//
-	// ★ 这是**内核侧**唯一能拦住旧插件的东西（2026-11-15）：
+	// ★ 这是**内核侧**唯一能拦住旧插件的东西：
 	// HandshakeParams 里那份 arena_version 只让插件校验内核，方向是反的。
 	// 旧插件不认识这个字段 ⇒ 回报 0。若不校验，新内核照旧接受它，而旧插件
 	// 会把 arena.alloc 的应答（{handle, inner_offset, ...}）反序列化进
@@ -334,7 +331,6 @@ type HandshakeResult struct {
 //
 // **注意：不含 StageContext 数据本身**——数据在共享段，此处只带定位信息。
 // 这是共享内存数据面的意义：并发改写同一份状态，而非各持副本
-// （副本模型实测 35.8~36.8% lost update，§8.4）。
 type StageInvokeParams struct {
 	Stage string `json:"stage"`
 	// Seq 是内核写入共享段后的世代号，插件读到的 seq 应 >= 此值。
@@ -427,9 +423,7 @@ const (
 // OutputInvokeParams：输出通道发送（原 go_invoke_output）。
 //
 // 与 C ABI 路径的关键差异：**可同步等待真实结果**。
-// C ABI 下因 cgo 不可嵌套，只能异步 fire-and-forget，导致 output_send
-// 永远返回成功（§9.4，现网 2 次消息发不出而模型以为成功）。
-// 进程模型下 RPC 天然可等应答，该缺陷从根上消失。
+// C ABI 下因 cgo 不可嵌套，只能异步 fire-and-forget，导致 output_send永远返回成功（§9.4，现网 2 次消息发不出而模型以为成功）。
 type OutputInvokeParams struct {
 	Channel string `json:"channel"`
 	// Frame 是调用帧：[0, ArgsLen) 是参数 JSON；[ArgsLen, Frame.Length) 是结果区。
@@ -458,7 +452,7 @@ type ArenaAllocParams struct {
 
 	// CallID 是**本块归属于哪次调用**（tool.invoke / cleaner.invoke 的 RPC id）。
 	//
-	// ## 为什么必须带它（2026-10-25）
+	// ## 为什么必须带它
 	//
 	// 扩容块是插件为“把大结果回给内核”而申请的。但调用可能已被内核取消：
 	// 插件静默退出、内核从未看到那个 ResultRef，于是这块**永远不会被归还**——
@@ -466,8 +460,6 @@ type ArenaAllocParams struct {
 	//
 	// 带上 CallID 后，内核就能在“取消超时”时把该调用名下的块全部强制回收，
 	// 而不需要信任对端会归还。
-	//
-	// 0 表示未归属（旧模板/直连调用）——此时退回旧行为：只能等插件自己归还。
 	CallID uint64 `json:"call_id,omitempty"`
 }
 

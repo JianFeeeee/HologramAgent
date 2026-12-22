@@ -1,11 +1,6 @@
 package mainagent
 
 // interrupt.go —— **主 agent 自己的**内核级中断产生原语（L4）。
-//
-// ★ 原先住在基座（`agent/kernelinterrupt.go` + `agent/interrupt_vectors.go`）。
-//   按 docs §0.3（agent 间是隔离实例，任何情况不允许共享），中断栈与
-//   中断产生归**用它的那个类型**：主 agent 这份在这里；驻留子有它自己的
-//   （resident 自己发 L4 的路径）；rt 没有四级阶梯，不需要它。
 
 import (
 	"fmt"

@@ -9,11 +9,7 @@ import (
 	"time"
 )
 
-// ──────────────────────────────────────────────
 // 场景的**涌现**：从交互流自己长出场面来
-//
-// 上一版场景是「声明/派生」的：要么调用方写 `scene="chan:qq"`，要么由通道机械
-// 派生。那不是涌现，那是给记忆贴标签，标签谁定、怎么定全靠人。
 //
 // 这里换成人的记忆那种机制：
 //
@@ -27,7 +23,6 @@ import (
 //   - 涌现：场景在重复中长出来（首次不建场景，见 minSceneEvidence）；
 //   - 强化与遗忘：场景每次重现强度 +1，记忆的挂载权重按重现次数与置信度累积，
 //     长期不用的按半衰期衰减——与人的记忆一样，不用就淡。
-// ──────────────────────────────────────────────
 
 // 特征权重。决定「哪些特征算同一个场面」：通道与对象是最强的同一性信号
 // （在 QQ 上、对老大），工具是行为信号，话题是软信号（同一场面的不同话题
@@ -80,12 +75,7 @@ func SituationEmpty(s Situation) bool { return len(s.Features) == 0 }
 
 // labelFeatureWeight 是参与**场景身份**的最低特征权重。
 //
-// 为什么设门槛：part（时段）权重只有 0.2，是场面里最弱的维度——
-// 「在 QQ 上」和「在 QQ 上且是早上」是同一个场面，时段不该把它切成两个。
-// 早期实现直接取 Label(2)，只有 chan 一个强特征时 part 必然挤进第二位，
-// 于是键名变成 auto:chan:qq+part:morning：既是「时段成了身份」，
-// 又让加权 Jaccard 把它当成另一个场面（实测：morning 场景吞掉 evening 指纹，
-// 共享 chan:qq 权重 1.0、并集含 part 0.2×2，相似度 1.0/1.4=0.714 > 0.5）。
+// 为什么设门槛：part（时段）权重只有 0.2，是场面里最弱的维度——「在 QQ 上」和「在 QQ 上且是早上」是同一个场面，时段不该把它切成两个。
 const labelFeatureWeight = 0.5
 
 // Label 用权重达标的主导特征给场景起个**可读名**（`chan:qq+tool:qq_get_message`）。
@@ -97,7 +87,6 @@ const labelFeatureWeight = 0.5
 //     建键路径漏掉这一步，库中就会并存 auto:chan:qq+part:morning 与
 //     auto:chan:qq_part:morning 两个键——key UNIQUE 拦不住（两个不同字符串），
 //     于是「有 features 却 0 条记忆」与「有记忆却不参与聚类」两个半死节点并存
-//     （生产实测 strength=270 / 6 features / 0 refs 对 strength=1 / 0 / 201）。
 func SituationLabel(s Situation, max int) string {
 	if max <= 0 {
 		max = 2
@@ -135,9 +124,6 @@ type emergentScene struct {
 }
 
 // similarity 是加权 Jaccard：共享特征的权重和 / 并集特征的权重和。
-//
-// 为什么加权：`chan:qq` 与 `topic:排班` 对「是不是同一个场面」的证据力差 2.5 倍，
-// 不加权会让一次偶然的话题重合把两个不同场面并成一个。
 func (a emergentScene) similarity(b emergentScene) float64 {
 	if len(a.Weights) == 0 || len(b.Weights) == 0 {
 		return 0
@@ -173,9 +159,7 @@ func situationSimilarity(sig Situation, sc emergentScene) float64 {
 
 // EnterScene 是本机制的主入口：给一轮交互的指纹找到（或长出）它的场景。
 //
-// 返回解析出的场景键与是否新建。调用方拿这个键去做两件事：
-//  1. 本轮写下的记忆自动挂到它上面（Triple.Scene）
-//  2. 本轮召回按它（以及相似场景）取回记忆
+// 返回解析出的场景键与是否新建。
 //
 // 「首次不建场景」的例外：指纹只出现一次时返回空键——一次性交互不该有场面，
 // 见 minSceneEvidence 的说明。
@@ -358,12 +342,6 @@ func (g *GraphDB) createSceneLocked(sig Situation) (string, error) {
 	}
 	// 场景成立后，**只清本指纹那个桶**的线索（它们已被这次长出吸收）。
 	//
-	// 曾经是 `DELETE FROM situation_evidence`（全表清），后果不是「多清一点」：
-	// 多通道共用一个库，qq 的场景一长出来，就把 mc / webui / cli 尚未攒够
-	// minSceneEvidence 的证据一并抹掉——它们的计数被反复清零，于是
-	// **永远**攒不到 2 次，场景永远长不出来。实测：6 个通道各来 3 次，
-	// 只长出 2 个场景。
-	//
 	// ★ 桶键是 SituationLabel(sig, 2) 本身，**不带 "auto:" 前缀**（见
 	// recordSituationEvidenceLocked）——base 是带前缀的场景键，两者不是一回事。
 	if _, err := tx.Exec(`DELETE FROM situation_evidence WHERE label = ?`, SituationLabel(sig, 2)); err != nil {
@@ -487,10 +465,7 @@ func (g *GraphDB) DecaySceneRefs(halfLife time.Duration, floor float64) (int, er
 
 // EnterSceneWithHint 同时走**主动声明**与**被动涌现**两条路。
 //
-// 主动路（declaredKeys 非空）：确保这些场景存在（不存在即建，不等第二次涌现
-// ——人明确说了"这是哪个场面"，就不该再等它自己涌现），强度 +1，并给它记下
-// 从**键自身**解析出的特征。声明路刻意**不吸收本轮整场指纹**：一旦吸收，它
-// 会在相似度上压过一切，被动聚类再也长不出更细的场面（见 EnsureScene）。
+// 主动路（declaredKeys 非空）：确保这些场景存在（不存在即建，不等第二次涌现——人明确说了"这是哪个场面"，就不该再等它自己涌现），强度 +1，并给它记下从**键自身**解析出的特征。
 //
 // 被动路（始终执行）：EnterScene 的聚类，指纹重复到 minSceneEvidence 次时
 // 自己长出场景。首次交互这里返回空，此时 Primary 落到声明场景兜底——
@@ -540,11 +515,6 @@ func (g *GraphDB) EnterSceneWithHint(sig Situation, declaredKeys []string) (Turn
 }
 
 // EnsureScene 让一个**声明出来的**场景存在（不存在则建），并给它记一次强度。
-//
-// 特征只从**键自身**解析（`chan:qq/peer:group_1` → {chan:qq, peer:group_1}），
-// 不吸收本轮的整轮指纹。这条边界很关键：声明场景若吸收整轮指纹，它会在相似度
-// 上压过一切，被动聚类再也长不出更细的场面（实测过，见 loadEmergentScenesLocked）。
-// 声明路的泛化靠层级键前缀，不需要靠学指纹。
 func (g *GraphDB) EnsureScene(key string) (bool, error) {
 	key = NormalizeSceneKey(key)
 	if key == "" {
@@ -585,9 +555,8 @@ func (g *GraphDB) EnsureScene(key string) (bool, error) {
 
 // FeaturesFromSceneKey 从场景键解析它自身蕴含的场面特征。
 //
-//	chan:qq                          → {chan:qq}
-//	chan:qq/peer:group_1027          → {chan:qq, peer:group_1027}
-//	老大2026-09-04_12:27_qq私聊图片   → {}（无 kind:value 结构，不猜）
+// chan:qq                          → {chan:qq}
+// chan:qq/peer:group_1027          → {chan:qq, peer:group_1027}
 //
 // 只有 `kind:value` 形态的层才算特征——猜不出结构的键宁可留空，
 // 也不要往特征空间里灌进会污染相似度的东西。
@@ -600,8 +569,6 @@ func FeaturesFromSceneKey(key string) []SituationFeature {
 			continue
 		}
 		kind, val := p[:i], p[i+1:]
-		// 白名单，不猜：`老大2026-09-04_12:27_qq私聊图片` 里的 `12:27` 也是
-		// `kind:value` 形态，放进特征空间就是往相似度里灌垃圾。
 		if !knownFeatureKinds[kind] {
 			continue
 		}

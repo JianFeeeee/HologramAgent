@@ -22,12 +22,9 @@ import (
 //	       └─ Host.endStage：最后离开者把共享段读回内核 StageContext + 压实 arena
 //
 // 关键性质：
-//   - **并发扇出保留**（§0.2 第 1 条：并发扇出是原始设计，不是缺陷）
+//   - **并发扇出保留**
 //   - **无副本**：全部插件 mmap 同一 memfd，在同一份状态上读改写，锁仲裁串行化临界区
 //   - **只读插件零写入**：脏字段集为空 → 不可能覆盖他人改写
-//
-// 对照今日 C ABI：每个插件拿到独立 JSON 副本，回传时无条件覆盖 10 个字段，
-// 实测 35.8~36.8% lost update（§8.4），现网量级百分之几脏数据进 LLM（§8.6）。
 
 // lockRegistry 持有当前进行中 stage 的锁，供插件的 stage.lock/unlock 路由。
 type lockRegistry struct {
@@ -41,14 +38,9 @@ func (r *lockRegistry) bind(l *stageLock) {
 	r.mu.Unlock()
 }
 
-// unbind 在协调器结束时摘除路由（2026-10-07 修）。
+// unbind 在协调器结束时摘除路由。
 //
 // ★ 为什么必须有：协调器结束时它就不该再被路由到。
-//
-//	旧实现只 bind 从不解绑，于是 locks.lock 永远指向**上一轮**的锁；
-//	那一轮若有插件异常退出（defer unlock 未执行），它的 held 会一直挂着，
-//	下一轮的 stage.lock 打过来就成了“重复申请”。
-//	生产实测：本机 homed 93 条 qq 报错就是这么来的。
 //
 // 条件 compare 只在仍指向该锁时才摘（防止把新一轮的绑定误清）。
 func (r *lockRegistry) unbind(l *stageLock) {

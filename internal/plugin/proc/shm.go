@@ -65,11 +65,6 @@ func (s Slice) IsUnset() bool { return s.Off == 0 && s.Len == 0 }
 
 // stageField 枚举 StageContext 的 16 个字段在共享段中的槽位。
 //
-// **字段级粒度是消除 lost update 的机制**：每个字段独立一个 Slice 描述符，
-// 只改 FinalText 的插件完全不触碰 ToolResults 的描述符，因此不存在
-// "只读插件把自己收到的旧快照写回、覆盖他人改写"的问题（对比今日副本模型
-// 实测 35.8~36.8% 丢失率，见 §8.4）。
-//
 // 字段内部的编码方式（原始字符串 vs JSON）不影响这一性质：
 // ToolCall.Arguments 是 map[string]interface{}、ToolResult.Result 是 interface{}，
 // 无法拆成定长结构，故以 JSON 存入 arena——工具结果中位数仅 93B（§2.5），
@@ -97,11 +92,7 @@ const (
 	fExtraOutputChannel
 	// fExtraBag 承载 Extra 里**具名 4 键之外的全部插件自建键**（JSON）。
 	//
-	// 背景（2026-10-12 权限失效修复）：qq 插件靠 ctx.Extra["qq_auth"] 把
-	// 身份绑到推理帧上（中断抢占/并发合并场景下全局身份不可靠，见该插件
-	// README「身份必须绑帧」）。但此前的桥只透传 4 个具名键，插件自建键
-	// 在 stage 之间静默丢失 → before_toolcall 永远回落到可变全局身份 →
-	// 绑帧（以及建立在它之上的权限门）在 proc 插件下整体失效。
+	// 背景：qq 插件靠 ctx.Extra["qq_auth"] 把身份绑到推理帧上（中断抢占/并发合并场景下全局身份不可靠，见该插件README「身份必须绑帧」）。
 	//
 	// bag 把 Extra 恢复成「任意键跨进程/跨 stage 存活」的原语义。值以 JSON
 	// 往返：插件侧拿到 map[string]interface{}（数字统一 float64），不能

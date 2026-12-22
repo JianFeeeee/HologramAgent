@@ -2,15 +2,11 @@ package security
 
 // kernelapi_adapter.go —— 把 security 的实现面适配成 `internal/kernelapi` 的接口。
 //
-// ## 为什么需要它（用户裁定 2026-11-17）
-//
-// > 「注意解耦的目的是让其他模块在不 import 实现的前提下通过 import 接口进行调用」
+// ## 为什么需要它
 //
 // agent 是内核模块，但它**不该 import security 实现包**：那样它就被绑死在
 // 安全模块的内部形状上（Store / Runtime / AgentScope / Round / Patterns 一堆
 // 具体类型）。用户还强调：
-//
-// > 「安全模块是强制的透明层」
 //
 // ⇒ 透明层意味着消费方**看不见它**：既不该看到它是否装配，也不该看到它的
 // 内部类型。所以 agent 只经 `kernelapi.SecurityGate` 调用，由本文件把

@@ -8,21 +8,13 @@ package agent
 //	toolParallelSafe   工具能否并发（读声明，不猜）
 //	CheckPath          路径闸（受保护目录的读写判定标准）
 //	CheckNetwork       网络闸
-//
-// ★ 这里曾经声明过一个 `ToolHost` 接口 + `ToolHost()` 访问器，零消费者：
-//   执行链现在收的是 `agentAPI.AgentHandle`（叶子契约，方法集显式）。
-//   留一个没人用的接口只会让人以为"某处还按它调用"。已删（2026-11-30）。
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi/model"
 )
 
-// ★ 基座的 `ToolHost` 接口与 `ToolHost()` 访问器已删（2026-11-30）。
-//
-// 它们曾经是"执行设施向基座索取能力"的形状（`Execute` 收 `any` 再断言）。
-// 现在执行链收的是 `agentAPI.AgentHandle`（叶子契约，显式方法集），
-// 而 device 从不问宿主"你的阶段管道/IO 是什么"—— 那些它自己持有。
+// 现在执行链收的是 `agentAPI.AgentHandle`（叶子契约，显式方法集），而 device 从不问宿主"你的阶段管道/IO 是什么"—— 那些它自己持有。
 //
 // 留着一个零消费者的接口，只会让人以为"某处还按它调用"。
 

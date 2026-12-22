@@ -11,16 +11,9 @@ import (
 
 // 中心向量在库里的持久化。
 //
-// 为什么必须持久化（而不是每次查询现算）
-// ----------------------------------------
-// ① 现算要扫全库所有块向量：O(n·d)。实测 260 块 × 512 维成本可忽略，
-//    但生产库是 1277 块、上万块时会变成每次查询的固定开销。
-// ② 更要紧的是**稳定性**：现算的结果依赖"查询那一刻的块集合"，
-//    库一变，同一个查询的相似度就变 —— 那会让"上周的召回结果"
-//    不可复现，而召回结果是要进 benchmark 的。
+// 为什么必须持久化（而不是每次查询现算）① 现算要扫全库所有块向量：O(n·d)。
 //
 // 失效条件（写进表里一起存）
-// ----------------------------
 //  维度变（换 provider）        → 均值的定义域变了
 //  块数变（新增/删除块）        → 均值随样本变，但**不是所有变化都要重算**
 //  指纹变（换 embedding 空间）  → 同上
@@ -48,10 +41,6 @@ type centroidMeta struct {
 }
 
 // centroidRebuildRatio 是触发重建的块数相对变化率。
-//
-// 20% 的依据：中心是分布的估计，10% 以内的变化对方向影响可忽略；
-// 而过于敏感会让相似度随每次写入漂移（那比不校正更糟 ——
-// 不可复现的召回无法用于回归测试）。
 const centroidRebuildRatio = 0.20
 
 // ddlCentroid 是中心向量的表与索引。
@@ -94,14 +83,7 @@ func (g *GraphDB) SaveCentroid(c *Centroid, fingerprint string) error {
 		Fingerprint: fingerprint,
 		Dim:         c.Dim,
 		BlockCount:  g.countBlocksLocked(),
-		// ★ 语义定死：VectoredCount = **参与统计的向量数**（c.Count），
-		// 不是「库里当时的块数」。
-		//
-		// 理由：失效判定要回答的问题是「这个中心还能不能代表当前库的
-		// 分布」，而中心是 c.Count 个向量的均值。比较的基准必须是
-		// 同一批向量 —— 拿「库当时的块数」会出现两种错法：
-		//   库里有无向量的块（维度不匹配/指纹不同被跳过）→ 两者不等 → 误判失效
-		//   库当时为空 → 基准为 0 → 除零
+		// 理由：失效判定要回答的问题是「这个中心还能不能代表当前库的分布」，而中心是 c.Count 个向量的均值。
 		VectoredCount: c.Count,
 		MeanLength:    stats.MeanLength,
 		Anomalous:     stats.Anomalous,
@@ -170,11 +152,7 @@ func (g *GraphDB) LoadCentroid(fingerprint string, queryDim int) (*Centroid, boo
 	}
 	// 库里的带向量块数 vs 建中心时的样本数 → 相对变化率
 	//
-	// 两侧不完全相等是正常的（召回时会跳过维度/指纹不匹配的块），
-	// 所以判定标准是「变化率超过 20%」而不是「不相等」。
-	// 20% 的依据：中心是分布的估计，10% 以内的变化对方向影响可忽略；
-	// 而过于敏感会让相似度随每次写入漂移 —— 那比不校正更糟，
-	// 因为不可复现的召回无法用于回归测试。
+	// 两侧不完全相等是正常的（召回时会跳过维度/指纹不匹配的块），所以判定标准是「变化率超过 20%」而不是「不相等」。
 	curVectored := g.countVectoredBlocksLocked()
 	if vecCount <= 0 {
 		// 没有统计过任何向量：这不是一个可用的中心。
@@ -188,17 +166,10 @@ func (g *GraphDB) LoadCentroid(fingerprint string, queryDim int) (*Centroid, boo
 		delta = -delta
 	}
 	if delta > centroidRebuildRatio {
-		// ★ 过期就**就地重建**（2026-10-27 现场）：此前这里只打印一行然后
-		//   `return nil, false, nil`，而重建入口只存在于三个 CLI 工具里。
-		//   结果：库里的带向量块数一旦越过 20% 线（实测 1391 → 1877），
-		//   该库就永远处于"过期"状态 —— 每轮召回都读同一个旧 samples、
-		//   每次都判过期、每次都不重建，中心化校正永久关闭，且日志每轮刷一行。
+		// 结果：库里的带向量块数一旦越过 20% 线，该库就永远处于"过期"状态 —— 每轮召回都读同一个旧 samples、每次都判过期、每次都不重建，中心化校正永久关闭，且日志每轮刷一行。
 		log.Printf("[graph] centroid stale: samples %d -> store %d (change %.0f%% > %.0f%%)",
 			vecCount, curVectored, delta*100, centroidRebuildRatio*100)
-		// ★ 重建必须**离开锁之后**做（2026-10-27 实测踩坑）：
-		//   本函数全程持有 g.mu.RLock，而 RebuildCentroid/SaveCentroid 需要写锁
-		//   ⇒ 就地重建必然自死锁（internal/memory 的测试 180s 超时，真机召回挂住）。
-		//   所以这里只登记一次异步重建，本轮照旧返回"不用校正"。
+		// ★ 重建必须**离开锁之后**做：本函数全程持有 g.mu.RLock，而 RebuildCentroid/SaveCentroid 需要写锁⇒ 就地重建必然自死锁（internal/memory 的测试 180s 超时，真机召回挂住）。
 		g.scheduleCentroidRebuild(fingerprint)
 		return nil, false, nil
 	}
@@ -316,8 +287,6 @@ func (g *GraphDB) RebuildCentroid(fingerprint string) (*Centroid, bool, error) {
 // 为什么异步 + 节流：
 //   - 同步重建会与调用方的读锁冲突（见 LoadCentroid 里的注释）；
 //   - 中心过期是**常态**（块数持续增长），每次召回都重建会把召回拖到秒级。
-//
-// 召回失败方向是安全的：本轮拿不到中心 ⇒ 不做中心化校正，只是分数未去主轴。
 var (
 	centroidRebuildMu   sync.Mutex
 	centroidRebuiltAt   = map[string]time.Time{}
@@ -334,7 +303,6 @@ func (g *GraphDB) scheduleCentroidRebuild(fingerprint string) {
 	centroidRebuildMu.Unlock()
 
 	go func(fp string) {
-		// 等本轮召回把读锁放掉（LoadCentroid 用 defer 解锁）。
 		time.Sleep(2 * time.Second)
 		c, anomalous, err := g.RebuildCentroid(fp)
 		if err != nil {

@@ -82,11 +82,7 @@ func deviceOutputCaps(caps []string, kind string) agentIO.OutputCapability {
 //
 // 入站与出站**同名**：两者指的是同一台设备，分成两个名字只会让模型与授权表更难对。
 //
-// 为什么不能直接用 id：通道名会被内核拼进 LLM 的**函数名**（`output_send__<通道名>`），
-// 上游规范是 `^[a-zA-Z0-9_-]{1,64}$`；而设备 id 是**外部输入**（设备自己声明），
-// 可能含空格/非 ASCII/超长。违规的后果不是"这个工具不能用"，而是**整条请求被 400 拒绝** ——
-// 实测把生产打挂：`Invalid 'tools[299].function.name'`，网关 auto tier 全链条失败，
-// 内核只能报"所有 provider 都失败"，表现成"整个 agent 不说话了"。
+// 为什么不能直接用 id：通道名会被内核拼进 LLM 的**函数名**（`output_send__<通道名>`），上游规范是 `^[a-zA-Z0-9_-]{1,64}$`；而设备 id 是**外部输入**（设备自己声明），可能含空格/非 ASCII/超长。
 //
 // 派生规则（确定性，同一 id 永远同名）：
 //  1. 保留 [A-Za-z0-9_-]，其它字符折成 '-'；折叠后为空则用 "dev"
@@ -149,9 +145,6 @@ const (
 // 一台设备 = 一对**同名**通道 `device-<id>`：入站（设备上报 → agent）与出站
 // （agent → 设备）。用**同步回调**而不是 ChangeChan（后者是 select+default，
 // 缓冲满会丢事件；丢一次就留下死通道或漏注册）。
-//
-// 抽成方法而不是内联在 Start 里：测试要能走**同一条**接线，
-// 否则测试自己塞 handler，Start 忘了接线也照样绿。
 func (p *Plugin) wireDeviceChannels() {
 	p.registry.SetPresenceHandler(
 		func(meta DeviceMeta) {

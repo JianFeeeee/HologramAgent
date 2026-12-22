@@ -223,12 +223,6 @@ func main() {
 		// ★ -chat 是一次性问答，会立刻走到上面的 return 并触发
 		// defer stopDeviceBridge()，桥的生命周期只有几百毫秒。
 		//
-		// 后果：设备来不及完成 hello→bind 登记就已断开，服务端列表里永远
-		// 看不到它（实测：`device bridge active` 打印了、bind_ack 也收到了，
-		// 但 /api/v1/device/online 始终为空）。
-		// 这不是桥的错 —— 用裸客户端把 hello/bind 发完并保持连接，同一实例
-		// 上设备立刻出现在列表里（已验证）。
-		//
 		// 等待 bind 确认（或短暂超时）再退出：既让登记完成，也不把一次性
 		// 命令拖长。bind 失败要明说，而不是静默丢掉设备。
 		waitDeviceBind(3 * time.Second)
@@ -408,7 +402,6 @@ loop:
 
 // streamRender 累积 token 级 delta 帧并增量重绘当前行。
 // 聚合帧（reasoning/tool_call/response）到达时清空累积状态（该轮已结束）。
-// 旧服务器不发 delta，此结构始终为空，行为与原来完全一致。
 type streamRender struct {
 	reasoning strings.Builder
 	content   strings.Builder
@@ -498,7 +491,7 @@ func renderPlain(rl respLine, raw string) string {
 	case "system":
 		// 内核级状态（目前只有 plugin_crashed）。
 		//
-		// 为何要接（2026-10-13 协议审计）：该事件一直在发，而 CLI 是唯一
+		// 为何要接：该事件一直在发，而 CLI 是唯一
 		// 完全接不到的客户端 —— 插件炸了终端里毫无提示，只能去翻 journal。
 		if rl.Event == "plugin_crashed" {
 			return "[系统] 插件 " + rl.Plugin + " 异常退出，内核正在重启它"

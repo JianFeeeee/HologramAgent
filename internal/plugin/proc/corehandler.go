@@ -11,9 +11,7 @@ import (
 
 // coreHandler 把插件发来的 RPC 调用路由到内核 PluginSDK。
 //
-// 这是 cabi/loader.go 那 51 个 case 体的**整块平移**（§3.2）：
-// 参数解析、调用、错误处理逻辑不变，只把「整数 method id + 三个 C 字符串槽」
-// 换成「method 名 + 结构化 JSON 参数」。语义不变，回归风险最小。
+// 这是 cabi/loader.go 那 51 个 case 体的**整块平移**（§3.2）：参数解析、调用、错误处理逻辑不变，只把「整数 method id + 三个 C 字符串槽」换成「method 名 + 结构化 JSON 参数」。
 //
 // 平移带来的直接改善：
 //   - 参数不再挤进 s1/s2/s3 + i1/i2 五个固定槽（C ABI 的形状约束）
@@ -33,8 +31,6 @@ type coreHandler struct {
 	// 并在插件退出时 ReclaimOwner 回收残留槽。
 	owner uint32
 
-	// process 是本插件的子进程句柄，用于按 CallID 找到对应的在途调用
-	// （插件申请扩容块时要把块登记到那次调用名下。
 	process *Process
 
 	// locks 是 host.locks 的引用，供 stage.lock/unlock 路由。
@@ -270,17 +266,13 @@ type injectParams struct {
 	// SecurityProfile 选择本插件声明的**命名安全限式**（如 "qq.guest"）。
 	//
 	// ★ 漏了它等于「插件声明了档位、注入时带了、内核从没收到」——
-	//   策略静默不生效，且没有任何报错（2026-10-30 审计发现，已修）。
+	//   策略静默不生效，且没有任何报错。
 	SecurityProfile string `json:"security_profile,omitempty"`
 }
 
 // injectMediaParams 是带媒体注入/工具块注入的参数。
 //
-// blocks 优先经共享内存传递（BlocksRef）。旧的注释说“data URL 已是 base64
-// 文本、再套一层二进制不会更小，所以走 JSON”——那只算了体积，漏了两件更重要
-// 的事：① 内联时整份 base64 要在 RPC 报文里再编码/再拷贝一遍（一张本地生图
-// 可达数 MB），② 内容本体不在共享段里，插件回调就无法就地改写，只能各自
-// 持一份拷贝。共享内存的意义是后者。
+// blocks 优先经共享内存传递（BlocksRef）。
 //
 // 没有 BlocksRef 时（直连 RPC 测试、arena 不可用）回退内联 Blocks。
 type injectMediaParams struct {
@@ -303,7 +295,7 @@ type injectMediaParams struct {
 //
 // 为什么要有这个转换：pubSdkInjectOpts 接收 injectParams，而媒体路径用的是
 // injectMediaParams（多 Blocks/BlocksRef）。与其让 pubSdkInjectOpts 收两个类型
-// 或改签名成 8 个裸参数（那正是本次修掉的缺陷形态），不如显式降一次。
+// 或改签名成 8 个裸参数，不如显式降一次。
 func (p injectMediaParams) asInjectParams() injectParams {
 	return injectParams{
 		Source: p.Source, Channel: p.Channel, Text: p.Text,
@@ -319,13 +311,6 @@ func (p injectMediaParams) asInjectParams() injectParams {
 // 单独提一个转换函数是为了让「默认值」只有一个出处：零值即记入记忆 + 不裁剪，
 // 与旧三参数注入等价。
 // ★ 签名接收整个 injectParams 而**不是逐个字段**：
-//
-// 曾经的形态是 `pubSdkInjectOpts(noMemory, policy, recallPolicy, cleanerName, priority)`
-// —— 于是新增 InjectOptions 字段时，这个转换函数**不会**提醒任何人去接，
-// 实际漏了 ScenePolicy 与 SecurityProfile（后者正是 QQ owner/guest 档位的通路）。
-//
-// 现在：`injectParams` 与 `pubsdk.InjectOptions` 字段一一对应，
-// 新增字段时编译器会在这里提示"未使用/缺字段"，而不是静默丢失。
 func pubSdkInjectOpts(p injectParams) pubsdk.InjectOptions {
 	return pubsdk.InjectOptions{
 		NoMemory:        p.NoMemory,
@@ -419,7 +404,6 @@ func errUnavailable(what string) error {
 }
 
 // cleanerProxy 把进程内函数式 Cleaner 恢复成内核侧透明代理。
-// RPC 失败时返回原文：清洗是计算层优化，不能因插件暂时离线而丢失内容。
 func (h *coreHandler) cleanerProxy(scope, name string, enabled bool) (func(string) string, error) {
 	if !enabled {
 		return nil, nil
@@ -503,8 +487,6 @@ func (h *coreHandler) arenaAlloc(size uint32, callID uint64) (SharedRef, error) 
 		return SharedRef{}, err
 	}
 	if callID != 0 {
-		// 登记到**那次调用**名下（不是另立一张表）：取消超时时由那次调用
-		// 的收尾逻辑强制回收，见 Process.abandon / call.takeBlocks。
 		if c := h.process.CallByID(callID); c != nil {
 			c.trackBlock(ref)
 		}
@@ -557,7 +539,7 @@ func (h *coreHandler) toolRegister(params json.RawMessage) (interface{}, error) 
 //
 // **与 C ABI 路径的本质差异**：这里不做「快照 → 副本 → 写回」。
 // StageContext 的数据在共享段，插件直接在同一份状态上读改写，
-// 由锁仲裁串行化——消除了副本模型的 lost update（§8.4 实测 35.8~36.8%）。
+// 由锁仲裁串行化——消除了副本模型的 lost update。
 func (h *coreHandler) stageRegister(params json.RawMessage) (interface{}, error) {
 	var p struct {
 		Stage string `json:"stage"`
@@ -607,15 +589,7 @@ func (h *coreHandler) outputRegister(params json.RawMessage) (interface{}, error
 	}
 	// ★ 整体传 p.Def（只把函数型的 Cleaner 换成代理），**不要手写字段白名单**。
 	//
-	// 这里曾写成 `pubsdk.ChannelDef{NoMemory: p.Def.NoMemory, Cleaner: cleaner}` ——
-	// 一个字段白名单，于是 `Realtime` / `ContextPolicy` / `RecallPolicy` /
-	// `ScenePolicy` **全部静默丢失**。表现（2026-10-30 外部插件 e2e 实测）：
-	// 插件声明 `ChannelDef{Realtime:true}` 的 outputch，到内核侧
-	// `OutputCapabilities()` 只有 `[text]`，没有 CapRT ⇒ AssignRealtime 被拒
-	// ⇒ 作者以为"我声明了 rt"却怎么也划不上，且没有任何报错指向这里。
-	//
-	// 输入侧（corehandler_register.go）本来就是正确写法，同一件事故意写成两种，
-	// 所以只修了一半也看不出来。现在两侧同构。
+	// 现在两侧同构。
 	def := p.Def
 	def.Cleaner = cleaner
 	return nil, h.sdk.RegisterOutputChannel(channel, p.Caps, p.Desc, def,

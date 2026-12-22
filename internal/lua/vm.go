@@ -625,10 +625,8 @@ var bundledAdapterNames = []string{
 
 // writeBundledAdapters 把内嵌适配器落到 DataDir/adapters。
 //
-// ★ 原本是 `if 文件已存在 { continue }` —— 后果是「修了适配器 → 升级二进制
-//
 //	→ 已部署实例上的文件不更新」。这正是仓库 openai.lua 缺 stream_index
-//	透传、而生产早有（2026-08-26 15:46 手工补上，比入库早 32 分钟）却长期
+//	透传、而生产早有却长期
 //	没人发现的机制性原因。
 //
 // 现在的判定标准（按内容，不按存在）：
@@ -636,14 +634,14 @@ var bundledAdapterNames = []string{
 //	文件不存在                        ⇒ 写
 //	有历史清单且盘上 == 上次内嵌       ⇒ 用新的覆盖（只是没跟上新版本）
 //	有历史清单但盘上 != 上次内嵌       ⇒ 不动（用户改过，静默覆盖等于丢修改）
-//	无历史清单（首跑/从旧版本升级）    ⇒ 不动，只补缺失的文件
+//	无历史清单    ⇒ 不动，只补缺失的文件
 //
 // "上次内嵌的版本"记在 DataDir/adapters/.bundled（`<name>\t<sha256>`）。
 //
 // ⚠️ 代价：升级到本版本的**那一次**，已部署实例上的适配器不会更新
 //
-//	（没有历史清单可比）。从第二次升级起自动生效。要立刻生效就删掉
-//	DataDir/adapters 让内核重新解包。
+// （没有历史清单可比）。
+// 从第二次升级起自动生效。
 //
 // adapterVersion 从适配器源码里取 `adapter.version = "x"`（取不到返回 "?"）。
 //
@@ -691,21 +689,6 @@ func (v *VM) writeBundledAdapters() error {
 		dstPath := filepath.Join(v.dir, name+".lua")
 
 		// ── 盘上已有：比对 hash ──
-		//
-		// ## 这里为什么不再用「清单里的 prevHash」判断
-		//
-		// 旧实现拿上次清单做基线，认为「onDisk == prevHash ⇒ 没人动过 ⇒ 可覆盖」。
-		// 但清单只存 hash，而「内置旧版本的 hash」与「用户改过的 hash」
-		// 在清单里长得一模一样 —— 于是：
-		//
-		//	记了盘上那份当新基线 ⇒ 下次 onDisk == prevHash
-		//	  ⇒ 被误判成「没跟上新版本」⇒ 覆盖掉用户改动
-		//	保留分支又因为末尾无条件 cur[name]=sum 把基线改回内置 hash
-		//	  ⇒ **永久**停在旧版，日志只说「保留用户版本」，看不出是卡住
-		//
-		// 本机实测 8 个适配器中招（落后 3000~6500 字节，缺用量归一化、
-		// 流式 tool_calls 等修复）。既然没法从文件本身区分这两种来路，
-		// 就**不猜**：默认一律不动（off），要动就由用户显式开 auto。
 		if old, rerr := os.ReadFile(dstPath); rerr == nil {
 			onDisk := sha256Hex(old)
 			switch {
@@ -713,7 +696,6 @@ func (v *VM) writeBundledAdapters() error {
 				// 与内置一致，无需动作
 			case mode == "auto":
 				// 显式允许：备份后覆盖。
-				// 备份失败就不覆盖 —— 宁可保留旧版，也不能无声丢用户的改动。
 				bak := dstPath + ".bak-" + onDisk[:8]
 				if werr := os.WriteFile(bak, old, 0644); werr != nil {
 					fmt.Printf("[lua] WARNING: adapter %s 与内置版不一致，但备份到 %s 失败（%v）；"+
@@ -747,9 +729,6 @@ func (v *VM) writeBundledAdapters() error {
 
 	// ★ off 模式的告警必须**可操作**。
 	//
-	// 教训（2026-10-26 + 2026-11-11）：这里曾经只打一句「保留用户版本」，
-	// 结果 8 个适配器落后内置版几个月都没人发现，而症状是「模型不听话」
-	// 「工具调不动」这种完全指不到适配器的地方。
 	// 所以告警要给出：数量、落后在哪个版本、以及一条能直接跑的命令。
 	if len(drifted) > 0 {
 		names := make([]string, 0, len(drifted))
@@ -775,11 +754,6 @@ func (v *VM) writeBundledAdapters() error {
 }
 
 func (v *VM) manifestPath() string { return filepath.Join(v.dir, ".bundled") }
-
-// 注：原先还有一个 readBundledManifest（读上次清单做 prevHash 比对）。
-// 2026-11-11 重设计后不再需要它：现在的判断只看「盘上 hash 与内置 hash 是否相等」，
-// 不依赖历史基线（那套基线无法区分「内置旧版」与「用户改过」，
-// 正是导致 8 个适配器永久卡住的根源）。清单现在只作为**可读的状态快照**保留。
 
 func (v *VM) writeBundledManifest(m map[string]string) error {
 	var sb strings.Builder

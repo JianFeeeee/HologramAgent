@@ -8,13 +8,7 @@ package registry
 //	工具组   allowed_tools   / add_tools   / deny_tools
 //	输出     allowed_outputs
 //
-// # 为什么必须集中在这里（2026-11-27，§7.1 的根因之一）
-//
-// 不这么做时的实测形态：
-//
-//	allowed_tools / deny_tools      有写入方（resident/rt/agenttype）
-//	allowed_outputs                 有写入方
-//	add_tools / *Plugins 四个字段   **零写入方**
+// # 为什么必须集中在这里
 //
 // 三种创建路径（驻留子 / rt / 插件类型）各自手抄这几个键，各抄一份就各漏一份。
 // 于是 `add_tools:["cmd_*"]` 在记录表里恒为空，渲染与判定都看不到它。

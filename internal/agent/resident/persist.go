@@ -1,18 +1,6 @@
 package resident
 
-// 驻留子的**存活登记表**持久化（2026-11-17）。
-//
-// ## 缺陷：重启后驻留子全部消失，且连"曾经有哪些"都不知道
-//
-// 驻留子的状态原本有三层，重启时**三层全丢**：
-//
-//	① 登记表（m.A.Children()）      只在内存         ⇒ 重启后父不知道有过哪些子
-//	② temp 图记忆（graph.db）   落盘但停机被删    ⇒ 记忆没了
-//	③ 普通上下文（context.json）从不落盘         ⇒ 对话现场没了
-//
-// 用户的判断：「驻留式子 agent 没有持久化导致每次重启都会丢失，这是一个比较
-// 严重的问题」。确实：一个"长期派驻"的 agent 每次重启都从零复活，
-// 那"驻留"二字就不成立 —— 用户挂了一晚上的子醒来什么都不记得。
+// 驻留子的**存活登记表**持久化。
 //
 // ## 本文件负责 ①：登记表
 //
@@ -27,11 +15,6 @@ package resident
 // 重建 = 用同样的参数再调一次 SpawnResident。参数是创建那一刻父的决定
 // （任务提示词、划入的 inputch、授权范围、工具白名单），那才是需要跨重启
 // 保住的东西。运行态可以重算，父的决定不能重算。
-//
-// ## 2026-11-18 上移：登记表改为**实例层**统一持久化
-//
-// 原先这里自己维护 `<data>/residents/registry.json`（只认识驻留子），
-// 而 `RestoreResidents` **零调用方** —— 重启后驻留子全丢。
 //
 // 现在创建参数落在 `registry` 的实例表（`<data>/agents/instances.json`），
 // 由 agent.InstanceManager 统一负责（软重启与进程重启共用同一份快照）。
@@ -201,7 +184,7 @@ func (rc *residentChild) toAdminArg() map[string]interface{} {
 	if rc.preferredProvider != "" {
 		arg["preferred_provider"] = rc.preferredProvider
 	}
-	// ★ 白/黑名单的事实源在 device 的授权表（2026-12-07），不在 AgentConfig。
+	// ★ 白/黑名单的事实源在 device 的授权表，不在 AgentConfig。
 	//   重建时 registry.Instantiate 会从本 arg 快照里的 allowed_tools/deny_tools
 	//   重新声明，所以这里无需回写。
 	return arg
@@ -209,9 +192,7 @@ func (rc *residentChild) toAdminArg() map[string]interface{} {
 
 // RestoreResidents 按登记表重建驻留子（进程启动时调用一次）。
 //
-// 返回成功重建的数量。**逐个失败不中断**：一个子建不起来（temp 路径不可写、
-// 划入的 inputch 已被别的子占着）不该阻止其余子恢复 —— 那会把一次局部故障
-// 放大成"全部驻留子都没了"。
+// 返回成功重建的数量。
 //
 // ★ 为什么由调用方显式调、而不塞进 Agent.Start()：
 // 重建要在插件就绪之后（inputch 得先存在）。Agent.Start() 的时机由
@@ -227,12 +208,9 @@ func (m *M) RestoreResidents() int {
 	return n
 }
 
-// migrateLegacyResidentRegistry 把旧登记表搬进实例表（一次性）。
-//
 // ★ 为什么保留这段：线上已有部署的 <data>/residents/registry.json 里存着
 //
-//	用户的驻留子定义。直接换格式会让它们"突然全部消失"—— 与本次要修的
-//	缺陷同形，只是成因不同。
+// 用户的驻留子定义。
 func migrateLegacyResidentRegistry(dataDir string, im *agent.InstanceManager) {
 	if dataDir == "" || im == nil {
 		return
@@ -265,10 +243,7 @@ func migrateLegacyResidentRegistry(dataDir string, im *agent.InstanceManager) {
 	log.Printf("[resident] 已把 %d 条旧登记表迁入实例表 instances.json", len(recs))
 }
 
-// QuarantineLegacyResidentDirs 把**无法确定归属**的 residents 子目录挪到
-// `<data>/residents/_legacy/`。
-//
-// ## 为什么需要（2026-11-17 实测）
+// ## 为什么需要
 //
 // 生产 `<data>/residents/` 里有 3 个历史残留目录（10-16 与 11-04 建的），
 // 它们的进程早就不在、登记表里也没有它们 —— 是崩溃/被杀留下的孤儿。

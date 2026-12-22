@@ -2,7 +2,7 @@ package agent
 
 // kernel_family_register.go —— **内核族工具**在基座登记（声明 + 归属 + 执行体齐全）。
 //
-// # 判准（用户 2026-11-27）
+// # 判准
 //
 //	「凡是非类型私有工具，都应该由基座呈现为公共工具表（差异化的）」
 //
@@ -11,8 +11,6 @@ package agent
 //	声明     KernelToolDefs / SecretToolDefs / registry.Tool.Properties
 //	归属     registry.Tool.Owner = "" ⇒ "core"
 //	执行体   registry.Tool.Handle ⇒ 直接调本实例的方法
-//
-// # 此前错在哪（真实缺陷）
 //
 // 内核族的登记曾住在 `mainagent/tools_kernel_family.go`，并且用
 // `OwnershipOnly + DeclaredOnly` 把一个**完整工具**拆成"只有归属"和
@@ -25,11 +23,6 @@ package agent
 // 齐全的唯一一张表。拆开的后果是执行走了一条**平行的前缀路由**
 // （`toolroute.Dispatch` + `BuiltinToolHandlers`），而那条路由的族处理器
 // 只有一个类型注册过（`SetBuiltinTools` 全仓 1 个调用者）。
-//
-// 真内核对照实测（2026-11-27）：
-//
-//	[main:main]   tool llm_list_sources result: 可用 LLM 源:
-//	[resident:r1] tool llm_list_sources result: Tool ... does not exist or is not registered
 //
 // 同一个内核工具，父能执行子不能 —— 而按"父子对内核唯一的区别是父被默认
 // 拉起"，这不该发生。

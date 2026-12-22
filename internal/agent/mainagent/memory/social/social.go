@@ -41,12 +41,7 @@ func (s *SocialStore) GetPerson(name string) (*PersonProfile, error) {
 	}
 
 	// 查找指定 person 的 ID
-	// ★ 按**名字**匹配，不按 ID（2026-10-04）
-	//
-	// 旧实现：先找出 personID（e.ID），再用 `r.SourceID == personID` 匹配关系。
-	// ★★ 块侧这不再成立：e.ID 是「本次召回内的序号」（int64），
-	//   而 Relation.SourceID 是**块 ID**（blk_ent_<hash>）——
-	//   两个不同 ID 空间，永远匹配不上。
+	// ★ 按**名字**匹配，不按 ID
 	//
 	//   而「张三的特质」这个语义本来就与 ID 无关，只关乎名字。
 	//   ★ 用 ID 匹配还有个隐患：同一个人可能有两个块
@@ -135,16 +130,7 @@ func (s *SocialStore) GetTrait(name, trait string) (string, bool) {
 		return "", false
 	}
 
-	// ★ 按名字匹配，不按 ID（2026-10-04）
-	//
-	// 旧实现找 personID 再用 `r.SourceID == personID` 过滤。
-	// ★★ 块侧不成立：e.ID 是召回内的序号（int64），
-	//   Relation.SourceID 是块 ID（字符串）—— 两个 ID 空间，永不匹配。
-	//
-	//   症状极具迷惑性：第 17 行 `return r.SourceName` 在
-	//   「SourceID != personID」时**无条件**执行，于是 GetTrait 返回
-	//   **人物自己的名字**当特质值（判定标准里是 got "张三" 而非空串）——
-	//   看不出是 ID 空间错配，只像是数据错了。
+	// ★ 按名字匹配，不按 ID
 	wantRel := traitPrefix + trait
 	for _, r := range result.Relations {
 		if r.RelationType != wantRel {
@@ -208,10 +194,6 @@ func (s *SocialStore) GetRelations(name string) ([]SocialRelation, error) {
 	// ★ 按名字匹配，不按 ID —— 见 GetTrait 的说明：
 	//   Entity.ID 是召回内序号，Relation.SourceID/TargetID 是块 ID，
 	//   两个 ID 空间，按 ID 匹配永远为假。
-	//
-	// ★ 顺带修掉的隐患：旧实现找不到 personID 就 return nil（空列表），
-	//   而「人不在库里」与「人存在但没有关系」是两件事 ——
-	//   前者是错误，后者是事实。空列表让调用方无从区分。
 	var relations []SocialRelation
 	for _, r := range result.Relations {
 		if strings.HasPrefix(r.RelationType, traitPrefix) {
@@ -289,29 +271,18 @@ func (s *SocialStore) ListPersons() ([]string, error) {
 		return nil, fmt.Errorf("social store not available")
 	}
 
-	// ★★★ 改从**图结构**推断人物（2026-10-04）
-	//
-	// 旧实现靠 `e.Type == "person"` 筛选。块侧没有 type：
-	//   Triple.SubjectType / ObjectType 只写旧 entities.type，
-	//   memory_blocks 里**没有任何类型列**。
+	// ★★★ 改从**图结构**推断人物
 	//
 	// ★ 而「谁是人物」在社交图里本来就是**结构可判定的**：
 	//
 	//	人物 = 社交关系（非 trait 关系）的任一端点
 	//	     ∪ trait 关系的**源**（特质挂在主体上，trait:性格→开朗）
 	//
-	//   这不是权宜之计 —— 它比 type 更可靠：type 是写的时候声明的
-	//   （调用方可能不声明、可能声明错），而结构是数据本身的性质。
-	//   旧实现里「AddRelation 加了人但没 SubjectType」就会漏掉那个人。
+	// 这不是权宜之计 —— 它比 type 更可靠：type 是写的时候声明的（调用方可能不声明、可能声明错），而结构是数据本身的性质。
 	//
 	// ★ 保留一个回退：若图里一条边都没有（纯空库），
 	//   返回空列表而不是全部 —— 那才是「没有人物」。
-	// ★ 改走 RecentRelations（2026-10-08 修 130ms）
-	//
-	// 原实现用 Recall(nil, nil, 1, "")，而那条 full-recall 路径为了填
-	// result.Entities 会加载**全部块（含稠密向量）**。生产实测：
-	//
-	//	Recall 全程 130ms：实体 3266 个、关系 30 条
+	// ★ 改走 RecentRelations
 	//
 	// 即为了 30 条关系白付了 3266 个块的向量反序列化。而本函数只看
 	// result.Relations。改成只取关系（同一 WHERE/ORDER/LIMIT，4ms）。
@@ -339,7 +310,6 @@ func (s *SocialStore) ListPersons() ([]string, error) {
 		}
 	}
 	// ★ 排序：Recall 的行序由 SQLite 决定，不稳定。
-	//   列表接口的输出必须可复现，否则测试与展示都会飘。
 	sort.Strings(persons)
 	return persons, nil
 }

@@ -1,6 +1,6 @@
 package device
 
-// notify.go —— **变更通知**：底层事实变化 → 按 agentID 分组通知基座（plan-new §四）。
+// notify.go —— **变更通知**：底层事实变化 → 按 agentID 分组通知基座。
 //
 // # 两层事件，各司其职
 //
@@ -11,9 +11,6 @@ package device
 //	基座只处理 agent_id == 自己 ⇒ 重建那个实例的面
 //
 // # 为什么必须按 agentID 分组（而不是一条全局广播）
-//
-// 用户裁定 2026-11-27：「device 找出哪些 agent 的表里含 P（受波及）→ 按 agentID
-// 分组发布 EventDevicesChanged（每组一条，payload.agent_id）」。
 //
 // 若只发一条空 agentID 的广播，N 个实例会各自重算一次"全量影响面"——
 // 成本 O(N²)，而且每个实例都无法在事件里得到"这件事跟我有关吗"的答案。
@@ -58,9 +55,7 @@ func (d *Device) onPluginsChanged(evt *events.Event) {
 	if d == nil || d.bus == nil || evt == nil {
 		return
 	}
-	// ★ 先把**声明**同步进 IO 表（2026-12-03）：plghost 只记声明，
-	//   device 经虚拟管理器拉取后自己建表。不先同步就通知面，
-	//   各实例重算出来的表仍然是旧的（少掉刚注册的通道）。
+	// ★ 先把**声明**同步进 IO 表：plghost 只记声明，device 经虚拟管理器拉取后自己建表。
 	d.SyncChannels()
 	reason := "plugins"
 	plugin := ""
@@ -156,7 +151,7 @@ func (d *Device) publishDevicesChanged(agentID, reason, plugin string) {
 	})
 }
 
-// registeredIDs 返回已登记实例的快照（排过序，事件顺序可复现）。
+// registeredIDs 返回已登记实例的快照。
 func (d *Device) registeredIDs() []string {
 	if d == nil || d.subs == nil {
 		return nil
@@ -167,7 +162,6 @@ func (d *Device) registeredIDs() []string {
 	for id := range d.subs.ids {
 		out = append(out, id)
 	}
-	// 稳定顺序：事件顺序可复现，判定标准才能比对。
 	for i := 1; i < len(out); i++ {
 		for j := i; j > 0 && out[j] < out[j-1]; j-- {
 			out[j], out[j-1] = out[j-1], out[j]

@@ -1,10 +1,6 @@
 package resident
 
 // interrupt.go —— **驻留子自己的**内核级中断产生原语（L4）。
-//
-// ★ 原先在基座（`agent/kernelinterrupt.go` + `interrupt_vectors.go`）。
-//   按 docs §0.3（隔离，不允许共享），归用它的类型：本包这份。
-//   主 agent 有它自己的（mainagent/interrupt.go）；rt 没有四级阶梯。
 
 import (
 	"fmt"

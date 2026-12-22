@@ -2,20 +2,7 @@ package device
 
 // toolexec_batch.go —— 一批工具的执行（并发或串行）。
 //
-// # 参数收敛（用户裁定 2026-11-27）
-//
-// 改造前调用方要传 `BatchOpts`（7 个字段）。实测执行链只读其中 3 个，而
-// 那 3 个里有 2 个是**逃逸**：
-//
-//	Host        → 已改为装配期注入设施（见 toolexec_host.go）
-//	Ctx         → 走函数参数（`opts.Ctx` 一次都没读过）
-//	Channel     → 只转递到 `ToolCtx.Channel`，而后者的唯一用途
-//	              （spawn_child 授权子）**已随 spawn_child 删除**
-//	Scenes      → 只转递到 `ToolCtx.TurnScenes`；场景是**主 agent 私有**
-//	              的数据结构（channel→scene 键），内核不该知道
-//	NoBatch     → 与工具声明 `ParallelSafe` 重复（worker 的工具本就没标）
-//	ToolFilter  → 与 worker 的 render 侧禁令重复（同一份 runnerForbidden）
-//	StageCtx    → 零读取
+// # 参数收敛
 //
 // 所以现在只剩：`(ctx, agentID, isChild, calls)`。
 //

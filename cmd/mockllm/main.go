@@ -20,14 +20,6 @@ package main
 //	② 最后一条 user 含任务关键词   ⇒ 调工具（按关键词选工具与参数）
 //	③ 已经出现过 tool 消息 N 次    ⇒ 超过上限就直接给结论（防死循环）
 //	④ 没有任务                  ⇒ 直接回一句短话
-//
-// ## 它还模拟什么
-//
-//	· 流式与非流式两种协议
-//	· reasoning_content 通道
-//	· 故障注入（-fail-rate：按比例返回 500，测重试/回退/错误分类）
-//	· 慢响应（-delay：测超时与取消）
-//	· 并发峰值统计（/stats，压测用）
 
 import (
 	"encoding/json"
@@ -113,7 +105,7 @@ type Rule struct {
 	Reasoning string                 `json:"reasoning,omitempty"`
 	// OnResult 只在**工具结果**里匹配（多步链条用）。
 	//
-	// ★ 与 Match 分开的理由（实测）：`Match` 是"用户说了什么就该调这个工具"，
+	// ★ 与 Match 分开的理由：`Match` 是"用户说了什么就该调这个工具"，
 	//   而工具**返回内容**里往往也含同样的词（用户问"通道"、工具结果里写着
 	//   "4 个通道"）⇒ 用 Match 判"结果后是否继续"会无限自触发。
 	//   所以"下一步做什么"必须用单独的键声明，不能复用 Match。
@@ -235,9 +227,6 @@ func decide(req chatReq, sc *script, rs *roundStats) decision {
 	// ★ 关键：`[06]` 是内核在工具返回后追加的 user 消息。所以
 	//   "最后一条是 user ⇒ 新一轮" 的判定标准必错 —— 它会把"工具结果回来"
 	//   误判成"新用户指令"，于是重复调工具（我踩了三次）。
-	//
-	// 正确判定标准：**最后一条 role=tool（或它之后只有内核注入的提示）⇒ 本轮
-	// 工具已返回**；最后一条 assistant(tool_calls) ⇒ 工具还没回来。
 	lastRole := ""
 	if n := len(req.Messages); n > 0 {
 		lastRole = req.Messages[n-1].Role
@@ -273,15 +262,6 @@ func decide(req chatReq, sc *script, rs *roundStats) decision {
 		}
 	}
 
-	// ★ 判"本轮工具已返回"的唯一条件（三次踩坑后的定论，依据 -dump 结构）：
-	//
-	//	① 存在 tool 消息           —— 这一批工具确实回来了
-	//	② 最后一条**真用户输入**在 tool **之前**（或不存在）
-	//	   —— 意味着这之后没人再下新指令，当前是"结果回来、该收尾/续跑"
-	//
-	// 反例（我判错过的那种）：上一轮的结果在前、新一轮的用户输入在后 ——
-	// 此时「最后用户输入 > 最后 tool」⇒ 是新的一轮，必须重新决策、重新调工具。
-	//
 	// 内核在工具结果后会追加一条 user「请根据以上工具结果继续。」（isKernelNudge），
 	// 那条不算新指令，已在上面的扫描里跳过。
 	toolReturned := lastToolIdx >= 0 && (lastUserIdx < 0 || lastUserIdx < lastToolIdx)
@@ -322,8 +302,6 @@ func decide(req chatReq, sc *script, rs *roundStats) decision {
 }
 
 func applyRule(r Rule, key string, rs *roundStats) decision {
-	// ★ MaxCalls 只防**同一次请求内**的重复（多步链条）；跨请求累计会把
-	//   上一轮的调用算到这一轮（见 decide 里 toolMsgs 的注释）。
 	if r.Tool == "" {
 		return decision{Text: r.Text, Reasoning: r.Reasoning, Finish: "stop"}
 	}
@@ -337,7 +315,7 @@ func applyRule(r Rule, key string, rs *roundStats) decision {
 // nextRuleAfterTool 处理"工具结果驱动下一步"的情形（多步流程）。
 //
 // ★ 只匹配**工具结果**本身，不看用户消息：否则"用户说 A、规则里 A 要调工具"
-// 会在工具返回后又命中一次，变成无限调（实测踩过）。
+// 会在工具返回后又命中一次，变成无限调。
 func nextRuleAfterTool(lastUser, toolResult string, sc *script, rs *roundStats, key string) (Rule, bool) {
 	for _, r := range sc.Rules {
 		// ★ 只认 OnResult：Match 是"用户触发"，不能拿来判"结果之后"。

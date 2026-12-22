@@ -30,8 +30,6 @@ func (m *M) ComputeTokenBudget() kit.TokenBudget {
 	return kit.ComputeTokenBudget(m.A.LLMMaxContextTokens(), m.A.SystemPrompt(), m.A.CtxTuning())
 }
 
-// BuildTaskMemoryContext 拼本轮的记忆上下文。
-//
 // ★ 驻留子**不直接读图库** —— 它没有库。注入用的召回与模型自己调用的
 //
 //	是**同一个工具**（`graph_recall`），走同一条执行链。
@@ -179,13 +177,9 @@ func (m *M) drainMediaBlocks() []interface{} { return nil }
 func (m *M) emitMemoryCandidate(source, input, response, reasoning string, toolResults []ToolResultItem, toolsUsed []string) {
 }
 
-// interruptInput 是本轮输入是否为中断（帧事实，本类型自己的记账）。
-// 声明在 M 上（不是 state），因为它是**当前任务**的事实。
 func (m *M) setInterruptInput(v bool) { m.currentInterrupt = v }
 func (m *M) isInterruptTurn() bool    { return m.currentInterrupt }
 
-// BuildToolDefs 渲染本轮的工具体。
-//
 // ★ 公有面由**基座**给（`PublicToolDefs`：内核族 + IO 设备工具 + 插件工具 +
 //
 //	registry 表，已按侧别与 allow/deny 过滤）。驻留子没有自己的私有工具族，
@@ -195,8 +189,6 @@ func (m *M) BuildToolDefs() []interface{} { return m.A.PublicToolDefs() }
 
 // ResolveToolPlugin 查工具的归属插件（阶段上下文里要填它）。
 func (m *M) ResolveToolPlugin(name string) string { return registry.ToolOwner(name) }
-
-// resolveTurnScenes 解析本轮的场景键（驻留子没有场景记忆面 ⇒ 空）。
 
 // executeOrDelegateTool 执行本类型的工具或交给内核执行设施。
 //
@@ -261,10 +253,4 @@ type toolOutcome struct {
 	Tool   any
 }
 
-// ★ 已删：SceneKeysFor / mergeSceneKeys / MemoryPass / checkToolResultSize /
-// offloadToolResult / noteOversizeTool / coldStore / BindEventMedia /
-// drainMediaBlocks / emitMemoryCandidate / resolveTurnScenes。
-//
-// 它们全都是**主 agent 的记忆整理面**（场景体系、索引器、蒸馏器、事件目录、
-// 多模态块）。驻留子没有那一面 ⇒ 调用点已删，函数也不该留 ——
-// 留一个空函数等于把"这个能力存在但什么都不做"变成永久盲区。
+// 它们全都是**主 agent 的记忆整理面**（场景体系、索引器、蒸馏器、事件目录、多模态块）。

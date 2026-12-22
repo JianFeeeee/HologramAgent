@@ -16,10 +16,6 @@ import (
 //
 // 统一的检索单元是**记忆块**（文本块与媒体块同构）。文本路命中文档；
 // 视觉路命中媒体块——两者都是块，向量在同一统一空间里可直接比较。
-//
-// ★ 2026-10-11：不再有「CAS 全库」这个检索面。视觉路直接走
-// memory.RecallBlocks（读块自己的向量），因此不存在「召回已无处可归的
-// 内容」这回事——能召回的必然是被某层持有的块。
 type CrossModalHit struct {
 	Doc        *model.ColdDoc     // 文本路命中的文档；视觉路命中时为 nil
 	Media      *model.MemoryBlock // 视觉路命中的媒体块；文本路命中时也可能带关联块
@@ -115,7 +111,7 @@ func (m *Module) retrieveCrossModal(query string, topK int, cfg CrossModalFusion
 			TopK:        per,
 			// ★ ExcludeText 必须传：视觉路要的是**媒体块**。
 			//
-			// 不传的后果（实测回归，块 union 化引入）：CAS 时代这里查的是
+			// 不传的后果：CAS 时代这里查的是
 			// `FROM media`（只含媒体），结构上不可能被文本块挤掉。
 			// 换成全局 RecallBlocks 后，同一个 chineseclip 空间里图像块的
 			// 绝对 cosine（0.36~0.41）天然低于文本块（0.65~1.00），
@@ -287,10 +283,7 @@ func (m *Module) CrossModalMarkdown(hits []CrossModalHit) string {
 			if head := docHeadlineForPrompt(h.Doc); head != "" {
 				parts = append(parts, head)
 			}
-			// ★ 摘要行常常只是"我回复过什么"，不含被谈论的东西本身
-			//   （实测：召回到「已回复老大：原来是「魔芋爽」这个谐音梗」——
-			//   模型读得懂"我回复过"，但不知道梗是什么，只好答不知道）。
-			//   所以补一段**正文/工具回执**摘录：真实内容就在那里。
+			// 所以补一段**正文/工具回执**摘录：真实内容就在那里。
 			if body := docBodyExcerptForPrompt(h.Doc, 80); body != "" {
 				parts = append(parts, "正文:"+body)
 			}
@@ -346,9 +339,7 @@ func docBodyExcerptForPrompt(d *model.ColdDoc, n int) string {
 	if d == nil {
 		return ""
 	}
-	// 最多取两段：事件正文（可能是用户原话）与工具回执（可能是被谈到的内容）。
-	// 只取一段时，遇到"已回复…"这类复述就会把真实内容挤掉——实测正是这样：
-	// 模型看到"原来是这个谐音梗"，却看不到梗是什么。
+	// 最多取两段：事件正文与工具回执（可能是被谈到的内容）。
 	var cands []string
 	for _, ev := range d.Events {
 		for _, b := range ev.Blocks {

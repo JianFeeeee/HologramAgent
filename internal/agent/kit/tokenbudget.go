@@ -31,10 +31,6 @@ func TruncateByTokens(s string, maxTokens int) string {
 
 // ContextTuning 是上下文预算的**可调参数**（零值 = 历史默认）。
 //
-// 为何要有它：这些阈值原本全部硬编码在 ComputeTokenBudget 里，
-// 配置面板上一个都没有 —— 用户无法为不同窗口（如 200k）调优，
-// 也无法做「同窗口下不同策略」的对照实验。
-//
 // ★ 两个常量叠加会合成一个**没人看得见的分段函数**：
 //
 //	窗口 ≤ 750000  → 工作面 = 窗口 × 0.8      （80%）
@@ -56,17 +52,13 @@ type ContextTuning struct {
 	//	< 0 ⇒ 不封顶（工作面纯由 UtilizationPercent 跟随窗口）
 	//	> 0 ⇒ 该值作为上限
 	//
-	// 为何不是模型窗口本身：标称窗口 ≠ 有效窗口。接近满窗口时注意力涣散，
-	// 成本与延迟也随 prompt 线性上升。该源实测 990,034 token 仍能返回，
-	// 但 600K 才是它的最优工作区间。
+	// 为何不是模型窗口本身：标称窗口 ≠ 有效窗口。
+	// 接近满窗口时注意力涣散，成本与延迟也随 prompt 线性上升。
 	MaxTargetTokens int
 	// MemoryRatioPercent 是记忆上下文占「可用预算」的百分比（1-99）。
 	//
 	//	0      ⇒ 用历史默认：available / 3（整数除法，逐值不变）
 	//	1-99   ⇒ available × pct / 100
-	//
-	// ⚠️ 0 特意不换算成 33%：实测 available/3 与 available×33/100 **不等价**
-	//（1000 时是 333 vs 330），换算会让默认值不再等价。
 	MemoryRatioPercent int
 	// ProtectedCount 是裁剪时**无条件保留**的最近事件条数。
 	//
@@ -97,8 +89,6 @@ const (
 // 切给 memory context 与 context events。
 func ComputeTokenBudget(maxCtx int, systemPromptBase string, t ContextTuning) TokenBudget {
 	// 窗口由调用方从**内核的源事实**取（基座 `LLMMaxContextTokens`）。
-	// 0/负 = 未知（源还没就绪）：用兜底值，绝不 SIGSEGV —— 实测
-	// 构造期直接调 provider.MaxContextTokens() 会崩。
 	if maxCtx <= 0 {
 		maxCtx = 32768
 	}
@@ -110,8 +100,6 @@ func ComputeTokenBudget(maxCtx int, systemPromptBase string, t ContextTuning) To
 	if utilPct > 100 {
 		utilPct = 100
 	}
-	// 整数运算：实测 maxCtx×80/100 与 int(float64(maxCtx)×0.8)
-	// 在 42 万个窗口值上逐值相同，且不受浮点表示误差影响。
 	targetUsage := maxCtx * utilPct / 100
 
 	// 上限：0=历史默认（600000），负=不封顶。

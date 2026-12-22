@@ -32,10 +32,6 @@ type InputChannelInfo = sdk.InputChannelInfo
 // ResidentStatus 是驻留式子 agent 的运行时视图（见 internal/sdk/status.go）。
 type ResidentStatus = sdk.ResidentStatus
 
-// ★ 已删五个记忆/知识类状态别名（2026-11-25）：
-//
-//	MemoryStatus / TextMemoryStatus / KnowledgeStatus / DocumentStatus / SocialStatus
-//
 // 归**主 agent 的状态面**（它持有记忆实现）。基座不该有这些概念 ——
 // 判定标准 §13「基座不认识图记忆」正是要 grep 到 0。主 agent 直接引用
 // `sdk.XxxStatus`（它们本来就是 SDK 的公开类型，别名只是转发）。
@@ -129,10 +125,7 @@ func collectKernelStatus(
 
 	// Tools
 	if toolReg != nil {
-		// ★ 只给**摘要**，不给完整定义（2026-10-26 实测）。
-		// 原先直接塞 GetToolDefs()：173 个工具的完整 Description + Parameters
-		// JSON ⇒ healthcheck_kernel 单条结果 **98,989 tokens**（预算 65,375 的 151%），
-		// 一轮对话里它就把上下文塞满，还拖慢每一次后续往返。
+		// ★ 只给**摘要**，不给完整定义。
 		//
 		// 摘要保留"有哪些工具、属于哪个插件、能干什么"，足够状态页与模型判断；
 		// 需要完整参数表的场景走 get_plugin_tools(<plugin>)，那是按需的。
@@ -153,9 +146,6 @@ func collectKernelStatus(
 	}
 
 	// Channels + inputch 归属：**经虚拟设备面**（本实例可见的那批）。
-	//
-	// ★ 此前这里直连 `iom.ListChannels()` / `iom.InputChannels()`（全局表）：
-	//   子实例的状态页会显示它根本用不了的通道 —— 渲染面与执行面又分了家。
 	if deviceFace != nil {
 		for _, ch := range deviceFace.Channels() {
 			status.Channels = append(status.Channels, channelInfoFromIO(ch))
@@ -235,11 +225,6 @@ func NewLLMSection(providerName string, sourceCount int) LLMStatus {
 		Sources:   sourceCount,
 	}
 }
-
-// ★ 已删 `residentStatuses`（2026-11-20）：它是**零调用者**的死转换函数，
-//   而且入参是驻留子的私有类型（基座不认识它）。
-//   驻留子的状态面由 `resident` 自己的 `SchedulerStatus()` / `ResidentInfo`
-//   提供，经实例登记表读，不经过基座。
 
 // agentsStatusSnapshot 合成内核内**全部 agent 实例的身份列表**（根 + 全部子）。
 //

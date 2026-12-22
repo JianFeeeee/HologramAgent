@@ -1,22 +1,17 @@
 package device
 
-// persist.go —— **通道归属落盘**（plan-new §五，用户裁定 2026-11-27）。
+// persist.go —— **通道归属落盘**。
 //
 // # 为什么通道表必须落盘
 //
-// 用户原话：「通道划分的持久化由 device 负责」。
-//
-// 现状（改前实测）：`ChannelRegistry` 有 12 个方法，**零 Save/Load**；
-// `InputChannel.Owner` 只在内存里（`json:"owner"` 只是序列化字段，没人写盘）。
-// ⇒ 重启后归属丢失，只能靠插件重新注册 + 重新划入 —— 而"谁原本拥有哪条
-// 通道"是**父的决定**，重算不出来。
+// 现状：`ChannelRegistry` 有 12 个方法，**零 Save/Load**；`InputChannel.Owner` 只在内存里（`json:"owner"` 只是序列化字段，没人写盘）。
 //
 // # 为什么是 device 负责
 //
 // 通道归属是 device 的 io 通道管理能力的一部分（虚拟 device 的第②部分）。
 // 类型不碰通道接口，所以持久化只能由持有登记表的 device 做。
 //
-// 三家的分工（plan-new §五）：
+// 三家的分工：
 //
 //	plghost  → grants（插件表 + 工具表）
 //	device   → 出入通道表 + Owner
@@ -52,10 +47,6 @@ const channelsPersistVersion = 1
 type persistedChannels struct {
 	Version int `json:"version"`
 	// Channels 只存**归属相关**的字段，不存运行态（stash 内容、能力位等）。
-	//
-	// ★ 为什么只存这三样：Owner / Orphaned / Capacity 是"父的决定 + 生命周期"
-	//   的合成结果，重算不出来；其余（Def / Capabilities / Tools）由插件注册时
-	//   重建 —— 存了反而会与插件的新注册冲突（旧字段盖掉新注册）。
 	Channels []persistedChannel `json:"channels"`
 }
 
@@ -176,9 +167,7 @@ func RestoreChannels(dataDir string, reg *agentIO.ChannelRegistry) (restored, sk
 
 // pendingRestore 记录"等 ready 时再恢复"的落盘目录（Init 期设定）。
 //
-// ★ 为什么要等：通道必须由插件先注册出来。`RestoreChannels` 对未注册的
-// 通道是**跳过**（不凭空造通道），所以时机早了就一条也恢复不了 ——
-// 实测 `restored=0, skipped=2`。
+// ★ 为什么要等：通道必须由插件先注册出来。
 type pendingRestore struct {
 	dataDir string
 	reg     *agentIO.ChannelRegistry

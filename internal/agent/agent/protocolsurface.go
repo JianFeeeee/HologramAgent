@@ -2,7 +2,7 @@ package agent
 
 // protocolsurface.go —— 父子交互的**唯一协议面**（基座 ↔ 类型的公共入口）。
 //
-// ## 两条协议，没有第三条（用户裁定 2026-11-18 / 2026-11-19）
+// ## 两条协议，没有第三条
 //
 //	父 → 子   admin_child(type, action, meta, arg)   ← 本文件的 AdminChild
 //	子 → 父   CallParent(level, kind, text, meta)

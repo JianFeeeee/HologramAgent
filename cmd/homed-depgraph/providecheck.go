@@ -3,7 +3,7 @@ package main
 // providecheck.go —— 编译期查账：Module.Provides() 声明的每个设施，
 // 必须能在该模块 Init 里找到对应的 ks.Provide(...) 调用。
 //
-// 这是「机制存在 ≠ 接线生效」的编译期硬门（用户裁定：不写 _test.go）：
+// 这是「机制存在 ≠ 接线生效」的编译期硬门：
 // homed-depgraph 在产图时顺带跑一遍，缺一个 ⇒ 退出非零 ⇒ 构建失败。
 //
 // 用 AST 而非运行期 ks.Has：多模态这类"可空设施"在 provider 为空时

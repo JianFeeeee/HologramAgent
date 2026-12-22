@@ -16,15 +16,6 @@ const defaultHistoryFile = "webui_chat_history.json"
 
 // historyStore 把聊天记录存在**独立文件**里。
 //
-// 背景：原先聊天记录是插件配置项 plugin.webui.chathistory，存在 config.db 的
-// config_webui 表里，带来三个后果：
-//
-//  1. 整段记录（生产实例实测 5,176,016 字节）会被 GET /api/v1/settings
-//     当普通配置项整块返回（那次响应实测 8,244,108 字节）；
-//  2. 每来一条消息就把整段记录重新 marshal 后 UPDATE 回 config 表，而那次写要拿
-//     config registry 的**全局写锁** —— 消息频繁时所有配置读写都被拖着排队；
-//  3. 存放位置不可配（想放挂载盘只能改整个 data_dir）。
-//
 // 现在改为独立文件：默认 <data>/webui_chat_history.json，插件设置 history_file
 // 可指定（相对路径按 data 目录解析）。写盘用 tmp+rename 原子替换，
 // 避免进程被杀时留下半截 JSON。
@@ -80,7 +71,7 @@ func (hs *historyStore) Save(msgs []ChatMsg) error {
 
 // LoadWithMigration 返回聊天记录：以文件为准，并顺手收拾老版本的配置项。
 //
-//   - 文件里已有记录：老配置项若还在（上次迁移没删掉），直接清掉；
+//   - 文件里已有记录：老配置项若还在，直接清掉；
 //   - 文件为空/不存在但老配置项有内容：把记录搬到文件，搬成功后删除配置项
 //     —— 这条 5MB 的记录正是 config.db 膨胀与设置接口大响应的来源。
 func (hs *historyStore) LoadWithMigration(settings sdk.SettingsAPI) []ChatMsg {
@@ -97,7 +88,6 @@ func (hs *historyStore) LoadWithMigration(settings sdk.SettingsAPI) []ChatMsg {
 	return migrateLegacyHistory(settings, hs)
 }
 
-// migrateLegacyHistory 把老配置项里的整段聊天记录搬到文件，成功后删掉那条配置。
 func migrateLegacyHistory(settings sdk.SettingsAPI, hs *historyStore) []ChatMsg {
 	if settings == nil {
 		return nil
@@ -108,7 +98,6 @@ func migrateLegacyHistory(settings sdk.SettingsAPI, hs *historyStore) []ChatMsg 
 	}
 	raw, ok := v.(string)
 	if !ok || strings.TrimSpace(raw) == "" {
-		// 空值也算遗留（占着设置页一行），直接删掉。
 		_ = settings.Remove("chathistory")
 		return nil
 	}

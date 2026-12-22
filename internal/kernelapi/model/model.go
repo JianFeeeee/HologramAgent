@@ -1,6 +1,6 @@
 // Package model 是内核**共享值类型**的叶子包（纯数据，零业务依赖）。
 //
-// ## 为什么它必须单独存在（用户裁定 2026-11-17）
+// ## 为什么它必须单独存在
 //
 // 目标架构要求 `internal/kernelapi` 只依赖 stdlib + 纯类型。而接口方法集
 // 必然收发记忆/文档/知识的值类型（`Triple`、`MemoryBlock`、`ColdDoc`…）。
@@ -19,15 +19,9 @@
 //
 // ## 边界（违反即破坏解耦）
 //
-//   - 本包**只能** import 零依赖的叶子包（`internal/tfidf` 的 `Vector` 是
-//     `map[string]float64`，它自己不 import 任何 internal 包 —— 用它而不是
-//     另造一份，是为了让 `ColdDoc.Vector` 的类型与实现侧逐字一致）。
-//   - 本包**只放数据**：不许有业务逻辑。原先挂在 DTO 上的方法
-//     （`SituationFeature.Key/Weight`、`ColdDoc.HasEvents`、
-//     `ColdEvent.InOut/InOutWithReasoning`）已按用户裁定
-//     （«funcs_in_memory»）改为**实现包里的包级函数 / 方法保留在实现包**：
-//     私有字段依赖（`Entity.BlockKey`）与业务归一化（场景键、权重表）
-//     本来就是实现侧知识，不该是"值类型"的一部分。
+// - 本包**只能** import 零依赖的叶子包（`internal/tfidf` 的 `Vector` 是`map[string]float64`，它自己不 import 任何 internal 包 —— 用它而不是另造一份，是为了让 `ColdDoc.Vector` 的类型与实现侧逐字一致）。
+// - 本包**只放数据**：不许有业务逻辑。
+// （`SituationFeature.Key/Weight`、`ColdDoc.HasEvents`、
 package model
 
 import (
@@ -80,31 +74,18 @@ type MemoryBlock struct {
 	Scene string `json:"scene,omitempty"`
 	// SemanticType 是实体的语义类别（Person / Animal / Concept / Topic…），
 	// 对应旧 entities.type 与 Triple.SubjectType/ObjectType。
-	//
-	// ★ 2026-10-04 加入。此前 Triple 标注的类型只写旧表，块侧完全没有 ——
-	//   实测确认：
-	//   Commit 标注的 (Person, Animal) 读回来是 ("block","block")。
 	SemanticType string `json:"semantic_type,omitempty"`
 
-	// ─────────── 段页式身份（2026-10-29）───────────
+	// ─────────── 段页式身份───────────
 	//
 	// ## 为什么需要这三个字段
 	//
-	// 设计约束（用户裁定）：**淘汰/渲染的最小单位必须是"移除后上下文仍渲染正确"**。
-	// 而"渲染正确"的硬性要求是 OpenAI 协议那条：assistant(tool_calls)
-	// 后面必须紧跟配对齐全的 tool 消息。所以最小单位不是单块，而是**页**。
+	// 所以最小单位不是单块，而是**页**。
 	//
 	//	段 Frame = 一次完整任务（一个 FrameTS）
 	//	  └─ 页 Page = 一次完整往返
 	//	       ├─ llm_round  : llm_input  ──→ llm_output
 	//	       └─ tool_round : tool_call  ──配对(CallID)──→ tool_result
-	//
-	// ## 为什么用时间戳而不是自增帧号
-	//
-	// 用户裁定：帧号**直接用时间戳**，不另造自增编号。理由：
-	//   · 时间戳在 L1/L2/L3 三层天然一致，不需要额外的编号分配器
-	//   · 跨进程/跨层迁移时无需协调（自增号需要中心分配，重启即冲突）
-	//   · 天然可排序（渲染时序直接按它排）
 	//
 	// ## 为什么不跨帧
 	//
@@ -132,10 +113,6 @@ type MemoryBlock struct {
 	//   但各自配对不同的 result —— 必须有 CallID 才分得清。
 	CallID string `json:"call_id,omitempty"`
 	// Inactive 标记该页**不参与渲染**（但仍可回读、仍在原层）。
-	//
-	// 用户裁定：段超预算时按相似度**剔除**低分页 —— 实际是标注 inactive，
-	// 不渲染为消息。数据不删、层不迁、随时可读回，因此不是"静默丢失"。
-	// 渲染时必须在原位置留下提示行，让模型知道"这里省略了内容"。
 	Inactive bool `json:"inactive,omitempty"`
 
 	// LastRecalledAt 是最近一次被召回的时间（P6 回收判定）。
@@ -189,26 +166,14 @@ type BlockRecallQuery struct {
 	MinScore float64
 	// Modality 非空时只召回该模态的块（空 = 不限）。
 	//
-	// ★ 为何需要它（实测回归）：CAS 时代视觉路查 `FROM media`（只含媒体），
-	//   结构上不可能被文本块挤掉。块 union 化后视觉路改用本接口（全局
-	//   top-K，含数千文本块），而实测同一个 chineseclip 空间里：
-	//       查询「图片」→ 图像块 max cosine 0.377，文本块 max 1.000
-	//       查询「照片」→ 图像块 max 0.385，文本块 max 0.935
-	//   图片的绝对相似度天然低于字面相同的文本，per=200 时视觉路返回
-	//   1000 条里**图像块 0 条** —— 视觉路被彻底饿死。
-	//   所以“取全局 top-K 再过滤掉文本块”是错的取法：过滤发生在截断之后。
-	//   必须在 SQL 层就限定模态，让 top-K 在目标模态内部竞争。
+	// ★ 为何需要它：CAS 时代视觉路查 `FROM media`（只含媒体），结构上不可能被文本块挤掉。
+	// 所以“取全局 top-K 再过滤掉文本块”是错的取法：过滤发生在截断之后。
+	// 必须在 SQL 层就限定模态，让 top-K 在目标模态内部竞争。
 	Modality BlockModality
 	// ExcludeText 为 true 时排除文本块（等价 Modality 取非文本全集，
 	// 用于“媒体块”语义；模态可能有 image/video/audio 多种）。
 	ExcludeText bool
 	// SkipCentroid 关闭中心化校正，直接用原始向量算余弦。
-	//
-	// 默认是要校正的：实测 chineseclip 的块向量均值范数 0.9374，
-	// 93.7% 的能量在同一个方向上，导致同属性不同值的分离度只有 0.0095
-	// （去均值后 0.0689，提升 7.3 倍）。而中心是**按需加载**的 ——
-	// 库里没建过中心、或中心已失效（块数变化 >20%）时自动跳过校正，
-	// 所以这个开关只在「明确知道中心存在却想绕开」时才需要。
 	SkipCentroid bool
 }
 
@@ -219,20 +184,10 @@ type BlockHit struct {
 
 type Entity struct {
 	// MatchRank 是**实词关键词**上的最佳命中层级（0=完全相等, 1=前缀, 2=包含）。
-	//
-	// ★ 为什么实体要带这个字段（2026-10-01 跑分实测）：召回结果平铺给模型时，
-	// 「为什么这条相关」此前完全不可见 —— 模型看到 193 个同格式的
-	// 「-名称(提及N次)」，无从判断该信哪个，于是转去 grep 知识库文件，
-	// 还把「没检索到」当成「不存在」。带上层级后最相关的几条一眼可辨。
-	// 仅在关键词召回路径上填充；深度扩展产出与 seed 路径为 -1（未知）。
 	MatchRank int `json:"match_rank,omitempty"`
 	// Seq 是该实体最新一次被写入时的**句子 id**（sentences.id，自增单调）。
 	//
-	// ★ 为什么实体时间排序需要它（真实库实测）：entities.updated_at 来自
-	// SQLite CURRENT_TIMESTAMP，只到**秒**，而一批记忆常在同一秒内批量写入。
-	// 实测 ha-c 生产库 190 个实体里最多的一批 20 个实体共享同一秒。
-	// sentences.id 是自增主键，严格单调，是唯一可靠的时序信号。
-	// 0 表示该实体没有关联句子（合成/导入的实体），此时回退到 UpdatedAt。
+	// ★ 为什么实体时间排序需要它：entities.updated_at 来自SQLite CURRENT_TIMESTAMP，只到**秒**，而一批记忆常在同一秒内批量写入。
 	Seq          int64     `json:"seq,omitempty"`
 	ID           int64     `json:"id"`
 	Name         string    `json:"name"`
@@ -241,7 +196,7 @@ type Entity struct {
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 
-	// blockKey 是对应的**块 ID**（2026-10-04）。
+	// blockKey 是对应的**块 ID**。
 	//
 	// ★ 为什么 ID 不能直接用块 ID：Entity.ID 是 int64（JSON 与 SDK 契约），
 	//   而块 ID 是内容派生的字符串（blk_ent_<hash>）—— 放不进去。
@@ -260,12 +215,10 @@ type Relation struct {
 	ID       int64 `json:"id"`
 	SourceID int64 `json:"source_id"`
 	TargetID int64 `json:"target_id"`
-	// ★★ 块体系的端点 ID（2026-10-04）
+	// ★★ 块体系的端点 ID
 	//
 	// 旧 SourceID/TargetID 是 relations 表的行号，退场后无效。
 	// 块体系里端点是 memory_blocks.id（字符串，内容派生的稳定 ID）。
-	// 两个字段并存：RecallByScene 已走块侧，旧字段留给旧表读方；
-	// 旧表退场时删掉 SourceID/TargetID 即可。
 	SourceBlockID string    `json:"source_block_id,omitempty"`
 	TargetBlockID string    `json:"target_block_id,omitempty"`
 	SourceName    string    `json:"source_name"`
@@ -282,11 +235,6 @@ type Relation struct {
 	// SentenceBlockID 是原句块的 ID（blk_src_<hash>），供场景引用与去重。
 	SentenceBlockID string `json:"sentence_block_id,omitempty"`
 	// SourceVec / TargetVec / SentenceVec 是端点块与原句块的**稠密向量**。
-	//
-	// 为什么带在关系上：场景召回是"每轮都要跑的常驻注入"，排序必须与本轮
-	// query 相关（块里本来就存着向量，相关性就是一次余弦比较）。
-	// 此前 RecallByScene 只按「场景权重 → 时间倒序」排，老图库里的历史高频
-	// 三元组常年霸榜，每轮灌同一批无关内容（实测 90% token 是这些）。
 	//
 	// 不落 JSON / 不入库：它们只用于本次比较，块向量本身仍在 memory_blocks 里。
 	SourceVec   []float64 `json:"-"`
@@ -313,10 +261,7 @@ type Triple struct {
 	// Scenes 是同一批多场景挂载（可空）：主动**声明**的场景（如 chan:qq）
 	// 与被动**涌现**出来的场景（如 auto:chan:qq+peer_group:1027）可以同时挂。
 	//
-	// 为什么要两条都挂：声明路是"我知道这是哪个场面"，稳定、可读、可兜底；
-	// 涌现路是"这轮看起来像哪个场面"，细粒度、不需要任何人声明。
-	// 只挂一条的代价：只挂声明则细粒度唤起丢失，只挂涌现则首次交互（场景
-	// 还没长出来）没有兜底。
+	// 为什么要两条都挂：声明路是"我知道这是哪个场面"，稳定、可读、可兜底；涌现路是"这轮看起来像哪个场面"，细粒度、不需要任何人声明。
 	Scenes []string `json:"scenes,omitempty"`
 }
 
@@ -350,14 +295,12 @@ type Situation struct {
 }
 
 type TurnScene struct {
-	// Primary 是本轮写记忆时的**首选**场景：优先用涌现出来的（细粒度、
-	// 与措辞无关），没有（首次出现、场景还没长出来）时退到第一个声明场景。
 	Primary string
 	// Keys 是声明场景 + 涌现场景的全集（去重保序），供召回并集使用。
 	Keys []string
 	// Emergent 标记 Primary 是否来自涌现。
 	Emergent bool
-	// DeclaredCreated 是本次**新建**的声明场景（此前不存在，因声明而成立）。
+	// DeclaredCreated 是本次**新建**的声明场景。
 	DeclaredCreated []string
 }
 
@@ -375,11 +318,6 @@ type ColdDoc struct {
 	LastAccess  time.Time         `json:"last_access"`
 
 	// ArchiveAttempts 是 L2→L3 归档失败的累计次数。
-	//
-	// ★ 为什么必须持久化（2026-11-15）：归档失败此前只是「保留待下一轮」，
-	// 没有计数、没有退避。生产实测 50 个文档每小时重试一次，从 2026-11-11
-	// 连跑 3 天共 2950 次 —— 输入完全相同 ⇒ 必然失败的无限循环。
-	// 计数进不了内存以外的任何东西 ⇒ 重启后清零，无限继续。
 	ArchiveAttempts  int    `json:"archive_attempts,omitempty"`
 	ArchiveLastError string `json:"archive_last_error,omitempty"`
 
@@ -408,12 +346,12 @@ type ColdEvent struct {
 	// NoMemory 继承自 L1 的 ContextEvent.NoMemory（声明源：插件注入的
 	// payload.no_memory 或 ChannelDef.NoMemory）。
 	//
-	// ★ 为什么必须一路带到 L2（2026-11-15）：
+	// ★ 为什么必须一路带到 L2：
 	// 声明说的是「不参与记忆计算」，而 **L3 蒸馏（coldDocToTriples）会
 	// 拿 L2 的原文重新跑一遍三元组抽取**。若声明在 L2 边界断了，
 	// 同一段内容就在第一次蒸馏被挡、第二次蒸馏被放行 —— 声明等于失效。
 	//
-	// 生产后果（实测）：`context_archived` 文档以终端日志/ADB 截图回执为正文，
+	// 生产后果：`context_archived` 文档以终端日志/ADB 截图回执为正文，
 	// NLP 抽出「、」「（」「，」当主语，被 validEntityName 全数拒掉 ⇒
 	// 块数不涨 ⇒ 文档被永久扣在 L2，每小时重试一次，连跑 3 天 2950 次。
 	NoMemory bool `json:"no_memory,omitempty"`
@@ -457,9 +395,7 @@ type ContextEntry struct {
 	Response  string
 	// NoMemory 是 L1 事件上的同一声明，原样带到 L2（见 ColdEvent.NoMemory）。
 	NoMemory bool
-	// ReasoningContent 是本轮模型的思考内容（thinking 模式的思维链）。
-	//
-	// L2 必须存它（2026-11-11 用户裁定）：决策依据、排除掉的选项、
+	// L2 必须存它：决策依据、排除掉的选项、
 	// "先查 A 再查 B"的因果链常常只在思考里。只存 Response 会导致
 	// 召回后只能答出"做了什么"，答不出"为何这么做"。
 	ReasoningContent string
@@ -525,10 +461,6 @@ type KnowledgeMediaRef struct {
 	MIME   string `json:"mime"`
 	Kind   string `json:"kind,omitempty"`
 	// File 是媒体字节在**条目目录内**的相对文件名（随条目生灭）。
-	//
-	// ★ 2026-10-11 CAS 淘汰：媒体字节不再寄存于全局内容寻址库，而是作为
-	// 条目自带数据落在 entry 目录里（与 content.md、.media.json 并列）。
-	// Remove 的 os.RemoveAll 天然把它清掉，不留孤儿。
 	File string `json:"file,omitempty"`
 	// Data 是写入期的瞬态字节：putMediaFile → Write 之间搬运，Write 落盘后清空。
 	// json:"-" 保证它不进 .media.json 侧车（侧车只记引用，不记字节）。
@@ -597,9 +529,6 @@ type InjectedContext struct {
 	Summary       string     `json:"summary"`
 	TokenEstimate int        `json:"token_estimate"`
 
-	// Scenes 是本轮识别出的当前场景；SceneRelations 是被钉在这些场景上的
-	// 记忆（带 relation_type 与原句）。两者都进注入文本——场景记忆是
-	// **带条件的规则**，只给实体名等于没召回。
 	Scenes         []string      `json:"scenes,omitempty"`
 	SceneRelations []Relation    `json:"scene_relations,omitempty"`
 	SceneBlocks    []MemoryBlock `json:"scene_blocks,omitempty"`
@@ -614,8 +543,6 @@ type FusedHit struct {
 	// ExactHit 表示「查询里的精确数字串/版本串命中了本块」。
 	//
 	// ★ 这是**布尔信号**不是强度信号：它的价值在于「存在与否」。
-	//   混进加权和会被低权重稀释（实测：sym=1.0×0.3=0.30
-	//   输给 vec=0.62 + sym=0.33 → 0.534），所以单独一路置顶。
 	ExactHit bool
 	Why      []string // 可读的归因，给调试与模型解释用
 }
@@ -793,10 +720,6 @@ type SecretInfo struct {
 
 // TrackedChange 是 PreAction/PostAction 的窄口径（agent 侧只需要知道
 // 「这次动作改了哪几个文件」，不需要 tracker 的完整变更记录）。
-//
-// ★ 之所以不把 tracker 的 ChangeSet 搬进本包：它经 internal/sdk 转发，
-// 属于实现侧契约（含 Type/Size/Hash/Content 等回滚字段）。本包只放
-// **接口必须收发**的值类型 —— 少放一个就少一处耦合。
 type TrackedChange struct {
 	Action string
 	Files  []string

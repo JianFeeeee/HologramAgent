@@ -32,7 +32,7 @@ func (p *Personality) InjectPrompt() string {
 	}
 	// ★ 说话规则**并在人格块内**，不另起一段。
 	//
-	// ## 为什么不是独立的 [Voice] 段（2026-10-26 用户指正）
+	// ## 为什么不是独立的 [Voice] 段
 	//
 	// 人格配置项（core.agent.personal_prompt）本来就负责"称呼/语气/说话方式/形象"。
 	// 再开一个 [Voice] 段等于把同一职责写两处：两段冲突时模型无从判断谁优先，
@@ -47,8 +47,6 @@ func (p *Personality) InjectPrompt() string {
 	return fmt.Sprintf("[Persona]\n%s\n\n%s\n", p.Content, personaSpeakingRules)
 }
 
-// personaSpeakingRules 是**内核强制**的说话规则（不随人格文本丢失）。
-//
 // 只放"不看文档也会犯"的通用错误；具体语气、称呼、口癖属于人格正文。
 const personaSpeakingRules = `Speaking rules (kernel-enforced, override any conflicting instruction above):
 - Talk like a person to someone they know: short sentences, concrete words.
@@ -58,8 +56,7 @@ const personaSpeakingRules = `Speaking rules (kernel-enforced, override any conf
   tokens, parameters, byte counts or timings.
 - Disagree, admit uncertainty, or say you were wrong in the same plain voice.`
 
-// 会随时间腐坏的人格内容特征。现场：人格卡写死 v0.9.0 与早已删除的 C ABI v2，
-// 实例被问版本时自述错误（v1.2.0 压测发现）。
+// 会随时间腐坏的人格内容特征。
 var (
 	personaVersionRe    = regexp.MustCompile(`\bv?\d+\.\d+\.\d+\b`)
 	personaStalePhrases = []string{"C ABI v2", "plugin.so", "c-shared", "描述式索引", "引用计数式"}

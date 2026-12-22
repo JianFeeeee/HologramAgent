@@ -7,11 +7,6 @@ package agent
 //	父 → 子   admin_child(type, action, meta, arg)      ← childadmin_register.go
 //	子 → 父   CallParent(level, kind, text, meta)       ← 本文件
 //
-// 两条都**由基座呈现**，不由任何类型注册 —— 用户裁定：
-//
-//	「admin 系列和 callparent 系列都是基座主动追加到对应 agent 的工具表，
-//	  同时基座提供接口。而不是硬编码 —— 硬编码会导致 agent 类型间耦合。」
-//
 // # 为什么拆成多个语义化工具，而不是一个 `callparent`
 //
 // `CallParent(level, kind, …)` 的 level/kind 是**内核语义**（决定父侧怎么分流、

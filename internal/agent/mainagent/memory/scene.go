@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// ──────────────────────────────────────────────
 // 场景式关联召回
 //
 // 词法与向量召回都建立在「字面/语义相似」上，而带**条件**的记忆天生不吃这一套：
@@ -17,10 +16,7 @@ import (
 //	QQ回复禁用Markdown格式 --规定--> 纯文本不用Markdown
 //	老大 --偏好--> QQ回复禁用Markdown格式
 //
-// 这些规则约束的是「回 QQ 消息这个场面」，而不是某个话题。用户措辞里没出现
-// 「QQ」「Markdown」时它们召不回来；而用户只说了「QQ」时，词法路又会把上百个
-// 含 QQ 的实体按建表顺序排前面，把规则本体挤出注入预算（实测：输入「QQ回复格式」
-// 命中 148 个实体，规则排第 32，注入只取前 5 —— 规则根本没进去）。
+// 这些规则约束的是「回 QQ 消息这个场面」，而不是某个话题。
 //
 // 场景引用把「触发条件」变成一等索引：节点记住自己属于哪个场面，
 // 场面重现时按场景直接取回，与措辞无关。
@@ -34,9 +30,8 @@ import (
 //
 // 召回按**前缀**匹配：当前场景 `chan:qq` 会取回它自己以及所有更窄的场景
 // （`chan:qq/...`）——越窄的场景越具体，不该被漏掉；反向不成立。
-// ──────────────────────────────────────────────
 
-// ★ 场景键的**构造规则就在这里**（2026-11-26 从 `internal/scene` 迁回）。
+// ★ 场景键的**构造规则就在这里**。
 //
 // 那个顶层叶子包的存在理由是「基座（distill / memorypass）也要用它，
 // 而基座不能 import 本包」。该理由已失效：`internal/memory` 不复存在，
@@ -45,7 +40,7 @@ import (
 //
 // 因此：规则即实现，不再有转发层；`ChannelScene` / `ToolScene` 是
 // 本包对外的场景键入口（测试与类型内部都用它）。
-// MaxKeyLen 是场景键的长度上限（声明点已搬 semantic）。
+// MaxKeyLen 是场景键的长度上限。
 const MaxKeyLen = semantic.MaxKeyLen
 
 // Normalize 转调 semantic.Normalize（场景归一化全仓唯一一份）。
@@ -157,9 +152,6 @@ func tagSceneRefTx(tx *sql.Tx, sceneKey, kind string, id int64, textID string, w
 }
 
 // TagScene 给一批已有的关系补挂场景（存量记忆的场景标注入口）。
-//
-// 为什么需要「事后标注」：场景是后引入的维度，此前写下的规则（那批 QQ 规则
-// 就是典型）没有任何场景引用，不补挂就永远吃不到场景召回。
 func (g *GraphDB) TagScene(sceneKey string, relationIDs []int64) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -203,11 +195,6 @@ func (g *GraphDB) TagScene(sceneKey string, relationIDs []int64) (int, error) {
 // 这是**存量引导**用的窄口子：pattern 由调用方显式给出，不做任何自动猜测
 // ——猜错的代价是把无关记忆钉死在某个场景上，之后每次进入该场景都会被注入，
 // 比漏标更难发现。
-//
-// 为什么用 GLOB 而不是 LIKE：LIKE 对 ASCII **不区分大小写**，于是 `%QQ%`
-// 会把对象里带 `/data/homeagent` 的路径类记忆（生产数据目录、email-mcp、
-// dify-ops技能路径…实测 7 条）一起卷进「QQ 场景」。GLOB 区分大小写，
-// `*QQ*` 只命中真正写作 QQ 的那些名字。
 func (g *GraphDB) TagSceneByEntityGlob(sceneKey, pattern string, dryRun bool) (int, error) {
 	key := NormalizeSceneKey(sceneKey)
 	if key == "" || pattern == "" {
@@ -216,11 +203,7 @@ func (g *GraphDB) TagSceneByEntityGlob(sceneKey, pattern string, dryRun bool) (i
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	// ★★★ 改走块体系（2026-10-04）
-	//
-	// 旧实现查 relations JOIN entities 按名字 GLOB。entities/relations 退场后
-	// 这条路直接断 —— 而 scene 是「条件型记忆召回」的底座，它断了整个
-	// 场景式记忆失效。
+	// ★★★ 改走块体系
 	//
 	// 块体系里的等价物：按**块文本**匹配找关系边的两端。
 	// 只取非 deleted 的关系边（与旧 WHERE r.status='active' 同义）。
@@ -325,11 +308,7 @@ func (g *GraphDB) RecallByScene(scenes []string, limit int) (*SceneRecall, error
 	}
 	where := "(" + strings.Join(conds, " OR ") + ")"
 
-	// ★★★ 改走块体系（2026-10-04）
-	//
-	// 旧实现 JOIN relations + entities + sentences。旧表退场后这条查询
-	// 直接断 —— 而 RecallByScene 是**场景式记忆的取回端**，
-	// 它断了比写入端更致命：写入端断了会报错，取回端断了会**静默召回空**。
+	// ★★★ 改走块体系
 	//
 	// 块体系里的等价物：
 	//
@@ -368,10 +347,6 @@ func (g *GraphDB) RecallByScene(scenes []string, limit int) (*SceneRecall, error
 	for rows.Next() {
 		var rel Relation
 		var w float64
-		// ★ 端点扫进块 ID 字段（旧的 int64 SourceID/TargetID 留空 —— 它们是
-		//   relations 行号，块体系下无意义）。
-		// ★ DateBucket / SentenceID 不再有来源：旧表退场后边表不存这两列，
-		//   日期可从 created_at 推，原句 ID 由 contains 边回溯得到。
 		var srcVecRaw, tgtVecRaw, senVecRaw string
 		if err := rows.Scan(&rel.ID, &rel.SourceBlockID, &rel.TargetBlockID,
 			&rel.SourceName, &rel.TargetName,
@@ -402,11 +377,7 @@ func (g *GraphDB) RecallByScene(scenes []string, limit int) (*SceneRecall, error
 		return nil, err
 	}
 
-	// ★★★ 改走块体系（2026-10-04）
-	//
-	// 旧实现 JOIN entities。旧表退场后这条路断 —— 而「两端实体」是场景
-	// 召回里**能重建关系语义的那一半**（「值班室分机号 → 4324」与
-	// 「billing服务 → 4324」只凭关系名无法区分）。
+	// ★★★ 改走块体系
 	//
 	// 块体系里两端块已在 rel.SourceBlockID / rel.TargetBlockID 上，
 	// 不必再查一次 —— 但排序口径要保持：weight 降序 → mention_count → id。
@@ -544,8 +515,6 @@ func (g *GraphDB) purgeStaleSceneRefsLocked() (int, error) {
 	// ★★ kind='edge' 分支必须存在
 	//
 	// scene_refs 现在多了一种引用：指向 memory_block_edges.id（关系边）。
-	// 旧实现只清 relation/entity/block/document —— 于是边被删后，
-	// 那批 edge 引用**静默悬空**，而 purgeStaleSceneRefs 看着跑成功了。
 	//
 	// ★ relation/entity 两个分支保留但已无数据来源
 	//   （07b8c23 把 718 条全迁到 block/edge），
@@ -572,8 +541,6 @@ func (g *GraphDB) ScenesOfRelation(relationID int64) ([]string, error) {
 	defer g.mu.RUnlock()
 	rows, err := g.db.Query(
 		// ★ 端点已是**关系边**，故 kind='edge'（不是 'relation'）。
-		//   旧表退场后 kind='relation' 恒空 ⇒ 返回空列表 ⇒
-		//   「这条记忆属于哪些场景」的信息彻底丢失，且无报错。
 		`SELECT s.key FROM scene_refs sr JOIN scenes s ON sr.scene_id = s.id
 		 WHERE sr.kind = 'edge' AND sr.ref_id = ?`, relationID)
 	if err != nil {
@@ -617,25 +584,11 @@ func (g *GraphDB) TagSceneDocument(sceneKey, docID string) error {
 	return tx.Commit()
 }
 
-// ──────────────────────────────────────────────
 // 场景去重（整备）：把「同一个场面的两个键」合成一个
-// ──────────────────────────────────────────────
 
 // DedupeScenes 合并归一化后同名的场景，返回合并组数。
 //
-// 存在的原因：scenes.key 有 UNIQUE 约束，但**归一化口径曾经不统一**——
-// 建键路径用 "auto:" + Label(2) 而 Label 拼的是 "+"，不过 NormalizeSceneKey；
-// 而写侧（effectiveScenes）、读侧（RecallByScene）、声明建键（EnsureScene）
-// 三处都过了归一化。于是 "+" 与 "_" 成为两个都合法的主键，UNIQUE 拦不住：
-//
-//	auto:chan:qq+part:morning   strength=270  6 features  0 refs
-//	auto:chan:qq_part:morning   strength=1    0 features  201 refs
-//
-// 两个节点互不可见：聚类只读 scene_features，所以 0-features 的那个
-// 永远不被看见；而 0-refs 的那个收不到任何写侧记忆。实测这对双胞胎
-// 从建库起累积到 strength=270 都没人发现——因为图整理心跳（mergeLoop）
-// 的遍历入口 Recall(nil,nil,1,"") 只查 entities 与 relations，scenes
-// 不在其中。
+// 两个节点互不可见：聚类只读 scene_features，所以 0-features 的那个永远不被看见；而 0-refs 的那个收不到任何写侧记忆。
 //
 // 合并口径：**只有归一化后完全同名才算重复**。相似但不同的场面
 // （chan:qq 与 chan:webui）绝不合并——去重不是"把像的一律合并"。
@@ -771,7 +724,7 @@ func globToLike(pattern string) string {
 
 // tagSceneTripleTx 在事务内把「两端块 + 关系边」挂到场景上。
 //
-// ★ 这是 tagSceneTx 的块版（2026-10-04）
+// ★ 这是 tagSceneTx 的块版
 //
 // 旧 tagSceneTx 收 relationID + []entityID，写出 kind='relation'
 // 与 kind='entity' 的引用 —— 旧表退场后这两类引用全部悬空。

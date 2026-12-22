@@ -1,13 +1,8 @@
 package agent
 
-// statussection.go —— **状态面也走注册表**（用户裁定 2026-11-18，§0 第 12 条）。
+// statussection.go —— **状态面也走注册表**。
 //
 // ## 为什么不是给 KernelStatus 加字段
-//
-// 实测（`4ed18fb4`）：`KernelStatus` 20 个字段里 **9 个零填充点**
-// （`Memory/Knowledge/Documents/TextMemory/Social/LLM/Context/Runtime/Tracker`
-// 在 `collectKernelStatus` 里确实有代码，但生产装配下它们的句柄全为 nil ⇒
-// 恒为零值），另外 3 个（`Scheduler`/`Residents`/`ONNX`）装的是**类型专属结构**。
 //
 // 这与 `Hooks.GraphMemory` 是同一个病：基座假设所有 agent 都有这些面，
 // 用一个大结构体表达"三形态 + 一无"。字段越多，假设越空。

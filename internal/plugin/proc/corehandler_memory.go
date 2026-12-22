@@ -7,8 +7,6 @@ import (
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
-// handleGraphMemory 处理图记忆（实体/关系）：recall / commit / introspect / merge / purge。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleGraphMemory(method string, params json.RawMessage) (interface{}, error) {

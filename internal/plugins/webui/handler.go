@@ -32,19 +32,6 @@ var dashboardFS embed.FS
 //
 // ★ 为什么必须 vendor 而不是走 CDN（这是星图「看不了」的直接原因）：
 //
-//	dashboard.html 原先从 cdnjs / jsdelivr 拉这四个库。用户点「星图」
-//	看到「3D 星图不可用（CDN 加载失败）」—— 服务端 curl 同一 URL 是 200，
-//	说明是**浏览器**访问不到公网 CDN（内网 / 出口受限 / 断网）。
-//
-//	换 CDN 只是把同一个赌注重下一遍：HologramAgent 明确支持离线与内网部署，
-//	前端却有 4 个硬依赖在公网上，断网即坏且用户无从修复。
-//
-//	连带的两个理由：
-//	- XSS：DOMPurify 是净化 Markdown 的关键一环，它挂了前端会退化到
-//	  「不净化」分支（见 dashboard.js 的 typeof 检查）—— 那是安全降级。
-//	- 体积：四个库共 ~700KB，embed 进二进制后由本服务同源提供，
-//	  省掉 4 个跨域握手，也不再受第三方可用性影响。
-//
 //go:embed static
 var staticFS embed.FS
 
@@ -157,7 +144,7 @@ type Handler struct {
 
 	// streamMu / streams 是**当前活着的 SSE 连接**（插件自己的状态）。
 	//
-	// ★ 为什么不用事件总线（docs §9.2 第 5 行 + 用户裁定 2026-11-25）：
+	// ★ 为什么不用事件总线：
 	// 流式增量与阶段进度是 **agent 的状态**，不是内核事实。把它们塞进
 	// 内部 bus 等于"插件订阅自己该直接拿的东西"——同一件事走两圈，
 	// 还要过安全模块的总线代理。输出通道 handler 与 stage handler 都是
@@ -256,10 +243,6 @@ func NewHandler(s *sdk.PluginSDK) *Handler {
 		chatLoopDone: make(chan struct{}),
 	}
 	// 订阅事件总线攒终端视图（内核不再维护终端语义）。
-	//
-	// ★ `EventToolCall` 已删（2026-11-26）：那条事件**没有任何发布者**，
-	//   订阅方收的永远是空。工具调用改走 `StageOnToolcall` 阶段 ——
-	//   内核执行链握着"正在执行哪个工具 + 参数"时触发（见 handler_chat.go）。
 	if s != nil {
 		h.termUnsubs = append(h.termUnsubs,
 			s.Subscribe(sdk.EventTerminalOutput, func(ev *sdk.Event) {
@@ -450,14 +433,7 @@ func (h *Handler) logged(next http.Handler) http.Handler {
 		//
 		// ★ 状态码记 -1（日志里显示 `status=-`），不是 200。
 		//
-		// 原实现硬编码 http.StatusOK，于是**被 requireAPI 拒掉的 SSE 请求**
-		// 在日志里也记成 200。实测同一客户端、同样 auth=none：
-		//
-		//	非 SSE 轮询 1619 次 → 全部 401
-		//	SSE          190 次 → 全部记 200
-		//
-		// 而那 190 次一次都没进 handler。日志撒谎比缺日志更糟：
-		// 缺了你会去别处找证据，撒谎你会得出错结论。
+		// 而那 190 次一次都没进 handler。
 		if strings.HasSuffix(r.URL.Path, "/chat/events") {
 			requestLog(r, authType, clientIP(r), -1, 0)
 			next.ServeHTTP(w, r)
@@ -501,20 +477,11 @@ func (sw *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 // proxyDispatch 是**最外层**的 Host 分发中间件。
 //
-// 为什么不放在 mux 的 "/" 兜底里（这是实测踩出来的）：stdlib ServeMux 是
-// 最长前缀优先，任何更具体的模式都会先命中。插件子域上的路径若与门户某条
-// 路由同名（/api/v1/device/online 就是——门户为「旧路径反代」注册了
-// /api/v1/device/），请求会被那条**面向门户**的路由截走：实测表现为 401，
-// 且响应体是门户的 {"error":"unauthorized"} 而不是上游的响应，极难排查。
+// 为什么不放在 mux 的 "/" 兜底里：stdlib ServeMux 是最长前缀优先，任何更具体的模式都会先命中。
 //
 // 包在 mux 外层后，Host 判定先于任何路径匹配发生：插件子域整体交给反代，
 // 主门户 Host 则原样下沉给 mux 走各自路由，两边互不干扰。
 // Handler 返回**生产用的完整处理链**（外 → 内：Host 分发 → gzip → 日志 → mux）。
-//
-// 抽成一个方法而非在 plugin.go 里手写组合：测试必须能拿到与线上**逐字节
-// 相同**的链，否则很容易测出错位的东西——本次就踩过：测 mux 而中间件挂在
-// plugin.go，判定标准全绿却在真实实例上 401。共享同一条链可以结构性地避免
-// 这类漂移。
 func (h *Handler) Handler() http.Handler {
 	// gzip 夹在 proxyDispatch 与 logged 之间：proxyDispatch 命中时直接
 	// return，响应来自上游（其 Content-Encoding 由 httputil 处理），
@@ -605,7 +572,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	//
 	// 鉴权**不再套 requireAPI**：该路由的调用方是设备与嵌入式客户端，
 	// 它们带的是设备接入令牌（?token= / X-API-Key），不是门户凭证；套上
-	// requireAPI 会把它们全部挡在 401（实测：waiter 经此路径升级握手 401）。
+	// requireAPI 会把它们全部挡在 401。
 	// 上游 remotedevice 自己用 requireToken 强制校验令牌，安全性不降级。
 	//
 	// 声明了 path 的服务（新机制）会在最外层 Host 分发里更早命中，
@@ -734,9 +701,6 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 //
 // 独立于 handleStatic 且**不走 requireWeb**：未登录时页面也要能加载这些库
 // 才能渲染出登录框，否则用户看到白屏（比 401 更难自查）。
-//
-// 用 path.Base 挡目录穿越；文件不存在一律 404（而不是 200 + 空体 ——
-// 空体在浏览器里的症状与 404 完全一样，但日志里更难看出是文件缺失）。
 func (h *Handler) handleStaticVendor(w http.ResponseWriter, r *http.Request) {
 	name := path.Base(r.URL.Path)
 	if name == "" || name == "." || name == "/" {

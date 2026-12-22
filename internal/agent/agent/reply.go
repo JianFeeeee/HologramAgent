@@ -24,12 +24,6 @@ import agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 //
 // 丢一条的后果都不是报错而是**静默**：只发①则 cli/a2a 永久挂起，
 // 只发②则异步通道（qq 等）根本收不到。
-//
-// ## 为什么不做阶段钩子
-//
-// `before_output` / `after_output` 是**类型**的阶段（它知道本轮 payload 该
-// 透传什么、FinalText 该被谁改写）。基座只做投递；类型的循环在调本方法之前
-// 自己跑阶段。
 func (a *Agent) EmitReply(evt *agentIO.InputEvent, text string) {
 	if a == nil || evt == nil {
 		return
@@ -67,10 +61,6 @@ func (a *Agent) EmitReply(evt *agentIO.InputEvent, text string) {
 // 不应对外发 agent_output 事件（否则 WebUI 聊天记录会凭空多出一条空消息），
 // 但必须写 ResponseCh——否则 cli/clawhub 这类无超时的同步注入会永久挂起。
 //
-// ❗异步来源（qq / wechat / rss 等）**没有 ResponseCh**，于是这里以前是直接 return。
-// 后果是任务被丢弃时**完全无声**：用户什么都没收到、日志里也没痕迹，
-// 他只会以为消息丢了。转投子被回收/销毁时队列里的积压正落在这个盲区里
-// （父可随时对子 reclaim/destroy，而子手上可能还握着几条 QQ 消息）。
 // 现在至少留一条带来源与通道的日志，让“这条消息为什么没回”可被追溯。
 //
 // 非阻塞写：ResponseCh 由同步调用方以 cap=1 创建，调用方超时离开后仍可写入。

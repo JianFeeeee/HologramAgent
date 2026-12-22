@@ -16,7 +16,7 @@ import (
 // 存在的理由：`required` 在仓内被声明了 69 处，却**没有任何消费方**
 // （内核从不读它）。校验散落在每个工具内部手写成中文字符串
 // （"path is required"），要等工具**真被调用**才暴露——而模型看到这类
-// 与真因无关的报错只会原样重试（实测 cmd_run 失败率 34%~48% 的成因）。
+// 与真因无关的报错只会原样重试。
 //
 // ⚠️ 第一要务是**不误伤**。工具内部的 getter 是宽松解析的
 // （见 utils.go：`GetBool` 注释写明"实际调用里 bool/string/float 三种都出现过"，
@@ -120,7 +120,7 @@ func requiredHint(name string, prop interface{}) string {
 
 // checkArgType 校验单个值的类型，**只拦真正无法解析的形态**。
 //
-// 放行清单（依据 utils.go 的宽松解析约定与实测的模型输出形态）：
+// 放行清单：
 //
 //	· boolean：true/false、"true"/"false"/"1"/"0"/"yes"/"no"、0/1
 //	· integer：int、int64、float64（整数值）、"20" 这类数字字符串

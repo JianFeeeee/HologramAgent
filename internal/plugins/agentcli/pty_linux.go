@@ -73,7 +73,7 @@ type linuxPty struct {
 
 	// waitOnce/waitErr 保证 cmd.Wait() 恰好被调一次（重复 Wait 会报错）。
 	// 为什么必须 Wait：newCommandPty 只 Start 不 Wait，子进程退出后没人回收，
-	// 内核里会积下一堆 <defunct> 僵尸（线上实测 homed 名下已有一个）。
+	// 内核里会积下一堆 <defunct> 僵尸。
 	waitOnce sync.Once
 	waitErr  error
 }
@@ -90,8 +90,6 @@ func (p *linuxPty) Resize(rows, cols uint16) error {
 	return nil
 }
 
-// Running 在 Linux 上保持旧语义：进程退出通过 master EOF 由 readLoop/cleanup 感知，
-// 因此这里恒返回 true，行为与改造前一致。
 func (p *linuxPty) Running() bool { return true }
 
 func (p *linuxPty) Kill() error {
@@ -100,10 +98,7 @@ func (p *linuxPty) Kill() error {
 	}
 	// 杀整个进程组，而不是只杀直接子进程。
 	//
-	// newCommandPty 用了 Setsid，所以 sh 是新 session/pgid 的领头进程，
-	// pgid == sh 的 pid；命令真正的进程（如 sleep、vim）是它的子进程，
-	// 同属这个 pgid。只 Kill(sh) 会留下孤儿 sleep 继续跑（实测：终端超时
-	// 后 `sleep 300` 仍在，只是被 init 收养）。给负 pid 发信号 = 杀全组。
+	// newCommandPty 用了 Setsid，所以 sh 是新 session/pgid 的领头进程，pgid == sh 的 pid；命令真正的进程（如 sleep、vim）是它的子进程，同属这个 pgid。
 	pid := p.cmd.Process.Pid
 	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
 		// 进程组不可用（已消亡/无权限）时回落到单进程 Kill。

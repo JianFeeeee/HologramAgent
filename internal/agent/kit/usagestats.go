@@ -83,8 +83,6 @@ func (t UsageTotals) CacheHitRate() (float64, bool) {
 // · 同一轮里并行的工具执行虽不直接记账，但工具内部可能再发起 LLM 调用
 //
 //	（子调用/摘要），与主循环并发。
-//
-// 计数丢失是**静默**的（少算一点没人看得出来），所以宁可用锁。
 type Ledger struct {
 	mu     sync.Mutex
 	totals UsageTotals

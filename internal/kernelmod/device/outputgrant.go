@@ -1,6 +1,6 @@
 package device
 
-// outputgrant.go —— **输出通道授权表**（归 device，用户裁定 2026-12-07）。
+// outputgrant.go —— **输出通道授权表**。
 //
 // # 为什么在 device
 //
@@ -9,24 +9,12 @@ package device
 // 授权表放在别处，就等于让"有哪些通道"和"允许用哪些通道"分居两个模块，
 // 每次判定都要跨模块取两份数据再对齐。
 //
-// 与 inputch 归属表（`ChannelRegistry`）**同构**：那张表一直在 device，
-// 这张表此前错放在 agent 模块的记录表里（`AgentFacts.AllowedOutputs`），
-// 于是"授权信息要绕 agent 类型 → 基座字段 → 记录表 → security → device"
-// 一大圈，而 worker 忘了填那个字段 ⇒ 整条链静默全开（真实事故）。
-//
-// # 判定也归 device
-//
-// 表与判定都在 device（2026-12-07 用户裁定终版）：`SecurityGate` 里已**删掉**
-// CheckOutput/DeclareOutputs/ReleaseOutputs —— 让 security 判就是让它反过来
-// 持有 device，形成双向耦合。security 只管它的本职（工具/路径/网络/内容/密钥）。
-//
-// # 空值语义（本轮收紧）
+// # 空值语义
 //
 //	根实例（isChild=false）未声明  ⇒ 完整授权（它是未分配通道的兜底持有者）
 //	子实例（isChild=true）未声明   ⇒ **无授权**（没划就是没有）
 //
-// 旧语义"空 = 完整授权"对子实例是危险的默认值：新建子类型忘了声明，
-// 不会报错，而是拿到全部通道。worker 事故正是这个形态。
+// 旧语义"空 = 完整授权"对子实例是危险的默认值：新建子类型忘了声明，不会报错，而是拿到全部通道。
 
 import (
 	"sort"

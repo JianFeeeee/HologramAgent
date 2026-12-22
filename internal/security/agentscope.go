@@ -2,7 +2,7 @@ package security
 
 // per-agent 策略作用域：**每个 agent 一个实例**。
 //
-// ## 为什么必须 per-agent（2026-10-31 用户裁定）
+// ## 为什么必须 per-agent
 //
 // 收敛前 `Runtime` 是进程级单例，而「当前活跃档位」（`active`）挂在它上面。
 // 多 agent 并发时档位会串：
@@ -20,15 +20,11 @@ package security
 //
 //	插件往 A 声明了 qq.guest ⇒ B 看不见 ⇒ B 上注入 qq.guest 报"未声明"
 //
-// 那是最难查的一类缺陷（"时灵时不灵"）。所以切分必须是：
+// 所以切分必须是：
 //
-//	共享（进程级 1 份）          per-agent（N 份）
-//	─────────────────────      ─────────────────────
-//	gate / policy / content      sessionProfile  ← 轮次级，End 即清
-//	profiles / principals        longtimeProfile ← 跨轮保留
-//	scopes / eventPolicy         roundActive     ← 本轮正在生效的那个
+// 共享（进程级 1 份）          per-agent（N 份）
 //
-// ## 两层档位（用户裁定的语义）
+// ## 两层档位
 //
 //	sessionProfile  —— 属于**这一轮**。输入携带它，`End()` 就清掉。
 //	                   典型：一条 QQ 消息来自访客 ⇒ 这一轮按 guest 判定。
@@ -63,7 +59,7 @@ import (
 //
 // ★ 生命周期跟随 agent：创建时 `ForAgent`，销毁时 `ReleaseAgent`。
 //
-// 视图里只剩 **session 档位**（本轮事实）。长期档位与授权、工具策略一样
+// 视图里只剩 **session 档位**。长期档位与授权、工具策略一样
 // 住在 **agent 记录表**（§3.2.2）—— 所以"同名重建继承上一代约束"这类残留
 // 由 `AgentRegistry.Remove` 一次消灭，不再依赖"记得调 ReleaseAgent"。
 type AgentScope struct {
@@ -73,15 +69,8 @@ type AgentScope struct {
 
 	mu sync.RWMutex
 	// longtimeProfile 是父为这个 agent 声明的**跨轮**安全档位。
-	//
-	// ★ 2026-12-07 恢复原设计：它本就该住在 per-agent 视图（AgentScope）里，
-	//   2026-11-18 "五表合一"时误搬进 AgentRecord.Facts（agent 模块）——
-	//   档位是 security 的运行态，不是实例管理事实。AgentFacts 删除后归位。
-	//
-	//   残留防护：`ReleaseAgent` 删视图时档位随之消失（同名重建不继承）。
 	longtimeProfile string
-	// sessionProfile 是本轮输入声明的档位（End 清空）。
-	sessionProfile string
+	sessionProfile  string
 	// sessionExpires 是 session 档位的 TTL 到期时刻（0 = 不过期）。
 	//
 	// 为什么 session 也要 TTL：输入到达后若轮次异常终止（panic/取消），
@@ -161,7 +150,6 @@ func (sc *AgentScope) BeginRound(in RoundInput) (*Round, error) {
 	}
 
 	if err := sc.setSession(name); err != nil {
-		// 响亮但不断流；同时**清掉**上一轮的 session（不能沿用旧档）。
 		sc.clearSession()
 		log.Printf("[security] agent %q round profile %q rejected: %v "+
 			"(falling back to long-term profile %q / default policy)",
@@ -169,12 +157,10 @@ func (sc *AgentScope) BeginRound(in RoundInput) (*Round, error) {
 		round.profile = sc.EffectiveProfile() // 降级后可能是 longtime 档
 		return round, err
 	}
-	// Round.profile 报告**本轮生效的档位**（session 优先，其次 longtime）。
 	round.profile = sc.EffectiveProfile()
 	return round, nil
 }
 
-// setSession 设置本轮档位（校验档位已声明）。
 func (sc *AgentScope) setSession(name string) error {
 	if _, ok := sc.rt.profiles.Get(name); !ok {
 		return &policyErr{fmt.Sprintf(
@@ -188,7 +174,6 @@ func (sc *AgentScope) setSession(name string) error {
 	return nil
 }
 
-// clearSession 清除本轮档位（不影响 longtime）。
 func (sc *AgentScope) clearSession() {
 	if sc == nil {
 		return
@@ -200,10 +185,6 @@ func (sc *AgentScope) clearSession() {
 }
 
 // SetLongtimeProfile 设置跨轮保留的档位（空串 = 清除）。
-//
-// ★ 2026-11-18（§3.2.2）：落点改到 **agent 记录**（`Facts.LongtimeProfile`）。
-//
-//	于是"档位"与"输出授权""工具策略"住在同一条记录上，清理点只有一处。
 //
 // 用途：把一个驻留子**长期**派驻为某个权限档（如"访客权限的数字助手"），
 // 不必每条输入都声明。
@@ -236,7 +217,6 @@ func (sc *AgentScope) LongtimeProfile() string {
 	return sc.longtimeProfile
 }
 
-// SessionProfile 返回本轮档位名（空 = 本轮未声明；已过期视为空）。
 func (sc *AgentScope) SessionProfile() string {
 	if sc == nil {
 		return ""
@@ -253,8 +233,6 @@ func (sc *AgentScope) SessionProfile() string {
 	return name
 }
 
-// EffectiveProfile 返回本轮**实际生效**的档位：session > longtime > 空。
-//
 // ★ 这个优先级本身是安全语义，写在这里而不是调用方：
 //
 //	session 是"这一轮的事实"，必须能盖住 long-term 默认值 ——
@@ -290,8 +268,7 @@ func (sc *AgentScope) CheckTool(tool string) Decision {
 //
 // ★ 为什么可选：安全模块必须能在"没有记录表"的场合工作（裸 Runtime 单测、
 //
-//	裁剪版内核）。那时判定退化为 fail-open —— 与改造前"agent 未声明授权
-//	⇒ 放行"逐字一致，所以缺表不改变任何既有行为。
+// 裁剪版内核）。
 func (r *Runtime) SetAgentIndex(idx kernelapi.AgentIndex) {
 	if r == nil {
 		return

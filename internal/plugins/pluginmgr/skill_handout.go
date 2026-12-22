@@ -4,11 +4,6 @@ package pluginmgr
 //
 // ## 为什么需要它
 //
-// 插件与 skill 是两种分发物，此前**互不相通**：
-//
-//	插件  → 解压到 <plugin.dir>/<name>/，由插件注册表加载
-//	skill → 放在 <data.dir>/skills/，由 skillmgr 扫描注册
-//
 // 于是 commondev 的 `commondev-discipline`（用这套插件的全部纪律，798 行）
 // 装完插件的人**拿不到** —— 除非有人记得手动跑一次命令。
 // 这就是「知识在文件里躺着，用户手上没有」的典型断链。
@@ -125,7 +120,7 @@ func looksLikeNativeSkill(dir string) bool {
 
 // reHandOutAllPluginSkills 在**启动时**重新登记所有已装插件的随包 skill。
 //
-// ## 为什么必须有这个（实测发现的真缺陷）
+// ## 为什么必须有这个
 //
 // 移交只发生在**安装那一刻**（installFromData → handOutPluginSkills）。
 // 而 skill 在**插件目录**里（`<plugin.dir>/<name>/skill/`），不在
@@ -134,10 +129,6 @@ func looksLikeNativeSkill(dir string) bool {
 //	装插件 → skill 注册 ✅
 //	  ↓ worker 重启（部署、崩溃恢复、热更新）
 //	skillmgr 只扫 skillsDir → **skill 消失** ❌
-//
-// 实测：2026-10-15 装完 commondev 后 skill 正常注册；一次热更新
-// （worker exit 42 重建）之后 `loaded SKILL: commondev-discipline`
-// 不再出现 —— 用户以为 skill 还在，实际已经没了。属于**静默丢失**。
 //
 // ## 为什么放在 pluginmgr 而不是 skillmgr
 //
@@ -172,7 +163,7 @@ func (p *Plugin) reHandOutAllPluginSkills() {
 
 // scheduleStartupSkillRescan 延迟重扫：等 skillmgr 的订阅就绪。
 //
-// 延时常量 intentionally 小（本机实测 skillmgr 的 Start 在百毫秒级完成）；
+// 延时常量 intentionally 小；
 // 即便错过，loadOne 幂等 —— 下次安装或重启仍会补上，只是本次会话里晚一点。
 func (p *Plugin) scheduleStartupSkillRescan() {
 	go func() {

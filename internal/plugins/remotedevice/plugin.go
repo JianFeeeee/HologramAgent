@@ -205,10 +205,8 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	// 显式 net.Listen + Serve，而非 ListenAndServe：
 	//
 	// 1. 配 `127.0.0.1:0` 时只有 net.Listener 知道真实端口，ListenAndServe 拿不到。
-	//    这不只是测试便利——它是 `:0` 语义能工作的前提（多实例/沙箱需要）。
-	// 2. 监听失败必须**可见**：此前 ListenAndServe 在后台 goroutine 里报错，
-	//    端口被占时只打一行日志、Start 仍返回 nil（插件表面「已加载」而网关根本没跑）。
-	//    现在在 Start 里同步 Listen，把错误交给调用方。
+	// 这不只是测试便利——它是 `:0` 语义能工作的前提（多实例/沙箱需要）。
+	// 现在在 Start 里同步 Listen，把错误交给调用方。
 	ln, err := net.Listen("tcp", p.addr)
 	if err != nil {
 		return fmt.Errorf("remotedevice: 监听 %s 失败: %w", p.addr, err)
@@ -309,11 +307,9 @@ func (p *Plugin) handleDevicePush(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "device_id required"})
 		return
 	}
-	// ★ payload 必须校验，不能让它静默通过（2026-10-05 实测踩坑）。
+	// ★ payload 必须校验，不能让它静默通过。
 	//
-	// 本端点收的是**已成型的协议帧**（{"op":"cmd",...} 等），不是
-	// “device_id + command” 这种便捷参数。以前直接PushJSON(req.Payload)，
-	// 而 PushJSON 只是把 map 序列化后写进 socket —— 于是：
+	// 本端点收的是**已成型的协议帧**（{"op":"cmd",...} 等），不是“device_id + command” 这种便捷参数。
 	//
 	//   客户端发 {"device_id":"gui-JianF","command":"homeagent-clipboardsee"}
 	//     → command 字段被**静默丢弃**，payload 为 nil
@@ -338,24 +334,6 @@ func (p *Plugin) handleDevicePush(w http.ResponseWriter, r *http.Request) {
 // describeScreen 用视觉模型描述设备屏幕截图（screensee 回调）。
 // provider 为空时使用默认 LLM 源；模型不支持视觉时返回友好错误。
 // describeScreen 把设备回传的屏幕截图交给视觉模型生成描述。
-//
-// ★★ 2026-10-05 签名改为 (string, error)（生产日志实证的教训）
-//
-//	原实现把 403 等**失败**渲染成一段普通文本返回：
-//
-//	    return fmt.Sprintf("屏幕截图视觉描述失败: %v（当前模型可能不支持图像输入）", err)
-//
-//	而调用方把它当作 description 字段、status=ok ⇒ **失败被包装成成功**。
-//	实测（2026-10-05 13:51）：
-//
-//	    {"description":"屏幕截图视觉描述失败: api error 403:
-//	               {\"error\":{\"message\":\"model \"gpt-5.6-sol\" is not allowed…"}
-//
-//	agent 读到的是一段自然语言，看不出这是工具失败，
-//	于是又发了一次 screensee（换 provider）再失败一次。
-//	与同一天修掉的 MCP `isError` 丢失是**同一个病**：失败与成功同形。
-//
-//	⇒ 失败必须以 error 上抛，文本只留作诊断线索。
 func (p *Plugin) describeScreen(dataURL string, provider string) (string, error) {
 	if p.sdk == nil || p.sdk.LLM() == nil {
 		return "", fmt.Errorf("LLM 不可用，无法描述屏幕内容")
@@ -375,9 +353,6 @@ func (p *Plugin) describeScreen(dataURL string, provider string) (string, error)
 	if provider != "" {
 		prev := llm.CurrentSource()
 		if err := llm.SetSource(provider); err != nil {
-			// ★ 切源失败**不降级**：原来只打一行日志然后继续用当前源，
-			//   而当前源可能与调用方指定的完全不同 ⇒ 模型看到的是
-			//   「另一个源的结果」，却挂在指定源名下。直接报错更诚实。
 			return "", fmt.Errorf("screensee: 切换到指定视觉源 %s 失败: %w", provider, err)
 		} else if prev != "" {
 			defer func() { _ = llm.SetSource(prev) }()
@@ -391,16 +366,7 @@ func (p *Plugin) describeScreen(dataURL string, provider string) (string, error)
 	resp, err := llm.Chat(ctx, req)
 	if err != nil {
 		log.Printf("[remotedevice] screensee visual description failed source=%s err=%v", usedSource, err)
-		// ★ 2026-10-05：模型名不被接受时，**就地降级到 AUTO 重试一次**。
-		//
-		// 生产实测（13:51）：agent 传 provider=visionllm，而那个源的
-		// `model: gpt-5.6-sol` 被 llmsproxy 拒了：
-		//
-		//	model "gpt-5.6-sol" is not allowed for this key
-		//
-		// 根因不是「模型不支持图」，而是**那个 key 的 model scope 只有 AUTO**
-		// （/etc/llmsproxy/config.yaml 的 keys[homeagent].models = [AUTO]）。
-		// 而同一个 key + base_url 下 `model: AUTO` 实测完全能看图。
+		// 根因不是「模型不支持图」，而是**那个 key 的 model scope 只有 AUTO**（/etc/llmsproxy/config.yaml 的 keys[homeagent].models = [AUTO]）。
 		//
 		// ⇒ 显式模型名不可用时回 AUTO，比把错误抛给 agent 让它反复重试好。
 		//   注意**不覆盖原错误**：两者都返回，由上层看到完整信息。
@@ -448,10 +414,6 @@ func (p *Plugin) Stop() error {
 }
 
 // isModelNotAllowed 判定错误是不是「这个 key 不许用该模型名」。
-//
-// ★ 2026-10-05：llmsproxy 的原文是
-//
-//	model "gpt-5.6-sol" is not allowed for this key
 //
 // （internal/gateway/chat.go 的 model_not_allowed）
 //

@@ -72,14 +72,9 @@ type Store struct {
 	// lex 是**词法路**索引（TF-IDF），与 vec（稀疏语义路）同为
 	// **退化路径**的组成部分。
 	//
-	// ★ 主路径已改为纯稠密向量检索（2026-10-08）：注入多模态空间时
+	// ★ 主路径已改为纯稠密向量检索：注入多模态空间时
 	//   SearchIn 直接用 denseHits，**不碰这两路**。它们只在未注入空间
 	//   的部署里生效（见 SearchIn 的退化路径注释）。
-	//
-	// 为何退化路径还要两路：那个组合（词向量/TF-IDF 语义 + TF-IDF 词法）
-	// 在 33 条小 KB + 稀疏 fastText 上实测比单路好（MRR 0.271→0.376）。
-	// 该结论**不适用于主路径** —— 换成 chineseclip 后稠密路全库排名 1/192，
-	// 融合反而把它拖垮（实测 top1 6/10 → 1/10）。
 	lex *vector.Store
 
 	mu    sync.RWMutex
@@ -88,9 +83,7 @@ type Store struct {
 	indexPath      string
 	denseCachePath string
 	denseDirty     bool
-	// indexDirty 标记 .index.json 过期。批量导入时置位但**不立即写**，
-	// 由 flushIndex 收口：实测 writeIndexLocked 是 Add 的主开销
-	// （N=400 时 6.7ms/次，占单条 Add 的绝大部分）。
+	// indexDirty 标记 .index.json 过期。
 	indexDirty bool
 	// batchDepth > 0 表示处于批量写入期（ImportDir）。此时逐条写出的
 	// flushDenseLocked 只标脏不落盘，由 endBatch 收口一次 —— 否则批量导入
@@ -118,11 +111,7 @@ type Store struct {
 
 // mediaSidecarName 是每条知识目录下存放媒体引用的文件名。
 //
-// 为何媒体引用必须落盘：它是**作者数据**（谁给哪条知识挂了哪张图），
-// 不是可重算的派生量。此前它只存在于内存，进程一重启 scanDir 重建条目时
-// Media 就空了 —— 图片关联静默消失，而且因为不报错，没有任何迹象。
-// 放在条目目录内（与 content.md 并列）而非全局文件：随条目一起生灭，
-// Remove 的 os.RemoveAll 天然把它清掉，不会留下孤儿记录。
+// 为何媒体引用必须落盘：它是**作者数据**（谁给哪条知识挂了哪张图），不是可重算的派生量。
 const mediaSidecarName = ".media.json"
 
 // denseCacheEntry 是单条知识的稠密向量缓存。
@@ -134,8 +123,7 @@ type denseCacheEntry struct {
 
 // denseCache 是稠密向量的全局缓存文件。
 //
-// 它是**派生数据**（可由 content.md ⊕ 媒体重算），损坏/丢失只会导致一次
-// 重算，不会丢内容。因此与媒体引用分开存放、分开承担风险。
+// 因此与媒体引用分开存放、分开承担风险。
 type denseCache struct {
 	Fingerprint string                     `json:"fingerprint"`
 	Dim         int                        `json:"dim"`
@@ -158,7 +146,7 @@ func NewStore(root string) *Store {
 }
 
 // newLexicalStore 造词法路存储。阈值设为 0：TF-IDF 余弦量级只有 0.0~0.2，
-// 沿用稠密路的 0.05 会把大量有效候选静默砍掉（实测 MRR 0.307→0.193）。
+// 沿用稠密路的 0.05 会把大量有效候选静默砍掉。
 func newLexicalStore() *vector.Store {
 	st := vector.NewStore()
 	st.SetMinScore(0)
@@ -186,7 +174,7 @@ func (s *Store) denseEnabled() bool {
 //
 // 只有与当前空间**同指纹且同维度**的媒体向量才参与融合。只比指纹不够：
 // 指纹相同但维度不同的向量会被 FuseVectors 按最大维度拼成错维度结果，
-// 而它下次又被当成"已对齐"，就永远错下去（coldcontextStore 里踩过同一个坑）。
+// 而它下次又被当成"已对齐"，就永远错下去。
 //
 // 返回 nil 表示本条目在当前空间下无向量（检索侧会跳过它）。
 func (s *Store) denseFor(k *Knowledge) []float64 {
@@ -209,8 +197,6 @@ func (s *Store) denseFor(k *Knowledge) []float64 {
 
 // mediaDense 读条目目录里的媒体字节并嵌入。任何一步拿不到就返回 nil——
 // 媒体缺失不应让整条知识失去文本向量。
-//
-// ★ 2026-10-11 CAS 淘汰：字节直接从条目目录的 File 读，不再经 mediaGet。
 func (s *Store) mediaDense(m KnowledgeMediaRef, dir string) []float64 {
 	if !s.denseEnabled() || m.File == "" {
 		return nil
@@ -234,9 +220,6 @@ func (s *Store) mediaDense(m KnowledgeMediaRef, dir string) []float64 {
 }
 
 // 为一条知识算稠密向量。
-//
-// 融合顺序为 [文本, 媒体...]：FuseVectors 是逐维求和，对交换律不敏感，
-// 顺序不影响结果；这里固定下来只为让日志/调试可复现。
 func (s *Store) ReindexDense() (built, skipped int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -258,7 +241,7 @@ func (s *Store) ReindexDense() (built, skipped int) {
 		built++
 	}
 	// 落盘，否则磁盘缓存永远对不上当前空间，判定条件永远成立 ——
-	// 每次启动都重算同一批（coldcontextStore 的 BuildDenseIndex 踩过这个坑）。
+	// 每次启动都重算同一批。
 	if built > 0 {
 		s.denseDirty = true
 	}
@@ -451,15 +434,11 @@ func (s *Store) Stop() {
 // 这个权重只影响**没配多模态空间的部署**——那些部署仍靠稀疏两路检索。
 //
 // sparseSemWeight 是稀疏预算里语义路占的比例（剩下给词法路）。
-// 0.5 即历史上实测最优的「语义 0.5 / 词法 0.5」。保留 var 是为了
-// rankdiag_test 的 KB_DIAG_SWEEP 仍可扫描。
 var sparseSemWeight = 0.5
 
-// denseSpaceWeight 已随「稠密路成为唯一召回路径」退场（2026-10-08）：
-// 既然不再融合，就不存在「稠密路占多少预算」的问题。
-// 保留本注释是因为 rankdiag_test 的历史实测门槛引用过它。
+// denseSpaceWeight 已随「稠密路成为唯一召回路径」退场：既然不再融合，就不存在「稠密路占多少预算」的问题。
 
-// Search 检索知识库：**词法路为主、稠密路为辅**（2026-10-31 改）。
+// Search 检索知识库：**词法路为主、稠密路为辅**。
 //
 // # 现行为
 //
@@ -474,30 +453,9 @@ var sparseSemWeight = 0.5
 //
 // # 为什么词法为主（与「稠密更先进」的直觉相反）
 //
-// 真实 196 条库 + 真实 chineseclip 实测，目标条目在两路的名次：
-//
-//	查询                        稠密   词法
-//	PruneOldBackups             103      1
-//	strip_path                  164      1
-//	minSceneEvidence            130      1
-//	changelog_v1.3.0              9      1
-//	henan_medical_university      4      1
-//	上下文裁剪的保护条数受什么约束 157      1
-//	更新日志                     86      8
-//
 // 原因是本项目记录过的已知代价：chineseclip 双塔的**纯文本语义弱于
 // MLLM 型嵌入器**。而这里 154/196 条是同一种文档（cangjie），在 512 维里
 // 挤成一团，稠密打分对「哪个才对」几乎没有分辨力。
-//
-// # 历史上两次翻转（别再翻回去）
-//
-//	2026-10-08  「三路归一化融合」→「稠密唯一」：因为逐路按查询内最大值
-//	             归一化把 0.02 的噪声抬到与 1.0 等权（top1 1/10）。
-//	2026-10-31  「稠密唯一」→「词法为主」：因为分词器修好后词法路在
-//	             标识符查询上唯一命中，而稠密路把它们排到 100 名外。
-//	             中间试过 RRF，被实测否掉：词法路名次间分数差太小
-//	             （strip_path top1=0.056 / top2=0.055），RRF 只看名次
-//	             会把它俩当等强，稠密加分一叠就反超。
 //
 // 换嵌入器（比如换成语义更强的 MLLM 型）后必须重测：那时稠密路名次可能
 // 反超，权重需要跟着改。（无自动守护，靠 review）。 与
@@ -508,10 +466,8 @@ func (s *Store) Search(query string, topK int) []*Knowledge {
 
 // SearchIn 与 Search 同语义，但可把召回范围限定在某个分类子树内。
 //
-// category 为空 = 全库（等价于 Search）。非空时**前缀匹配**该分类路径：
-// 查 "tech" 命中 "tech/go"、"tech/rust" 下的条目；查 "tech/go" 只命中
-// 它的子孙。这样分层才真正参与召回——此前分层只是存储布局，检索是全库
-// 平铺，`SearchTree`/`SearchCategories` 两个死代码想做的事没落到检索上。
+// category 为空 = 全库（等价于 Search）。
+// 非空时**前缀匹配**该分类路径：查 "tech" 命中 "tech/go"、"tech/rust" 下的条目；查 "tech/go" 只命中它的子孙。
 //
 // 为何用前缀而不是精确相等：分类是**层级**，不是标签。要么看整棵子树，
 // 要么用精确路径定位到某一层；只匹配精确相等会让 "tech" 查不到
@@ -544,29 +500,7 @@ func (s *Store) SearchIn(query, category string, topK int) []*Knowledge {
 		return nil // 该分类下没有任何条目，省掉全库打分
 	}
 
-	// ★ 稠密路 + 词法路按 **RRF（倒数排名融合）** 合并（2026-10-31 改）。
-	//
-	// ## 为什么不再是「稠密路唯一」
-	//
-	// 2026-10-08 去掉词法路的理由是「词法路对英文标识符失效」。那个观察是对的，
-	// 但归因错了 —— 失效的是**分词器**（jieba 把 `PruneOldBackups` 切成
-	// `[P r u n e O l d B a c k p s]`），不是词法路本身。修掉分词器
-	// （见 identtoken.go）后，同一批查询词法路能精确命中：
-	//
-	//	PruneOldBackups  → hologramagent_kernel_assembly_upgrade（唯一命中）
-	//	minSceneEvidence → hologramagent_kernel_facts
-	//	strip_path       → changelog_v1.4.0
-	//
-	// 而稠密路对这些**只在文中出现一次的专名**无能为力（chineseclip 纯文本语义弱），
-	// 实测这三条查询的目标条目一次都进不了前五，返回的是 154 条 cangjie 文档里
-	// 反复霸榜的那几篇。
-	//
-	// ## 为什么用 RRF 而不是 2026-10-08 淘汰的那套
-	//
-	// 被淘汰的是「逐路按查询内最大值归一化再加权相加」。那个做法把词法路 0.027 的
-	// 原始分抬成 1.0，与稠密路的 1.0 等权 —— 是**归一化**破坏了排序，不是词法路没用。
-	// RRF 只用**名次**不用分数，天然不受两路量纲差异影响，也不会放大弱信号：
-	// 第 100 名贡献 1/(60+100)，与第 1 名的 1/61 差 2.6 倍，不会等权。
+	// ★ 稠密路 + 词法路按 **RRF（倒数排名融合）** 合并。
 	//
 	// 两路权重：稠密 1.0、词法 0.5 —— 语义仍是主线，词法只做精确命名的救助。
 	if s.denseEnabled() {
@@ -715,8 +649,6 @@ func (s *Store) Write(in KnowledgeEntryInput) error {
 		return fmt.Errorf("write knowledge: %w", err)
 	}
 
-	// 媒体字节落进条目目录（CAS 淘汰后，字节是条目自带数据）。
-	// 失败只跳过该媒体并记录——正文已落盘，图片写不进顶多搜不到图。
 	if err := s.writeMediaFiles(dir, in.Media); err != nil {
 		log.Printf("[knowledge] media bytes write error for %s: %v", in.Name, err)
 	}
@@ -735,9 +667,7 @@ func (s *Store) Write(in KnowledgeEntryInput) error {
 
 	// 覆盖同名条目时必须先摘掉旧向量。
 	//
-	// vector.Store.Insert 是**追加**语义（s.docs = append + index.Add），不按 id
-	// 去重。少了这一步，更新一条知识会在向量索引里留下上一版的副本：条目数看起来
-	// 是对的，只有向量数比条目数多——而检索可能因此命中已被替换掉的旧内容。
+	// vector.Store.Insert 是**追加**语义（s.docs = append + index.Add），不按 id去重。
 	s.vec.Remove(id)
 
 	text := in.Name + " " + in.Content
@@ -771,16 +701,7 @@ func (s *Store) Write(in KnowledgeEntryInput) error {
 	return nil
 }
 
-// 树状检索与分类检索已于 2026-09 移除：全仓无调用方，且停留在 Search 修复
-// **之前**的单路口径（直接 s.vec.Search，无词法融合、0.05 阈值）。
-// 留着它们等于埋一份已知的检索质量回归；真需要按分类召回，应给 Search 加
-// category 过滤参数，而不是复活这两个。
-
 // Remove 删除一条知识。
-//
-// 盘上路径取自**条目自记的 Path**（Add 写入 / scanDir 扫盘时记下的事实），
-// 不再用 name 重新拼一遍：拼出来的路径和真实落点只要有一个字符对不上，
-// os.RemoveAll 就删空目录返 nil，工具层回报"已删除"而文件与索引条目都还在。
 //
 // 不存在的条目返回 ErrNotFound（webui 的 DELETE 处理器把 error 映射成 404，
 // 正是这个语义）。只删不存在的条目是幂等操作，不算错误。
@@ -797,9 +718,6 @@ func (s *Store) Remove(name string) error {
 	if err := os.RemoveAll(itemDir); err != nil {
 		return err
 	}
-	// 顺带清掉空掉的分类目录：名字去掉最后一段就是分类路径，分类下最后一条
-	// 被删后目录会空留在盘上，越积越多。只往上到 s.root 为止，**绝不动 root**
-	// （root 被删 = 整个知识库连同索引一起没了）。
 	rootClean := filepath.Clean(s.root)
 	for dir := filepath.Clean(filepath.Dir(itemDir)); strings.HasPrefix(dir, rootClean+string(filepath.Separator)); dir = filepath.Dir(dir) {
 		if err := os.Remove(dir); err != nil {
@@ -844,16 +762,6 @@ func (s *Store) BuildTree() *TreeIndex {
 }
 
 // buildTreeLocked 与 BuildTree 同义，但**不取锁**——供已持写锁的路径调用。
-// 为什么需要：writeIndex 会走 BuildTree（RLock），而 Add/Remove 持的是写锁，
-// 直接调用会死锁；此前就是因此把索引写丢进了无追踪的 goroutine 里，
-// 结果是「失败只打日志」+ 与调用方（含测试的临时目录清理）竞态。
-// buildTreeLocked 从当前条目重建树状索引。
-//
-// 向量直接取自 s.vec（稀疏语义路的既有结果），**不再逐条重算**：
-// 此前每条都调一次 s.vectorize()，那是全量分词 + TF-IDF 加权，
-// 而结果与 s.vec 里已经存着的向量是同一个东西。实测这是 Add 单条
-// 耗时随库规模线性增长的主因（2.1ms@50 → 13.7ms@400）。
-// 调用方必须已持锁。
 func (s *Store) buildTreeLocked() *TreeIndex {
 	// 一次 O(N) 取全量向量建表（纯内存拷贝），替代 N 次分词计算。
 	vecByID := make(map[string]vector.Vector, s.vec.Size())
@@ -908,7 +816,7 @@ func (s *Store) writeIndex() error {
 
 // flushIndexLocked 把过期的 .index.json 写回（调用方须持写锁）。
 //
-// 为什么延迟：批量导入 400 条就是 400 次全量序列化（实测 6.7ms/次），
+// 为什么延迟：批量导入 400 条就是 400 次全量序列化，
 // 而该文件**目前没有任何读取方**（Start 是全量扫盘重建索引）。
 // 改为标脏 + 在 Stop/Flush 时收口，导入成本降为一次写。
 // 若将来真把它当缓存读回，必须先把"读取"实现补上，再考虑是否仍需延迟。
@@ -1053,9 +961,6 @@ func normalizeName(name string) (string, error) {
 	out := make([]string, 0, len(segs))
 	for _, seg := range segs {
 		s := sanitize(seg)
-		// 空段 / "." / ".." 会让 filepath.Join 逃出知识根（实测 Remove("..")
-		// 直接删掉整个 data 目录）；以点开头的段会被 scanDir 当隐藏目录跳过，
-		// 变成"内存有、盘上扫不回"的幽灵条目。
 		if s == "" || s == "." || s == ".." || strings.HasPrefix(s, ".") {
 			return "", fmt.Errorf("%w: %q 含有空段、点段或隐藏段 %q", ErrInvalidName, name, seg)
 		}
@@ -1114,7 +1019,7 @@ func (s *Store) findByLeafFold(want string) (string, int) {
 // 为何不能只查规范名：scanDir 是按**盘上目录原样**建键的，所以修复前 Add
 // 留下的目录（大写、带空格，如 "Tech/Upper"）在 items 里的键就是那个原样名。
 // 直接拿 normalizeName 的结果去查会查不中，而盘上条目又确实存在——
-// 结果就是老条目删不掉、清不清（实测）。查找按三层退让，但**删的路径
+// 结果就是老条目删不掉、清不清。查找按三层退让，但**删的路径
 // 永远取自条目自记的 Path**，所以退让本身不带来误删风险。
 func (s *Store) resolve(name string) (string, *Knowledge, error) {
 	// 1. 原样精确匹配（scanDir 建键与新建的规范名都会命中这里）
@@ -1333,7 +1238,6 @@ func readMediaSidecar(dir string) []KnowledgeMediaRef {
 }
 
 // writeMediaSidecar 把媒体引用写回条目目录。
-// 媒体为空时删掉该文件，避免留下 "[]" 这种无意义的残留。
 func writeMediaSidecar(dir string, refs []KnowledgeMediaRef) error {
 	p := filepath.Join(dir, mediaSidecarName)
 	if len(refs) == 0 {

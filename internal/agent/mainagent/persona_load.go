@@ -2,7 +2,7 @@ package mainagent
 
 // persona_load.go —— 人格从**配置读面**载入（内核能力，类型共用同一条路径）。
 //
-// ## 归属（2026-12-05 用户裁定）
+// ## 归属
 //
 // 「人格部分应该是基座提供各个类型使用」+「你好好看看基座是怎么向 agent
 // 暴露接口和配置项的？agentconfig 被你吃了？」
@@ -15,8 +15,6 @@ package mainagent
 //
 // 人格**文件** `<DataDir>/personal/personal.md` 优先于配置项：
 // 现场改文件立刻生效，不必进配置文件改一行再重启（运维实际用法）。
-//
-// ## 与旧实现的区别
 //
 // 旧：`kernelmod/agent` 的 `loadPersonality(cfg, cfgReg)` 生产，
 // 塞进 `rootArg["personality"]`，mainagent 的 construct 转发

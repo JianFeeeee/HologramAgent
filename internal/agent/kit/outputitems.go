@@ -32,20 +32,18 @@ type OutputItem struct {
 
 // ParseOutputItems 把工具参数解析成 1..N 条待发送项。
 //
-// ## 一次调用发多条（2026-10-22）
+// ## 一次调用发多条
 //
 // 模型可以传数组来实现"一条回复里发多条、多种类型"：
 //
-//	payload: ["收到，我看看", "https://.../a.png", "/tmp/report.pdf"]
-//	type:    ["text",        "image",                "file"]
-//	meta:    "{\"user_id\":123}"          ← 单值：广播给每一条
-//	      或 ["{...}", "{...}", "{...}"]     ← 数组：一一对应
+//		payload: ["收到，我看看", "https://.../a.png", "/tmp/report.pdf"]
+//		type:    ["text",        "image",                "file"]
+//		meta:    "{\"user_id\":123}"          ← 单值：广播给每一条
+//		      或 ["{...}", "{...}", "{...}"]     ← 数组：一一对应
 //
-// ## 对齐规则（用户拍板）
-//
-//   - payload 与 type 必须等长；type 省略/单值 ⇒ 全部复用该值（缺省 text）
-//   - 长度不符 ⇒ **整 call 拒绝，一条都不发**（不能发一半再报错）
-//   - meta 允许单值广播
+//	  - payload 与 type 必须等长；type 省略/单值 ⇒ 全部复用该值（缺省 text）
+//	  - 长度不符 ⇒ **整 call 拒绝，一条都不发**（不能发一半再报错）
+//	  - meta 允许单值广播
 //
 // ## 向后兼容
 //
@@ -58,13 +56,9 @@ func ParseOutputItems(args map[string]interface{}) ([]OutputItem, error) {
 	if len(payloads) == 0 {
 		return nil, fmt.Errorf("payload 不能为空")
 	}
-	// ★ 空字符串元素**不在这里拒绝**（2026-10-22 实测踩到）。
+	// ★ 空字符串元素**不在这里拒绝**。
 	//
-	// 内核不知道 payload 的语义：它可能是"要发的内容"，也可能是占位 ——
-	// 例如 QQ 的 `type=sticker` + `meta.sticker_index=1`，真实 URL 由插件从
-	// 收藏表情里取，模型根本不知道该往 payload 填什么。内核在这里判空，
-	// 等于用一个它不理解的字段把插件的合法用法挡掉（实测报
-	// "payload 不能为空"，而插件侧的放行分支永远走不到）。
+	// 内核不知道 payload 的语义：它可能是"要发的内容"，也可能是占位 ——例如 QQ 的 `type=sticker` + `meta.sticker_index=1`，真实 URL 由插件从收藏表情里取，模型根本不知道该往 payload 填什么。
 	//
 	// 正确边界：**参数是否存在归内核管，参数值是否合法归插件管**。
 	// 所以只拒绝"整条数组里没有任何一项"这种结构性错误（上面那条），
@@ -140,15 +134,7 @@ func StringOrArray(v interface{}) []string {
 	// ★ 模型把结构化值直接传成对象/数字（而非 JSON 字符串）时必须**序列化保留**，
 	// 不能返回 nil。
 	//
-	// 实测代价（2026-10-23 起，QQ 发送失败率 1.3% → 34%，132 次/天）：
-	// 模型对 meta 的传参形态不稳定 —— 有时传 `"{\"user_id\":123}"`（字符串），
-	// 有时直接传 `{"user_id":123}`（对象）。后者在此返回 nil，而
-	// ParseOutputItems 对 len(metas)==0 的处理是**静默填空数组**：
-	//
-	//	if len(metas) == 0 { metas = make([]string, len(payloads)) }
-	//
 	// ⇒ 插件收到 meta="" ⇒ 报 "meta 中需要 group_id 或 user_id 字段"。
-	// 症状是"agent 答应了却没发到"，而它完全不知道参数被吞了。
 	if t, ok := marshalJSONString(v); ok {
 		return []string{t}
 	}

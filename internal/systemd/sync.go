@@ -1,16 +1,11 @@
 // Package systemd 负责「数据库配置 ↔ systemd 单元」的**双向一致性**。
 //
-// ## 要解决的问题（用户 2026-10-17 指出）
+// ## 要解决的问题
 //
 // 内核有两处"数据目录"来源，且**不等价**：
 //
 //	-data <dir>                    ← systemd 单元，决定 ks.DataDir
 //	core.daemon.data_dir           ← 数据库，决定 ks.Cfg.Daemon.DataDir
-//
-// 实测（把副本 DB 的 data_dir 改成 /tmp/DB_SAYS，-data 仍给 /tmp/ddtest）：
-//
-//	知识库迁移扫描失败: open /tmp/DB_SAYS/knowledge: no such file
-//	text memory active at /tmp/DB_SAYS/memory/text
 //
 // 而 ks.DataDir（-data）管的是 memory/graph.db（数据最多的图记忆）与
 // 插件 SettingsAPI.DataDir()。⇒ **两者不一致时数据会分裂**：图记忆在 A、
@@ -23,12 +18,6 @@
 //
 //  1. 检测不一致（Check）
 //  2. 生成**可以直接复制执行**的修复命令（SyncCommand）
-//
-// ## ★ 关键设计：命令必须内联替换，不让用户手工编辑
-//
-// 用户明确要求：
-//
-//	「指令应当直接包含替换部分而不是让用户手动修改」
 //
 // 所以生成的是**一条幂等的 sed 原地替换 + daemon-reload + restart**，
 // 而不是"请编辑文件把 -data 改成 xxx"。理由：
@@ -142,7 +131,7 @@ func parseDataFlagFromFile(path string) string {
 //
 // ## 为什么是一条内联 sed 而不是"请编辑文件"
 //
-// 用户明确要求「指令应当直接包含替换部分」。所以这里把新值直接拼进命令：
+// 所以这里把新值直接拼进命令：
 //
 //	sudo sed -i.bak 's|-data [^ ]*|-data /新路径|' /etc/systemd/system/homeagent.service
 //	sudo systemctl daemon-reload && sudo systemctl restart homeagent

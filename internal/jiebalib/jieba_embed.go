@@ -1,12 +1,5 @@
 // Package jiebalib 是 jieba 词库的**共享装配**（内核 memory 与 knowledge 插件共用）。
 //
-// 为什么要把词库嵌进二进制，而不是像以前那样去猜 Go 模块缓存路径：
-//
-// 原实现是 `jiebaDictDir()` 依次试 GOMODCACHE / GOPATH / ~/go/pkg/mod，去找
-// `github.com/yanyiwu/gojieba@v1.4.7/deps/cppjieba/dict`。部署机上通常**没有**
-// Go 模块缓存，于是返回 ""，`GetJieba()` 返回 nil，四个分词/关键词函数
-// **一律静默返回空列表**（只在首次打一行「jieba disabled」）。
-//
 // 后果不是「少了个优化」而是**能力整体消失**：图记忆的关键词提取、文档
 // TF-IDF 分词、NLP 依存解析（进而 doc→graph 三元组抽取）全部退化为空。
 // 而本机之所以看起来正常，只是因为开发机与生产机重合、恰好有那份模块缓存。
@@ -57,10 +50,6 @@ var jiebaDictFiles = []string{
 //
 // 词库 12MB 是**数据**，不是代码。它 #go:embed 进二进制后：
 //
-//	· 二进制 88MB 里有 59MB 是模型+词库，改一行代码要重下 88MB
-//	· 而 patch 版本之间这两个目录**从未变过**（实测 v1.3.8→v1.3.13
-//	  的 git log 里零提交）
-//
 // 外置后：词库可以独立发版，二进制只剩代码；掉电风险也不受影响
 // （词库坏了只是分词变差，不阻断启动）。
 //
@@ -79,7 +68,6 @@ func MaterializeDict(dataDirs ...string) (string, error) {
 		}
 	}
 
-	// ③ 退回内嵌（保持旧行为，不破坏任何现有部署）
 	sum, err := jiebaDictDigest()
 	if err != nil {
 		return "", err

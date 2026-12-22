@@ -5,15 +5,11 @@ package agent
 // ## 它是什么
 //
 //	内核持有【槽】—— 通用，不是某个能力专用
-//	      ↑
 //	被选中为主 agent 的类型，在 Initialize 里注册：
 //	   · 一批**工具**（名字 / schema / 标记）
 //	   · 它们的**处理钩子**（注册时逻辑即交出）
-//	      ↓
 //	这些工具进工具面，**任何 agent 都能调用**
-//	      ↓
 //	内核一视同仁处理：同路由 / 同安全闸 / 同并发判定标准 / 同超时 / 同脱敏
-//	      ↓
 //	调那个已交出的钩子 → 返回 map
 //
 // ## 三条硬规则（docs §6.2）
@@ -41,12 +37,6 @@ import (
 //
 // ★ 基座**不写表**：写入口只有一个 —— `DeviceFace.RegisterExtSlot`
 //
-//	（2026-11-30，用户裁定"槽工具移入 device 管理"）。
-//
-// 此前这里自己调 `registry.RegisterToolReplace`，于是"谁持有工具表"又
-// 变成两个答案（基座 + device），而 device 那份算定快照根本不知道表变了
-// —— 症状是"槽工具注册成功，但对外清单里没有它"。
-//
 // 归属由**本实例 id** 给（device 不持有"谁是主 agent"的层级事实）。
 func (a *Agent) RegisterExtSlot(tools []registry.Tool) error {
 	if a == nil {
@@ -63,8 +53,7 @@ func (a *Agent) RegisterExtSlot(tools []registry.Tool) error {
 	// ★ 槽工具注册是**全局写**（改真实工具表），不是"改我这个实例的看法"，
 	//   所以它不需要**实例面** —— 需要的是 device 本体（FacDevice 设施）。
 	//
-	//   此前它经面写入，于是"Initialize 早于 MountSurface 挂面"这个装配顺序
-	//   逼出一个 pendingExtSlots 缓冲（打补丁）。现在直接问设施，顺序无关。
+	// 现在直接问设施，顺序无关。
 	reg, err := a.slotRegistrar()
 	if err != nil {
 		return err

@@ -4,25 +4,19 @@ package update
 //
 // ## 问题：升级后内核起不来，机器进崩溃循环
 //
-// 升级 = 换二进制 + 重启。若新二进制有缺陷（依赖图不匹配、协议变了、
-// 某个模块 Init 失败），worker 会反复崩溃，guard 只能靠 failback（受限启动）
-// 兜底 —— 那是最后手段，不该承担"换错二进制"这种**已知可回滚**的故障。
+// 升级 = 换二进制 + 重启。
 //
 // ## 解法：两段式确认
 //
 //	升级成功 ──→ 写 pending 标记（"这个版本尚未被确认能启动"）
-//	                ↓
-//	        重启 → 内核启动 → update 模块（第 0 层）读标记
-//	                ↓
-//	   ┌────────────┴────────────┐
+//	        重启 → 内核启动 → update 模块（紧跟 config）读标记
 //   标记还在                     标记已不在
 //   （上次升级后没能活到清除）      （上次升级已确认成功）
-//        ↓                            ↓
 //   回滚到备份版本                  正常继续
 //   并清除标记
 //
 // 清除时机：update 模块跑完自检后立刻清。它只依赖"内核进程活着且能执行到
-// 第 0 层"，不依赖任何其他模块 ⇒ 只要内核基本可用就能清除，不会误判。
+// update 模块"，不依赖其他重模块 ⇒ 只要内核基本可用就能清除，不会误判。
 //
 // ## 为什么不用 TTL / 重启次数
 //
@@ -55,24 +49,11 @@ type PendingRecord struct {
 	BackupDir string `json:"backup_dir"`
 
 	// HadDepGraph 记录升级**前**机器上是否存在 depgraph.bin。
-	//
-	// ★ 为什么必须记（这是一个真实的崩溃循环）：新包带了 depgraph、而原机器
-	//   没有时，回滚只把 homed 换回旧版、不动 depgraph ⇒ 磁盘上是
-	//   「旧 homed + 新 depgraph」。旧 homed 内嵌的 digest 对不上，
-	//   kernelboot 装载期直接拒绕启动，而 marker 此时已被清 ⇒
-	//   **既起不来也回滚不了**。零值 false 与“旧 marker 无此字段”天然兼容。
 	HadDepGraph bool `json:"had_depgraph"`
 
 	// Digests 是升级前各目标文件的 sha256（key 为**绝对路径**）。
 	//
-	// ★ 为什么不能用 `--version` 当回滚判定标准：旧内核（1.3.x 及以前）
-	//   **没有 --version flag**，而旧内核恰恰是最常见的回滚目标。
-	//   强行要求它自报版本 = 从旧版本升级失败后永远回滚不了（strict
-	//   回读失败 → 拒绝启动 → 下次启动仍同一条路径）。
-	//   digest 是“恢复的是当时那份文件”的证据，与二进制支不支持 --version 无关。
-	//
-	// 兼容性：缺失时回退到“能执行 + 版本相等”（旧逻辑），
-	// 新写的人一定带它；老 marker 也能继续工作。
+	// ★ 为什么不能用 `--version` 当回滚判定标准：旧内核**没有 --version flag**，而旧内核恰恰是最常见的回滚目标。
 	Digests map[string]string `json:"digests,omitempty"`
 
 	// At 是写入时间（诊断用）。
@@ -92,19 +73,9 @@ func pendingPath(dataDir string) string {
 //
 // ## ★ 为什么必须临时文件 + fsync + rename
 //
-// 旧实现直接 os.WriteFile 覆写目标文件。它**不是原子**的：WriteFile
-// 先 O_TRUNC 再写，如果这之间掉电（或 OOM-kill、机器硬重启），
-// 磁盘上留下的是一个**半截 JSON**。下一轮启动读到半截 JSON 会解析失败，
-// 而解析失败在旧代码里被原样上抛 ⇒ 内核拒启动 ⇒ 而回滚分支根本走不到
-// ⇒ **既起不来也回滚不了**（这是所有升级故障里最难救的一种）。
-//
 // 所以要：
 //
 //	写 <path>.tmp → fsync(文件) → rename(原子替换) → fsync(目录)
-//
-// rename 在同文件系统内是原子的：任何时刻读到的都是**完整的旧版本**或
-// **完整的新版本**，不存在中间态。fsync 目录是为了让 rename 本身也落盘
-// （否则掉电后可能连 rename 都不生效，但留下的仍是完整旧文件 —— 安全方向）。
 //
 // 注意：fsync 失败时**不**当作失败处理。有些文件系统（叠加层/容器/tmpfs）
 // 不支持对目录 fsync，返回 EINVAL；此时 rename 已完成、内容已正确，
@@ -205,15 +176,6 @@ func ReadPendingUpgrade(dataDir string) (*PendingRecord, error) {
 //
 // ## ★ 回滚的可信性靠"回读校验"，不靠"拷贝没报错"
 //
-// 这是本函数最重要的不变量：CopyFile 返回 nil 只说明字节搬完了，
-// **不说明搬过去的东西是可执行的**。备份文件本身可能是零字节 / 截断 /
-// 架构不对（例如磁盘满时写坏的备份），拷贝依旧会成功。
-//
-// 旧代码就卡在这里：零字节备份 ⇒ CopyFile 成功 ⇒ 清 marker ⇒
-// 返回 rolled=true, err=nil ⇒ 日志打 "rolled back to 1.4.0" ⇒
-// 调用方以为自愈完成继续启动，而磁盘上躺着的是一个不可执行的二进制。
-// 更糟的是 marker 已被清掉 ⇒ **失去第二次自愈机会**。
-//
 // 所以现在改成：替换后必须 readBinVersionStrict(binPath) 回读，并且版本 ==
 // rec.FromVer。任何一环不过都算回滚失败：不清 marker、返回 error、
 // 让调用方停在下边（不用坏二进制继续跑）。
@@ -244,7 +206,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 
 	// ★★★ 先判"这次启动跑的是不是升级后的那个版本"。
 	//
-	// 这一步是必须的，而且顺序不能反（2026-10-26 真机实测踩到）：
+	// 这一步是必须的，而且顺序不能反：
 	// 标记是在**替换之前**写的，所以升级后的**第一次启动**必然看到它。
 	// 若不比对版本就直接回滚，那么每次升级都会在第一次启动时被立刻撤销。
 	//
@@ -255,18 +217,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	//	                          ⇒ 回滚到备份
 	// ★★★ 确认分支**必须**用严格版本（不可用带推断回退的 ReadBinVersion）。
 	//
-	// 这里曾经用 ReadBinVersion，于是与 B1 是**同一个病**，只是从"回滚后校验"
-	// 转移到了"确认"：ReadBinVersion 在 exec 失败时会回退到
-	// InferVersionFromRunning()（读 /usr/local/bin/homed 的字符串、或跑
-	// /usr/local/bin/waiter --version）。
-	//
-	// 已实测的事故形态：binPath 是一个不可执行的残文件，marker.ToVer 恰好
-	// 等于本机 waiter 的版本 ⇒ 推断回退从 **waiter** 借到 1.4.0/98850e1
-	// ⇒ 与 ToVer 相等 ⇒ confirmed=true ⇒ 清 marker、**不回滚** ⇒ 机器带着
-	// 跑不起来的二进制继续启动，且失去自愈机会。
-	//
-	// 而这条缺陷是**环境相关**的：没装 homed/waiter 的机器（如 CI）会绿，
-	// 生产装了就会红 —— 最难查的那一类。所以不能靠"本机恰好有没有"来验。
+	// 所以不能靠"本机恰好有没有"来验。
 	//
 	// 判定标准只有一条：这个文件自己能不能报出版本。报不出 ⇒ confirmed=false
 	// ⇒ 走回滚。绝不用推断值去证明"新版已跑起来"。
@@ -299,10 +250,6 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	}
 
 	// 先备份"当前这个坏的"——万一回滚目标也有问题，至少能回到现场
-	//
-	// ★ 落在 dataDir 下，不是二进制目录：二进制目录通常是 /usr/local/bin，
-	// 只读（ProtectSystem=strict）⇒ MkdirAll 静默失败（旧代码没查 err），
-	// 现场丢失且日志里只有一条无关的 copy 失败。
 	ts := NowStamp()
 	brokenDir := BrokenDirPath(dataDir, ts)
 	if err := os.MkdirAll(brokenDir, 0755); err != nil {
@@ -316,7 +263,6 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 		log.Printf("[update] broken binary kept at %s", brokenDir)
 	}
 
-	// 原子替换回旧版
 	if err := CopyFileAtomic(backupBin, binPath); err != nil {
 		// ★ 不清 marker：拷贝失败时磁盘上可能已是**半新半旧**的文件，
 		// 保留标记才有"下次启动再试"的机会。
@@ -325,23 +271,12 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 
 	// ★★★ 回滚的可信性判定标准：**digest**，不是 `--version`。
 	//
-	// ## 为什么不能要求 `--version`（这是 PR #31 引入的兼容性回归）
-	//
-	// 旧内核（1.3.x 及以前）**没有 `--version` flag** —— 它是 2026-10-25
-	// 才加的。而旧内核恰恰是最常见的回滚目标：从 1.3.0 升到 1.4.0、
-	// 1.4.0 起不来，要回滚的位置就是 1.3.0。
-	//
-	// 要求回滚后读版本，结果就是：文件已正确还原成可执行的 1.3.0，
-	// 但读取严格版本失败 ⇒ 报“回滚失败” ⇒ kernelmod/update 拒绝启动
-	// ⇒ **从旧版本升级失败后永久回滚不了**，而 marker 保留使其卡在
-	// 同一个循环里。
-	//
 	// ## digest 为什么是更强的判定标准
 	//
 	// 要证明的不是“它能报版本”，而是“恢复的就是升级前那一份”。
 	// marker 里记了升级前每个文件的 sha256，回滚后逐一校对 ——
 	// 比 `CopyFile 没报错` 强（字节搬完 ≠ 内容一致），也比 `--version`
-	// 强（后者对旧版本不可用，对零字节备份可能撞到别的版本）。
+	// 强。
 	rb, verr := verifyRestored(rec, binPath)
 	if verr != nil {
 		// 不清 marker：让下次启动再试（也让人有机会介入）
@@ -351,16 +286,8 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	}
 
 	// ★★★ 回读校验：这是"回滚成功"的**唯一**判定标准。
-	//
 
 	// 回滚 depgraph.bin（必须与 homed 同批）
-	//
-	// ★ 三种情况，缺一不可（旧实现只处理了第一种）：
-	//
-	//	原来有 + 备份有  → 还原
-	//	原来有 + 备份无  → 不算成功（两文件不同批）
-	//	原来无           → **删掉**新包装上的那份，否则旧 homed 的内嵌
-	//	                  digest 对不上 ⇒ kernelboot 拒绕启动 ⇒ 崩溃循环
 	if err := restoreDepGraph(rec, binPath); err != nil {
 		// ★ 不清 marker：homed 回滚了但 depgraph 没跟上 ⇒ 两者不同批。
 		// 这种状态**不能**当成功：内核启动时会因依赖图不匹配而失败，
@@ -368,8 +295,6 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 		return false, "", "", err
 	}
 
-	// 只有上面全部通过才清 marker：已确认回到旧版且**可执行**，
-	// 不存在"待确认的新版"。
 	if err := ClearPendingUpgrade(dataDir); err != nil {
 		log.Printf("[update] clear pending after rollback: %v", err)
 	}
@@ -385,9 +310,6 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 //	① marker 里有 Digests[binPath] ⇒ 逐字节 sha256 比对（最可靠）
 //	② 没有 digest（旧 marker）⇒ 至少要求能执行且版本 == FromVer
 //	③ FromVer 为空 ⇒ 只要求能执行
-//
-// ★ 降级路径不删除：现场可能还躺着旧 marker（升级进行中、marker 由旧版
-// 本写的），而那种 marker 没有 digests。让它显式降级，而不是直接失败。
 func verifyRestored(rec *PendingRecord, binPath string) (string, error) {
 	abs, err := filepath.Abs(binPath)
 	if err != nil {
@@ -413,15 +335,6 @@ func verifyRestored(rec *PendingRecord, binPath string) (string, error) {
 	}
 
 	// 旧 marker：没有 digest，降级为“还原内容 == 备份内容”。
-	//
-	// ★ 为什么不再用 `--version`（PR #31 的回归）：老内核没有这个 flag，
-	// 而老内核恰恰是最常见的回滚目标 —— 要求它就把“从旧版升级失败”
-	// 变成永久不能回滚。
-	//
-	// 这个降级只能证明“拷过去的就是备份里那份”，不能证明备份本身完好 ——
-	// 而在旧 marker 上没有更好的证据可用（digest 是本次新增的字段）。
-	// 新写的人一定有 digest，所以这个分支只在升级进行中、跨版本的
-	// 遗留 marker 上生效。
 	backupBin := filepath.Join(rec.BackupDir, filepath.Base(binPath))
 	wantSum, werr := sha256File(backupBin)
 	if werr != nil {
@@ -437,14 +350,7 @@ func verifyRestored(rec *PendingRecord, binPath string) (string, error) {
 	}
 	// ★ 内容一致还不够：零字节的备份"内容也一致"。
 	//
-	// 旧 marker 没有 digest，内容比对是唯一可用的间接证据，但它对
-	// 「备份本身就是零字节/截断」这种情况失效 —— 拷过去仍是零字节，
-	// 两边 sha256 相等，于是判成"回滚成功"，机器带着不可执行的二进制
-	// 继续启动且 marker 已清（实测事故形态，见相关行为约定）。
-	//
 	// 因此补一道**最低可用性**检查：非空且带可执行位。
-	// 刻意**不**要求 `--version`：老内核（1.3.x 及以前）没有这个 flag，
-	// 而它们恰恰是最常见的回滚目标 —— 那正是 PR #31 的回归。
 	if fi, serr := os.Stat(binPath); serr != nil {
 		return "", fmt.Errorf("读取还原后的 %s: %w", binPath, serr)
 	} else if fi.Size() == 0 {
@@ -476,9 +382,7 @@ func restoreDepGraph(rec *PendingRecord, binPath string) error {
 
 	// ★ 先看备份里到底有没有 depgraph，再看 marker 怎么说。
 	//
-	// 为什么不能只看 rec.HadDepGraph：这个字段是本次新增的，**存量 marker
-	// 里都是零值 false**。而一个从旧版本升上来的机器显然是有 depgraph 的
-	// （打包脚本强制同装）。只看字段会把“该还原”误判成“该删除”。
+	// 为什么不能只看 rec.HadDepGraph：这个字段是本次新增的，**存量 marker里都是零值 false**。
 	//
 	// 反向也成立：字段说 true 但备份里没有，说明备份不完整 —— 那时不能
 	// 把依图留着不管（会与旧 homed 不批），必须报错。

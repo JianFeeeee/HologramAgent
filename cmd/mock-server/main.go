@@ -169,7 +169,6 @@ func (s *MockServer) middleware(next http.Handler) http.Handler {
 		// if apiKey == "" {
 		// 	http.Error(w, "unauthorized", 401)
 		// 	return
-		// }
 
 		next.ServeHTTP(w, r)
 	})

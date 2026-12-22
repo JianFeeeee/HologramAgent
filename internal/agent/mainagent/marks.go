@@ -1,6 +1,6 @@
 package mainagent
 
-// marks.go —— **主 agent 自己的**标记解释（用户裁定 2026-11-20）。
+// marks.go —— **主 agent 自己的**标记解释。
 //
 // ## 为什么解释住在类型里
 //

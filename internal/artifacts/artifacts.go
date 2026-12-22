@@ -8,11 +8,6 @@
 // （一个带 ONNX，一个带 SQLite）。基座为它们 import 实现包就是
 // 判定标准 §8 第 3 条要消灭的形态。
 //
-// 也不能放进 `agenttypes`（它 import `internal/sdk`，sdk 又 import memory ⇒ 环，
-// 实测撞过）。
-//
-// ## 形态：**能力注入**，不是把实现搬来
-//
 // 本包只声明：
 //
 //	Extractor  提取器接口（`Extract(text) []Triple`）

@@ -3,7 +3,7 @@ package skillmgr
 // 内核自带的 skill：把**技术机制**写进 skill，由 skillmgr 注入，而不是塞进
 // 系统提示词。
 //
-// ## 为什么（用户 2026-10-26 的两次裁定）
+// ## 为什么
 //
 //  1. 「系统提示词把机制讲得太深太技术化，导致 agent 说话没人味」——
 //     机制留在提示词里，模型会连**语气**一起模仿：回复变成说明书腔。
@@ -17,12 +17,7 @@ package skillmgr
 //	kernel-tool-order  一次回复里多工具调用的调度与例外
 //	kernel-plugins     按需插件怎么发现与拉起
 //
-// ## 为什么内嵌在二进制里，而不是让用户自己装
-//
 // 它们是**内核行为**的一部分：提示词引用了它们，就必须保证它们一定存在。
-// 若依赖外部安装，用户删掉/改名后提示词会指向不存在的 skill —— 那比不写更糟。
-//
-// ## 落盘纪律：不覆盖用户版本
 //
 // 只在目标目录**不存在**时写入（与 adapters 的 `.bundled` 语义一致）。
 // 用户改过的同名 skill 一律保留：内核不该覆盖人的修改。
@@ -50,23 +45,17 @@ const skillFileName = "SKILL.md"
 
 // builtinStampName 记录"上次由内核写入的版本"的摘要。
 //
-// ★ 为什么需要它（2026-11-04 实测缺陷）：
+// ★ 为什么需要它：
 //
 // 原规则是"目标目录已存在就跳过"，本意是保住用户改动。但它把两件事混成一件：
 //
-//	用户改过的版本   ⇒ 应该保留
-//	内核自己写过的旧版 ⇒ 应该随内核更新
-//
-// 两者都表现为"目录已存在"，于是 **内核改名/改文档后，内置 skill 永远
-// 更新不到已部署机器**。实测：b850fea 把 `memory_recall` 改成
-// `stablemem_recall`，生产机的 kernel-memory 一直停在旧名，
-// 模型照着旧名调工具必然失败。
+// 两者都表现为"目录已存在"，于是 **内核改名/改文档后，内置 skill 永远更新不到已部署机器**。
 //
 // 现在用摘要区分：把写入时的内容 sha256 记进 `.builtin-sha256`。
 //
 //	当前内容 == 记录的 sha256  ⇒ 没人改过 ⇒ 可以安全覆盖成新版
 //	当前内容 != 记录的 sha256  ⇒ 用户改过 ⇒ 保留，只在日志里说明
-//	没有 stamp 文件（历史遗留）⇒ 保守处理，视为"用户版本"，不覆盖
+//	没有 stamp 文件⇒ 保守处理，视为"用户版本"，不覆盖
 //
 // 保守默认很重要：老机器上没有 stamp，宁可不更新也不要覆盖掉人的修改。
 const builtinStampName = ".builtin-sha256"
@@ -100,11 +89,8 @@ func materializeBuiltinSkills(skillsDir string) int {
 			if !builtinSkillUnmodified(dstDir) {
 				// 没有 stamp / 内容被改过 ⇒ 默认保留（人可能改过措辞）。
 				//
-				// ★ 但有一种情况必须升级：这个是**内核在 stamp 机制之前写的**
-				// 旧版本。判定标准 = 磁盘上的 frontmatter version 明确低于内嵌版本。
-				//
-				// 为什么需要这一条（实测缺陷）：stamp 机制由 387ae94 引入，
-				// 而生产机上 kernel-plugins 是更早的内核写的（mtime 2026-10-26），
+				// 为什么需要这一条：stamp 机制由 387ae94 引入，
+				// 而生产机上 kernel-plugins 是更早的内核写的，
 				// 没有 .builtin-sha256 ⇒ builtinSkillUnmodified 恒为 false
 				// ⇒ **这份 skill 永不更新**。后果是内核改进了 skill 文档，
 				// 已部署的机器永远拿不到 —— 而这个 skill 正是教模型怎么用工具的。
@@ -150,7 +136,7 @@ func materializeBuiltinSkills(skillsDir string) int {
 // builtinSkillUnmodified 报告 skillsDir 下的 skill 是否"内核写的且未被改动"。
 //
 // 判定依据是 .builtin-sha256 与**当前** SKILL.md 的实际摘要是否一致。
-// 没有 stamp（历史遗留或用户手动放置）⇒ 返回 false（保守：不覆盖）。
+// 没有 stamp⇒ 返回 false（保守：不覆盖）。
 func builtinSkillUnmodified(dir string) bool {
 	stamp, err := os.ReadFile(filepath.Join(dir, builtinStampName))
 	if err != nil {
@@ -179,8 +165,6 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// builtinSkillOutdated 判断磁盘上的 skill 是否是**内核写的旧版本**。
-//
 // 只在没有 stamp 时才被调用（有 stamp 的走 unmodified 判定）。
 //
 // 判定标准：磁盘文件的 frontmatter `version` 严格低于内嵌版本。
@@ -188,11 +172,6 @@ func sha256Hex(b []byte) string {
 // ## 为什么这条判定标准是安全的
 //
 // 它只在"两份都能解析出版本号"且"磁盘更低"时返回 true：
-//
-//	人手工改措辞      → 通常不动 version ⇒ 不低于 ⇒ 保留（正确）
-//	人手工把版本改高   → 不触发升级 ⇒ 保留（正确，虽然几乎不会发生）
-//	内核旧版（无 stamp）→ 磁盘版本更低 ⇒ 升级（这正是要修的缺陷）
-//	解析不出版本号     → 返回 false ⇒ 保留（保守）
 //
 // 也就是说：**误升级的唯一条件是"人把 version 改低了"**，而那种改动
 // 本身就是要放弃内核版本的意思，却反而被升级——接受这个极小的风险，
@@ -251,10 +230,6 @@ func compareVersion(a, b string) int {
 	}
 	for i := 0; i < n; i++ {
 		// ★ 缺失段必须视为 "0"，不能留空串。
-		//
-		// 判定标准实测抓到过：留空串时 Atoi("") 失败 ⇒ 落到字符串比较
-		// ⇒ `"" < "0"` ⇒ "1.0" 被判成低于 "1.0.0"（错误，二者等价）。
-		// 后果是版本号少写一段的 skill 会被无谓地重复升级。
 		av, bv := "0", "0"
 		if i < len(as) && as[i] != "" {
 			av = as[i]

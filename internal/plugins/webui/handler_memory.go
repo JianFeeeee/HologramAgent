@@ -22,7 +22,7 @@ import (
 
 func (h *Handler) handleMemory(w http.ResponseWriter, r *http.Request) {
 	// ★ 面板是**只读观察者**（docs §12）：写记忆归 agent 的工具面
-	//   （`graph_commit`）与内核自己的整理流水线，不是 HTTP 面板的职责。
+	//   与内核自己的整理流水线，不是 HTTP 面板的职责。
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{
 			"error": "只读面板：写记忆请用 agent 的 graph_commit 工具"})
@@ -75,7 +75,7 @@ type graphBlockView struct {
 
 // graphDataForVisual 把 GraphData 的原始 map 裁成可视化视图（去掉稠密向量）。
 //
-// ★ 导出（2026-11-04）：这是本包唯一「输入 raw map → 输出 visual map」的
+// ★ 导出：这是本包唯一「输入 raw map → 输出 visual map」的
 // 纯转换（无自动守护，靠 review）。
 // 走 HTTP 端点测不了它 —— 端点的输入来自 h.memory.GraphData()，而 h.memory
 // 是私有字段，包外无法注入合成数据。导出这层转换比导出整个 Handler 的
@@ -139,11 +139,6 @@ func (h *Handler) handleMemoryGraph(w http.ResponseWriter, r *http.Request) {
 //	和 866 条边的全量 JSON）。为了「知道哪些节点是新的」而每 N 秒拉一次全量，
 //	是把带宽和 JSON.parse 全花在重复数据上。
 //
-// 这里只回「最近 since 秒内变动过的实体」，字段压到最小（id + name +
-// mention_count + updated_at），实测是几百字节到几 KB 的量级 ——
-// 与完整图谱差两个数量级。新节点「生长」出来、老节点被再次提及而计数变化，
-// 都能从这份清单里看出来。
-//
 // since 缺省给 900s（15 分钟）：略大于星图轮询周期（10s），
 // 即使客户端漏掉几个周期也能自愈，不必担心漏掉节点。
 func (h *Handler) handleMemoryGraphPulse(w http.ResponseWriter, r *http.Request) {
@@ -157,11 +152,8 @@ func (h *Handler) handleMemoryGraphPulse(w http.ResponseWriter, r *http.Request)
 			since = time.Now().Add(-time.Duration(sec) * time.Second)
 		}
 	}
-	// ★ 直接查「窗口内变动的块」，不再走全量 GraphData()（2026-10-08 修性能）。
+	// ★ 直接查「窗口内变动的块」，不再走全量 GraphData()。
 	//
-	// 原实现先 GraphData()（全量 3190 块 + 2692 边）→ Marshal 约 3.3MB →
-	// 反序列化 → 才按时间过滤。实测与全量端点**同价**（145ms vs 135ms），
-	// 而本端点每 10s 被星图轮询一次 —— 「轻量端点」名不副实。
 	// 现在在库侧过滤，响应体只含窗口内的块（差两个数量级）。
 	secs := int(time.Since(since).Seconds())
 	if secs <= 0 {
@@ -210,9 +202,6 @@ type knowledgeMediaView struct {
 }
 
 // knowledgeStatusFor 把内核的 ErrInvalidName / ErrNotFound 映射到正确状态码。
-//
-// 此前一律 500：把「名称非法」「不存在」这种**调用方能自己纠正**的错报成
-// 服务器故障，前端无从区分该改请求还是该报服务器挂了。
 func knowledgeStatusFor(err error) (int, string) {
 	switch {
 	case errors.Is(err, knowledge.ErrInvalidName):
@@ -297,11 +286,7 @@ func (h *Handler) handleKnowledge(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		// multipart 分支：**先看它到底是什么**。
 		//
-		// 旧实现无论传什么都把字节 utf-8 强转后当 Markdown 存进 content.md：
-		// 上传一张 PNG 得到的是一份乱码文本知识，还会在 .index.json 里占一份
-		// preview，且没有任何迹象表明出了问题。现在改为：
-		//   - 文本类（text/* 或 JSON 字节）→ 走原路径存正文
-		//   - 媒体类（image/audio/video）→ 入 media CAS，按 digest 挂到条目上
+		// 现在改为：- 文本类（text/* 或 JSON 字节）→ 走原路径存正文- 媒体类（image/audio/video）→ 入 media CAS，按 digest 挂到条目上
 		ct := r.Header.Get("Content-Type")
 		if strings.HasPrefix(ct, "multipart/form-data") {
 			h.handleKnowledgeUpload(w, r)
@@ -420,10 +405,6 @@ func (h *Handler) handleKnowledgeUpload(w http.ResponseWriter, r *http.Request) 
 			if detected == "application/octet-stream" {
 				useMIME = mime
 			}
-			// ★ CAS 淘汰（2026-10-11）：字节不再寄存在全局内容寻址库，
-			//   而是作为**条目自带数据**随引用携带，由 knowledge.Write 落进
-			//   条目目录（与 content.md 同生共灭）。Digest 仍按内容派生
-			//   （MediaBlockID 同构），但不再需要先 Put 进独立存储。
 			media = append(media, sdk.KnowledgeMediaRef{
 				Digest: mem.MediaBlockID(useMIME, data),
 				MIME:   useMIME,

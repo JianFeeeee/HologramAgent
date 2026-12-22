@@ -68,9 +68,6 @@ func NewONNXParser(cfg ONNXConfig) (*ONNXParser, error) {
 	// DestroyEnvironment 会把别人正在用的环境一起拆掉——先初始化的 provider
 	// 会因此拿到失效的会话。所以这里只在未初始化时初始化，并且**永不销毁**
 	// （与 providers/chineseclip、providers/qwen3vl 的约定一致）：环境随进程存活。
-	//
-	// 这个缺陷是在「发行版默认带 onnxruntime 标签」后才暴露的：不带标签时
-	// 两个消费者不会同时存在，重复初始化与误销毁都无法发生。
 	if !ort.IsInitialized() {
 		ort.SetSharedLibraryPath(libPath())
 		if err := ort.InitializeEnvironment(); err != nil {
@@ -304,12 +301,6 @@ func extractEmbeddedModel(dataDir string) (string, error) {
 	// 模型 47MB 是**数据**不是代码，却 #go:embed 进了 88MB 的二进制：
 	// 改一行代码要重下 47MB，而 patch 版本之间它从未变过。
 	//
-	// 查找顺序（只认非空文件）：
-	//	① <DataDir>/nlp/dep_parser.onnx（部署目录，与旧行为兼容：
-	//	   旧版首次启动会把内嵌模型解到这里）
-	//	② /usr/share/hologram/models/dep_parser.onnx（系统目录）
-	//	③ 内嵌解出
-	//
 	// ★ 不做哈希校验：模型是数据，装错版本最多依存分析变差，
 	// 不阻断启动。哈希会让“用户手工换模型”直接不可用，那是不必要的刚性。
 	for _, cand := range []string{
@@ -321,7 +312,6 @@ func extractEmbeddedModel(dataDir string) (string, error) {
 		}
 	}
 
-	// ③ 退回内嵌（保持旧行为：首次启动解到 dataDir/nlp/）
 	nlpDir := filepath.Join(dataDir, "nlp")
 	os.MkdirAll(nlpDir, 0755)
 	dst := filepath.Join(nlpDir, "dep_parser.onnx")

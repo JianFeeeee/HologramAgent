@@ -2,8 +2,6 @@ package llm
 
 // client.go —— `kernelapi.LLMClient` 的实现：**重试/回退/记账只在内核**（§3.2.1）。
 //
-// ## 从基座搬来的四份实现（合并成一份）
-//
 //	a/callLLMWithFallback    120 行  主 agent 的非流式回退 + 同源重试
 //	a/chatStreamWithFallback 110 行  流建立 + 非流式回退 + 增量累积
 //	a/streamWithFallback      45 行  rt 的流建立回退
@@ -39,9 +37,7 @@ type client struct {
 
 	// activeByAgent 记录**当前活动源**（内核的事实）。
 	//
-	// ★ 为什么不在基座留 `a.provider`：那会让"现在用哪个源"有两个来源
-	//   （manager 的排序 + 基座字段），而两者迟早不一致。字段删除后，
-	//   唯一事实在这里。
+	// ★ 为什么不在基座留 `a.provider`：那会让"现在用哪个源"有两个来源（manager 的排序 + 基座字段），而两者迟早不一致。
 	mu            sync.RWMutex
 	activeByAgent map[string]string
 }

@@ -1,6 +1,6 @@
 # 虚拟化收口：授权表归位 / skill 裁剪下沉 / agent0 悬空通道
 
-> 状态：**施工计划**（2026-12-07 用户裁定，本文为唯一施工依据）
+> 状态：**已落地（2026-12-08 复核，逐项实测状态见第四节）**（2026-12-07 用户裁定）
 >
 > 起因：worker 没被划分通道却能调 `output_send__qq`；skill 索引在子 agent
 > 提示词里断链；悬空通道在彻底虚拟化后无人可见。根因都是同一个形态——
@@ -97,15 +97,15 @@ agent 类型层（main/resident/rtchild/worker/safemode）：
 
 ## 四、验收判据
 
-- [ ] `AgentFacts` 类型、`AgentRecord.Facts` 字段、`AgentIndex.Facts` 全仓零引用
-- [ ] 六档授权唯一事实源在 plghost；security 判定单向读它，无反向依赖
-- [ ] worker `arg` 无六档 ⇒ plghost grant 空 ⇒ 无授权（不再全量可见）
-- [ ] skill 段裁剪在所有类型生效（子 agent 不再出现被禁插件的 skill）
-- [ ] `a.PromptSections()` 是唯一裁剪入口，类型里零 `mergePluginSections`
-- [ ] agent0 记录存在；未分配通道 Owner=agent0；`view=all` 读它
-- [ ] 根兜底逻辑删除；rt 通道未划时停在 agent0
-- [ ] 三绿：`go build ./...` / `go vet ./...` / `gofmt` 全过
-- [ ] 真内核 e2e（mockllm）：output_send ①~⑧、worker 未授权、skill 裁剪、通道归属
+- [x] `AgentFacts` 类型、`AgentRecord.Facts` 字段、`AgentIndex.Facts` 生产引用已清零（仅剩注释）
+- [~] 六档授权唯一事实源**实际落在 `device` 的 `toolGrantTable`**（提交 `2eb1b01e`），而非原计划的 plghost；`outputGrantTable` 同样在 device
+- [x] worker `arg` 无六档 ⇒ 授权为空（授权由 `registry.Instantiate` 用实例真 id 转交，`28f7f8d8`）
+- [x] skill 段裁剪在基座生效（`a.PromptSections()` / `SystemPromptWithSections()`）；**2026-12-08 补回断链的 `FacPromptSections`**（由 plghost 内建并由 plugin-host Provide）
+- [x] `a.PromptSections()` 是唯一裁剪入口，类型里零 `mergePluginSections`
+- [x] agent0 记录存在（`KernelAgentID = "00000000"`, `type="kernel"`）；未分配通道 Owner=agent0；`view=unassigned` 读它
+- [~] **输入路由的根兜底仍保留**（`internal/agent/agent/inputroute.go`：`entry.Owner == "" || KernelAgentID || a.id` → 根处理；`Orphaned` 才进 stash）；`outputGrantTable` 注释也仍保留根未声明=完整授权
+- [x] 三绿：`go build ./...` / `go vet ./...` / `gofmt` 全过
+- [ ] 真内核 e2e 全套回归（本轮未重跑全套，仅做过 `FacPromptSections` 冒烟验证）
 - [ ] 带 onnx 构建 + 部署 + 生产验证
 
 ## 四之二、已澄清：两项**不是**同形缺陷（复核后撤销）

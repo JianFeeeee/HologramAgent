@@ -2,16 +2,9 @@ package worker
 
 // entry.go —— 工作式子实例的**骨架登记项**（`child.Entry` 实现）。
 //
-// ## 为什么必须补这一层（2026-11-20）
+// ## 为什么必须补这一层
 //
-// 原先 worker 根本没有实例：`Construct` 只起一个裸 goroutine
-// （`go m.runChildTask(...)`），借用**父** agent 的 provider / 工具表 /
-// `RunToolBatch`。实证：
-//
-//	worker 包内 agent.New( )   → 0 处
-//	worker 包内 Children().Add → 0 处
-//
-// 后果（都是真缺陷）：
+// 后果：
 //
 //	· `RegistryToolDefs()` 按父的侧别取表（SideParent）⇒ 子侧工具漏给它
 //	· `RunToolBatch` 用父的 Host 跑工具 ⇒ 安全闸按父身份判

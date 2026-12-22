@@ -91,10 +91,10 @@ func parseHeartbeatCmd(content string) hbCommand {
 // 清除方式：重写文件为只含当前时间戳的心跳行，这样 mtime 仍是新的
 // （不会让 guard 误判 worker 卡死），而 cmd 行消失。
 func consumeHeartbeatCmd(path string) hbCommand {
-	// ★ 先看大小再决定读不读（2026-10-17 修正）。
+	// ★ 先看大小再决定读不读。
 	//
 	// 修复前：无条件 ReadFile(path) —— 生产上那个文件长到 14.6MB，
-	// 每次 worker 退出都要整读一遍（实测 27ms，纯属浪费）。
+	// 每次 worker 退出都要整读一遍。
 	//
 	// 滚动写入修好后文件只有十几到几十字节，但这里仍保留尺寸守卫：
 	// 老部署上那个巨型文件还在，第一次读完就会被清除，不该为此再读几次。
@@ -192,10 +192,6 @@ func requestHeartbeatCmd(cmd, reason string) {
 }
 
 // nextHeartbeatWrite 决定这一次心跳该写什么内容。
-//
-// 返回 (content, writeFull)：
-//   - content 非空 ⇒ 用**整文件重写**（保留 t= 行 + cmd= 行）
-//   - content 为空 ⇒ 走原来的 append 语义（只刷 mtime）
 //
 // 消费检测也在这里：若指令写过、而文件里已没有 cmd 行，说明 guard 已消费，
 // 清掉本地 pending，本次回到 append。

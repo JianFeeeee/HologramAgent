@@ -62,9 +62,6 @@ type Process struct {
 	handler RequestHandler
 
 	// onCancelIgnored 在「发出取消后超过 cancelGrace 仍未停手」时回调。
-	//
-	// 语义严格限定为**取消超时**，不包含业务超时：长任务超时是正常的
-	// （时间给少了），而"喊停之后还不停"才是插件失去响应的证据。
 	onCancelIgnored func(callID uint64, grace time.Duration)
 
 	// onCancelHonored 在「已被取消的调用最终仍回了应答」时回调——
@@ -150,7 +147,6 @@ const (
 	killReapTimeout = 2 * time.Second
 )
 
-// defaultHandshakeTimeout 是包内旧名（保持既有调用点不改）。
 const defaultHandshakeTimeout = DefaultHandshakeTimeout
 
 // ErrProcessExited 表示子进程已退出，调用无法完成。
@@ -171,13 +167,6 @@ func Spawn(name, bin string, opts Options) (*Process, error) {
 	// stderr 直通内核日志：插件的 panic 栈、log 输出可直接看到。
 	cmd.Stderr = os.Stderr
 	// 插件自成进程组（Setpgid）。为何必须：
-	//
-	// 插件会用 exec.Command 拉孙进程（bili→yt-dlp→ffmpeg、editdoc→python、
-	// browser→chromium —— 实测 8 个插件都这么干，且无一做进程组隔离）。
-	// 不分组时孙进程与内核同组，Kill 只能打给插件本体，孙进程变孤儿：
-	//  1. 它继续持有插件 stdout 管道的写端 ⇒ 内核 readLoop 永不 EOF；
-	//  2. 它自己活成孤儿，继续占 CPU/网络/文件句柄。
-	// 分组后 Kill 可以 kill(-pgid) 一次带走整棵树。
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if len(opts.Env) > 0 {
 		cmd.Env = append(os.Environ(), opts.Env...)
@@ -249,7 +238,6 @@ func Spawn(name, bin string, opts Options) (*Process, error) {
 	p.readerWG.Add(1)
 	go p.readLoop()
 
-	// 等 readLoop 就绪后再握手，避免应答早于 reader 启动而丢失。
 	<-p.ready
 
 	if err := p.handshake(timeout); err != nil {
@@ -330,7 +318,7 @@ func (p *Process) handshake(timeout time.Duration) error {
 // summarizeFrame 把一段非 JSON 文本压成单行摘要（诊断用）。
 //
 // 用途：让"插件往 stdout 打印了什么"一眼可见 —— 否则只看到
-// 「invalid character 'x'」而不知道是哪句话（实测排查代价见 readLoop 里那段注释）。
+// 「invalid character 'x'」而不知道是哪句话。
 //
 // 处理：
 //   - 控制字符（\r\n\t 等）替换成空格，避免多行打散日志
@@ -375,25 +363,13 @@ func (p *Process) readLoop() {
 			Method string `json:"method"`
 		}
 		if err := json.Unmarshal(line, &probe); err != nil {
-			// ★★★ 这条日志必须**可定位**（2026-10-16 实测修正）。
+			// ★★★ 这条日志必须**可定位**。
 			//
 			// ## 原问题的形态
 			//
 			// 子进程插件的 **stdout 是 JSON-RPC 协议通道**，stderr 才是日志通道
 			// （SDK 侧 log.SetOutput(os.Stderr)）。插件若用 `fmt.Printf` 写日志，
 			// 那句话会以**裸文本**进入协议流 ⇒ 就是这里。
-			//
-			// 原日志只报「收到非法 JSON 帧（N 字节）: invalid character 'x'」：
-			//   · **不显示内容** ⇒ 看不到是"哪句话"混进来了；
-			//   · **不提原因** ⇒ 看起来像协议/内核故障，不像"插件自己 printf"。
-			//
-			// 实测代价：生产环境累计 **1038 条**这种报错（weather 113 / rss 103 /
-			// calendar 102 / 第三方 huawei_smarthome 720），而真因只是那 4 个插件
-			// 用了 fmt.Printf。定位它花了一整轮排查。
-			//
-			// ⇒ 现在把**内容摘要**与**可能原因 + 修法**一起打出来。
-			// 限长是因为坏帧可能很大（插件打了长文本/二进制），
-			// 截断到 160 字节足以认出"这是哪句日志"。
 			log.Printf("[proc] %s received malformed JSON frame (%d bytes): %v\n"+
 				"        ^ content excerpt: %s\n"+
 				"        likely cause: the plugin printed logs to **stdout**, but stdout is the "+
@@ -463,8 +439,6 @@ func (p *Process) waitLoop() {
 // markExited 唤醒所有等待者、触发 onExit 回调（幂等，两条路径可并发调用）。
 //
 // 这是「把 panic 捕获换成进程退出检测」的落点（§2.3）。
-// 注意：不在此处调 cmd.Wait()——它属于 waitLoop，Wait 并非并发安全，
-// 两处调会报 "wait: no child processes" 或丢失真实退出码。
 func (p *Process) markExited() {
 	p.exitOnce.Do(func() {
 		<-p.waitDone // 保证 waitErr 可读
@@ -503,10 +477,9 @@ func (p *Process) markExited() {
 		// freeShm 解除映射；若此刻 onExit 还没跑完，ReclaimOwner 就成了读
 		// 已 munmap 的内存 —— SIGSEGV（recover 捕不到，直接杀进程）。
 		//
-		// 实测崩溃栈（2026-09-25，全量 go test 偶发）：
-		//   readLoop(process.go:334) → markExited → once.Do
-		//     → onExit → handleExit → Host.ReclaimOwner
-		//       → arenaRegion.ReclaimOwner → blockBase → getU32 → SIGSEGV
+		// readLoop(process.go:334) → markExited → once.Do
+		// → onExit → handleExit → Host.ReclaimOwner
+		// → arenaRegion.ReclaimOwner → blockBase → getU32 → SIGSEGV
 		//
 		// 因此 exited 的语义是「**完全**收尾完毕」，而不是「进程已死」：
 		// 任何等待者（Stop/Kill/CallContext/Alive）在它关闭后都可以安全地
@@ -595,11 +568,6 @@ func (p *Process) Call(method string, params interface{}) (json.RawMessage, erro
 //
 // ## ctx 取消时会发生两件事
 //
-//  1. **调用方立即返回**（旧行为，不变）；
-//  2. **向插件进程发一条 call.cancel 通知**，告诉它放弃这个正在跑的 handler。
-//
-// 第 2 条是 2026-10-25 补的：在此之前取消只是把请求从 pending 表里删掉，
-// 插件侧的 handler 毫不知情、继续跑到自己结束，期间占着连接/子进程/文件句柄。
 // 结果被丢弃、成本照付 —— 高频超时的工具会持续后台堆积。
 //
 // ## 为什么不能只靠“把进程杀掉”
@@ -654,19 +622,10 @@ func (p *Process) CallContext(ctx context.Context, method string, params interfa
 
 // deliverResponse 按**状态机**处置一条来自插件的应答。
 //
-// 这是唯一的分发实现：readLoop 与单测都走这里，避免"测试替身与真实路径
-// 行为不一致"——第一版我在测试里复制了一份分发逻辑，结果 onCancelHonored
-// 只在真路径里被调用，测试却显示通过（假绿）。
-//
 // 四种情形，各有明确处置：
 //
-//	pending  → done     ：正常完成，把结果交给等待者。
-//	canceled → done     ：调用方早已放弃。应答**有主**（我们知道它属于哪次
-//	                      调用、那次调用为什么被放弃），所以这不是"未知 id"，
-//	                      而是"预期之内的迟到应答"——同时它是一个**正面信号**：
-//	                      插件收到了 cancel 并停手了。
-//	done/failed         ：重复应答（协议错误），记 Warn 并丢弃。
-//	表里没有该 id        ：真正的未知 id，记 Warn。
+// pending  → done     ：正常完成，把结果交给等待者。
+// canceled → done     ：调用方早已放弃。
 func (p *Process) deliverResponse(resp *Response) {
 	p.mu.Lock()
 	c, ok := p.inflight[resp.ID]
@@ -703,9 +662,6 @@ func (p *Process) deliverResponse(resp *Response) {
 }
 
 // CallByID 返回某个在途调用的状态句柄（不存在返回 nil）。
-//
-// 用途：插件申请扩容块时带 CallID，内核据此把块登记到**那次调用**名下
-// （见 call.trackBlock）。归属跟着调用本身走，不需要另一张表。
 func (p *Process) CallByID(id uint64) *call {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -751,11 +707,6 @@ func (p *Process) abandon(c *call, cause error) {
 	}
 	// ★ **不摘表**。这正是本次改造的关键点：
 	//
-	// 摘了表，插件随后回的应答就成了"未知 id"——我们明明知道它属于哪次
-	// 调用、也知道那次调用是被取消的，却只能当成异常丢弃。
-	// 保留条目后，readLoop 能按状态做明确处置（canceled→done，静默丢弃），
-	// 而且"这条应答为什么被丢"是有依据的，不是靠"找不到 key"这种副作用。
-	//
 	// 条目何时消失？三条路径：
 	//  1. 迟到的应答到达时由 readLoop 摘（正常路径）；
 	//  2. 进程退出时统一清；
@@ -776,7 +727,7 @@ func (p *Process) abandon(c *call, cause error) {
 // 长任务本来就该超时，那是调用方给的时间不够，不是插件的错。
 //
 // 取 5 秒：取消是软信号，插件可能正在收尾（写盘、断开连接）。
-// 正常模板收到 call.cancel 后 ms 级就退出（取消判定标准实测 < 100ms），
+// 正常模板收到 call.cancel 后 ms 级就退出，
 // 5 秒足够覆盖任何合理收尾，又远短于业务超时上限（10 分钟）。
 const cancelGrace = 5 * time.Second
 
@@ -803,10 +754,8 @@ func (p *Process) OnCancelIgnored(fn func(callID uint64, grace time.Duration)) {
 //
 // 三件事，缺一不可：
 //
-//	① 强制回收该调用名下的扩容块 —— 插件已静默退出，永远不会归还它们。
-//	   不回收就是"取消了却瞒下内存"：无日志、只涨不落。
-//	② 计数并上报「取消无响应」—— 这是插件不稳定的直接证据。
-//	③ 状态收敛到 failed（不是 done）：这次调用确实没有正常完成。
+// ① 强制回收该调用名下的扩容块 —— 插件已静默退出，永远不会归还它们。
+// 不回收就是"取消了却瞒下内存"：无日志、只涨不落。
 func (p *Process) expireCanceled(c *call) {
 	if !p.retire(c, callFailed) {
 		return // 宽限期内已经收到应答/已被回收，无需处理
@@ -850,7 +799,7 @@ func (p *Process) Notify(method string, params interface{}) error {
 // 设计要点（值得写在代码里，否则后人很容易把它改成阻塞式）：
 //
 //   - **不等待应答**：用 Notify（ID=0）。取消是 best-effort 通知，
-//     插件若不认识这个方法（旧版模板）会当成未知请求忽略，不影响任何流程；
+//     插件若不认识这个方法会当成未知请求忽略，不影响任何流程；
 //     若回一个“清不了”反而会把取消路径变成新的阻塞点。
 //   - **失败只记日志**：进程已死、管道已满都属于“本来就不用再取消了”。
 //     绝不能把通知失败上升为调用方的错误，否则超时会变成两种不同的错。
@@ -899,7 +848,7 @@ func (p *Process) Stop() error {
 // Kill 强制结束子进程并回收资源。
 //
 // **这是 C ABI 路径拿不到的能力**：cgo 调用不可被 Go runtime 抢占或取消，
-// 超时后该 OS 线程永久占用（实验 14 实测 20 次调用线性泄漏 +18 线程）。
+// 超时后该 OS 线程永久占用。
 // 子进程模型下 Kill 后 OS 回收全部资源，零泄漏。
 func (p *Process) Kill() error {
 	if p.cmd == nil || p.cmd.Process == nil {
@@ -907,11 +856,8 @@ func (p *Process) Kill() error {
 	}
 	// 杀**整个进程组**（负 pid = 进程组），不只是插件本体。
 	//
-	// 插件拉起的孙进程（bili→yt-dlp→ffmpeg 等，实测 8 个插件都拉孙进程）
-	// 继承插件的 stdout 管道写端。只杀本体的话孙进程变孤儿：
-	// 它继续持有写端 ⇒ 内核 readLoop 永远等不到 EOF ⇒ 关停挂死。
-	// 线上症状：StopAll 里只有 bili 报 "SIGKILL 后 2s 仍未被收割"，
-	// 之后近 90 秒无日志，systemd SIGKILL。
+	// 插件拉起的孙进程继承插件的 stdout 管道写端。
+	// 只杀本体的话孙进程变孤儿：它继续持有写端 ⇒ 内核 readLoop 永远等不到 EOF ⇒ 关停挂死。
 	//
 	// 兜底：Setpgid 未生效（老插件/平台不支持）时退回杀本体，
 	// 否则 kill(-pgid) 会失败而插件还活着。

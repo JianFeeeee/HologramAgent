@@ -1,14 +1,6 @@
 package agent
 
-// callparent.go —— 子 agent → 父 agent 的**唯一**上行接口（用户裁定 2026-11-18）。
-//
-// ## 用户原话
-//
-// > 「内核统一向子 agent 暴露一个 callparent 接口（各个子 agent 借助这个接口
-// >    实现如 askparent，contextfull 等，该接口可设置 l1-l3 的中断）」
-//
-// > 「主 agent 对子 agent 的管理通道以及子 agent 向主 agent 的上报通道
-// >    要复用现有的基础设施而不是再开一套」
+// callparent.go —— 子 agent → 父 agent 的**唯一**上行接口。
 //
 // ## 复用的是什么（不新开通道、不新开注入原语）
 //
@@ -27,8 +19,7 @@ package agent
 //
 // ## 为什么必须由父安装，而不是子自己拼
 //
-// 子若自己拼，就要猜两件事：父的 io 在哪、入站通道叫什么。历史上正是这里
-// 出过两次故障：
+// 子若自己拼，就要猜两件事：父的 io 在哪、入站通道叫什么。
 //
 //	· rt 把通道名拼成 "rt/"+id 而路由按 id 查 ⇒ 插件输入永远打在父身上
 //	· 子在自己的 io 上注入 ⇒ 消息进了**子自己的队列**（父根本收不到）
@@ -109,9 +100,6 @@ func (k CallKind) Validate() error {
 type CallParentFunc func(level CallLevel, kind CallKind, text string, meta map[string]interface{}) error
 
 // InstallCallParent 装入上行投递函数（**父在创建子时调用一次**）。
-//
-// 未装入 ⇒ `CallParent` 返回错误（不静默成功）：子以为上报了而父没收到，
-// 是最难排查的一类故障。
 func (a *Agent) InstallCallParent(fn CallParentFunc) {
 	if a != nil {
 		a.callParent = fn
@@ -211,12 +199,8 @@ func BuildCallParent(parent *Agent, childID, inboundCh string) CallParentFunc {
 // # 三类失败必须**各自可辨**
 //
 //	① 不是子（没有父）        ⇒ "你没有上级"，不是"发送失败"
-//	② 通路未装配（装配缺陷）    ⇒ 响亮指出父创建它时必须装
+//	② 通路未装配    ⇒ 响亮指出父创建它时必须装
 //	③ 投递失败                ⇒ 原样带出底层错误
-//
-// ★ 三者混成一句"发送失败"会让排查失去方向：①是用法错误、②是装配缺陷、
-//
-//	③是运行时故障。本仓在"失败伪装成成功"上栽过多次，反向的分不清同样有害。
 func (a *Agent) ExecuteCallParent(level CallLevel, kind CallKind, text string) string {
 	if a == nil {
 		return "callparent: 执行宿主不是 agent（装配错误）"
@@ -225,7 +209,6 @@ func (a *Agent) ExecuteCallParent(level CallLevel, kind CallKind, text string) s
 		return "callparent: text 不能为空（父看到的是你写的字，不是你的上下文）"
 	}
 	if a.callParent == nil {
-		// ① 先判层级：根实例没有上级 —— 这是**用法错误**，不是装配缺陷。
 		if a.cfg.ParentID == "" {
 			return "callparent: 你是根 agent，没有上级可上报"
 		}

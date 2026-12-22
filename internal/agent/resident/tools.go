@@ -2,15 +2,8 @@ package resident
 
 // 驻留子的**工具面**（对照设计 §7 控制面与 §8 处理表）。
 //
-// ## 父子通信只有两条协议（用户反复裁定）
-//
 //	父 → 子   admin_child(type, action, meta, arg) + admin_child_help + admin_child_list
 //	子 → 父   CallParent(level, kind, text, meta)
-//
-// 旧的 `notify_parent` / `inputch_note` 已删：
-//
-//	notify_parent  → 被 `CallParent` 取代（唯一的上行出口）
-//	inputch_note   → 子自己在 loop 里记账（模型不该替内核记账）
 
 import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
@@ -67,13 +60,6 @@ func residualPolicyOf(tc agentAPI.ToolCall) ResidualPolicy {
 
 // channelDispositionOf 从工具参数读**通道**的处置方式。
 //
-// 2026-11-17 收敛为两种（原先 release/suspend 机制上等价，只有一行日志的差别）：
-//
-//	orphan（默认）      ⇒ 悬空：输入写进 stash，等显式接回或划拨
-//	handover / takeover ⇒ 显式交接给目标 agent（缺省父），交出暂存
-//
-// ★ 旧的 `suspend`/`park` 参数值**仍被接受**并映射到 orphan —— 不能因为
-// 内部收敛就把模型已经学会的参数名变成报错（那会让存量行为突然失效）。
 // 但它们现在与 orphan 完全同义，不再声称有额外语义。
 func channelDispositionOf(tc agentAPI.ToolCall) ChannelDisposition {
 	switch strings.ToLower(strArg(tc, "channels")) {

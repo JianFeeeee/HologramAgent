@@ -87,7 +87,6 @@ func (s *State) SendChatStream(msg string, onEvent func(respLine)) (string, erro
 			}
 			return "", fmt.Errorf("%s", rl.Error)
 		default:
-			// 过程帧：reasoning / tool_call / 旧版服务器的普通文本
 			if rl.Type == "" && onEvent == nil && rl.Content == "" && rl.Error == "" {
 				// 非JSON旧行且无回调：直接当最终输出（向后兼容旧服务器）
 				return line, nil
@@ -129,14 +128,8 @@ type respLine struct {
 	Result  string `json:"result"`
 	// Phase 是 stage 帧的阶段名（on_input / pre_action / post_action /
 	// toolcall / before_output / after_output …）。
-	//
-	// 为何要加（2026-10-13 协议审计）：CLI 此前是唯一看不到阶段进展的客户端，
-	// 服务端补发 stage 帧后，客户端必须有字段承载它。
 	Phase string `json:"phase,omitempty"`
 	// Event / Plugin 是 system 帧的字段（目前只有 plugin_crashed）。
-	//
-	// 为何要加（2026-10-13 协议审计）：system 是内核级状态事件，
-	// 而 CLI 此前既不订阅它、也没有字段承载 —— 插件崩溃对终端用户不可见。
 	Event  string `json:"event,omitempty"`
 	Plugin string `json:"plugin,omitempty"`
 	Reset  bool   `json:"reset,omitempty"` // delta 帧：服务端轮次作废，清空累积

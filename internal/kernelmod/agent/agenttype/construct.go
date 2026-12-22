@@ -58,7 +58,7 @@ func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]i
 		return "", fmt.Errorf("agenttype: 类型 %q 创建时需要 input_chs（不划通道它收不到任何输入）", def.Type)
 	}
 
-	// ★ 工作目录由内核分配（用户裁定 2026-11-19）。
+	// ★ 工作目录由内核分配。
 	workDir := strings.TrimSpace(strOf(arg, registry.ArgWorkDir))
 
 	cfg := agent.AgentConfig{
@@ -70,14 +70,13 @@ func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]i
 		//   与内置驻留子/rt 同一做法，否则 output_send__* 与设备工具全不可见。
 		KernelSource: string(root.ID()),
 		ParentID:     string(root.ID()),
-		// ★ 六档授权不在 AgentConfig（2026-12-07）：registry.Instantiate
+		// ★ 六档授权不在 AgentConfig：registry.Instantiate
 		//   已从 arg 收口写进 device 的授权表；类型固有的 Spec.DenyTools
 		//   在类型注册时声明给 device（见 entry.go），创建时自动合并。
 	}
 	// 记忆形态（三档）。
 	applyMemory(&cfg, string(def.Spec.Memory), root, workDir)
-	// ★ 图记忆：子类型**不再**拿装配面。记忆能力来自主 agent 注册的
-	//   `graph_recall` / `graph_commit` 工具（docs §6.4）。
+	// ★ 图记忆：子类型**不再**拿装配面。
 
 	cfg.TypeName = def.Type
 	a := agent.New(cfg)
@@ -88,7 +87,7 @@ func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]i
 	a.SetSystemPrompt(root.SystemPrompt())
 	a.SetPreferredProvider(agent.FirstNonEmpty(strOf(arg, "preferred_provider"), root.PreferredProvider()))
 
-	// ★ **不在这里 initializeImpl**（2026-11-25）：那一步由
+	// ★ **不在这里 initializeImpl**：那一步由
 	// `registry.Instantiate` 统一在 construct 之后调（`Descriptor.Initialize`
 	// → `initialize(def, instance)`）。在这里再调一次会让钩子装两遍。
 

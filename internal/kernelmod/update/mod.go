@@ -9,19 +9,14 @@
 // 分开的理由：internal/update 要被 CLI / WebAPI / agent 工具三端调用，
 // 它们都没有 KernelState；而模块体系只有内核启动一条路径。
 //
-// ## 它为什么必须尽早（第 1 层，紧跟 config）
+// ## 它为什么必须尽早（紧跟 config，当前第 2 层）
 //
 // 肩负「启动失败回滚上一次升级」的职责（详见 internal/update/rollback.go）。
-// 该职责必须早于 memory/llm/agent 等重模块：若排在后面，升级后新内核在
-// memory/llm 阶段崩了，而回滚还没跑 ⇒ 机器进崩溃循环，只能靠 guard 的
-// failback 兜底。failback 是最后手段，不该承担"换错二进制"这种已知可回滚的故障。
+// 该职责必须早于 memory/llm/agent 等重模块：若排在后面，升级后新内核在memory/llm 阶段崩了，而回滚还没跑 ⇒ 机器进崩溃循环，只能靠 guard 的failback 兜底。
 //
-// ★ 但它**不能在真正的第 0 层**：回滚/pending 标记都在 `--data` 目录下，
+// ★ 但它**不能在 config 之前**：回滚/pending 标记都在 `--data` 目录下，
 //
-//	而 dataDir 由 config 模块在第 1 层写入 FacDataDir。旧版 Requires=nil
-//	时读 ks.DataDir 裸字段恒为空 ⇒ upd.KernelDataDir() 被设成空串且无人重设
-//	⇒ 插件侧（pluginmgr / webui）的内核升级一律拿空路径。现改为显式
-//	Require(FacDataDir)，由依赖图保证它在 config 之后、其余重模块之前。
+// 而 dataDir 由 config 模块（第 1 层）写入 FacDataDir。
 package update
 
 import (
@@ -40,16 +35,11 @@ type Module struct{}
 
 func (Module) Name() string { return "update" }
 func (Module) Requires() []string {
-	// dataDir 是回滚/pending 标记的根，由 config 在上一层 Provide。
-	// 这里必须显式声明：裸读 ks.DataDir 在第 0 层恒为空（见文件头）。
+	// dataDir 是回滚/pending 标记的根，由 config 模块 Provide。
+	// 这里必须显式声明：裸读 ks.DataDir 在 config 之前恒为空（见文件头）。
 	return []string{kernelmod.FacDataDir}
 }
 
-// ★ 过去这里还声明提供 `FacilityVersion`（"kernel.version"），但 Init 里
-//
-//	从未 ks.Provide 过它、也零消费方 —— 是个假声明。2026-12-04 的
-//	kernelboot 声明/实际对账当场抓到，已删。真正提供的是
-//	FacUpdate（下面 Init 里 Provide）与 FacUpdateCapabilities。
 func (Module) Provides() []string {
 	return []string{kernelapi.FacUpdate, kernelapi.FacUpdateCapabilities}
 }
@@ -57,9 +47,6 @@ func (Module) Provides() []string {
 // Init 执行版本自检，必要时回滚上一次升级。
 func (Module) Init(ks *kstate.State) error {
 	// ⓪ 把内核**真实**的 --data 注入 update 包。
-	//
-	// 从 FacDataDir 取（Requires 已声明，依赖图保证 config 先跑），不再裸读
-	// ks.DataDir —— 后者在本模块旧的第 0 层恒为空，实测导致插件侧升级拿空路径。
 	//
 	// 进程内调用方（pluginmgr / webui）用 upd.KernelDataDir() 取值，
 	// 而不是自己推导路径。推导必错：生产是
@@ -86,7 +73,6 @@ func (Module) Init(ks *kstate.State) error {
 	v, err := upd.ReadBinVersion(bin)
 	if err != nil {
 		// 读不出来不等于致命：可能是极老版本（无 --version）。
-		// 没有证据表明升级失败 ⇒ 不回滚，记录后继续。
 		log.Printf("[update] kernel version probe failed: %v", err)
 		st.ProbeErr = err
 	} else {
@@ -120,7 +106,7 @@ func (Module) Init(ks *kstate.State) error {
 	} else {
 		// ③ 版本已确认能启动 ⇒ 清除待确认标记
 		//
-		// 只依赖"进程活着且执行到第 0 层"，不依赖其他模块 ⇒ 不会误判。
+		// 只依赖"进程活着且执行到 update 模块"，不依赖其他模块 ⇒ 不会误判。
 		if err := upd.ClearPendingUpgrade(dataDir); err != nil {
 			// 清不掉不阻断启动：后果只是下次启动再判一次（幂等）
 			log.Printf("[update] clear pending marker: %v", err)
@@ -134,7 +120,7 @@ func (Module) Init(ks *kstate.State) error {
 
 	// ⑤ 安装形态与升级能力**探测**（不改任何状态，只产出可读快照）。
 	//
-	// 为何放在第 0 层：它就是第 0 层自己的事实——“我能怎么升”。
+	// 为何放在本模块 Init：它就是本模块自己的事实——“我能怎么升”。
 	// 而且它要读 dpkg/rpm 数据库与目录权限，这些在启动时只跑一次。
 	//
 	// ★ 探测失败不能阻断启动：它只是诊断信息。拿不到就报 Unknown，

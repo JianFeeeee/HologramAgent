@@ -35,8 +35,6 @@ import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
-// ── 参数原语（从 agent 侧整体搬来，只有 device 认识它们）──
-
 // outputItem / parseOutputItems 已下沉到 internal/agent/kit（outputitems.go）：
 // 渲染侧与执行侧必须对「payload/type/meta 怎么对齐」用同一份判定，
 // 两处各写一份必然漂移（"发一半再报错"就是这类分叉的产物）。
@@ -62,7 +60,7 @@ func channelOfOutputSendTool(name string) (string, bool) {
 // outputSendTools 返回一条输出通道声明对应的工具定义（含完整 Parameters schema）。
 // ★ 这是 output_send__<ch> 的**唯一声明源**：基座通过 Channels().Tools 原样渲染，
 //
-//	不再自己拼 schema（publictooldefs 第⑤段已删）。
+//	不再自己拼 schema。
 func outputSendTools(declName, desc string, caps agentIO.OutputCapability) []agentIO.ToolDef {
 	capStr := caps.String()
 	if desc == "" {
@@ -110,8 +108,6 @@ func outputSendTools(declName, desc string, caps agentIO.OutputCapability) []age
 		},
 	}
 }
-
-// ── help 正文（从 agent/agent/output.go 搬来，纯字符串拼装，无实例依赖）──
 
 func outputSendHelpText(channel string, dev agentIO.Device, caps agentIO.OutputCapability) string {
 	capStr := "无"

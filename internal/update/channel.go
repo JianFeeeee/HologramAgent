@@ -117,12 +117,6 @@ func upgradeRPM(c Capabilities, target string) error {
 }
 
 // pkgCmdRunner 是包管理器命令的**执行器**（可注入）。
-//
-// ★ 为什么提为变量：包管理器命令会真的改动系统，而单元测试**绝不能**
-// 真的跑 `apt-get install`（实测踩到：root 下跑真 apt，报
-// "Unable to locate package"，还被当成业务逻辑失败）。
-// 测试把它换成一个记录调用的假执行器，从而能断言“选了哪条命令”。
-// 生产行为完全不变（默认就是下面那个真跑的实现）。
 var pkgCmdRunner = realRunPkgCmd
 
 // runPkgCmd 走当前执行器（生产 = realRunPkgCmd，测试可替换）。
