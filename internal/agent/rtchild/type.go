@@ -1,15 +1,11 @@
 package rtchild
 
 // rt_type.go —— **实时通话子 agent（rtchild）类型**的注册项。
-//
 // ## ★ 归属说明
-//
 // 这里就是回答：rt 的类型元数据、它自己的三个管理动作（create/send/stop/
 // transcript/children）全部**由 rt 自己声明**。基座只做查表调用，
 // 不再有 `case tc.Name == "rt_children"` 之类的字面量。
-//
 // ## 与驻留子的差异（由 Meta 声明，不是基座 if）
-//
 //	驻留子  必须 inputch（可以多条）；上下文整窗；有任务队列与残余回灌
 //	rt      必须 inputch + outputch **成对**；最新者胜单槽；无队列、无残余
 
@@ -86,11 +82,9 @@ func rtDescriptor() registry.Descriptor {
 			},
 		},
 		// rt 的运行时装配。
-		//
 		// ★ rt **不装调度器**：它不吃队列（单槽覆盖式输入，最新者胜）。
 		//   它也不注册 Loop/RunStage —— rtLoop 是 rt 自己的驱动，
 		//   不经基座的 RunTaskSteps（那个是同步状态机，对 rt 是反向的）。
-		//
 		// 但**上下文预算必须注册**：整窗型（只受硬上限约束），
 		// 否则 ContextTokenBudget 会退回策略裁剪型的预算值，
 		// 于是 rt 的通话历史会被"按相关度裁"——那是 rt 明确不要的。
@@ -188,7 +182,6 @@ func (m *M) spawnRTChildForAdmin(arg map[string]interface{}) (string, error) {
 		return "", err
 	}
 	// ★ 用 EnsureInstanceManager（懒初始化）而不是 Instances（只读裸取）。
-	//
 	// 记录创建参数是**创建动作的一部分**（软重启与持久化都靠它），
 	// 不能因为管理器还没被挂上就静默丢掉。
 	if im := m.A.EnsureInstanceManager(); im != nil {
@@ -273,7 +266,6 @@ func boolOf(m map[string]interface{}, k string) bool {
 }
 
 // toAdminArg 把 rtchild 的**创建参数**转成 admin_child 的 arg 形态。
-//
 // ★ 与 residentChild.toAdminArg 同一纪律：软重启、进程重启恢复、持久化
 //
 //	落盘三条路都走同一个转换点，"三处参数不一致"这种漂移不可能发生。
@@ -302,9 +294,7 @@ func (rc *rtChild) toAdminArg() map[string]interface{} {
 }
 
 // PersistRTChildren 把当前 rtchild 的创建参数写进实例表。
-//
 // ★ 为什么 rt 也要持久化：右键一个"通话中"的 rt 以重启内核为代价丢掉
-//
 // 全部现场是错的；至少要让它在启动后**重新存在**（可被 transcript 复盘）。
 func (m *M) PersistRTChildren() {
 	if m == nil || m.A == nil || m.A.DataDir() == "" {
@@ -337,7 +327,6 @@ func (m *M) PersistRTChildren() {
 func childKindRT() childpkg.Kind { return childpkg.KindRT }
 
 // installRTHooks 注册**rt 自己**的上下文槽位。
-//
 // ## rt 与主/驻留的差别（这些都是 rt 的类型语义）
 //
 //	整窗上下文    通话历史不该被"按相关度裁"—— 通话是连贯的，
@@ -357,7 +346,6 @@ func installRTHooks(a *agent.Agent) {
 		h.ContextBudget = func(_ *agent.Agent, b kit.TokenBudget) int { return b.MaxContext }
 	}
 	// ★ 恢复回调：与其余三个内置类型**同一形状**（`func(a, dir) error`）。
-	//
 	// rt 是一次一通话的执行体，不跨重启保留上下文 —— 那是**明确的策略**，
 	// 所以回调存在但什么都不做。缺回调（nil）与"有回调但空实现"的区别：
 	// 前者是"这个类型没声明"，后者是"这个类型声明了：我不需要恢复任何东西"。

@@ -59,14 +59,10 @@ func (h *Handler) handleDeviceGatewayProxy(w http.ResponseWriter, r *http.Reques
 }
 
 // upstreamClient 是旧反代路径共用的 HTTP 客户端。
-//
 // ★ 为什么必须**自定义**而不是用 http.DefaultClient：
-//
 // 1. **禁止跟随重定向**。
-//
 //  2. **超时必须存在**。默认客户端不设超时，上游卡住会拖住本层 goroutine
 //     直到客户端放弃；并发下会把连接与内存占满。
-//
 //  3. **不用 Transport 的自动解压**（默认行为）：反代应当字节级透传，
 //     由客户端自己决定是否解压。默认 Transport 会解开 gzip 并丢掉
 //     Content-Encoding，导致「上游说 gzip、客户端收到明文」的不一致。
@@ -87,7 +83,6 @@ var upstreamClient = &http.Client{
 }
 
 // hopByHopHeaders 是逐跳头，按 RFC 7230 §6.1 **不得**由代理转发。
-//
 // 照抄上游这些头会出真问题：Content-Length 与 Transfer-Encoding 描述的是
 // **上游那条连接**的分帧方式，本层到客户端是另一条连接，直接抄会导致
 // 分帧错乱（客户端按错误的长度读）；Keep-Alive/Connection 同理。
@@ -97,7 +92,6 @@ var hopByHopHeaders = []string{
 }
 
 // reverseToUpstream 是两条旧反代路径（设备网关 / pluginmgr）共用的转发实现。
-//
 // authToken 非空时以 X-API-Key 注入（上游是受令牌保护的内网服务）。
 func (h *Handler) reverseToUpstream(w http.ResponseWriter, r *http.Request, url, authToken string) {
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, url, r.Body)
@@ -138,7 +132,6 @@ func (h *Handler) reverseToUpstream(w http.ResponseWriter, r *http.Request, url,
 }
 
 // flushCopy 逐块拷贝并在块间显式 Flush。
-//
 // 用 io.CopyBuffer + 小块（4KB）：块越大，单次 flush 的延迟越高。
 // 4KB 是 SSE 与插件 UI 增量响应的合理粒度 —— 更大没有吞吐收益
 // （这些响应本来就不是吞吐型的），却会让首帧更晚可见。
@@ -172,7 +165,6 @@ func isHopByHop(k string) bool {
 }
 
 // setForwardedHeaders 注入 X-Forwarded-*，让上游能知道真实来源。
-//
 // 只在**尚未设置**时补：若请求本身已带这些头（例如外层 nginx 已注入），
 // 覆盖会丢掉真正的客户端 IP —— 那正是限流与审计最需要的。
 func (h *Handler) setForwardedHeaders(dst *http.Request, src *http.Request) {

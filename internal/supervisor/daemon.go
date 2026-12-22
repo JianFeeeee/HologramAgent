@@ -149,7 +149,6 @@ func (d *Daemon) checkAllAgents() {
 
 func (d *Daemon) checkAgent(id types.AgentID, agent *agentInstance) {
 	// 先无锁采集输入，再在锁内落状态。
-	//
 	// 为什么不能整段持锁：`AggregateResult` 单次约 55ms（真拨 DNS/TCP），
 	// 持写锁跑它会让 GetAgentStatus（WebUI 每帧都在查）卡住；
 	// 而 agent.health/lastHB/failCount 在锁外写，与 GetAgentStatus 的读
@@ -200,7 +199,6 @@ func (d *Daemon) checkAgent(id types.AgentID, agent *agentInstance) {
 
 	if failCount >= maxRetries {
 		// 正在关闭 ⇒ 不再发起恢复。
-		//
 		// Shutdown 只 cancel ctx，而一轮 checkAllAgents 要跑完才轮到 select
 		// 看到 Done（AggregateResult 单次约 55ms，N 个 agent 就 N 倍）。
 		// 不在这里挡一下，退出过程会给一个正在关闭的 agent 发「重启」——
@@ -241,18 +239,13 @@ func (d *Daemon) handleFailure(id types.AgentID, agent *agentInstance) {
 }
 
 // Restart 主动请求重建本单元（**热更新入口**）。
-//
 // ## 为什么需要这个导出方法
-//
 // 「换二进制而不 systemd restart」的能力一直都存在：worker 以
 // exitRestartRequested(42) 优雅退出 → guard 检测到 42 → 用**新二进制**
 // 重新拉起 worker（cmd/homed/guard.go 的 workerRestartRequested 分支）。
-//
 // 本方法把那条通道接出来：语义与"健康检查判定需要重建"完全一致，
 // 但由人主动发起。
-//
 // ## 与 systemctl restart 的区别（为何优先用它）
-//
 //   - 不经过 systemd，**guard 进程保持存活**（双进程架构里 guard 是父）
 //   - 不计入失败轮次（agent.failCount 清零）
 //   - 有优雅停机：停插件、flush 配置、关 tracker、sup.Shutdown()

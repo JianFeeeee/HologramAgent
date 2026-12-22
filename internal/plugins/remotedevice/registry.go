@@ -41,7 +41,6 @@ type wconn struct {
 	deviceID string
 	w        *bufio.Writer
 	// wmu 序列化对该连接 bufio.Writer 的所有写。
-	//
 	// 两个角色会并发写同一连接：handleWS 主循环（读设备帧后的 hello_ack/
 	// bind_ack/pong 回写）与 PushJSON/PushData（agent→设备的下发路径，可能
 	// 来自任意 goroutine）。bufio.Writer 不是线程安全的，不加锁会在
@@ -157,7 +156,6 @@ func (r *Registry) SetMediaDir(dir string) {
 }
 
 // SaveInlineMedia 把一段内联媒体（data URL 或裸 base64）落盘，返回文件元信息。
-//
 // ★ 为什么抽出来：screensee 之前只把 base64 塞给视觉模型，
 // 带来两个问题——
 //
@@ -447,7 +445,6 @@ func (r *Registry) markOffline(id string) {
 }
 
 // SetPresenceHandler 注册设备上线/下线回调。
-//
 // 为什么不用 ChangeChan：那是 `select { case ch <- id: default: }`，缓冲满了会**丢事件**
 // （设备上下线是要跟"注册/注销输出通道"绑定的，丢一次就会留下一个死通道或漏注册）。
 // 这里同步调用，且在**释放锁之后**调 —— 回调内部会回查 registry（Get/List），
@@ -816,11 +813,9 @@ func (r *Registry) ServeWS(w http.ResponseWriter, req *http.Request) {
 }
 
 // wsWriteLocked 在指定设备连接的写锁保护下执行写回调。
-//
 // handleWS 主循环与 Push* 是两条并发写同一 bufio.Writer 的路径，
 // 必须共用同一把锁。handleWS 里拿到的是 rw.Writer（与 conns 存储的是
 // 同一个对象），回写前必须经此函数取锁，否则跟 Push* 依然会撞。
-//
 // 注意设备已离线时直接报错——设备断开后仍尝试
 // 回写没有意义，还可能在已关闭的 bufio 上写入。
 func (r *Registry) wsWriteLocked(deviceID string, fn func(w *bufio.Writer) error) error {
@@ -861,11 +856,9 @@ func (r *Registry) handleWS(conn net.Conn, rw *bufio.ReadWriter, handshakeAuthor
 		if err != nil {
 			if err == errPing {
 				// ★ 回 pong 绝不能因为「还没 bind」而失败。
-				//
 				// 生产后果（日志实证）：客户端每 30s 一次 ping，只要有一次落在
 				// 未 bind 窗口就断连，表现为同一设备 20 秒内多次 ws connected、
 				// online/offline 反复交替，输出通道跟着反复注销/注册。
-				//
 				// 正确做法：pong 直接写本连接的 writer。此时该连接**尚未**进入
 				// conns（即没有 Push* 会碰它的 writer），不存在并发写风险；
 				// 已 bind 时才需要取写锁（Push* 可能正在写同一 buffer）。

@@ -7,21 +7,16 @@ import (
 )
 
 // UsageTotals 是**跨调用累计**的用量账目。
-//
 // ── 为什么需要它 ──
-//
 // 单次调用的用量一直在（`StageCtx.TokenUsage`、LLM chain 事件），但没有任何地方
 // 把多次调用加起来。于是「这一轮/这个会话花了多少、缓存省了多少」根本答不出来 ——
 // 只能一条条翻日志自己加。这正是「无法统计缓存命中」的另一半：
 // 数据流出来了，却没有落点。
-//
 // ── 关于命中率的口径（最容易被算错的地方）──
-//
 // 命中率的分母**必须只算「上游报了缓存」的调用**（`CacheReportedCalls`），
 // 而不是全部调用。理由：没报缓存的提供商/版本不是「命中 0」而是「不知道」，
 // 把它们算进分母会把命中率稀释成一个无意义的低值，
 // 让人去优化一个本来就没开的功能。
-//
 // 同理 `CacheHitRate` 在没有任何调用报过缓存时返回 ok=false，
 // 调用方应显示「—」而不是 0%。
 type UsageTotals struct {
@@ -62,10 +57,8 @@ func (t *UsageTotals) Add(u agentAPI.TokenUsage) {
 }
 
 // CacheHitRate 返回缓存命中率与「是否可计算」。
-//
 // 分母是 `CacheRead + CacheMiss`（上游报告过缓存的那些调用里的输入侧），
 // 而不是 `Prompt`：后者在未报告缓存的调用里也计入，会把命中率压低。
-//
 // 两者都为 0 时 ok=false —— 表示「没有任何调用报过缓存」，
 // 而不是「命中率 0」。调用方必须区分，否则会把无数据画成 0%。
 func (t UsageTotals) CacheHitRate() (float64, bool) {
@@ -77,7 +70,6 @@ func (t UsageTotals) CacheHitRate() (float64, bool) {
 }
 
 // Ledger 是 UsageTotals 的并发安全容器。
-//
 // 为何要锁：LLM 调用可能来自多个 goroutine ——
 // · 主 agent 与驻留子 agent 各自的任务循环；
 // · 同一轮里并行的工具执行虽不直接记账，但工具内部可能再发起 LLM 调用
@@ -97,7 +89,6 @@ func (l *Ledger) Record(u agentAPI.TokenUsage) {
 
 // UsageMapFromInts 把 SDK 插件的 TokenUsage(map[string]int) 归一成
 // 回包用的 map[string]interface{}。
-//
 // 为何必须转而不能直接透传：Go 的类型断言对 map 是精确匹配，
 // 消费方 handler_openai.go 写的是 .(map[string]interface{})，
 // 直接塞 map[string]int 会断言失败 ⇒ usage 静默变 nil，两边都不报错。
@@ -111,7 +102,6 @@ func UsageMapFromInts(in map[string]int) map[string]interface{} {
 }
 
 // TurnUsageMap 把**本次请求**的用量转成对外回包用的键值形式。
-//
 // 键名用 OpenAI 的 snake_case（prompt_tokens/…），且值类型为
 // map[string]interface{} —— 消费方（handler_openai.go）用精确类型断言取值，
 // 给 map[string]int 会静默变 nil（见 eventloop.go:emitResponse 的说明）。

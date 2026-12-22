@@ -1,21 +1,16 @@
 package llm
 
 // client.go —— `kernelapi.LLMClient` 的实现：**重试/回退/记账只在内核**（§3.2.1）。
-//
 //	a/callLLMWithFallback    120 行  主 agent 的非流式回退 + 同源重试
 //	a/chatStreamWithFallback 110 行  流建立 + 非流式回退 + 增量累积
 //	a/streamWithFallback      45 行  rt 的流建立回退
 //	a/chatWithProviderChain   30 行  spawn 的非流式回退（不重试）
-//
 // 四份的**共同部分**（源解析、每源自己的 model、跨源回退、可用性标记、
 // 活动源更新）在这里；差异部分作为**参数**（`NoRetry`）。
-//
 // ## 保留在基座的
-//
 //   · 流内容的累积（`accumulateStream`）与增量事件发布 —— 那是基座与通道的约定
 //   · 请求的组装（消息/工具/预算）—— 那是类型的决定
 //   · `ErrContextFull` 的**处置**（调 OverflowHandler）—— 那是类型的策略
-//
 // 即：**请求边界在基座，执行与错误分类在内核**。
 
 import (
@@ -36,7 +31,6 @@ type client struct {
 	mgr *agentProvider.ProviderManager
 
 	// activeByAgent 记录**当前活动源**（内核的事实）。
-	//
 	// ★ 为什么不在基座留 `a.provider`：那会让"现在用哪个源"有两个来源（manager 的排序 + 基座字段），而两者迟早不一致。
 	mu            sync.RWMutex
 	activeByAgent map[string]string
@@ -81,7 +75,6 @@ func (c *client) SetDefault(name string) error {
 }
 
 // Sources 返回候选源快照（内核排序 + 声明能力 + 可用性）。
-//
 // 这是**唯一的**源清单出口：类型不再持有 ProviderManager，也不做能力探测。
 func (c *client) Sources() []kernelapi.LLMSourceInfo {
 	if c == nil || c.mgr == nil {
@@ -153,7 +146,6 @@ func (c *client) resolve(req *kernelapi.LLMRequest) []agentAPI.Provider {
 }
 
 // preferByName 把指定源提到候选链最前（**优先，不是独占**）。
-//
 // 名字对不上时**响亮回退**并记日志（含可用源清单）：拼错的配置如果悄悄
 // 无效，用户会以为"我配了但没生效"，而日志里一个字都没有。
 func preferByName(cands []agentAPI.Provider, want, agentID string) []agentAPI.Provider {
@@ -301,7 +293,6 @@ func (c *client) Stream(ctx context.Context, req *kernelapi.LLMRequest) (<-chan 
 		}
 		cls := kernelapi.ClassifyLLMError(err)
 		// ★ 取消/超时：用户中断（或整轮被停），**不换源**。
-		//
 		// 判定取 ctx.Err() 而不是"错误是不是 Canceled"：很多 provider 在
 		// 不支持流式时也回 Canceled 表示"请走非流式"，那种必须继续回退，
 		// 否则会把"不支持流式"误当成"已被取消"。
@@ -379,7 +370,6 @@ func equalFold(a, b string) bool {
 }
 
 // isModelNotAllowed 判断错误是不是"这个模型名不被该 key 允许"。
-//
 // 与"凭证失效"处置相反：前者只否掉一个 model（provider 仍可服务其他 model，
 // 也仍可用于视觉回退），后者才该把整源标记不可用。
 func isModelNotAllowed(err error) bool {

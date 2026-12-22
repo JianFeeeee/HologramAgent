@@ -74,13 +74,11 @@ type graphBlockView struct {
 }
 
 // graphDataForVisual 把 GraphData 的原始 map 裁成可视化视图（去掉稠密向量）。
-//
 // ★ 导出：这是本包唯一「输入 raw map → 输出 visual map」的
 // 纯转换（无自动守护，靠 review）。
 // 走 HTTP 端点测不了它 —— 端点的输入来自 h.memory.GraphData()，而 h.memory
 // 是私有字段，包外无法注入合成数据。导出这层转换比导出整个 Handler 的
 // 装配更小、也更贴合它真实的对外语义。
-//
 // 用 map 断言而不是泛型/反射：GraphData 返回 map[string]interface{}，
 // 里面的具体类型是包内私有的 graphEntity/[]*memory.MemoryBlock，
 // 断言不中就原样透传（宁可多发也不让接口挂掉）。
@@ -132,7 +130,6 @@ func (h *Handler) handleMemoryGraph(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleMemoryGraphPulse 是给星图「跟随 agent 动」用的**轻量**活动端点。
-//
 // 为什么不让星图反复拉完整 /memory/graph 做对比：
 //
 //	完整图谱生产实例 408KB（瘦身前 408KB→瘦身后约 329KB，仍含 1151 个节点
@@ -153,7 +150,6 @@ func (h *Handler) handleMemoryGraphPulse(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	// ★ 直接查「窗口内变动的块」，不再走全量 GraphData()。
-	//
 	// 现在在库侧过滤，响应体只含窗口内的块（差两个数量级）。
 	secs := int(time.Since(since).Seconds())
 	if secs <= 0 {
@@ -181,7 +177,6 @@ type knowledgeWriteReq struct {
 }
 
 // knowledgeView 是返回给前端的知识条目视图。
-//
 // 为何不让前端直接吃 *knowledge.Knowledge：那个结构里有 Path（服务端绝对
 // 路径，不该外泄）、Dense（几百 KB 浮点数组）。前端只需要 name/category/
 // tags/size/updated_at/media 摘要。
@@ -285,7 +280,6 @@ func (h *Handler) handleKnowledge(w http.ResponseWriter, r *http.Request) {
 
 	case http.MethodPost:
 		// multipart 分支：**先看它到底是什么**。
-		//
 		// 现在改为：- 文本类（text/* 或 JSON 字节）→ 走原路径存正文- 媒体类（image/audio/video）→ 入 media CAS，按 digest 挂到条目上
 		ct := r.Header.Get("Content-Type")
 		if strings.HasPrefix(ct, "multipart/form-data") {

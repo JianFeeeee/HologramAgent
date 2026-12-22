@@ -6,13 +6,11 @@ import (
 )
 
 // handleInject 处理 IO 注入面：文本 / 打断 / 同步 / 媒体块，以及 SetToolBlocks。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleInject(method string, params json.RawMessage) (interface{}, error) {
 	switch method {
 	// ---- IO 注入（原 case 5/6/7/47）----
-	//
 	// 注入标志位（no_memory / context_policy）由插件在调用点声明，默认
 	// 记入记忆 + 不裁剪。策略值在入口校验：静默降级成 none 会让调用方
 	// 以为自己声明的裁剪在生效。
@@ -125,7 +123,6 @@ func (h *coreHandler) handleInject(method string, params json.RawMessage) (inter
 		return nil, nil
 
 	// ---- 多模态注入 ----
-	//
 	// 现在媒体块经共享内存传递，该能力对两种插件形态等价。
 	case MethodIOSetToolBlocks:
 		var p injectMediaParams

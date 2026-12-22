@@ -1,26 +1,18 @@
 // Package kernelboot 是内核模块的**声明式装配调度器**。
-//
 // 设计权威：docs/zh/kernel-modularization-design.md §2.3。
-//
 // ## 要解决的问题
-//
 // `cmd/homed/main.go` 里 277 行装配代码、11 处「必须早于 / 必须在之前」注释。
-//
 // ## 本包提供的性质
-//
 // 形式化：设边 `a → b` 表示 b 依赖 a。BFS 从入度 0 的节点开始分层。
 // 第 k 层任意节点的**全部前驱都在 <k 层**，且**第 k 层内部两两无边**
 // （否则其中一个会在第 ≥k+1 层）。
-//
 // ⇒ 只要第 <k 层已全部就绪，第 k 层的**任意子集**都可以并发 Init。
 //
 //	分层本身已经保证了并行安全，无需任何额外判断。
 //
 // 这就是为什么用 BFS 而不是「一次拓扑排序 + 逐个执行」：
 // 拓扑序给的是**一个**合法顺序（全串行），BFS 分层给的是**最大化并行的顺序集合**。
-//
 // ## 本包只做纯逻辑
-//
 // 不依赖任何内核子系统，因此可以用极硬的判定标准覆盖：
 // 分层正确性、同层并行、有界并发、三类失败（缺依赖/循环/Init 错）。
 // 真正的模块定义与接线在 Step 4 的后续增量里做（见文档 §6）。
@@ -36,7 +28,6 @@ import (
 )
 
 // Module 是一个可装配的内核模块。
-//
 // ★ 注意 Requires 的语义：**不是"我要在谁之后"，而是"我需要谁已就绪"**。
 // 前者是顺序（要人肉维护），后者是依赖（可由图推导）——
 // 本设计的全部价值就在于把前者换成后者。
@@ -46,13 +37,11 @@ type Module interface {
 	// Requires 声明依赖的**设施名**（即其他模块 Provides 的名字）。
 	Requires() []string
 	// Provides 声明本模块提供的设施名（供他人 Requires 引用）。
-	//
 	// 允许一个模块提供多个设施名（如"配置库"同时提供"配置读"与"配置写"）。
 	// 返回空表示"不提供任何可被依赖的设施"（纯副作用模块）。
 	Provides() []string
 	// Init 执行装配。ks 是内核**唯一的公共数据结构体**：
 	// 模块从中**读**已就绪的依赖，把自己产出的公共数据**写**回它的字段。
-	//
 	// 返回错误表示装配失败（**必须传播，不得吞掉**）。
 	Init(ks *kstate.State) error
 }
@@ -73,7 +62,6 @@ func (p *Plan) TotalModules() int {
 }
 
 // UnresolvableError 是"依赖图无法解析"的错误。
-//
 // 它必须携带**足够定位问题的信息**（本仓纪律：错误要能指向修复动作）：
 //   - Missing：被依赖但从没被任何模块 Provides 的设施名
 //   - Cycle：还在等待中的模块名（在无解时，它们构成环或环的下游）
@@ -98,7 +86,6 @@ func (e *UnresolvableError) Error() string {
 }
 
 // Build 解析依赖并分层。
-//
 // 算法（文档 §2.3.2）：
 //
 //	ready := {}                      // 已就绪的设施名
@@ -190,7 +177,6 @@ func satisfied(requires []string, ready map[string]bool) bool {
 }
 
 // diagnoseUnresolvable 区分两类无解原因，并给出可定位的信息。
-//
 // 为何要区分：两者的**修复动作完全不同**——
 //
 //	· 缺依赖 ⇒ 去补 Provides（常是拼写错误）
@@ -221,7 +207,6 @@ func diagnoseUnresolvable(pending []Module, declared map[string]bool, owner map[
 }
 
 // verifyLayerDependencies 核对本层各模块的依赖是否**已由更早的层实际产出**。
-//
 // 返回 nil 表示全部就绪；否则返回 *DependencyNotReadyError（带模块名与缺失设施名）。
 // 判定标准形状与 satisfied 一致（Requires ⊆ produced），但数据源是 produced（事实）
 // 而非 Build 里的 ready（声明推演）—— 这正是它能咬住"层顺序被改坏"的原因。
@@ -253,7 +238,6 @@ func verifyLayerDependencies(li int, layer []Module, produced map[string]bool) e
 // RunOptions 控制执行。
 type RunOptions struct {
 	// MaxParallel 是**层内**的并发上限（<=0 表示不限制）。
-	//
 	// ★ 为何必须有界：同层无边保证**安全**，但不保证**无代价**——
 	// 42 个插件同时 spawn 会造成内存/CPU 尖峰（每个 ~11MB 二进制加载 + 握手）。
 	// 并发度只影响**速度**，不影响**顺序**（同层节点两两无边，
@@ -265,7 +249,6 @@ type RunOptions struct {
 
 	// State 是内核**唯一的公共数据结构体**：
 	// 模块从中读依赖、往它写自己的产物。
-	//
 	// 为何由调用方传入而不是 Run 内部自建：产物在 Run 返回后**仍然要用**
 	// （如 LuaVM、Memory 要一直活着），所以它必须比 Run 活得久。
 	State *kstate.State
@@ -287,7 +270,6 @@ type RunResult struct {
 
 // DependencyNotReadyError 是"执行期"依赖校验失败：某模块要开工，但它需要的设施
 // **在已经真正跑完的层里**找不到。
-//
 // ★ 与 Build/diagnoseUnresolvable 的分工（**刻意不重复实现**）：
 //
 //	Build（构建期）      ：看**声明**——Requires 有没有人 Provides、有没有环。
@@ -295,7 +277,6 @@ type RunResult struct {
 //
 // 两者不可互相替代：声明全对、图也自洽，plan 的**层顺序**仍可能被改坏（手改 Layers / 旧图/新代码混装 / 有人把某层提前）。
 // 那时 Build 不会报错，模块的 Init 拿到 nil 依赖 → 崩在业务代码里。
-//
 // ⇒ 这条判定标准的判定标准对象是**实际执行进度**，不是声明，所以它咬得住"顺序被破坏"。
 type DependencyNotReadyError struct {
 	// Layer 是出问题的层号（0 起）。
@@ -331,9 +312,7 @@ func (e *DependencyNotReadyError) Error() string {
 }
 
 // Run 按计划执行：逐层 Init，层内有界并行。
-//
 // ## 执行期依赖校验（每层 Init **之前**）
-//
 // 逐层维护"这一层之前**真的跑完**的模块产出了哪些设施"（produced），
 // 每层开工前先核对本层各模块的 Requires ⊆ produced：
 //
@@ -343,10 +322,8 @@ func (e *DependencyNotReadyError) Error() string {
 //
 // ★ 为什么不复用 Build 的结论：Build 校验的是**声明**（图能否解开）。
 // 声明全对时层顺序仍可能被改坏，那时 Build 绿、Init 崩。见 DependencyNotReadyError。
-//
 // 失败策略（文档 §2.3.3）：**任何 Init 失败都令整体失败**。
 // 不静默跳过、不"带着半初始化状态继续"——后者正是病 A 的形态。
-//
 // 同层内若**多个**模块失败，返回第一个（按名字序，稳定）；
 // 但**不等同于只跑一个**：同层其余模块仍会被执行完（避免半途中断造成更乱的状态）。
 // （依赖未就绪属于"开工前就发现"，那时本层还没有任何模块动过，故一个都不跑。）
@@ -366,12 +343,10 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 		ks = kstate.New()
 	}
 	// ★ 装入统一挂载点。
-	//
 	// 这是**唯一**的挂载入口：底层包（agent/core 等）读不到 kernelboot（会成环），只能通过 kstate.Get() 拿共享数据。
 	kstate.Mount(ks)
 
 	// ★ 执行前把**全部**模块声明的设施登记为"内核注册过"。
-	//
 	// 这样插件的 `requires_facilities` 校验（防拼错 ⇒ 静默永不启动）
 	// 在"装配结果之外"也成立：即使某层失败、后面的模块没跑，
 	// "这个设施名是模块声明过的"依然为真（语义与"是否已就绪"解耦）。
@@ -484,7 +459,6 @@ func Run(plan *Plan, opts RunOptions) (*RunResult, error) {
 	}
 
 	// ★ 全部层完成 ⇒ 内核完全初始化。
-	//
 	// 这是"未声明依赖的插件"的启动信号（默认路径 = 现行为，设计 §2.6.5）。
 	// 它在**所有层都成功之后**才发 —— 中途失败会提前 return，不发这个信号，
 	// 于是那些插件**不会被拉起**（这是对的：内核没装好就拉插件 = 病 A）。

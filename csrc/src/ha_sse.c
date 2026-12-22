@@ -126,13 +126,10 @@ int ha_sse_arr_first(const ha_span *arr, ha_span *out) {
     if (arr->p == NULL || arr->len == 0) {
         return 0;
     }
-    /* ★ 游标的 base 始终是 arr->p，中途只推进 i。
+    /*
+     * ★ 游标的 base 始终是 arr->p，中途只推进 i。
      *
-     *   初版在这里犯过一个「重新 init 到 sc.s + sc.i」的错：那样 base 变了，
-     *   随后的 start = sc.i 变成 0，out->p = arr->p + 0 ⇒ **返回的是数组本身**
-     *   而不是第一个元素。症状是上层的 fastChoice 拿到 firstByte=='[' 直接回退，
-     *   表现为「快速路径永远不生效」——
-     *   而如果只看「结果与 Go 一致」，这个 bug 会**完全隐形**（回退总是正确）。
+     * 初版在这里犯过一个「重新 init 到 sc.s + sc.i」的错：那样 base 变了，随后的 start = sc.i 变成 0，out->p = arr->p + 0 ⇒ **返回的是数组本身**而不是第一个元素。
      *
      *   ★ 这正是「优化是否真的生效」必须单独断言的原因：
      *     等价性测试无法发现「一直回退」。
@@ -279,9 +276,7 @@ int ha_sse_arg_string(const ha_span *val, char *out, size_t cap, size_t *outlen)
     return 1;
 }
 
-/* ==================================================================== */
 /* 批量定位：一次调用返回全部字段                                      */
-/* ==================================================================== */
 
 static int scan_first_and_count(const ha_span *arr, ha_span *first, int *count);
 static int chunk_choice_dispatch(ha_span choice, ha_chunk_out *out);

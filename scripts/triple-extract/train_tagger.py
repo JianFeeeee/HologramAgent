@@ -34,9 +34,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# ─────────────────────────────────────────────────────────────
 # 标签集
-# ─────────────────────────────────────────────────────────────
 
 LABELS = ["<pad>", "<unk>", "<bos>",
           "O",       # 其它/连接词（从、改为、·）
@@ -49,10 +47,7 @@ DIM_LABELS = {L2I["B-DIM"], L2I["I-DIM"]}
 VAL_LABELS = {L2I["B-VAL"], L2I["I-VAL"]}
 SUBJ_LABELS = {L2I["B-SUBJ"], L2I["I-SUBJ"]}
 
-
-# ─────────────────────────────────────────────────────────────
 # 数据准备
-# ─────────────────────────────────────────────────────────────
 
 def load_labeled(paths: list[str]) -> list[dict]:
     """读入多来源标注（JSON 与 JSONL 都支持）。"""
@@ -74,7 +69,6 @@ def load_labeled(paths: list[str]) -> list[dict]:
                     samples.append(d)
     return samples
 
-
 def normalize_name(name: str) -> str:
     """把 LLM 给的属性名归一到受控形态（与 distill.NormalizeDimension 同思路）。
 
@@ -94,7 +88,6 @@ def normalize_name(name: str) -> str:
     }
     return aliases.get(name, name)
 
-
 def _lcs_len(a: str, b: str) -> int:
     """最长公共子序列长度。"""
     if not a or not b:
@@ -106,7 +99,6 @@ def _lcs_len(a: str, b: str) -> int:
             cur[j] = prev[j - 1] + 1 if a[i - 1] == b[j - 1] else max(prev[j], cur[j - 1])
         prev = cur
     return prev[len(b)]
-
 
 def find_dim_in(name: str, before: str, min_score: float = 0.5) -> str | None:
     """在 before 里找与 name 最像的连续片段（模糊匹配）。
@@ -141,7 +133,6 @@ def find_dim_in(name: str, before: str, min_score: float = 0.5) -> str | None:
             if score > best_score:
                 best, best_score = cand, score
     return best if best_score >= min_score else None
-
 
 def align(sentence: str, fields: list[dict]) -> tuple[list[str] | None, str | None]:
     """把字段对齐到字符位置，产出 BIO 标签序列。
@@ -182,7 +173,6 @@ def align(sentence: str, fields: list[dict]) -> tuple[list[str] | None, str | No
         for i in range(vpos, vpos + len(val)):
             labels[i] = "I-VAL" if i > vpos else "B-VAL"
     return labels, None
-
 
 def salvage(samples: list[dict]) -> list[dict]:
     """逐字段挽救：一条样本里坏字段不该拖累好字段。
@@ -241,13 +231,11 @@ def salvage(samples: list[dict]) -> list[dict]:
             kept.append({"sentence": x["sentence"], "fields": good})
     return kept
 
-
 @dataclass
 class Example:
     ids: list[int]
     labels: list[int]
     raw: str
-
 
 def build_dataset(samples: list[dict], vocab: dict) -> tuple[list[Example], Counter]:
     out, reasons = [], Counter()
@@ -260,7 +248,6 @@ def build_dataset(samples: list[dict], vocab: dict) -> tuple[list[Example], Coun
         out.append(Example(ids, [L2I["<pad>"]] + [L2I[l] for l in labels], s["sentence"]))
     return out, reasons
 
-
 def build_vocab(samples: list[dict], min_freq: int = 1) -> dict:
     c = Counter()
     for s in samples:
@@ -271,10 +258,7 @@ def build_vocab(samples: list[dict], min_freq: int = 1) -> dict:
             vocab[ch] = len(vocab)
     return vocab
 
-
-# ─────────────────────────────────────────────────────────────
 # 模型
-# ─────────────────────────────────────────────────────────────
 
 class CharTagger(nn.Module):
     """字符级 BIO 标注器。
@@ -308,14 +292,10 @@ class CharTagger(nn.Module):
         h = self.enc(h, src_key_padding_mask=pad_mask)
         return self.out(self.norm(h))
 
-
 def count_params(m: nn.Module) -> int:
     return sum(p.numel() for p in m.parameters() if p.requires_grad)
 
-
-# ─────────────────────────────────────────────────────────────
 # 解码：标签序列 → 三元组
-# ─────────────────────────────────────────────────────────────
 
 def decode(ids: torch.Tensor, preds: torch.Tensor, sentence: str) -> list[dict]:
     """从 BIO 序列解出 (维度, 值) 对。
@@ -345,10 +325,7 @@ def decode(ids: torch.Tensor, preds: torch.Tensor, sentence: str) -> list[dict]:
             out.append({"name": normalize_name(d), "value": v})
     return out
 
-
-# ─────────────────────────────────────────────────────────────
 # 训练
-# ─────────────────────────────────────────────────────────────
 
 def batches(data: list[Example], bs: int, shuffle: bool, pad_id: int = 0):
     idx = list(range(len(data)))
@@ -365,7 +342,6 @@ def batches(data: list[Example], bs: int, shuffle: bool, pad_id: int = 0):
             lab[r, :len(c.labels)] = torch.tensor(c.labels)
             mask[r, :len(c.ids)] = False
         yield ids, lab, mask
-
 
 def evaluate(model: nn.Module, data: list[Example], pad_id: int = 0) -> dict:
     """逐 token 的 precision/recall/f1（只算实体内部的 token）。"""
@@ -395,7 +371,6 @@ def evaluate(model: nn.Module, data: list[Example], pad_id: int = 0) -> dict:
     r = tp / (tp + fn) if tp + fn else 0.0
     f1 = 2 * p * r / (p + r) if p + r else 0.0
     return {"p": p, "r": r, "f1": f1, "tp": tp, "fp": fp, "fn": fn}
-
 
 def main():
     import argparse
@@ -476,7 +451,6 @@ def main():
         print("★ 留出 F1 为 0 —— 模型只学到了 O，需要更多数据或更小模型")
     else:
         print("★ 留出 F1 > 0，模型学到了东西")
-
 
 if __name__ == "__main__":
     main()

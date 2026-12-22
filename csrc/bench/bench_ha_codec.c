@@ -24,24 +24,22 @@
 
 #include "ha_codec.h"
 
-/* 单调时钟（纳秒）。
+/*
+ * 单调时钟（纳秒）。
  *
  * ★ 必须是 clock_gettime（不是 clock()、不是 time()）：基准要测的是
  *   几十纳秒级的函数体耗时，clock()/time() 的分辨率是**秒**，
  *   拿它测 ns/op 只会得到一堆 0 或被量化成整数秒的噪声。
  *
- * ★ CLOCK_MONOTONIC 与 clock_gettime 都是 POSIX 而**非 ISO C99**，
- *   而 CMake 刻意设了 CMAKE_C_EXTENSIONS OFF（严格 -std=c99）
- *   ⇒ 未定义这两个符号。实测报错：
+ * ★ CLOCK_MONOTONIC 与 clock_gettime 都是 POSIX 而**非 ISO C99**，而 CMake 刻意设了 CMAKE_C_EXTENSIONS OFF（严格 -std=c99）⇒ 未定义这两个符号。
  *     error: storage size of 'ts' isn't known
  *     error: implicit declaration of function 'clock_gettime'
- *   这是 C 化门禁当场抓出的真实可移植性缺陷 —— 若靠 Makefile 的裸 gcc
- *   （默认 gnu17）构建，它会**静默编过**；而到别人的严格 C99 工具链上就炸。
  *
  *   故显式请求 POSIX 声明。_POSIX_C_SOURCE 必须在包含任何头文件**之前**
  *   定义（否则 feature test macro 无效，这也是最常见的踩法）。
  *   Windows/MSVC 走 _MSC_VER 分支（用 QueryPerformanceCounter），
- *   保证这个 bench 文件在异端也能编。 */
+ * 保证这个 bench 文件在异端也能编。
+ */
 #if defined(_MSC_VER)
 #  include <windows.h>
 static double now_sec(void) {
@@ -107,7 +105,7 @@ int main(int argc, char **argv) {
     int reps = (argc > 1) ? atoi(argv[1]) : 200000;
     if (reps <= 0) reps = 200000;
 
-    printf("== ha_codec C 侧微基准（reps=%d，纯 C 无 cgo 边界）==\n", reps);
+    printf("== ha_codec C microbenchmark (reps=%d, pure C without cgo boundary) ==\n", reps);
     printf("-- ha_codec_estimate_tokens --\n");
 
     bench_estimate("empty", "", 0, reps);
@@ -148,7 +146,7 @@ int main(int argc, char **argv) {
         free(zh);
     }
 
-    printf("-- ha_codec_model_context_window (含/不含匹配) --\n");
+    printf("-- ha_codec_model_context_window (with/without match) --\n");
     {
         const char *models[4] = {
             "deepseek/deepseek-v4.1-flash", "gpt-4-turbo", "qwen-max", "AUTO"

@@ -42,7 +42,6 @@ import (
 )
 
 // main 是 worker 进程的启动序列。
-//
 // 形状约定：本函数只保留「顺序编排 + 就地交接」——
 //   - 每个阶段一行调用，参数即该阶段的全部依赖（依赖顺序即调用顺序）；
 //   - 阶段实现体在同包 bootstrap.go，与这里的调用一一对应；
@@ -77,12 +76,9 @@ func main() {
 	})
 
 	// ---- 心跳：dataDir 一确定就启动（★ 启动竞态的 worker 侧根修）----
-	//
 	// 心跳文件是 guard 判 worker 存活的唯一依据（mtime 新鲜度 + IPC PING）。
-	//
 	// guard 侧另有启动宽限期兜底（shouldKillStaleHeartbeat），两层独立生效：
 	// worker 侧让 mtime 尽快变新（治本），guard 侧容忍旧 mtime（防御）。
-	//
 	// ★ 心跳归**运行期事件循环**。
 	//   装配阶段不启动它：装配是装配，事件循环是事件循环。
 	//   心跳路径在这里算出来，由 startRuntime 登记为内核定时任务。
@@ -99,17 +95,14 @@ func main() {
 	agentWorkDir := ensureDataDirs(opt.dataDir)
 
 	// ★ 数据外置接线（第 4 项）：告诉分词器去哪里找外置词库。
-	//
 	// 词库 12MB + ONNX 模型 47MB 是**数据**而不是代码，却 //go:embed 进了
 	// 二进制（88MB 里 59MB 是它们）。外置后：
 	//   · 词库/模型可独立发版，不必重下整个二进制
 	//   · 而 patch 版本之间这两个目录实际从未变过
-	//
 	// 必须在 GetJieba() 首次调用之前设：首次调用会初始化单例并固定目录。
 	mainmem.SetJiebaDataDir(opt.dataDir)
 
 	// ---- 配置中心：由 config 模块打开----
-	//
 	// 打开 config.db / SeedDefaults / 读 core.daemon.data_dir 定权威目录
 	// 全在 config 模块的 Init 里（它 Requires FacBootArg 拿 cliDataDir）。
 	// 这里不再 New —— 等 RunKernelModules 装配后从设施取回。
@@ -122,13 +115,11 @@ func main() {
 	// ★ 安全模块装配已完全进图：security 模块 Requires FacCfgReg + FacDataDir，Init 里调 Prepare（幂等）。
 
 	// ★ 内核装配：公共结构体 + 模块注册表。
-	//
 	// Group 0 的**数据生产段已全部进图**：bootstrap-args 产
 	// FacBootArg → config 开 config.db 产 FacCfgReg/FacDataDir → logging 产
 	// FacLogDir → security 产 FacSecurity → config-snapshot 产 FacCfg
 	//（Requires FacSecurity，解密密文）。留在 main 的只有两件不进图的：
 	// role==guard 分支（另一个程序）与心跳首写（对外部观察者的副作用）。
-	//
 	// 从 cfg 起全部为**模块自声明依赖 + 注册表 + BFS 分层**。
 	ks := kstate.New()
 	// ★ CfgReg / DataDir 由 config 模块 Init 填（不再 main 直接赋）。
@@ -150,10 +141,8 @@ func main() {
 	stopAssemblyHeartbeat := startHeartbeat(opt.dataDir, ks.Ctx)
 
 	// 装配全部内核模块（缺依赖/环/重名 ⇒ 这里就报错，不必等运行期）。
-	//
 	// 原因：插件拉起已归位到 plugin-host 模块，而它在**装配期**执行
 	// ⇒ 白名单若在装配后才设，插件早已按全量拉起了（受限启动就失效了）。
-	//
 	// 注意：白名单要的是 plugin.Registry，而它是 plugin-host 的产物
 	// ⇒ 装配前拿不到。所以这里传 nil 的 registry 只算白名单名（logged），
 	// 真正的 SetLoadAllowlist 由装配期的钩子在 registry 就绪后执行。
@@ -186,22 +175,19 @@ func main() {
 	//   main 后续多处使用它（failback / compact / startAgentRuntime / shutdown）。
 	cfgReg, _ := kernelmod.MustValueAny(ks, kernelmod.FacCfgReg).(*internalConfig.ConfigRegistry)
 	if cfgReg == nil {
-		log.Fatalf("[homed] config 模块未提供 FacCfgReg（装配缺陷）")
+		log.Fatalf("[homed] config module did not provide FacCfgReg (assembly bug)")
 	}
 	// LLM 配置写前留档（config_set 写 core.llm.* 前自动快照），guard 恢复用基线。
 	cfgReg.SetLLMSnapshotFile(filepath.Join(opt.dataDir, "llm_snapshot.json"))
 
 	// ★ 数据目录一致性检查。
-	//
 	// 内核有**两处**数据目录来源，且不等价：
 	//   -data <dir>              ← systemd 单元，决定 ks.DataDir
 	//   core.daemon.data_dir     ← 数据库，决定 ks.Cfg.Daemon.DataDir
-	//
 	// 不一致时数据会**分裂**：图记忆（memory/graph.db）在 -data 那个目录，
 	// 而文本/知识/文档在 DB 那个目录 ⇒ 检索跨目录、备份会漏。
 	// 生产当前两者一致，所以从没暴露；但 WebUI 允许改 core.daemon.data_dir
 	// 而**没有任何提示**，用户改完重启就会发现"数据丢了"。
-	//
 	// 这里只告警 + 给出可直接粘贴的修复命令，**不改任何东西**：
 	// 静默改 systemd 单元比不提示更危险（改错了服务起不来，而用户不知道
 	// 是谁改的）。修复由人执行 —— 命令里已内联 sed 替换。
@@ -215,16 +201,13 @@ func main() {
 	}
 
 	// ★ 挂载内核侧升级执行器（第 3 项：执行权归内核）。
-	//
 	// 为何在这里而不是在 update 模块的 Init 里：update 模块要尽早（紧跟 config）
 	// （回滚判定要早于一切模块），而事件总线由 kernelapi 层产出 ——
 	// update 装配时它还不存在。所以分两段：Init 做回滚与探测，此处订阅
 	// update_request 并接管“scope=kernel”的执行。
-	//
 	// 为何执行权必须在内核而不是插件：插件可以被 disable / auto_start:false，
 	// 而升级内核这件事不能依赖一个可被禁用的部件。
 	// ★ 注入事件总线（升级进度/结果都要发出去）。
-	//
 	// 注入的是**安全模块的代理面**（`FacEventBus`），不是裸总线 ——
 	// 第⑥次裁定：「是让安全模块代理的接口成为唯一选择」。
 	// 升级闭环只发不收，代理面已足够。
@@ -253,7 +236,6 @@ func main() {
 	// 现在安全模式是**常驻**的：根 agent 是 safemode 类型，运行期 + webui正常起来；恢复由 worker 侧的轮次循环（runFailbackResident）推进，它在下面的运行期起点之后作为 goroutine 启动。
 
 	// ---- 插件已完成调度（plugin-host 模块做的事）----
-	//
 	// 装配期 plugin-host 已：
 	//   ① 扫目录建元数据缓存（ks.PluginCatalog）
 	//   ② 按三形态分流（自动启动 / 不自动启动 / 禁用）
@@ -269,7 +251,6 @@ func main() {
 	compactConfigDB(cfgReg)
 
 	// ★★ 装配到此**结束**。以下是**运行期**：由事件循环把已装好的东西推动起来。
-	//
 	// ⇒ agent.Start()（agentloop）、心跳、定时器、事件投递全部从这里开始，不再散落在装配点。
 	stopAgent := startAgentRuntime(cfgReg, pluginReg, agent, logDir, ctx)
 	// 装配期心跳已早在 RunKernelModules 之前启动；运行期循环一起就停掉它，
@@ -297,7 +278,6 @@ func main() {
 	restartCh := startSupervisorRuntime(sup, trk, agent)
 
 	// 内核控制通道（WebUI 的重启/关机按钮走这里）。
-	//
 	// ★ 注入**时序无关**：plghost 用 lazyKernelControl 晚绑定（internal/plugin/registry.go:444），每次调用 resolve() 按当前注入值解析。
 	pluginReg.SetKernelControl(&kernelControlImpl{restartCh: restartCh})
 
@@ -313,7 +293,6 @@ func main() {
 	log.Printf("[homed] kernel ready, waiting for plugin IO...")
 
 	// ---- 等待退出信号 ----
-	//
 	// 心跳已由**运行期事件循环**登记（见上面的 startRuntime），停止它 = 停循环。
 	// stopKernelModules：热更新路径（os.Exit 跳过 defer）下也要跑模块关闭。
 	// CloseAll 幂等（第二次 Closers 已空）⇒ 与 defer 并存是安全的。

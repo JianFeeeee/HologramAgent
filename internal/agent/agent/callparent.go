@@ -1,29 +1,20 @@
 package agent
 
 // callparent.go —— 子 agent → 父 agent 的**唯一**上行接口。
-//
 // ## 复用的是什么（不新开通道、不新开注入原语）
-//
 // 子 → 父的通道**本来就是"父的一个入站 inputch"**：
-//
 //	名字     `inboundChannelName(childID)`
 //	归属     Owner = 父（创建子时由 `residentInboundChannel` 登记进共享登记表）
 //	注入     `IOManager.InjectInterrupt*Opts`
 //	级别     `InjectOptions.Priority`（L1..L4）
-//
 // 所以本文件**不新增**通道类型、注入方法或优先级枚举。它只做两件事：
-//
 //	1. 把"往父投一条带级别的消息"收成**一个调用**（取代散写的 4 处）；
 //	2. 让**父**在创建子时把"怎么投"装进子的基座（`InstallCallParent`）——
 //	   因为只有父知道自己的 IOManager 与那条入站通道名，子不该自己猜。
-//
 // ## 为什么必须由父安装，而不是子自己拼
-//
 // 子若自己拼，就要猜两件事：父的 io 在哪、入站通道叫什么。
-//
 //	· rt 把通道名拼成 "rt/"+id 而路由按 id 查 ⇒ 插件输入永远打在父身上
 //	· 子在自己的 io 上注入 ⇒ 消息进了**子自己的队列**（父根本收不到）
-//
 // 让父一次性把闭包装进来，这两种拼错在结构上就不可能出现。
 
 import (
@@ -34,7 +25,6 @@ import (
 )
 
 // CallLevel 是子 → 父上报的**中断级别**（复用内核既有的 L1..L3 阶梯）。
-//
 // ★ 刻意只到 L3：L4 是"内核级、立即打断"（只有编译期内置插件可声明，
 // 见 sdk.PriorityL4 的注释）。子 agent 不是内核级主体 —— 它往上投的都是
 // "父该知道的事"，最急也只到交互级。给它 L4 等于让一个普通子能抢占父的
@@ -54,7 +44,6 @@ const (
 )
 
 // Validate 报告级别是否合法（只接受 L1..L3）。
-//
 // ★ 为什么必须校验而不是让内核夹取值：L4 被夹到 L3 是**外部插件**的
 //
 //	防越权规则。子 agent 根本没有 L4 这一档，给它一个"会被夹"的值，
@@ -68,7 +57,6 @@ func (l CallLevel) Validate() error {
 }
 
 // CallKind 是上报的**语义类别**（决定父侧怎么分流）。
-//
 // ★ 用枚举而不是自由字符串：父侧必须对每个类别有明确处理，否则一条内部
 // 消息会被当成普通对话塞进模型上下文 —— 模型看得见却不知道该怎么处理。
 type CallKind string
@@ -94,7 +82,6 @@ func (k CallKind) Validate() error {
 }
 
 // CallParentFunc 是**父侧安装**的上行投递函数（子只持有，不自己实现）。
-//
 // 父知道自己的 IOManager 与那条入站通道名，所以"怎么投"这一件事归父；
 // 子只需要说"我要上报什么"。
 type CallParentFunc func(level CallLevel, kind CallKind, text string, meta map[string]interface{}) error
@@ -107,7 +94,6 @@ func (a *Agent) InstallCallParent(fn CallParentFunc) {
 }
 
 // CallParent 向父 agent 上报一条消息（子 agent 的**唯一**上行接口）。
-//
 //   - `level` 决定优先级（L1/L2/L3），复用内核既有的中断阶梯；
 //   - `kind` 决定载荷形态（父侧按 `callparent_kind` 分流）；
 //   - `text` 是给父看的人类可读正文（可空，例如 contextfull 只看 kind）；
@@ -129,7 +115,6 @@ func (a *Agent) CallParent(level CallLevel, kind CallKind, text string, meta map
 }
 
 // callParentReservedKeys 是 CallParent 的**保留载荷键**（meta 不得覆盖它们）。
-//
 // 父侧分流靠 `callparent_kind` / `callparent_from`；能被 meta 覆盖的话，
 // 一条 contextfull 就能伪装成 notify，或伪装成别的子发的。
 var callParentReservedKeys = map[string]bool{
@@ -142,7 +127,6 @@ var callParentReservedKeys = map[string]bool{
 }
 
 // BuildCallParent 是**父侧**构造上行投递函数的唯一实现。
-//
 // 参数由父给出（它知道自己的 io、子的 id、那条入站通道名），于是：
 //
 //	· 通道名只由 `inboundChannelName(childID)` 一处产生（不再各拼一次）
@@ -189,13 +173,10 @@ func BuildCallParent(parent *Agent, childID, inboundCh string) CallParentFunc {
 }
 
 // ExecuteCallParent 是 `askparent` / `reportparent` 的**执行体**（基座侧）。
-//
 // # 为什么在基座而不是类型里
-//
 // 上行工具面由基座呈现（`callparent_register.go`），类型不注册、不持有上行
 // 通路 —— 它只在构造实例时经 `InstallCallParent` 把通路装进**子自己**的基座
 // 字段。所以"调用它"这件事也只归基座。
-//
 // # 三类失败必须**各自可辨**
 //
 //	① 不是子（没有父）        ⇒ "你没有上级"，不是"发送失败"

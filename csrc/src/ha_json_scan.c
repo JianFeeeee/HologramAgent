@@ -22,17 +22,13 @@
 
 #include <string.h>
 
-/* ---------------------------------------------------------------- */
 /* ABI 自述                                                          */
-/* ---------------------------------------------------------------- */
 
 int ha_json_scan_abi_version(void) {
     return HA_JSON_SCAN_ABI_VERSION;
 }
 
-/* ---------------------------------------------------------------- */
 /* 基础工具                                                          */
-/* ---------------------------------------------------------------- */
 
 /* JSON 空白：Go 的 encoding/json 只认这四个（不是 isspace）。
  * 差一个字符就会与 Go 分叉，故显式列举而非用 ctype。 */
@@ -90,9 +86,7 @@ static int expect(ha_json_scan *sc, char c) {
     return 1;
 }
 
-/* ---------------------------------------------------------------- */
 /* 值扫描（skip 一个完整值）                                         */
-/* ---------------------------------------------------------------- */
 
 static int scan_value(ha_json_scan *sc, int depth);
 static int hex_val(unsigned char c);
@@ -311,9 +305,7 @@ int ha_json_scan_string(ha_json_scan *sc, ha_span *raw) {
     return scan_string_raw(sc, raw, 0);
 }
 
-/* ---------------------------------------------------------------- */
 /* 顶层对象成员迭代                                                  */
-/* ---------------------------------------------------------------- */
 
 int ha_json_members_init(ha_json_members *m, const char *s, size_t n) {
     if (m == NULL) {
@@ -431,9 +423,7 @@ int ha_json_key_eq(ha_span key, const char *name) {
     return 1;
 }
 
-/* ---------------------------------------------------------------- */
 /* 字符串解码                                                        */
-/* ---------------------------------------------------------------- */
 
 /* U+FFFD 的 UTF-8 编码（Go 对非法字节的替换目标）。 */
 static const char kReplacement[3] = { (char)0xEF, (char)0xBF, (char)0xBD };
@@ -473,13 +463,14 @@ static size_t emit_rune(unsigned long cp, ha_json_sink sink, void *ctx) {
     return len;
 }
 
-/* 解码一段 raw（已定位转义与续字节的边界）。
+/*
+ * 解码一段 raw（已定位转义与续字节的边界）。
  *
  * 非法 UTF-8 语义必须与 Go 逐字节一致：
  *   Go 的 unquoteBytes 遇到非法序列时，把**能构成前缀的最长合法部分**先解出，
  *   再对**第一个坏字节**产出单个 U+FFFD，然后从坏字节**之后**继续。
  *   即：一个坏字节 = 一个 U+FFFD（不是整个序列变一个）。
- *   典型：`\xff\xfe` → 两个 U+FFFD（真值表 §2.8 实测确认）。
+ *   典型：`\xff\xfe` → 两个 U+FFFD。
  */
 static size_t decode_body(ha_span raw, ha_json_sink sink, void *ctx, int *err) {
     size_t out = 0;
@@ -523,18 +514,14 @@ static size_t decode_body(ha_span raw, ha_json_sink sink, void *ctx, int *err) {
                                                      (h2 << 4) | h3);
                     size_t adv = 6;
                     if (cp >= 0xD800 && cp <= 0xDBFF) {
-                        /* 高代理：尝试与紧随的 \uDC00-\uDFFF 合成 4 字节 rune。
+                        /*
+                         * 高代理：尝试与紧随的 \uDC00-\uDFFF 合成 4 字节 rune。
                          *
-                         * ★ 必须用 combined 标志，而不是「合成成功就直接落到底部」：
-                         *   本块末尾有一段**无条件的** replacement 发射（处理合成
-                         *   失败的情形）。若成功的分支只设 cp/adv 而不跳过那一段，
-                         *   会先把合成好的码点丢掉、再发一个 U+FFFD ——
-                         *   实测症状：`\ud83d\ude00`（😀）得到 `\xef\xbf\xbd\xef\xbf\xbd`。
-                         *   这个 bug 只有**真的代理对**才会触发（`\u4f60` 这类
-                         *   非代理码点根本不进本块），是黄金对照最容易漏的一类。
+                         * ★ 必须用 combined 标志，而不是「合成成功就直接落到底部」：本块末尾有一段**无条件的** replacement 发射（处理合成失败的情形）。
                          *
                          * 下界必须是 'i + 6 < raw.len'（而非一次判 i+12 <= len）：
-                         * 后者会连带拒绝「合法高代理位于字符串末尾」的正确输入。 */
+                         * 后者会连带拒绝「合法高代理位于字符串末尾」的正确输入。
+                         */
                         int combined = 0;
                         if (i + 6 < raw.len && raw.p[i + 6] == '\\' &&
                             raw.p[i + 7] == 'u') {
@@ -590,16 +577,18 @@ static size_t decode_body(ha_span raw, ha_json_sink sink, void *ctx, int *err) {
             continue;
         }
 
-        /* 尝试解析一个合法多字节序列。
+        /*
+         * 尝试解析一个合法多字节序列。
          *
          * ★ 过长编码（overlong）检查**必须在续字节全部并入之后**做。
          *   初版把它写在这里、只用首字节的 cp：
          *       else if ((b0 & 0xF0) == 0xE0) { need = 3; cp = b0 & 0x0Fu; }
          *       if (need == 3 && cp < 0x800) valid = 0;   // ← 此时 cp 只有首字节的位
          *   而 0xE4 恰好满足 0x0F 掩码 ⇒ cp = 4 ⇒ 4 < 0x800 ⇒ 误判非法
-         *   ⇒ 正常的「你」（e4 bd a0）被逐字节换成 6 个 U+FFFD（实测症状）。
+         *   ⇒ 正常的「你」（e4 bd a0）被逐字节换成 6 个 U+FFFD。
          *   过长的真实判据是「完整码点 < 该长度的最小值」，
-         *   即 0xC0/0x80、0xE0 0x80、0xF0 0x80/0x90 这几类前缀。 */
+         * 即 0xC0/0x80、0xE0 0x80、0xF0 0x80/0x90 这几类前缀。
+         */
         size_t need;
         unsigned long cp;
         unsigned char b0 = c;
@@ -655,9 +644,7 @@ int ha_json_decode_string(ha_span raw, ha_json_sink sink, void *ctx,
     return err ? 0 : 1;
 }
 
-/* ---------------------------------------------------------------- */
 /* 写入缓冲的 sink                                                    */
-/* ---------------------------------------------------------------- */
 
 typedef struct {
     char  *out;
@@ -699,9 +686,7 @@ size_t ha_json_decode_string_into(ha_span raw, char *out, size_t out_cap) {
     return s.len;
 }
 
-/* ---------------------------------------------------------------- */
 /* 整数                                                              */
-/* ---------------------------------------------------------------- */
 
 int ha_json_get_int(ha_span raw, long long *out) {
     if (raw.len == 0 || out == NULL) {
@@ -753,9 +738,7 @@ int ha_json_get_int(ha_span raw, long long *out) {
     return 1;
 }
 
-/* ---------------------------------------------------------------- */
 /* 便捷取值                                                          */
-/* ---------------------------------------------------------------- */
 
 /* 在对象里定位键 name 的值 span。
  *

@@ -31,10 +31,8 @@ type ConfigDef struct {
 	Category    string   `json:"category,omitempty"`
 
 	// Secret 标记该配置项为敏感值：**落盘加密且不回显**。
-	//
 	// ★ 与 Type=="password" 等价，但更显式。SDK 侧（pubsdk.ConfigDef）
 	// 一直有这个字段，只是内核这边没实现 —— 插件早就声明了意图却没有效果。
-	//
 	// 两种写法都会生效（见 isSecretKey）：
 	//   · Type: "password"            旧写法，兼容保留
 	//   · Secret: true                推荐，意图明确
@@ -49,25 +47,20 @@ type ConfigRegistry struct {
 	llmSnapFile string
 
 	// seeded 是**本次运行确实播种进 DB** 的键集合。
-	//
 	// 用途：GetXxx 在 DB 里查不到行时是否该回退到 ConfigDef.Default。
-	//
 	//	全新安装 → 键已播种 → 回退用 ConfigDef.Default（正常）
 	//	老安装   → 该版本新增的键**没有**播种 → 必须返回调用方给的零值，
 	//	           否则升级即被注入新默认值
-	//
 	// 换句话说：ConfigDef.Default 是「该键若有初始行，值应该是多少」，
 	// 而不是「老安装也该被当成有这个值」。
 	seeded map[string]bool
 
 	// secrets 是「需要加密落盘」的键集合（由 def 推导，见 isSecretKey）。
-	//
 	// 为何缓存成集合而不是每次查 def：写入是热路径，而 def 查询要拿锁；
 	// 且 secret 判定必须对**无 def 的键**也能生效（见 secretByKeyPattern）。
 	secrets map[string]bool
 
 	// codec 是配置落盘加密执行者（由 security 模块注入）。
-	//
 	// ★ 为什么是字段注入而不是让 config import kstate：
 	// kstate 依赖 config（State.CfgReg 的类型），config 再 import kstate
 	// 就是 import cycle。所以方向是 config 只持有它需要的**能力**
@@ -77,7 +70,6 @@ type ConfigRegistry struct {
 }
 
 // SetCodec 注入配置落盘加密执行者（security 模块装配时调用）。
-//
 // nil 合法：未启用加密时所有敏感项以明文落盘（并可由 IsEncrypted 看出）。
 func (r *ConfigRegistry) SetCodec(c *security.Codec) {
 	if r == nil {
@@ -124,7 +116,6 @@ func (r *ConfigRegistry) initCoreTable() {
 		reason     TEXT NOT NULL DEFAULT ''
 	)`)
 	// 迁移：旧库没有 reason 列（已有表时 CREATE TABLE IF NOT EXISTS 不补列）。
-	//
 	// 为什么需要 reason：内核 OTA 换版本后，与旧 SDK 编的插件会握手失败。
 	// 自动禁用它们时必须**说明原因**，否则用户看到"已禁用"却不知为何，
 	// 只能去翻日志（而日志可能已轮转）。
@@ -136,7 +127,6 @@ func (r *ConfigRegistry) AddDisabledPlugin(name, by string) error {
 }
 
 // AddDisabledPluginWithReason 同 AddDisabledPlugin，并记录**为什么**被禁用。
-//
 // reason 供展示层直接呈现（如"与内核 1.4.0 不兼容：插件 SDK 1.0.0"），
 // 让用户不必翻日志就能判断该重编还是该卸载。
 func (r *ConfigRegistry) AddDisabledPluginWithReason(name, by, reason string) error {
@@ -179,7 +169,6 @@ type DisabledPluginInfo struct {
 	DisabledAt string `json:"disabled_at"`
 	DisabledBy string `json:"disabled_by"`
 	// Reason 是禁用原因（可空）。
-	//
 	// 人工禁用通常没有原因；**内核自动禁用**必须填（如版本不兼容），
 	// 否则用户看到"已禁用"却不知为何，只能翻日志。
 	Reason string `json:"reason,omitempty"`
@@ -259,7 +248,6 @@ func (r *ConfigRegistry) RegisterDef(def ConfigDef) {
 }
 
 // registerDefLocked 是 RegisterDef 的不加锁版本：登记 ConfigDef + 落库播种。
-//
 // 供**已持 r.mu** 的路径调用（如 SeedDefaults）。分出来是必须的：
 // RegisterDef 自己会 Lock，在持锁路径里直接调它 = 自死锁（sync.Mutex 不可重入）。
 func (r *ConfigRegistry) registerDefLocked(def ConfigDef) {
@@ -299,7 +287,6 @@ var sourceFieldDefs = []struct {
 	// ModelContextWindow(model) 的推断值。模型名是 AUTO 时那个函数匹配不到任何
 	// 分支、掉进 default 32768，而真实窗口是 1M
 	// ⇒ 整个预算比真实小 30 倍。声明后它才是个可配的挡位。
-	//
 	// 注：per-source 的 max_tokens 不在这里—— LLMSource 没有该字段（输出上限
 	// 是全局 core.llm.max_tokens）。别加一个读不到的旋钮。
 	{"context_window", "int", "上下文窗口（token；留空按模型名推断）"},
@@ -383,7 +370,6 @@ func (r *ConfigRegistry) ListDefs(prefix string) []*ConfigDef {
 }
 
 // ListCoreDefs 返回**核心命名空间**（非 plugin.*）下匹配前缀的定义。
-//
 // 插件 def 注册时被限定到 "plugin.<name>."，所以这里必须显式排除；
 // 否则 DefsCore("") 会把插件 def 一并当成核心 def 返回，WebUI 设置页的 meta
 // 里就会出现 plugin.<name>.<key> 的「核心侧副本」。
@@ -573,7 +559,6 @@ func LoadLLMSnapshot(path string) (map[string]string, error) {
 }
 
 // listPrefixLocked 调用方须持有锁；返回 prefix 开头的全部键值。
-//
 // ★ 返回的是**解密后**的值（调用方都是内核内部可信路径，如
 // ToConfig / LLM 快照 / guard 基线）。
 func (r *ConfigRegistry) listPrefixLocked(prefix string) map[string]string {
@@ -637,7 +622,6 @@ func (r *ConfigRegistry) Close() error {
 }
 
 // MaybeCompact 在「空闲页占比高且绝对量够大」时做一次 VACUUM，把文件真正缩回去。
-//
 // 为什么需要：SQLite 的 DELETE 只把页标成空闲（进 freelist），文件体积不变。
 func (r *ConfigRegistry) MaybeCompact(minFreeBytes int64, minRatio float64) (bool, error) {
 	if r.dbPath == "" || r.dbPath == ":memory:" {
@@ -681,7 +665,6 @@ var defaultSources = map[string]map[string]string{
 }
 
 // DefaultPersonaPrompt 是「人格设定」的默认模板，作为配置项 core.agent.personal_prompt 的默认值。
-//
 // 契约：- **不得含版本号字面量**。
 // 被问到版本/构建信息时，要求 agent 读运行时快照。
 const DefaultPersonaPrompt = `You are HologramAgent (kernel codename HΔ-Kernel) - a continuously running personal assistant.
@@ -716,7 +699,6 @@ Talk like you are chatting with someone you know, not filing a report.
   and stay brief even then.`
 
 // 人格文本去版本化的一次性标记与历史播种前缀。
-//
 // 判定标准同时要求「前缀匹配」与「含 HΔ-Kernel v<digits> 字面量」：
 // 只有当年那段播种模板才动，用户自己写的人格卡一律不碰。
 const (
@@ -727,12 +709,10 @@ const (
 var seededPromptVersionLiteral = regexp.MustCompile(`HΔ-Kernel v\d+\.\d+\.\d+`)
 
 // migrateSeededSystemPrompt 去掉历史人格卡里被播种时写死的版本号。
-//
 // 为什么必须改：内核发版不会去改配置项里的文本，写死的版本于是永远停留在
 // 装机那天。
 // 改成 {{kernel_version}} 后由内核在组装系统提示词时按真实构建展开
 // （见 internal/agent/agent.expandPromptVars）。
-//
 // 幂等由标记守住：本函数只在标记缺失时执行一次 —— 幂等语句不等于语义幂等，
 // 重复执行会把用户之后手工写回的版本号再改一次。
 func (r *ConfigRegistry) migrateSeededSystemPrompt() {
@@ -773,15 +753,12 @@ func (r *ConfigRegistry) SeedDefaults(dataDir string) {
 // seedDBValues 播种「有独立默认值语义」的键，并返回**本次是否全新安装**。
 func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
 	// 新鲜度判定标准不能是「config 表非空」。
-	//
 	// 发行包的 postinst 会先跑 setup.sh → initconfig，而 initconfig 会写一行
 	// webui.listen_addr。于是**全新安装**的 DB 看上去"已经有内容"，整个默认值
 	// 播种被跳过：core.plugin.dir、core.memory.*、多模态 provider 一个都没写。
 	// 现场表现是装完 0 个插件、随包的模型与运行库成死重量。
-	//
 	// 也不能改成"每次都补缺键"：老安装升级时被注进新默认值，会让它突然
 	// 去加载一个 1.8GB 的模型——那是刻意要避免的行为（静默变重）。
-	//
 	// 故用显式标记区分三种情形：
 	//   有标记               → 已经播过种，直接返回
 	//   无标记但有 core.daemon.data_dir → 老安装（本键历来由播种写入），
@@ -841,7 +818,6 @@ func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
 	// 积压转投默认**关闭**（false）：它让内核替父做决策（设计 §7 的刻意例外），
 	// 所以必须由部署方显式打开，而不是默默改变系统行为。
 	// ❗这里**故意不播种** core.agent.system_prompt。
-	//
 	// 历史教训：当年用 fmt.Sprintf("… HΔ-Kernel v%s …", meta.Version)在播种时就把版本号写进了文本 —— 装完就冻住，之后每次升级都不动它，于是内核升到 1.3.x，实例仍向用户自报 "v1.0.3"。
 
 	set(markerKey, "1")
@@ -851,19 +827,15 @@ func (r *ConfigRegistry) seedDBValues(dataDir string) bool {
 }
 
 // seedCoreDefs 登记全部 ConfigDef，并（仅全新安装时）把它们播种进 DB。
-//
 // fresh=false（老安装）时**只登记、不落库**：ConfigDef 仍会被读取路径
 // 当作默认值使用（GetXxx 回退到它），但不会凭空往老 DB 里插行 ——
 // 否则升级即被注入新默认值（例如突然加载一个 1.8GB 的向量模型）。
 func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	// ■ 默认值的唯一来源 = ConfigDef.Default。
-	//
 	// ■ 但并非所有键都该**播种进 DB**。有 8 个键是「只登记、不播种」：
-	//
 	//	core.agent.system_prompt            —— 播种会把版本号冻死在 DB 里
 	//	core.defaults.llm_endpoints         —— 空默认值，播种无意义
 	//	core.multimodal.options.*（6 个）—— provider 私有选项
-	//
 	// 这些键必须用 regMeta()（只登记），否则就是把「配置项可见」误当成「该有初始行」。
 	reg := func(d ConfigDef) {
 		if fresh {
@@ -889,7 +861,6 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	reg(ConfigDef{Key: "core.daemon.heartbeat_interval", Default: "15s", Type: "duration", DisplayName: "心跳间隔", Description: "Agent 心跳检查间隔", Category: "daemon"})
 	reg(ConfigDef{Key: "core.daemon.check_interval", Default: "30s", Type: "duration", DisplayName: "检查间隔", Description: "网络状态检查间隔", Category: "daemon"})
 	// ⚠️ 本项**当前不生效**。
-	//
 	// 它只被读进 types.DaemonConfig.LogLevel，而全仓**没有任何代码消费**
 	// 那个字段 —— 843 处 log.Printf 直接打到标准库，没有级别判定。
 	// 于是设置页上这个下拉框选什么都没用，用户会以为调低了噪音。
@@ -906,7 +877,6 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	reg(ConfigDef{Key: "core.llm.thinking_enabled", Default: "false", Type: "bool", DisplayName: "深度思考", Description: "启用深度思考模式（如 DeepSeek R1 的思维链输出）", Category: "llm"})
 
 	// ★ 适配器同步策略。
-	//
 	// `adapters/` 下的 .lua 是**内核自带**的协议适配层，会随内核版本修复而变。
 	// 但那是用户盘上的文件，内核该不该动它？默认**不动**（off）——
 	// 擅自改用户文件比“落后一个版本”更糟，且无法区分“旧发行版残留”
@@ -964,11 +934,8 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	reg(ConfigDef{Key: "core.log.path", Default: filepath.Join(dataDir, "log"), Type: "string", DisplayName: "日志目录", Description: "日志文件输出目录", Category: "paths"})
 
 	// ---- 日志保留策略----
-	//
 	// `internal/log/manager.go` 读 `core.log.retention`，但注册表里**从未**有这个键 ⇒ GetString 总是返回调用方传的兜底值 "forever" ⇒ 压缩照做、**永不清理**。
-	//
 	// ## 为何默认 n_months 而不是 forever
-	//
 	// forever 让磁盘无界增长，而日志的价值随时间快速衰减（排障看最近几周）。
 	// 3 个月是一个既够事后回看、又不至于涨到不可控的默认。
 	regMeta(ConfigDef{Key: "core.log.retention", Default: "n_months", Type: "string", DisplayName: "日志保留策略",
@@ -976,7 +943,6 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	regMeta(ConfigDef{Key: "core.log.retention_months", Default: "3", Type: "int", DisplayName: "日志保留月数",
 		Description: "当 core.log.retention=n_months 时保留的月数", Category: "paths"})
 	// 启动时立即补跑一轮压缩 + 保留清理。
-	//
 	// 默认 false：常规重启不重复扫描，行为与引入前逐字一致。
 	regMeta(ConfigDef{Key: "core.log.compress_on_start", Default: "false", Type: "string",
 		DisplayName: "启动时补跑压缩",
@@ -984,27 +950,20 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 			"任一非 false 取值在压缩后都会执行一次保留清理（幂等）", Category: "paths"})
 
 	// ---- 安全策略----
-	//
 	// `security.Policy`（工具黑白名单 + 沙箱）机制完整且有 12 条判定标准，
 	// 但**没有任何配置入口**：`core.security.*` 全仓只读一个 `enabled`，
 	// `SetPolicy` 零调用方。运维即使想开沙箱也无从下手。
-	//
 	// ## 为何全部用 regMeta（只登记、不播种）
-	//
 	// 安全策略属于「默认关、要收紧的人自己开」。若给老安装注入默认值，
 	// 升级即悄悄改变其安全行为 —— 与 core.agent.offload_enabled 同一纪律。
-	//
 	// ★★ 重要语义：
-	//
 	// `regMeta` = **只登记、不播种**。而 `defDefault` 要求 `seeded[key]`
 	// 为真才回退到 `ConfigDef.Default` —— 因此 regMeta 的键在
 	// **全新安装上也读不到 Default**，GetXxx 会直接返回调用方传入的兜底值。
-	//
 	// 后果与要求：
 	//   · WebUI 看得到这些键（ListDefs 遍历 r.defs）—— 这一半成立
 	//   · 但“读不到 Default”⇒ **装配代码必须自己写兜底值**，
 	//     且兜底值必须与这里的 Default **逐字一致**，否则两边会静默分叉。
-	//
 	// 这就是为什么 `kernelmod/security/policy_config.go` 里每个 GetXxx
 	// 的兜底值都与本处 Default 相同，并由
 	// 两边不漂移（无自动守护，靠 review：注册表默认值 vs 策略默认值）。
@@ -1022,10 +981,8 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 		Description: "启用沙箱后为 false 则拒绝带 URL/网络意图的调用。默认 true（不施加网络约束）。", Category: "defaults"})
 
 	// 各 agent 类型优先使用的模型源（空 = 用总默认 core.llm.provider）。
-	//
 	// 四类 agent 负载不同：主 agent 要强推理、rtchild 要极低首字延迟、
 	// 驻留子要长时间挂着省成本。共用一个源对三者都是妥协。
-	//
 	// ★ 语义是**优先不是独占**：该源排在候选链最前，其余源仍作回退。
 	//   名字不存在时回退到默认源并记日志（不静默）。
 	reg(ConfigDef{Key: "core.agent.llm.main_provider", Default: "", Type: "string",
@@ -1370,12 +1327,10 @@ func (r *ConfigRegistry) ListPlugins() []string {
 }
 
 // SetPluginConfig 在**插件表可能尚不存在**时写入一条插件配置。
-//
 // 与 PluginConfig(name).Set 的区别：后者要求表已存在（表由 RegisterDef 创建，
 // 而 RegisterDef 只在插件 Start 时调用）。这带来一个真实的时序缺口——
 // 内核想在**插件加载前**预置配置（测试要换监听端口、安装器要预置 data_dir
 // 之类的插件级项）时无从下手：直接 Set 会因表不存在而失败，且错误常被忽略。
-//
 // 本方法先确保表存在再写，填补该缺口。语义上等价于「预置 + RegisterDef 的
 // INSERT OR IGNORE 不会覆盖它」——即预置值优先于插件默认值，符合直觉。
 func (r *ConfigRegistry) SetPluginConfig(name, key string, value interface{}) error {
@@ -1440,10 +1395,8 @@ func (p *PluginSettings) Set(key string, value interface{}) error {
 }
 
 // SetSecret 强制加密写入（不看键名，也不需 def）。
-//
 // ★ 为何要显式 API：键名模式无法覆盖所有情形 —— 插件可能用
 // `blob`、`payload`、`conn` 这类中性键名存凭据。显式声明意图比猜名字可靠。
-//
 // 未装配密钥时 **拒绝写入**（不静默存明文）：插件以为存了密文而
 // 实际是明文，是最危险的静默降级。空值例外（删除语义）。
 func (p *PluginSettings) SetSecret(key string, value interface{}) error {
@@ -1526,7 +1479,6 @@ func (p *PluginSettings) RegisterDef(def ConfigDef) {
 
 func (p *PluginSettings) ListDefs(prefix string) []*ConfigDef {
 	// 只返回**本插件命名空间下**的定义，并把 Key 剥回插件内局部键。
-	//
 	// 注册时 def.Key 被限定成 "plugin.<name>.<key>" 以保证全局唯一；
 	// 而调用方（插件自身、WebUI 设置页）看到的键必须与 Set/Get/ListPlugin
 	// 使用的局部键一致，所以这里必须反向剥掉命名空间。

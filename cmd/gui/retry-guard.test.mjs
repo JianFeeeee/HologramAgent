@@ -1,32 +1,18 @@
-// 401 恢复路径的**行为**判据 —— 抓「无限重试」这个真缺陷。
-//
 // ## 要判的是什么
-//
-// 2026-09-28 真机实测（Xvfb + Electron + CDP）时发现：
-//
 //     api() 的 401 分支：每次重试前都把 _haReloginLock 设回 false
 //     ⇒ 那把锁**永远拦不住自我递归**
-//
-//     第1次: lock=false → 重登 → lock=false → return api()   ← 递归
-//     第2次: lock=false → 重登 → lock=false → return api()   ← 又递归
-//     …
-//
+// 第1次: lock=false → 重登 → lock=false → return api()   ← 递归
+// 第2次: lock=false → 重登 → lock=false → return api()   ← 又递归
 // 锁的语义本该是「已经重登过一次，别再登」。但它在递归**之前**就被清掉了，
 // 于是每层递归看到的都是 false。
-//
 // 后果与我的另一处改动直接相关：401 分支的固定等待从 800ms 降到 30ms
-// （commit 1ef1998，那是「认证过期时每个请求白等 0.8s」的修复）。
 // 但重试**没有次数上限** ⇒ 改前是「每 800ms 慢速空转」，
 // 改后变成「每 30ms 快速烧 CPU + 反复打服务端」。**我的优化放大成了 bug。**
-//
 // 真机上表现为：探针调用 api() 后永不返回（我实测时探针直接挂死，
 // 得靠封掉第二次 fetch 才能测出耗时）。
-//
 // ## 为什么用「真实执行」而不是检查文本
-//
 // 判据在 node:vm 沙箱里跑**从源码抽出的** 401 分支代码，
 // 验证真实调用次数，而不是 grep `_haReloginLock` 出现过几次。
-//
 // 运行：node cmd/gui/retry-guard.test.mjs
 
 import { readFileSync } from "node:fs";
@@ -70,12 +56,6 @@ check("能抽出 401 分支整块", true);
 console.log(`  · 抽取长度 ${block401.length} 字符`);
 
 // ── 在沙箱里真跑 ──────────────────────────────────────────────────
-//
-// ★ 修一次假绿灯：先前我把 401 分支整块当成**独立函数体**执行，
-//   但那块以 `return api(p, o)` 结尾、外面没有调用它的上下文
-//   ⇒ 我从未真正「进入」那个 if ⇒ api 递归=0 ⇒ 判据一路绿灯，
-//   压根没测到无限重试。
-//
 // 正确做法：造一个**会返回 401 的 fetch**，让真实的 api() 走完整路径。
 // 沙箱提供：state / window / fetch(恒 401) / syncConnAuth / setTimeout /
 // ApiError / __ / performance。
@@ -119,9 +99,7 @@ const sandbox = {
   },
   performance: { now: () => Date.now() },
   // ★ clearTimeout 也必须提供：api() 在 fetch 之后调它。
-  //   缺了会抛 "clearTimeout is not defined" ⇒ 整段在 fetch 之后就断了
-  //   ⇒ 永远走不到 401 分支 ⇒ 判据静默地什么都没测。
-  //   这就是「沙箱不完整 ⇒ 假绿灯」的又一处。
+  // 缺了会抛 "clearTimeout is not defined" ⇒ 整段在 fetch 之后就断了⇒ 永远走不到 401 分支 ⇒ 判据静默地什么都没测。
   clearTimeout: () => {},
   setInterval: () => 0,
   clearInterval: () => {},

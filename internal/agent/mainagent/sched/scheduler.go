@@ -1,32 +1,24 @@
 package sched
 
 // 输入调度器：四级中断优先级 · 可抢占 · 现场保存/恢复。
-//
 // 设计依据 docs/zh/input-scheduler-design.md。
-//
 // # 模型（两类别 + 四级）
-//
 // 类别由**用哪个注入 API**决定，与通道名无关：
 //   - TaskInterrupt：InjectInterrupt* 注入。带级别 L1..L4，可抢占，
 //     可被更高级中断打断（被打断的现场压入**中断栈**）。
 //   - TaskQueued：InjectText*/InjectInputSync* 与内核自循环。**无级别**，
 //     用于“不需及时处理”的场景，可被**任何**中断打断。
-//
 // 级别只属于中断：
 //   - L1..L3 由插件在 InjectOptions.Priority 里声明（见 clampPluginLevel）；
 //   - L4 给“立即打断”能力：内核自身（raiseKernelInterrupt：panic / selfip）
 //     与**内核级插件**（编译期内置插件，如 WebUI 终止按钮）可声明；
 //     外部插件经 proc 桥被夹到 L3，core 里也再判一次来源。
-//
 // # 选择顺序
-//
 //	1. immediate —— 刚抢占成功的中断（抢占必须立即生效）
 //	2. 中断队列 L4→L1（同级 FIFO）
 //	3. 中断栈顶（与 2 的队头比级别，取高者；栈顶无级别时中断必胜）
 //	4. 排队队列（FIFO）
-//
 // # 并发模型（不变量 I2）
-//
 // queue/running/栈/stats 只由 schedulerLoop 与调度 goroutine 写；
 // interruptLoop 只写中断登记与让位信号，**从不碰帧**。外部读取一律经
 // DumpScheduler() 加锁取快照。
@@ -41,11 +33,9 @@ import (
 )
 
 // Level 是**中断**的优先级，由内核预定义四级。
-//
 // 语义：它衡量“这项工作有多不能等”，与具体通道名无关。
 // 插件在中断注入时通过 InjectOptions.Priority 声明 L1..L3；
 // **L4 由内核独占**（panic、内核事件 selfip），插件声明 L4 会被夹到 L3。
-//
 // 排队输入（InjectText* / InjectInputSync*）**没有级别**：它们本就是
 // “不需及时处理”的那一类，可被任何中断打断（见 TaskClass）。
 type Level int
@@ -63,12 +53,10 @@ const (
 )
 
 // DefaultLevel 是未显式声明时的中断级别。
-//
 // 取最低级是刻意的：**显式才是特权**，新插件不会默认拿到抢占权。
 const DefaultLevel = LevelBackground
 
 // clampPluginLevel 把**非内核级**来源声明的级别夹到 L1..L3。
-//
 // L4 是“立即打断”能力（panic / 内核事件 / 内核级插件的终止按钮），
 // 只给内核与编译期内置插件；外部插件声明 L4 会被夹到 L3。
 
@@ -90,13 +78,11 @@ func (l Level) String() string {
 // 为何不保留：优先级是**内核内部属性**，不是配置项。
 // 曾一度做成 `core.agent.priority.<channel>`（配置中心可见），
 // 那等于把内核的调度内部属性外化成运维配置，与设计意图相反。
-//
 // 现在级别的来源只有两个（见 Task/Level 注释）：
 //   - 插件在中断注入时声明（InjectOptions.Priority，L1..L3）；
 //   - 内核内部产生 L4（panic / selfip）。
 
 // TaskClass 是任务的两大类别——**由“用哪个注入 API”决定，与通道名无关**。
-//
 // 这是模型的核心区分：
 //   - InjectInterrupt*  → TaskInterrupt：带级别，可抢占，可被更高级中断打断（→ 中断栈）
 //   - InjectText* / InjectInputSync* / 内核自循环 → TaskQueued：无级别，
@@ -167,7 +153,6 @@ const preemptPromotionCap = 2
 const preemptCooldown = 2 * time.Second
 
 // ── 任务优先级语义（归调度器，不属于中断管理器）──
-//
 // 中断管理器只负责"中断这件事本身"（入中断、中断栈、中断屏蔽）；
 // **谁比谁优先、能不能打断**是调度策略，住在这里。这样中断管理器里
 // 没有任何策略代码，它只是被调度器调用。
@@ -261,10 +246,8 @@ func (s *Scheduler) InstallImmediateLocked(t *Task) *Task {
 // 中断队列、优先级比较、该不该打断、该恢复谁——全部在本文件（调度器）。
 
 // setImmediateLocked 判断"该不该由 t 占 immediate 槽"，判定是策略，故归调度器。
-//
 // 返回 true：t 已占住 immediate（若原有抢占者被顶掉，它**已被**降级入队）。
 // 返回 false：t 没有进 immediate，且本函数**未动 t** —— 调用方负责按级别入队。
-//
 // 调用方必须用返回值决定是否计入 PreemptsByLevel：那条计数器的语义是
 // 「进入 immediate 的次数」，被降级的中断从未进过 immediate。
 func (s *Scheduler) SetImmediateLocked(t *Task) bool {
@@ -276,7 +259,6 @@ func (s *Scheduler) SetImmediateLocked(t *Task) bool {
 }
 
 // ── 中断登记与恢复决策（调度策略，归调度器）──
-//
 // 这些函数决定"能不能打断、排到哪条队列、恢复谁"——全是调度策略。
 
 func (s *Scheduler) RegisterInterrupt(t *Task) bool {
@@ -381,7 +363,6 @@ func (s *Scheduler) RearmPending() {
 }
 
 // nextInterruptSelection 是**恢复决策**：中断侧该出谁。
-//
 // 顺序（"谁先跑"的唯一实现处）：
 //
 //	① immediate —— 刚抢占成功的，必须立即生效
@@ -403,7 +384,6 @@ func (s *Scheduler) NextInterruptSelection() (task *Task, frame Suspended, sel N
 
 	// 中断栈：只比**栈顶**（严格 LIFO）。栈内不做优先级重排——
 	// 嵌套抢占天然使栈自底向上级别递增，且"后被打断的先恢复"才是栈语义。
-	//
 	// ★ 这里只**查询**栈顶做优先级比较（stackTopLocked 是只读快照）；
 	// 真正的弹栈由中断管理器执行（restoreTopLocked）——中断栈的操作者
 	// 只有中断管理器，调度器不碰栈内部。
@@ -425,7 +405,6 @@ func (s *Scheduler) NextInterruptSelection() (task *Task, frame Suspended, sel N
 }
 
 // SchedulerStats 是调度器的累计计数（可观测性，设计文档 §11 O2）。
-//
 // InterruptsByLevel / PreemptsByLevel 按**中断级别**分桶（下标 1..4）：
 // “各级中断各登记了多少、各真正抢断了多少次”。按级别验收（而不是只看总数）
 // 是这套调度器的核心判定标准——总数相同、级别分布不同，行为完全不同。
@@ -488,7 +467,6 @@ type Scheduler struct {
 	maxQueue int
 
 	// ── 中断队列（归调度器）──
-	//
 	// 中断管理器只负责"进入中断"（现场压栈）与中断栈；**排队**是调度职责：
 	// 判断该不该打断、打断不了就先排队、按什么次序再取出来，全是调度策略。
 
@@ -502,11 +480,9 @@ type Scheduler struct {
 	immediate *Task
 
 	// interrupt：中断子系统的全部状态（见 interrupt.go）。
-	//
 	// **内嵌**而非具名字段：内嵌后字段提升，所有 `s.interruptQueues` /
 	// `s.immediate` / `s.suspendStack` 等访问写法**一字不改**，
 	// 现有代码与测试零改动。这是纯结构搬迁的最低风险形态。
-	//
 	// 为什么共用 s.mu 而不是让中断子系统独立持锁：两者在同一临界区里被
 	// 一起读写（如 registerInterrupt 先看运行任务再决定入队），拆锁属于
 	// **并发模型变更**，不是重构——本次只做"语义集中"，不改并发。
@@ -519,7 +495,6 @@ type Scheduler struct {
 	wake chan struct{}
 
 	// cancelBudget 是「停止」剩下的短路配额（见 Agent.RequestStop）。
-	//
 	// 语义：停止 = ①立即结束当前 LLM 推理；②对**停止那一刻
 	// 已排队**的 x 条消息，后续依次在 pre-action 阶段短路，而不是把它们当
 	// 中断/新输入再跑一遍。配额是快照值：停止之后**新到**的输入不受影响。
@@ -544,7 +519,6 @@ func New(maxQueue int) *Scheduler {
 
 	// 接上**中断栈状态钩子**：中断管理器在栈变化时通告，调度器据此唤醒
 	// 调度循环重新求值（"现在该跑谁"）。
-	//
 	// 这是两者唯一的直接联系：中断管理器不调用调度器的选取逻辑，
 	// 调度器也不碰中断栈内部。将来改任一侧的选取/恢复策略都不必动对方。
 	s.interruptState.stackNotify = func() {
@@ -567,7 +541,6 @@ func (s *Scheduler) SignalWake() {
 }
 
 // runningTask 返回当前正在运行的任务（无则 nil）。
-//
 // 供自动转投判定"主 agent 是否忙"用。本函数只读取指针，不参与调度决策。
 func (s *Scheduler) RunningTask() *Task {
 	s.mu.Lock()
@@ -576,7 +549,6 @@ func (s *Scheduler) RunningTask() *Task {
 }
 
 // runningFor 返回当前运行任务已持续多久；无运行任务时为 0。
-//
 // 为什么用 EnqueuedAt 而不是另开一个"开始时间"字段：Task 已有 EnqueuedAt
 // （allocateIDLocked 保证非零），它对外排队输入就是"多久没人处理它"，
 // 恰好也是转投判定关心的量。新增字段会多一份需要维护的真相。
@@ -590,14 +562,12 @@ func (s *Scheduler) RunningFor() time.Duration {
 }
 
 // takeQueuedInputs 从就绪队列**前端**取出至多 max 条纯排队输入（用于转投）。
-//
 // 只取 TaskQueued + KindInput：
 //   - 中断任务带级别语义，転投会打乱中断阶梯，不动；
 //   - self 任务（记忆整理等）与父的记忆面绑定，不能换 agent。
 //
 // 只从**前端**取：队列是 FIFO，前端就是"最久没人处理"的那几条；
 // 从尾部抽会把后来者先送走，反而拉长前面几等的等待。
-//
 // 少于 min 条时**什么都不取**（返回 nil）：拉起一个 agent 的成本不该为
 // 一条任务付；宁等下一轮积到量再一起转。这使得本函数要么不动、要么成批移动。
 func (s *Scheduler) TakeQueuedInputs(min int) []OffloadCandidate {
@@ -609,7 +579,6 @@ func (s *Scheduler) TakeQueuedInputs(min int) []OffloadCandidate {
 			continue
 		}
 		// ❗内核自己造的说明（source=kernel）**不能再被转投**。
-		//
 		// 它本来就是"告知这条信息不用再处理"的通知，而转投又会在队列里留下一条新的同款通知 ⇒ 自我循环：每次转投都产生下一轮要转投的东西。
 		if IsKernelNotice(t.Event) {
 			continue
@@ -639,7 +608,6 @@ func (s *Scheduler) TakeQueuedInputs(min int) []OffloadCandidate {
 }
 
 // requeueFront 把任务放回队列**前端**（保持原相对顺序）。
-//
 // 转投失败/未生效时用，保证"输入只多不少"：吞掉一条输入比多处理一条更糟
 // （与 routeOnInputByOwner 的兜底同一条理由）。
 // self 任务在転投路径上不可能出现（takeQueuedInputs 已排掉），所以这里只需处理 Event。
@@ -682,7 +650,6 @@ func (s *Scheduler) HasRoom() bool {
 }
 
 // noteBackpressure 记一次背压，并报告这是否是「从有空间 → 满」的翻转。
-//
 // 为什么需要翻转信息：满的时候每轮泵入都会调用本函数，逐轮打日志会刷爆；
 // 而设计 §4.4 要求「必须计数并打日志」——两者靠这个布尔量同时满足。
 func (s *Scheduler) NoteBackpressure() bool {
@@ -727,7 +694,6 @@ func (s *Scheduler) Enqueue(t *Task) bool {
 }
 
 // next 取出下一个要执行的任务；队列空返回 nil。
-//
 // 保留该签名供已有测试使用；调度器自用 nextRef（需要区分是否携带现场）。
 func (s *Scheduler) Next() *Task {
 	t, _, _ := s.NextRef()
@@ -742,7 +708,6 @@ func (s *Scheduler) QueueLen() int {
 }
 
 // queueSnapshot 返回排队任务的浅拷贝，供测试断言内容（**带锁**）。
-//
 // 返回拷贝而非内部切片：调用方拿到的就是某个时刻的快照，
 // 后续并发 enqueue/dequeue 不会让它的 len 或 range 在中途变化。
 func (s *Scheduler) QueueSnapshot() []*Task {
@@ -754,14 +719,12 @@ func (s *Scheduler) QueueSnapshot() []*Task {
 }
 
 // nextRef 选出下一个任务。优先顺序：
-//
 //  1. immediate —— 刚抢占成功的中断（抢占必须立即生效）
 //  2. 中断队列 L4→L1（同级 FIFO）
 //  3. 中断栈顶（与 2 比级别取高者；栈顶是排队任务时视为最低）
 //  4. 排队队列（FIFO）
 //
 // nextRef 选出下一个要执行的任务。
-//
 // ★ 本函数只做**编排**，不实现优先级规则：
 //
 //	① 先问中断子系统「中断侧该出谁」（immediate / 中断队列 / 中断栈顶的
@@ -787,11 +750,9 @@ func (s *Scheduler) NextRef() (*Task, Suspended, NextSelection) {
 }
 
 // armStop 处理一次「停止」指令：登记短路配额并返回**停止那一刻的排队深度**。
-//
 // 语义：停止 = ①立即结束当前 LLM 推理；②对停止那一刻
 // 已排队的 x 条消息，后续依次在 pre-action 阶段短路。配额是**快照值**：
 // 停止之后新到的输入不受影响（否则停止会变成一个永远生效的“黑洞”）。
-//
 // 多次按停止取**较大值**而不是累加：两个客户端同时按下时配额不应翻倍。
 func (s *Scheduler) ArmStop(pending int) int {
 	s.mu.Lock()
@@ -805,7 +766,6 @@ func (s *Scheduler) ArmStop(pending int) int {
 }
 
 // takeStop 消费「当前任务应被立即结束而不是重试」这一次标记。
-//
 // 取消 LLM 后 stepLLM 会看到 context.Canceled 并 outcomeContinue 重跑；
 // 若这是用户按下的停止，重跑就是错的——应该直接收尾。
 func (s *Scheduler) TakeStop() bool {
@@ -839,20 +799,15 @@ func removeTask(list []*Task, target *Task) []*Task {
 }
 
 // enqueueInterruptLocked 把一个未立即抢占的中断按其级别入队（调用方持锁）。
-//
 // 有界：满了丢**最老**的一条并计数（中断是提示性输入，宁可丢旧保新）。
 
 // requestPreempt 登记一次中断请求（class=TaskInterrupt）。
-//
 // 返回 true 表示“应该尝试取消运行任务正在进行的可取消步骤（LLM 流式）”。
-//
 // 判定标准是 canPreempt（由优先级级别系统一承担），并受抢占冷却约束：
 //   - running 是排队任务 → 任何中断都抢占；
 //   - running 是中断 Li    → 仅 Lj > Li 的中断抢占。
-//
 // 能抢占时把中断放进 immediate（立即生效）；否则按其级别入队，等当前任务
 // 结束或下一个安全点再处理——无论哪种，中断都不会丢。
-//
 // 临界区（如记忆整理）内不 arm、不取消：中断只入队，等临界区结束后的安全点处理，
 // 这是设计 §4.3 的硬要求——那个位置的“不抢占”不能只是不让位，还必须不取消。
 // level 必须是**已解析好**的中断级别（含特权判定）：
@@ -861,7 +816,6 @@ func removeTask(list []*Task, target *Task) []*Task {
 // 否则内核级插件的 L4 会被无辜削掉。
 
 // requestKernelPreempt 是**内核**中断入口（panic / 内核事件 selfip）。
-//
 // 级别固定 L4，且**不夹取**——这是 L4 的唯一来源，插件永远够不到。
 
 // registerInterrupt 是登记中断的公共实现（任务已带好 Class/Level）。
@@ -869,15 +823,12 @@ func removeTask(list []*Task, target *Task) []*Task {
 // preemptGrantedFor 报告运行任务是否应在当前安全点让位。
 
 // rearmPending 在**安全点重新求值**中断队列（设计 §4.3 / §5.2）。
-//
 // 为什么必须有这一步：中断只在 registerInterrupt 里被武装一次，而那一刻运行任务可能正在临界区（S_TOOL_EXEC / ONNX / CAS）或处于抢占冷却期，于是请求只能入队。
 // 若安全点不再回头看队列，它就永远等不到执行——只能等当前任务**自然结束**，这违背设计承诺的「临界区期间到达的抢占请求……在临界区结束后的第一个安全点重新求值」。
-//
 // 判定标准与 registerInterrupt **完全同一套**（canPreempt + 冷却 + 临界区闸门），
 // 因此不会凭空制造设计之外的抢占。
 
 // suspend 保存现场。
-//
 // 深度上界是**结构推论**（= 中断级数），不是配置项：安全点上的 canSuspend 已提前
 // 拦下超限情况，此处仅在竞态下兜底计数——绝不丢弃帧（帧丢了会丢副作用记录）。
 
@@ -919,13 +870,11 @@ func DescribeTask(t *Task) string {
 // canSuspend 报告还有下潜余量（安全点用它决定是否真的让位）。
 
 // suspendDepth 返回当前中断栈深度（仅用于日志）。
-//
 // 单独一个方法而不是让调用方直接读 s.suspendStack：那个字段只允许在 s.mu 下访问，
 // 而日志点不应该自己摸调度器内部状态（也不应该为了打一行日志多持一次锁的窗口）。
 
 // pendingEvents 收集**尚未执行**（排队队列 / 四条中断队列 / immediate）与
 // **已挂起**（中断栈）任务所携带的、且带同步回执通道的输入事件。
-//
 // 用途只有一个：停机收尾。这些任务不会再被调度，若不给它们补终态，
 // 无超时的同步注入方（cli / clawhubadapter）会永久挂起（设计 §7 I5、§11.3 X2/X4）。
 func (s *Scheduler) PendingEvents() []*agentIO.InputEvent {
@@ -956,7 +905,6 @@ func (s *Scheduler) PendingEvents() []*agentIO.InputEvent {
 
 // takeAllPendingEvents 取走**全部尚未执行**的输入事件（含无回执通道的异步输入），
 // 并从队列中移除它们。返回的事件不再会被本调度器执行。
-//
 // 与 pendingEvents 的区别（两者用途完全不同，不要混用）：
 //   - pendingEvents 只挑**带 ResponseCh** 的，用途是给同步调用方补终态；
 //   - 本函数**不筛通道**，因为回收/销毁驻留子时要向父交代的是"手头还有哪些活"，
@@ -1003,7 +951,6 @@ func (s *Scheduler) Done(t *Task) {
 }
 
 // currentLevel 返回当前正在执行任务的级别；无 running 时为默认级。
-//
 // 用于在 prepare 段把级别写进帧（抢占比较的基准）。
 // NewInputTask 把一个**排队输入**包装成任务（无级别）。
 func NewInputTask(evt *agentIO.InputEvent) *Task {
@@ -1022,7 +969,6 @@ func NewSelfTask(msg SelfInputMsg) *Task {
 }
 
 // NewKernelInterruptTask 构造一个**内核级中断**（L4）。
-//
 // 这是 L4 的唯一来源：panic 中断、内核事件中断（selfip）。
 // 插件永远拿不到这个入口——它不经 InjectOptions，也不经 proc 桥。
 func NewKernelInterruptTask(evt *agentIO.InputEvent) *Task {
@@ -1030,7 +976,6 @@ func NewKernelInterruptTask(evt *agentIO.InputEvent) *Task {
 }
 
 // NewKernelInterruptTaskAt 按指定级别构造内核中断任务。
-//
 // 内核源不夹取级别（与插件源不同）：向量表里登记的级别就是最终级别。
 func NewKernelInterruptTaskAt(evt *agentIO.InputEvent, level Level) *Task {
 	if level < LevelBackground || level > LevelCritical {
@@ -1041,7 +986,6 @@ func NewKernelInterruptTaskAt(evt *agentIO.InputEvent, level Level) *Task {
 
 // DumpScheduler 返回调度器的原子快照（供状态页/测试断言）。
 // roundsExecuted 返回本 agent 已执行的轮次数（供驻留子状态面展示）。
-//
 // 一轮 = 一次被执行的输入（排队与中断都算）。为什么不用 inputch 处理表的条数：
 // 那张表记的是"当前上下文窗口内"的轮次，压缩会清空（设计 §8.3）——
 // 拿它当轮次会让父看到轮次倒退。
@@ -1049,17 +993,14 @@ func NewKernelInterruptTaskAt(evt *agentIO.InputEvent, level Level) *Task {
 // schedulerLoop 是唯一的任务执行者（取代原 eventLoop 的输入处理）。
 
 // StopTimeout 是等调度器停下的上限。
-//
 // 不能无限等：子可能正跑一个长工具调用（几十秒）。超时就如实记日志并继续 ——
 // 宁可让那条正在执行的任务由 Stop 的 drainPendingInterrupts 补一个终态，
 // 也不要让父的控制面调用永久挂住。
 const StopTimeout = 5 * time.Second
 
 // waitSchedulerStopped 等调度循环不再持有运行中的任务。
-//
 // 前提：调用方已 cancel（关 ctx.Done）。调度循环在**下次取任务前**看到
 // ctx.Done 就退出（见 schedulerLoop 顶部的修复），于是 running 归零。
-//
 // 为什么不用一个 frozen 标志：调度器本来就有停止语义（ctx），
 // 再引入一个状态会让"谁负责停"含糊，且忘了解除就永久僵住。
 func (s *Scheduler) WaitSchedulerStopped(timeout time.Duration, name string) {
@@ -1079,44 +1020,35 @@ func (s *Scheduler) WaitSchedulerStopped(timeout time.Duration, name string) {
 
 // 为什么不直接边收边执行：先把已到达的输入收进队列，选择函数才有意义——
 // M3 起抢占必然要看"队列里还压着什么"，而 channel 不是可枚举的结构。
-//
 // 队列满即停止泵入（背压落回 channel，语义与设计文档 §4.4 一致）。
 
 // executeTask 执行一个任务（测试与旧调用方的入口）；见 executeNewTask。
 // raiseKernelInterrupt 是 **L4 的唯一入口**：panic 中断与内核事件中断（selfip）。
-//
 // 它不经 io.InputChan（那是外部/插件输入），而是直接向调度器登记一条内核中断：
 // 级别固定 L4、不夹取、不受插件声明影响。这正是“L4 只有内核持有”的落点。
-//
 // 能否抢占由调度器按统一判定标准决定；若会抢占，则顺手取消可取消的 LLM 流式步骤
 // （与 interceptLoop 对插件中断的处理完全一致）。
 
 // raiseKernelInterruptAt 是 raiseKernelInterrupt 的**带级别**版本。
-//
 // 级别由调用方给出（中断向量表里登记的那个），而不是在这里写死 L4：
 // 向量表的每条都声明了自己的 Level，这条通道必须能表达它，
 // 否则"级别由向量声明"就成了一句空话。
-//
 // 注意：外部插件走的不是这条路（它们经 InterruptLevel 解析 + clampPluginLevel
 // 夹取），这里只服务内核自己登记的中断源。
 
 // reportTaskPanic 把一个任务 panic 报告成内核 L4 中断。
-//
 // 递归保护是**结构性**的：若 panic 的任务本身就是 L4 内核中断，则不再产生新的
 // L4——否则同一个 panic 会自我放大成中断风暴，与“内核事件”应有的语义相反。
 
 // executeNewTask 执行一个**新建**任务，并做任务级 panic 隔离（不变量 I6）。
 
 // resumeTask 从保存的现场继续一个被抢占的任务。
-//
 // 关键：不重建帧、不重跑 prepare 段——否则会重复提交上下文与事件。
 // resumeTask 从保存的现场继续一个被抢占的任务。
-//
 // 关键：不重跑 prepare 段（否则会重复提交上下文与事件），而是先把基础前缀
 // 重建到「中断任务之上」，再把本任务自己的现场接回去（见 rebaseFramePrefix）。
 
 // kernelNoticeSource 是内核自己造的输入事件的来源名（见 offload.syntheticEvent）。
-//
 // 它存在的主要理由是**可被识别**：转投等机制必须能排除"自己造的说明"，
 // 否则会在队列里自我循环（说明 → 被转投 → 产生新说明 → …）。
 const kernelNoticeSource = "kernel"
@@ -1127,7 +1059,6 @@ func IsKernelNotice(evt *agentIO.InputEvent) bool {
 }
 
 // OffloadCandidate 是一个"可被转投"的排队输入（纯数据）。
-//
 // ★ 候选来自队列 ⇒ 队列归调度器 ⇒ 类型也归这里。
 type OffloadCandidate struct {
 	Event *agentIO.InputEvent
@@ -1182,7 +1113,6 @@ func (s *Scheduler) NoteResumed() {
 }
 
 // DrainQueuedEvents 取出**还没开始跑**的排队输入事件（停机补终态用）。
-//
 // ★ 只返回输入任务（自输入没有 ResponseCh，不需要回执）。
 //
 //	取出后队列被清空：停机就是"不再处理它们了"，留着只会让状态面误导。

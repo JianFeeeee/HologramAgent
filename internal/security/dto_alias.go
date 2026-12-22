@@ -1,9 +1,7 @@
 // 共享值类型的**唯一声明点**在 internal/kernelapi/model（见该包注释）。
-//
 // 本文件把它重新导出为本包的名字，使既有调用点（`security.Decision` 等）
 // **逐字不变**：类型恒等（别名而非新类型），因此跨包赋值、方法返回值、
 // JSON 契约全部一致。
-//
 // 目的：消费方（agent 子包等）可以直接写 `model.Decision`，
 // 而不必为"拿一个判定值"import 整个安全实现包。
 package security

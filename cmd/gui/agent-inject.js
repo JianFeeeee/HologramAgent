@@ -1,22 +1,11 @@
 // Windows 输入注入：两种模式。
-//
 // ┌─ SendInput（默认，可靠）────────────────────────────────────────┐
 // │ 注入到**系统输入队列**，等价真实硬件事件。Chromium/Electron/   │
 // │ 游戏等自绘界面都能接收。代价：会移动用户的真实光标。           │
 // │ 参考实现：Pal-AI-Lab/Coopanion 的 cortico-world-cua/win32.ts   │
-// └────────────────────────────────────────────────────────────────┘
 // ┌─ PostMessage（后台，不干扰用户）───────────────────────────────┐
 // │ 直接投递给**某个窗口句柄**，用户鼠标纹丝不动。代价：自绘界面    │
 // │ （Chromium/Electron/游戏）常忽略合成消息，点不动。             │
-// └────────────────────────────────────────────────────────────────┘
-//
-// ★ 已实测确认（本轮）：
-//   · SendInput 结构体尺寸 MOUSEINPUT=32 / KEYBDINPUT=24 / INPUT=40（x64），
-//     layout 正确，SendInput 返回 1（成功送出）。
-//   · GetLastInputInfo 可用，配合 GetTickCount 可算「用户空闲多久」。
-//   · koffi 指针参数必须传 **Buffer**；传普通 JS 对象不写回
-//     （GetCursorPos({x,y}) 读回仍是原值）。
-//
 // ★ SendInput 绝对坐标是 **0–65535 归一化值**，不是像素 —— 最容易踩的坑。
 //   本次实现按**虚拟桌面**归一化并带 MOUSEEVENTF_VIRTUALDESK，
 //   因此多显示器下坐标也正确（Coopanion 只按主屏归一化）。
@@ -151,12 +140,9 @@ function toAbsolute(x, y) {
 }
 
 // ── 用户活动感知（「用户在操作就暂缓」的核心）───────────────────────
-//
 // ★ 关键陷阱：GetLastInputInfo 是**全局**的 —— agent 自己的 SendInput
-//   也会被算作「输入」。若不排除自己的注入，每次注入后 idleMs() 都归零，
-//   于是默认永远处于「用户正在操作」状态，所有命令都被暂缓。
-//   （实测踩到：deferMs 设为 0 仍被暂缓，因为上一条命令刚注入过。）
-//
+// 也会被算作「输入」。若不排除自己的注入，每次注入后 idleMs() 都归零，
+// 于是默认永远处于「用户正在操作」状态，所有命令都被暂缓。
 // 参照 Pal-AI-Lab/Coopanion 的做法，用三重判定区分「自己注入」vs「用户操作」：
 //   1. ownTick   —— 自己最后一次注入的时刻，之后 40ms 内的输入忽略
 //   2. ownCursor —— 自己放的光标位置；偏离 >2px 说明是用户动的
@@ -585,7 +571,6 @@ module.exports = {
     key: pmKeyTap,
     type: pmTypeText,
   },
-  // 兼容旧名（PostMessage）
   windowAtPoint,
   toClient,
   acceptsSynthetic,

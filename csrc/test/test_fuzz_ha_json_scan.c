@@ -106,9 +106,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
                 if (key.len > Size || key.p < s || key.p > s + Size) {
                     abort();
                 }
-                /* ★ 值必须能独立跳过：这条不变式正是模糊测试第一轮
-                 * 抓到的缺陷（旧 API 只报值起点、不消费值，游标仍在
-                 * 值的前面，于是下一个成员解析到了值本身）。 */
                 ha_json_scan vs;
                 ha_json_scan_init(&vs, val.p, val.len);
                 if (!ha_json_skip(&vs)) {

@@ -11,14 +11,10 @@ import (
 )
 
 // 旧媒体实体迁移。
-//
 // 历史上媒体进 L3 的方式是把正文 marker 反解成普通实体三元组：
-//
 //	[image/png a1b2c3d4e5f6] 一张紫蓝红三色带图
 //	  → 实体「图片 a1b2c3d4e5f6」(type=Media) -内容-> 「一张紫蓝红三色带图」
-//
 // 这条路径把「媒体」伪装成实体 + 用生成的描述文本当语义索引，正是要废弃的将就机制。
-//
 // 迁移是幂等的：实体处理完即删除，重复运行不会重复建块。
 
 // legacyMediaDigestPattern 从旧媒体实体名尾部取出短 digest。
@@ -39,12 +35,10 @@ func LegacyMediaEntityDigest(name string) string {
 
 // LegacyMediaResolver 把一个短 digest 解析成可用于 L3 的一等记忆块
 // （解析失败 = 内容已不存在，返回 false，该实体直接删除而不建块）。
-//
 // 类型别名：声明点在 internal/kernelapi（消费方经接口传它，不必 import 本包）。
 type LegacyMediaResolver = kernelapi.LegacyMediaResolver
 
 // MigrateLegacyMediaEntities 把 marker 反解出来的旧媒体实体迁移成原生块。
-//
 // 返回迁移的块数与删除的旧实体数。任何一步失败都会回滚整个迁移，
 // 因为半途中断会留下既没有块也没有实体的句子——信息静默消失。
 func (g *GraphDB) MigrateLegacyMediaEntities(resolve LegacyMediaResolver) (blocks, entities int, err error) {

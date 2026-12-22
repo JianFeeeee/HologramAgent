@@ -38,10 +38,7 @@ from train_tagger import (  # noqa: E402
     CharTagger, L2I, LABELS, Example, align, find_dim_in, normalize_name,
 )
 
-
-# ─────────────────────────────────────────────────────────────
 # 模型加载
-# ─────────────────────────────────────────────────────────────
 
 @dataclass
 class Tagger:
@@ -73,10 +70,7 @@ class Tagger:
                 out.append((LABELS[p], i, i + 1))
         return out
 
-
-# ─────────────────────────────────────────────────────────────
 # 解码：BIO 序列 → (维度, 值) 对
-# ─────────────────────────────────────────────────────────────
 
 def decode_spans(preds: list[tuple[str, int, int]], sentence: str,
                  want: str) -> list[tuple[str, int, int]]:
@@ -96,7 +90,6 @@ def decode_spans(preds: list[tuple[str, int, int]], sentence: str,
     if cur:
         spans.append(cur)
     return spans
-
 
 def predict_fields(tagger: Tagger, sentence: str) -> list[dict]:
     """网络预测的字段列表。
@@ -120,10 +113,7 @@ def predict_fields(tagger: Tagger, sentence: str) -> list[dict]:
                           "dim_pos": ds[0][0], "val_pos": vs[0][0]})
     return pairs
 
-
-# ─────────────────────────────────────────────────────────────
 # 规则兜底：主语派生的维度
-# ─────────────────────────────────────────────────────────────
 
 DERIVED_RULES = [
     # (正则, 维度名, 主语组名)
@@ -131,7 +121,6 @@ DERIVED_RULES = [
     (re.compile(r"(v\d+(?:\.\d+)*)"), "版本", "第N批"),
     (re.compile(r"(凌晨|上午|下午|晚上|中午)?\d{1,2}[点:：]\d{0,2}"), "发布窗口", "第N批"),
 ]
-
 
 def rule_derive(sentence: str) -> list[dict]:
     """从主语结构派生维度（网络学不了的那 18%）。"""
@@ -147,10 +136,7 @@ def rule_derive(sentence: str) -> list[dict]:
         out.append({"name": "发布窗口", "value": mt.group(0), "from": "主语"})
     return out
 
-
-# ─────────────────────────────────────────────────────────────
 # 幻觉闸门：与 LLM 路径同一道
-# ─────────────────────────────────────────────────────────────
 
 def gate(fields: list[dict], sentence: str) -> tuple[list[dict], list[dict]]:
     """返回 (通过, 被拒)。
@@ -174,10 +160,7 @@ def gate(fields: list[dict], sentence: str) -> tuple[list[dict], list[dict]]:
         ok.append(f)
     return ok, bad
 
-
-# ─────────────────────────────────────────────────────────────
 # 对外入口：产出 BlockPayload 形态
-# ─────────────────────────────────────────────────────────────
 
 def extract(tagger: Tagger, sentence: str) -> dict:
     """抽取一个句子的三元组字段。
@@ -216,10 +199,7 @@ def extract(tagger: Tagger, sentence: str) -> dict:
         "rejected_detail": [{"field": f, "reason": r} for f, r in rejected],
     }
 
-
-# ─────────────────────────────────────────────────────────────
 # CLI
-# ─────────────────────────────────────────────────────────────
 
 def main():
     import argparse
@@ -254,7 +234,6 @@ def main():
             r = extract(tagger, s)
             fs = "  ".join(f"{f['dimension']}={f['value']}" for f in r["fields"])
             print(f"[{i}] {s[:44]} → {fs or '(空)'}")
-
 
 if __name__ == "__main__":
     main()

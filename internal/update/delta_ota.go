@@ -1,18 +1,13 @@
 package update
 
 // 差分级别的**发包/取包**：把「整包下载」换成「delta + 本地基线重建」。
-//
 // ## 为什么需要这一层
-//
 // 一次逻辑改动，88MB 的二进制只差 80 字节；而 OTA 下的是整个 tar.gz。
 // 差分把这一步从 88MB 降到几十 KB 量级。
-//
 // 所以：
-//
 //	① 构建期在 delta 里写入旧/新两者完整 sha256
 //	② 取包时先验本地基线 sha256，不符就**放弃差分，退回整包**
 //	③ 应用后验结果 sha256，不符同样退回整包
-//
 // 回退而不是报错，是这个设计的要点：差分是**优化**，不是可用性前提。
 
 import (
@@ -27,7 +22,6 @@ func DeltaAssetName(version, goos, goarch, fromCommit string) string {
 }
 
 // TryDeltaUpgrade 尝试用 delta 重建新二进制到 outDir。
-//
 // 返回值：
 //
 //	true,  nil  —— 成功重建（outDir/homed 已就位）
@@ -85,7 +79,6 @@ func TryDeltaUpgrade(pkgDir, binPath, version string, rel *ReleaseInfo) (bool, e
 }
 
 // MakeDeltaForRelease 生成发布用的 delta（构建脚本 / 发布流程调用）。
-//
 // oldBin 是**上一个已发布版本**的二进制，newBin 是本版。
 func MakeDeltaForRelease(oldBin, newBin, outPath string) (*DeltaHeader, int64, error) {
 	hdr, size, err := MakeDeltaFile(oldBin, newBin, outPath)
@@ -104,7 +97,6 @@ func MakeDeltaForRelease(oldBin, newBin, outPath string) (*DeltaHeader, int64, e
 }
 
 // currentVersionForDelta 读本机内核版本，读不到时返回 nil。
-//
 // 读不到版本时返回 nil 是合理的降级：老内核没有 --version，
 // 那种情况下也确实不该尝试差分（连基线身份都无法确认）。
 func currentVersionForDelta() *BinVersion {

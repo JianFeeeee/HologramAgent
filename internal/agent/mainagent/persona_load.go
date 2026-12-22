@@ -1,26 +1,20 @@
 package mainagent
 
 // persona_load.go —— 人格从**配置读面**载入（内核能力，类型共用同一条路径）。
-//
 // ## 归属
-//
 // 「人格部分应该是基座提供各个类型使用」+「你好好看看基座是怎么向 agent
 // 暴露接口和配置项的？agentconfig 被你吃了？」
-//
 // 基座向 agent 暴露配置项的唯一形态就是 `AgentConfig.Cfg`
 // （`kernelapi.ConfigStore`：GetString / GetInt / GetBool / Set）。
 // 人格就是配置项 `core.agent.personal_prompt` —— 于是它不需要任何专属通道，
 // 也不需要装配点替它生产，类型自己读即可。这与 DistillInterval /
 // MaxContextSize / InputProcessing 等所有配置项完全同一形态。
-//
 // 人格**文件** `<DataDir>/personal/personal.md` 优先于配置项：
 // 现场改文件立刻生效，不必进配置文件改一行再重启（运维实际用法）。
-//
 // 旧：`kernelmod/agent` 的 `loadPersonality(cfg, cfgReg)` 生产，
 // 塞进 `rootArg["personality"]`，mainagent 的 construct 转发
 // `MountMainValues`，installState 再从 `MainValues()` 取出。
 // 那条链让**基座知道"主 agent 私有值"是什么** —— 是 mainagent 专属耦合。
-//
 // 新：类型自己 `a.Cfg().GetString(...)` ⇒ 基座不认识人格，也没有
 // personality / personaStore 字段。
 
@@ -62,7 +56,6 @@ func loadPersonality(cfg kernelapi.ConfigStore, dataDir string) *agent.Personali
 }
 
 // personaStoreOf 给出人格**写回**面（persona_set 工具与首启门禁用）。
-//
 // ★ 它要求底层是 `*config.ConfigRegistry`（RegistryPersonaStore 的实现前提）：
 // 首启标记与人格落库共用 internal/config 的那套实现，不另写一份。
 func personaStoreOf(cfg kernelapi.ConfigStore) PersonaStore {

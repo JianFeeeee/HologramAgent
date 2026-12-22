@@ -1,33 +1,23 @@
 package registry
 
 // tools.go —— **工具注册表**（与类型注册表并列的第二张表）。
-//
 // ## 为什么需要它
-//
 // 答：接口够用，是我**没把它用在这些地方**。
-//
 //	tooldefs.go      spawn_child / child_result / notify_parent / inputch_note
 //	toolcall.go      同名四个分支
 //	toolroute/dispatch.go   resident_agents / notify_parent / inputch_note
 //	plugins.go       rt_transcript / rt_children / resident_agents / …
-//
 // 每一份都是「再打一遍类型名」，加一类子 agent 就要回来改四处。这正是
 // 本设计要消灭的嵌合：**谁拥有那个能力，谁就注册那个工具**。
-//
 // ## 三张表的分工
-//
 //	类型注册表（registry.go）      type → Descriptor（Construct/Admin/Help）
 //	工具注册表（本文件）            工具名 → Tool（schema + 侧别 + 归属 + handler）
 //	实例管理器（agent/instances）   id → 存活实例
-//
 // 工具表是**数据 + 一个函数值**，因此：
-//
 //	· tooldefs 不再写 if，而是 `ToolDefsFor(side)` 拿表渲染
 //	· toolroute 不再写 case，而是 `DispatchTool(...)` 先问表
 //	· plugins.go 的归属不再写 string，而是 `ToolOwner(name)`
-//
 // ## 侧别（Side）为什么是工具属性
-//
 // 同一个类型在父侧贡献工具（admin_child 的入口、spawn_child），在子侧
 // 贡献另一些（notify_parent、inputch_note）。若把"谁能看到什么工具"
 // 写成基座里的 `if isChildAgent()`，基座又认识了类型语义。
@@ -55,7 +45,6 @@ const (
 )
 
 // ToolCtx 是工具执行时随调用一起传下来的上下文。
-//
 // ★ 为什么不是 (host, channel, turnScenes) 三个裸参数：三个裸参数在不同
 //
 //	工具间用法不同（只有 spawn_child 用 channel），位置参数会让"第几个
@@ -95,12 +84,10 @@ type Tool struct {
 	// Handle 是执行体。
 	Handle ToolHandler
 	// Slot 声明这是**通用扩展槽**交出的工具（docs §6）。
-	//
 	// ★ 它决定「谁执行」：槽工具的钩子在注册时已交出（`Handle`），
 	//   执行一律走**内核执行设施** —— 与插件工具完全同一条链。
 	//   归属（`Owner`）只用于溯源与"创建参数划定暴露范围"，**不**表示
 	//   "由主 agent 的 agentloop 执行"。
-	//
 	//   缺这个标记的后果：主 agent 的 `ownsTool` 按 Owner 命中
 	//   自己 ⇒ 判成"类型私有" ⇒ 落进私有族分岔 ⇒ 那里没有槽工具的分支
 	//   ⇒ 报「归属声明缺失（DeclareOwnership 未登记）」，槽工具永远执行不了。
@@ -114,7 +101,6 @@ var (
 )
 
 // RegisterTool 登记一个工具（装配期一次，通常在包 init 里）。
-//
 // 同名重复登记被拒：两个模块声称同一工具名意味着"到底哪个生效"取决于
 // 调用顺序 —— 与类型注册表同一纪律。
 func RegisterTool(t Tool) error {
@@ -140,7 +126,6 @@ func RegisterTool(t Tool) error {
 }
 
 // RegisterToolReplace 与 RegisterTool 相同，但**同名覆盖**。
-//
 // ★ 只给"槽内工具"用：多个主 agent 实例交的是同一能力（`graph_recall`
 //
 //	就���主 agent 的图记忆召回），后注册者赢是唯一合理语义。
@@ -170,7 +155,6 @@ func LookupTool(name string) (Tool, bool) {
 }
 
 // ToolsFor 返回某一侧可见的全部工具（按名字排序，输出稳定）。
-//
 // side=SideAny 的过滤语义：**父侧看得到 SideAny+SideParent**，
 // **子侧看得到 SideAny+SideChild**。返回值不含"对方那一侧"的工具。
 func ToolsFor(side Side) []Tool {
@@ -202,7 +186,6 @@ func ToolOwner(name string) string {
 }
 
 // DispatchTool 尝试用注册表执行一个工具。
-//
 // 返回 (结果, 是否已处理)。handled=false 表示"不是注册表里的工具"，
 // 调用方必须继续走自己的路径 —— **绝不吞掉未知工具**（插件工具会消失）。
 func DispatchTool(c ToolCtx, tc api.ToolCall) (string, bool) {
@@ -224,7 +207,6 @@ func DispatchTool(c ToolCtx, tc api.ToolCall) (string, bool) {
 func errf(format string, args ...any) error { return fmt.Errorf(format, args...) }
 
 // ToolDef 是**工具声明的纯数据形态**（生成 schema 用，不含执行体）。
-//
 // ★ 与 Tool 的分工：Tool 是注册表项（含 Handle，执行侧用）；
 // ToolDef 是"要发给模型的那份声明"（渲染侧用）。分开是因为有一批工具
 // 的声明由**表生成**（admin_child 三件套随类型增删而变），它们不该
@@ -240,16 +222,12 @@ type ToolDef struct {
 }
 
 // ───────────────────────── 归属声明 ─────────────────────────
-//
 // 私有工具的 **schema 由类型渲染、执行体在类型里**，但它们仍然是"谁拥有的"
 // 这条事实的一部分 —— 而分岔判定标准（`ownsTool`）只能靠这条事实。
-//
 // ★ 为什么不进 toolTable：`Tool` 要求 `Handle`，而私有工具的执行体签名是
 //   `(*类型, ToolCall) string`（它读类型的私有状态），注册表的 `ToolCtx.Host`
 //   拿不到那个形状。把 Handle 造出来只会得到一层假适配。
-//
 // 所以分成两张表：
-//
 //	toolTable     名字 → Tool（含执行体）      内核可执行的工具
 //	ownerTable    名字/前缀 → Owner            谁拥有它（含不可由内核执行的）
 
@@ -260,7 +238,6 @@ var (
 )
 
 // DeclareOwnership 声明一个**精确工具名**的归属（不含执行体）。
-//
 // 用于"schema 与执行体都在类型里、但基座需要知道它归谁"的工具。
 // 与 RegisterTool 的 `Owner` 字段是两个入口、同一张事实：
 // 内核可执行的工具走 RegisterTool，类型私有的走这里。
@@ -282,7 +259,6 @@ func DeclareOwnership(name, owner string) error {
 }
 
 // OwnerOf 返回某工具的归属（先查归属声明表，再查工具表）。
-//
 // 空表示"没有归属声明" ⇒ 调用方按"不是我该执行的"处理（交给内核）。
 func OwnerOf(name string) string {
 	ownMu.RLock()

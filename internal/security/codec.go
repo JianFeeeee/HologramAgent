@@ -1,22 +1,15 @@
 package security
 
 // 域隔离的加密编解码器（供内核其它模块复用主密钥）。
-//
 // ## 为什么要域隔离
-//
 // 同一把主密钥会服务多类用途：变量别名的 HMAC、配置落盘的 AES、
 // （未来可能的）审计日志签名……若它们**共用同一把密钥**，就会产生
 // 跨域攻击面：一处的输出可能在另一处被当作合法输入。
-//
 // 所以每类用途用 **HKDF 风格的派生子密钥**：
-//
 //	subKey = HMAC-SHA256(masterKey, "homeagent/<domain>/v1")
-//
 // 这样一把主密钥可以安全地派生出无限多个互不相关的子密钥，
 // 而部署方只需要管一把密钥。
-//
 // ## 与 Alias() 的关系
-//
 // `Alias()` 是**单向**的（明文 → 别名，不可逆），用 HMAC 做哈希。
 // `Codec` 是**双向**的（明文 ⇄ 密文），用 AES-GCM 做加密。
 // 二者用途不同、密钥不同 —— 这就是域隔离的意义。
@@ -34,7 +27,6 @@ import (
 )
 
 // EncPrefixV1 是密文的自描述前缀。
-//
 // 为何用前缀而不是加列/加表：**无需 schema 迁移**，且明文旧数据
 // 天然被识别（没有前缀就是明文），逐条惰性加密即可。
 // 版本号 `v1` 让将来换算法时可以两代并存（读到 v1 用旧算法解）。
@@ -44,7 +36,6 @@ const EncPrefixV1 = "enc:v1:"
 var ErrBadCiphertext = errors.New("security: 密文无法解密（密钥不对或数据损坏）")
 
 // Codec 是用派生密钥做对称加解密的编解码器。
-//
 // key 为 nil 时 **Enabled()==false**，所有 Seal 退化为「原样返回」。
 // 这是刻意设计：编解码器未装配时不能崩，但调用方可以据此判断
 // 「密钥不可用」并选择响亮失败。
@@ -72,7 +63,6 @@ func NewCodec(masterKey []byte, domain string) (*Codec, error) {
 func (c *Codec) Enabled() bool { return c != nil && len(c.key) == 32 }
 
 // NewCodecWithOldKeys 构造支持平滑轮换的 codec。
-//
 // current 是新主密钥；oldMasters 是旧主密钥，**只用于解开旧密文**。
 // 轮换时若不带旧钥，已落盘的密文会全部解不开（响亮失败但服务不可用）
 // —— 那就是 E-1 要解决的问题。
@@ -106,7 +96,6 @@ func (c *Codec) Domain() string {
 }
 
 // Seal 加密并带上版本前缀。
-//
 // 未启用时**原样返回**（明文），这样调用方可以在未装配密钥的
 // 环境（测试、本地开发）继续工作 —— 但生产必须装配（见 IsEncrypted）。
 func (c *Codec) Seal(plain string) (string, error) {
@@ -180,7 +169,6 @@ func (c *Codec) Open(stored string) (string, error) {
 }
 
 // NewLegacyRingCodec 构造一个用**现成密钥环**（不做域派生）的编解码器。
-//
 // ★ 专供 Store 使用。与 NewCodec 的区别只有一点：
 //
 //	NewCodec        ：用一个主密钥 HMAC 派生出**该域**的子密钥
@@ -201,11 +189,9 @@ func NewLegacyRingCodec(domain string, keys [][]byte) *Codec {
 }
 
 // ★ 为什么必须单独一个方法而不是让 Open 兼容：
-//
 // `Open` 对无前缀输入**原样返回**（那是"存量明文兼容"的正确行为——
 // 老配置里存的就是明文）。但 Store 的旧密文恰好也是无前缀的裸 base64，
 // 两者在字面上无法区分。
-//
 // 所以：
 //
 //	配置（config）→ 用 Open：无前缀 = 明文，原样返回
@@ -243,7 +229,6 @@ func (c *Codec) OpenLegacy(stored string) (string, error) {
 }
 
 // IsEncrypted 报告一个已存储的值是否是本模块的密文。
-//
 // ★ 单调为真：密文解密后可能恰好以 `enc:v1:` 开头（极小概率），
 // 但那会导致重复解密失败而非静默错误，可接受。
 func IsEncrypted(stored string) bool {
@@ -253,14 +238,11 @@ func IsEncrypted(stored string) bool {
 // ---------------- 配置落盘编解码器 ----------------
 
 // 配置加密器现在归 `security.Runtime`：
-//
 //	security 模块装配 → rt.SetCodec(c) → ks.Security
 //	config 模块装配    → cfgReg.SetCodec(ks.Security.Codec())
-//
 // 与变量库（ks.Security.Store()）同源同生命周期，没有任何第二条通道。
 
 // NewConfigCodec 构造配置落盘用的编解码器（**不**注册任何全局状态）。
-//
 // 当前钥负责 Seal；旧钥仅参与 Open（E-1 平滑轮换）。
 // 调用方拿到实例后负责注入（见 Runtime.SetCodec）。
 func NewConfigCodec(masterKey []byte, oldKeys [][]byte) (*Codec, error) {
@@ -268,14 +250,12 @@ func NewConfigCodec(masterKey []byte, oldKeys [][]byte) (*Codec, error) {
 }
 
 // configCodecDomain 是配置落盘加密的域。
-//
 // ★ 必须与变量库的域（storeCodecDomain）不同 —— 见那边的说明。
 // 域在这里集中定义，避免"两处各写一个字符串"（拼错了不会报错，
 // 只会让两个域意外重合，而那是安全倒退）。
 const configCodecDomain = "config-at-rest"
 
 // NeedsRekey 报告该密文是否**不是**当前主密钥加的（即轮换后尚未重加密）。
-//
 // 用途：轮换后需要知道哪些 config 项要重写；只需先试当前钥能不能开。
 // 非密文（明文/旧数据）返回 false（那是 EncryptExistingSecrets 的事）。
 func (c *Codec) NeedsRekey(stored string) bool {
@@ -327,8 +307,6 @@ func (c *Codec) openWithSingleKey(key []byte, stored string) (string, error) {
 }
 
 // 它清的是包级单例。现在"关闭加密"通过不注入（或注入 nil）表达：
-//
 //	rt.SetCodec(nil)              → config.codecOf() == nil
 //	cfgReg.SetCodec(nil)
-//
 // 比"清空一个全局变量"更明确：状态属于对象，不属于进程。

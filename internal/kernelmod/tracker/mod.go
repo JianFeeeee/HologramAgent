@@ -1,5 +1,4 @@
 // Package tracker 是 tracker 模块：变更追踪（overlayfs）。
-//
 // 依赖 config + AgentWorkDir（后者由 Group 0 的 ensureDataDirs 产出）。
 package tracker
 

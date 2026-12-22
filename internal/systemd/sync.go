@@ -1,7 +1,5 @@
 // Package systemd 负责「数据库配置 ↔ systemd 单元」的**双向一致性**。
-//
 // ## 要解决的问题
-//
 // 内核有两处"数据目录"来源，且**不等价**：
 //
 //	-data <dir>                    ← systemd 单元，决定 ks.DataDir
@@ -10,12 +8,9 @@
 // 而 ks.DataDir（-data）管的是 memory/graph.db（数据最多的图记忆）与
 // 插件 SettingsAPI.DataDir()。⇒ **两者不一致时数据会分裂**：图记忆在 A、
 // 文本/知识/文档在 B，检索跨目录、备份会漏。
-//
 // 生产当前两者都是 /home/newqqagent，所以没暴露。但 WebUI / CLI 允许改
 // core.daemon.data_dir 而**没有任何提示** —— 用户改完重启就会发现数据"丢了"。
-//
 // ## 本包的职责
-//
 //  1. 检测不一致（Check）
 //  2. 生成**可以直接复制执行**的修复命令（SyncCommand）
 //
@@ -128,9 +123,7 @@ func parseDataFlagFromFile(path string) string {
 }
 
 // SyncCommand 生成**可直接复制执行**的修复命令。
-//
 // ## 为什么是一条内联 sed 而不是"请编辑文件"
-//
 // 所以这里把新值直接拼进命令：
 //
 //	sudo sed -i.bak 's|-data [^ ]*|-data /新路径|' /etc/systemd/system/homeagent.service

@@ -1384,9 +1384,9 @@ code {
   background: rgba(219, 54, 148, 0.18);
   color: #ff9ec6;
 }
-/* 工具卡内的活动指示：三点脉冲。
-   旧实现是 11px 的 border 转圈（.tc-spinner）—— 与上一条同样的问题，
-   且在 11px 尺寸下转圈糊成一团。改为 PiDeck 的 tool-activity-dot 三点。 */
+/*
+ * 工具卡内的活动指示：三点脉冲。
+ */
 /* ===== 工具调用组卡（参考 PiDeck 的 tool-group-card）=====
    一轮里多个工具调用折成一张卡：收起时只留「脉冲点 + 计数 + 状态摘要」，
    展开才逐个看细节。相比每工具一张卡，回复正文不会被推到很下面。 */
@@ -1585,21 +1585,15 @@ code {
     transform: none;
   }
 }
-/* ============================================================
-   加载 / 思考动画
-   ------------------------------------------------------------
-   设计参考 PiDeck（@deepseek-ai/dsh-web-frontend / mermaid bundle）：
-   它**不用边框旋转**，而是「等距三点 + 透明度递减 + 轻微上浮」，
-   静默、不抢视线，且在深浅色下都成立。
-
-   旧实现是 border + rotate 的经典 spinner（.loading / .loading-spinner /
-   .live-spinner），在消息气泡里尤其刺眼 —— 一个持续旋转的圆环
-   与「正在思考」的语义也不匹配（旋转暗示在加载某个确定的东西，
-   而思考本身没有进度）。
-
-   下面是等价改造，三处调用点（面板加载 / 列表加载 / 消息内思考）
-   统一到同一套视觉语言。
-   ============================================================ */
+/*
+ * 加载 / 思考动画
+ * 设计参考 PiDeck（@deepseek-ai/dsh-web-frontend / mermaid bundle）：
+ * 它**不用边框旋转**，而是「等距三点 + 透明度递减 + 轻微上浮」，
+ * 静默、不抢视线，且在深浅色下都成立。
+ *
+ * 下面是等价改造，三处调用点（面板加载 / 列表加载 / 消息内思考）
+ * 统一到同一套视觉语言。
+ */
 
 /* 三点渐次亮起（PiDeck: _dsh-state-dot-chase 的等价实现） */
 @keyframes haDots {
@@ -1668,7 +1662,6 @@ code {
   animation-delay: 0.3s;
 }
 
-/* 尺寸变体：替换旧的 .loading / .loading-spinner / .live-spinner */
 .ha-dots-sm > i {
   width: 3px;
   height: 3px;
@@ -1795,11 +1788,9 @@ code {
 #sm-container-chat canvas {
   display: block;
 }
-/* 旧类名保留为别名：已有 6+ 处调用点直接用 .loading / .loading-spinner。
-   把它们指到新的三点动画，而不是删掉后逐处改 HTML —— 后者容易漏。
-   （用 flex 布局装不出第三个点，::before/::after 只能造 2 个，
-     所以这三个点由 JS 插入；没插入时至少是个 2 点的退化态，
-     不会退化成旋转圈。） */
+/*
+ * 旧类名保留为别名：已有 6+ 处调用点直接用 .loading / .loading-spinner。
+ */
 .loading,
 .loading-spinner {
   display: inline-flex;
@@ -2474,10 +2465,9 @@ td .switch {
   margin-right: 4px;
 }
 
-/* ===== 运行态面板：阶段管道 + 中断队列（与 WebUI 总览同一套设计语言）=====
-   两块都统一成**等大表框**，与 KPI 卡同一种骨架。
-   此前桌面版总览只有四个数字卡：既看不到「这一轮走到哪一步」，
-   也看不到四级中断队列的积压。 */
+/*
+ * ===== 运行态面板：阶段管道 + 中断队列（与 WebUI 总览同一套设计语言）=====两块都统一成**等大表框**，与 KPI 卡同一种骨架。
+ */
 .stat-card .stat-sub {
   margin-top: 4px;
   font-size: 11px;

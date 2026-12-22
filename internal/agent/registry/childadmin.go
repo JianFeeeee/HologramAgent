@@ -1,16 +1,12 @@
 package registry
 
 // childadmin.go —— **admin_child 三件套**的工具表生成（镜像 outputch 的设计）。
-//
 // ## 与 outputch 的对应关系
-//
 //	output_send__{ch}        ↔  admin_child(type, action, meta, arg)
 //	output_send__{ch}_help   ↔  admin_child_help(type)
 //	output_list_channels     ↔  admin_child_list
-//
 // 三件的**来源**都是同一张表（outputch 那张是通道登记表，这里是类型注册表）。
 // 类型自己声明 Meta/Actions/Help；内核只做"把它们渲染成工具 schema"。
-//
 // ★ 为什么工具名只有三个而不是每个类型一个：类型是**运行期可增删**的
 //   （内置插件经 EventBus 注册/撤销），工具名固定才能让模型不必每次
 //   重新学一套工具表；type 走参数，与 outputch 用通道名做工具名相反 ——
@@ -23,7 +19,6 @@ import (
 )
 
 // ChildAdminTools 生成 admin_child 三件套的工具声明。
-//
 // ★ 返回**结构化** ToolDef 而不是 map：调用方要读 Side/Owner/Parallel 等
 //
 //	声明项，map 形态只能靠字符串键猜（且拼错不报错）。

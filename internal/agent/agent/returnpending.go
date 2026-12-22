@@ -1,34 +1,23 @@
 package agent
 
 // returnpending.go —— **任务退回**的基座原语。
-//
 // # 语义（一句话）
-//
 // **调度器取走事件 → 通过本接口退回。** 接口只负责**路由**，不负责取。
-//
 // 取走是类型内部的事（调度器归各类型），退回是跨实例的事（路由归内核）。
 // 混在一起就会让每个类型自己实现一套"丢给谁"的逻辑 —— 而那是同一件事。
-//
 // # 为什么基座需要它
-//
 // 退回本来散在各处：
-//
 //	mainagent/offload.go     父→子推（转投，也是一种退回）
 //	resident/resident.go     子→父退（AcquireResidual → 逐条归位通道）
 //	rtchild                  自己一套
 //	软重启 RecreateChild     丢弃（换了实现，任务没有意义）
-//
 // # 两个流向
-//
 //	① 退回到**某个通道**：逐条按任务自己的 OutputChannel 归位（不混存）
 //	② 退回到**某个 agent**：转投给另一个实例（保留原事件与 ResponseCh）
-//
 // ★ 只有主 agent 能退给 agent：它才是"父"（唯一能建子、唯一知道有谁可承受
 // 的实例）。子 agent 退给 agent 等于绕过父做调度，那不是它的权限。
 // 退给通道则任何实例都可以 —— 那是"还给用户"。
-//
 // # 丢弃不在这里
-//
 // 「drop」是**类型的高层语义**（软重启、父明确决定丢弃），由类型在拿到
 // 取走的事件后自己决定不调本接口。基座不为"丢弃"提供原语：丢弃一旦成为
 // 一个可选参数，就会有调用方顺手传它，而不可追溯的丢弃是本仓明令禁止的。
@@ -41,27 +30,22 @@ import (
 )
 
 // ReturnTarget 指定退回的流向。
-//
 // 二选一：Channel 或 AgentID。两者都空 ⇒ 按**逐条自身通道**归位（最常见）。
 type ReturnTarget struct {
 	// Channel 是目标通道名。空 ⇒ 逐条按任务自己的 OutputChannel 归位。
-	//
 	// ★ 为什么默认是"逐条归位"而不是"统一塞一个通道"：一个实例可能同时
 	//   收 qq 和 webui 的消息，混存会导致接回 qq 的人拿到本该给 webui 的活。
 	Channel string
 
 	// AgentID 是转投目标实例。非空 ⇒ 退给那个 agent。
-	//
 	// 仅主 agent 可用（理由见文件头）。
 	AgentID string
 }
 
 // ReturnPending 把**已从调度器取走**的事件按 target 退回。
-//
 // 调用方（类型的 Admin / 收尾流程）负责先用自己调度器的取走原语把事件取出来；
 // 本函数只做路由。这样"取"留在类型内（它的队列语义只有它知道），
 // "退"收在基座（跨实例路由只有内核知道）。
-//
 // 返回实际路由成功数与给模型/调用方看的摘要。
 func (a *Agent) ReturnPending(events []*agentIO.InputEvent, target ReturnTarget) (int, string, error) {
 	if a == nil {
@@ -105,7 +89,6 @@ func (a *Agent) ReturnPending(events []*agentIO.InputEvent, target ReturnTarget)
 }
 
 // returnToChannels 把事件退回到通道（空 ⇒ 逐条按自身 OutputChannel 归位）。
-//
 // 通道已不存在的条目必须：① 留痕 ② 给同步调用方终态。
 // 只丢不留痕是禁止的（"这条消息为什么没人回"永远查不出来）。
 func (a *Agent) returnToChannels(events []*agentIO.InputEvent, channel string) (int, string, error) {

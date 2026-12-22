@@ -1,7 +1,6 @@
 package mainagent
 
 // install.go —— 主 agent 私有服务面的**装配**（记忆整理 / 媒体 / 插件 / 人格）。
-//
 // ★ 这是主 agent 自己的装配，不是基座的：基座不认识"记忆整理面"是什么。
 
 import (
@@ -15,11 +14,9 @@ import (
 )
 
 // installState 装入主 agent 的专属服务面（记忆/媒体/插件/人格）。
-//
 // ★ 这是**主 agent 的**装配（记忆整理/媒体/插件/预算统计/设备）。
 // 驻留子、rtchild、工作式子不调它 ⇒ 它们连一个用不到的句柄都不持有。
 // installState 装入主 agent 的专属服务面。
-//
 // ★ 这些服务（图记忆 / 冷文档 / 文本记忆 / 变更追踪 / 多模态）
 //
 //	**是主 agent 自己的实现**，由 `services.Install` 自己创建并持有，
@@ -30,10 +27,8 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	}
 	st := m.st
 	// ★ 服务来源有两条，**显式给的优先**：
-	//
 	//	① cfg 里给了（探针/独立工具显式注入，测试就是这么用的）
 	//	② 没给 ⇒ 由本类型自己装配（`services.Install`，生产路径）
-	//
 	// 迁移前这些全由内核装配点填进 cfg；现在生产路径由主 agent 自己装。
 	setIfNil := func(dst *any, src any) {}
 	_ = setIfNil
@@ -43,10 +38,8 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	// 是因为记忆面（索引器 / 文档库 / 跨模态召回）要传给自己的实现。
 	st.sem = m.a
 	// ★ 服务来源有两条：
-	//
 	//	① 显式注入：探针 / 独立工具 / 判定标准用 `InjectServices(...)` 挂上来
 	//	② 生产：由本类型自己装配（`services.Install`）
-	//
 	// 迁移前两者都走 AgentConfig 字段，于是"记忆子系统"又出现在基座
 	// 的构造参数里（docs §2 结论 4 禁止）。现在只有这条 if 在分叉。
 	if st.injected {
@@ -86,7 +79,6 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	//   ctx         L1 事件裁剪/页剔除/冷召回估算的余弦
 	//   indexer     场景召回的相关性排序（缺它退回"时间倒序"，rt 标签霸榜）
 	//   coldcontext  L2 文档检索 + 跨模态视觉路（缺它整条视觉路死）
-	//
 	// ★ 必须用**基座 syscall**而不是直接拿空间对象（docs §1 结论 5）：
 	// 类型不持内核对象。所以这里传的是包一层 syscall 的适配器。
 	if m.a.DenseFingerprint() != "" && st.indexer != nil {
@@ -103,7 +95,6 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	// ★ 人格是**配置项**（`core.agent.personal_prompt`），由基座的配置读面
 	//   `a.Cfg()` 提供 —— 与 DistillInterval / MaxContextSize 等其他配置项
 	//   完全同一形态。
-	//
 	//   人格文件 `<DataDir>/personal/personal.md` 优先于配置项（现场改文件
 	//   立刻生效，运维实际用法）。两者都没有 ⇒ 无人格段。
 	st.personality = loadPersonality(m.a.Cfg(), m.a.DataDir())
@@ -122,11 +113,9 @@ func installState(m *Module, cfg agent.AgentConfig) {
 }
 
 // InjectServices 显式注入主 agent 的私有服务句柄（探针 / 独立工具 / 判定标准用）。
-//
 // ★ 生产路径**不走这里**：生产由 `services.Install` 自己装配（见 installState）。
 // 这个方法存在的原因是判定标准要能只换掉一个依赖（例如注入一个 TF-IDF 回退的
 // coldcontext 来钉住归档语义），而不必跑整套装配。
-//
 // ★ 为什么不是 AgentConfig 字段（docs §2 结论 4）：`AgentConfig` 是配置项
 // 透传，记忆子系统是**主 agent 的私有实现**，不是设施句柄也不是配置。
 func (m *Module) InjectServices(mem *mainmem.GraphDB, indexer kernelapi.MemoryIndexer,

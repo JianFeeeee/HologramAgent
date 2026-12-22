@@ -99,7 +99,6 @@ async function discoverGateway(portalUrl: string, apiKey: string): Promise<strin
       return '';
     }
     // 优先**门户同源形态**（url_portal：同一 host、同一端口）。
-    //
     // 原因：子域形态 devices.<基域名> 依赖 DNS 解析，而 *.localhost 只有
     // 浏览器内置该特例（RFC 6761）—— 应用内 HTTP/WS 客户端走系统解析器，
     // 通常解析不到。门户同源形态无任何 DNS 依赖，永远可解析。

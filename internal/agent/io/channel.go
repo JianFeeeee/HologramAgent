@@ -14,7 +14,6 @@ import (
 )
 
 // ErrToolNotFound 表示「工具不存在」（未注册 / 所属插件已卸载或崩溃）。
-//
 // 存在的理由：工具是**动态注册**的（buildToolDefs 每轮重建、plgreload 即时生效、插件崩溃后被摘除），因此「不存在」是运行期常态而非异常。
 var ErrToolNotFound = errors.New("工具不存在或未注册")
 
@@ -47,14 +46,12 @@ const (
 	CapAudio                                   // 音频
 	CapStructured                              // 结构化数据（JSON/卡片）
 	// CapRT 表示该通道**能承载 rt 流**（实时通话）。
-	//
 	// ★ 这是**通道**侧的声明，与 agent 是否为 rtchild 是两件事
 	//   。rt 通道的划拨校验要两侧都满足：
 	//     · 通道声明自己能承载 rt 流（本能力位）
 	//     · 目标 agent 是 rtchild（AgentConfig.IsRealtime）
 	//   校验落点是 AssignRealtime，而不是普通 Assign —— 计划原文：
 	//   「标签不是准入门槛：不带 rt 标签的普通通道同样可以划给 rt agent」。
-	//
 	// ★ 它**不**表示"内核要产出音频"。outputch(rt) 只产出**文本**，
 	//   怎么展示（含 TTS）是插件的活。
 	CapRT
@@ -65,7 +62,6 @@ func (c OutputCapability) Supports(cap OutputCapability) bool {
 }
 
 // capabilityByName 是**能力名 ↔ 位**的唯一映射表。
-//
 // ★ 名字是插件侧的中立词（sdk 声明的 `Capabilities`），位是内核侧类型；
 //
 //	这张表是两者之间唯一的一次转换。加第三种能力只加一行常量 + 一行表项。
@@ -141,7 +137,6 @@ type ToolDef struct {
 	ParallelSafe bool `json:"parallel_safe,omitempty"`
 	// Serial 与 SDK 的 ToolDef.Serial 同义：声明此设备工具**必须**串行。
 	// 判定标准优先级高于 ParallelSafe（显式声明不允许被任何默认值覆盖）。
-	//
 	// 对设备工具尤其重要：设备侧（C 实现）工具的并发安全性内核无从审核，
 	// "没声明"可能只是因为那套接口里压根没这个字段 —— 显式给出
 	// Serial:true 是设备作者唯一能表达"这里有隐含顺序约束"的途径。
@@ -180,16 +175,13 @@ type IOManager struct {
 	// 派生、按 `allowedOutputs` 算定。那个面上有的才是它真能用的。
 
 	// priorityClamp 是**注入侧的授权夹取**（由装配点注入安全闸门）。
-	//
 	// ★ 为什么在 io 而不是 agent 的投递路径：夹取是"外部来源有没有 L4 这个
 	//   能力"的**授权**判定。放在投递路径上会变成"每个类型各夹一次"，
 	//   漏一处就是提权面；而所有注入都必经这里。
-	//
 	// nil ⇒ 不夹取（单测/独立工具；生产装配期由 kernelmod/agent 注入）。
 	priorityClamp func(declared, source string) string
 
 	// inputRouter 决定一条输入是否被"别的 agent"接管（返回 true = 已接管）。
-	//
 	// 为什么放在 io：inputch 是**最基本的输入路由单位**，而**路由发生在进内核之前**
 	// （docs/zh/resident-subagent-design.md §4.1）。插件注入输入的收口就在这里，
 	// 所以路由必须在这里生效 —— inputch 划给某个 agent 后，输入**只流向那个 agent**，
@@ -201,7 +193,6 @@ type IOManager struct {
 	// 用 interface{}[] 避免 import api.ContentBlock 导致的循环依赖。
 	toolBlocksMu sync.Mutex
 	// toolPendingBlocks 按 **call_id** 归档多模态块。
-	//
 	// 为何不用单槽：并行执行下（同批多个 tool_call 同时跑），单槽会让
 	// 后执行的 ConsumeToolBlocks 抢走前一个工具注入的媒体 ⇒ 挂到错误的
 	// tool 消息上。task.go 里"媒体必须紧跟自己的 toolMsg"那条结论
@@ -262,7 +253,6 @@ func (m *IOManager) DeliverRouted(evt *InputEvent) {
 }
 
 // pushLocal 把所有输入放进**同一个通道**。
-//
 // 现在只有一条入口，`priority` 标签随事件走，由**接收方**的投递口自己分拣。
 func (m *IOManager) pushLocal(evt *InputEvent) {
 	m.inputCh <- evt
@@ -282,14 +272,11 @@ func (m *IOManager) UnregisterDevice(name string) {
 }
 
 // ★ 设备/通道变更**不发事件**。
-//
 // 三个理由：
-//
 //	① io 是**叶子包**：让它持总线或"发布面"，等于把事件机制拉进依赖闭包
 //	② "登记表变了要通知谁"是**装配层**的知识，不是登记表的
 //	③ **不需要**：`IOView()` 每次查询现算（只持 real 指针，无快照），
 //	   所以设备/通道的增删**立刻**反映 —— 没有"视图过期"这件事需要通知
-//
 // 与 plghost 的 `EventPluginsChanged` 的根本区别：插件视图有集合运算要重算，
 // IO 视图没有。照抄那边的通知机制是错的。
 
@@ -412,15 +399,12 @@ func (m *IOManager) InjectInputSyncTo(source, outputChannel, eventType string, p
 }
 
 // InjectOptions 声明一次注入在记忆层与上下文层的表现。
-//
 // 零值 = 记入记忆 + 不裁剪上下文，与历史的三参数注入方法完全一致。
 type InjectOptions = pubsdk.InjectOptions
 
 // applyInjectOpts 把注入标志位写进事件 payload。
-//
 // 只在非零时写：零值与旧 payload 逐字节一致，事件订阅方与旧内核
 // （不认识这些键）都不会受影响。
-//
 // 为什么不把标志位当独立参数传到底：eventloop 与各注入路径都按 payload 取字段
 // （no_memory 本来就是这么走的），payload 是这里唯一已有的携带面。
 func applyInjectOpts(payload map[string]interface{}, opts InjectOptions) {
@@ -454,12 +438,10 @@ func applyInjectOpts(payload map[string]interface{}, opts InjectOptions) {
 		payload["turn_hint"] = opts.TurnHint
 	}
 	// ★ 合并插件的 payload 扩展，但**不允许覆盖内核保留键**。
-	//
 	// 为什么必须拦：这些键是内核语义（`content` 是正文、`context_policy`
 	// 决定裁剪、`priority` 决定抢占级别…）。允许插件覆盖意味着
 	// 一个插件能伪造“这条注入不记记忆”或“这条要立即打断”——
 	// 那是权限提升，不是便利。
-	//
 	// 拦的方式是**跳过**而不是拒绝整次注入：插件可能只想带一个业务字段，
 	// 因顺手多写了一个保留键就让整条注入失败，代价太大。静默跳过 + 不报错
 	// 会不会让调试变难？会在内核日志里看到，因为这是“插件想改内核语义”，
@@ -499,7 +481,6 @@ var reservedPayloadKeys = map[string]bool{
 }
 
 // IsReservedPayloadKey 报告 k 是否为内核语义键。
-//
 // 导出给 core 用：emitResponse 把 payload 透传到 stageCtx.Extra 时，
 // 也要用**同一份**保留字清单——否则两处清单会漂移，
 // 一边拦一边放，等于没拦。
@@ -527,7 +508,6 @@ func (m *IOManager) InjectInterruptOpts(source, channel string, payload map[stri
 }
 
 // clampInterruptPriority 在**注入时刻**把声明的级别夹到允许范围。
-//
 // ★ 失败方向是收紧：夹取函数缺失时**不夹**（单测/独立工具无闸门），
 //
 //	但生产装配必然注入它 —— 与"安全模块未加载 ⇒ 恒放行"同一口径。
@@ -603,7 +583,6 @@ func (m *IOManager) InjectInterruptText(source, channel, text string) {
 }
 
 // InjectInterruptTextOpts 注入中断文本，并声明本次注入的记忆/裁剪行为。
-//
 // 中断也允许声明 ContextPolicyPrune：中断同样携带内容进入上下文。
 func (m *IOManager) InjectInterruptTextOpts(source, channel, text string, opts InjectOptions) {
 	m.InjectInterruptOpts(source, channel, map[string]interface{}{
@@ -707,9 +686,7 @@ func (m *IOManager) PendingInputs() int {
 }
 
 // RegisterInputChannel 注册一个 inputch。
-//
 // ★ **不带插件归属**：IOManager 只存通道本身，
-//
 // "这条通道是哪个插件注册的"是 plghost 的事实（`pluginChannels`）。
 func (m *IOManager) RegisterInputChannel(name string, def ChannelDef) error {
 	return m.channelReg.Register(InputChannel{Name: name, Def: def})
@@ -747,7 +724,6 @@ func (m *IOManager) AssignInputChannel(name, agentID string, capacity int) error
 
 // 它让子实例与父**共用同一份**入站通道登记表 ⇒ 子看得见所有通道，
 // "Owner 归属"这套隔离形同虚设。
-//
 // 现在每个 IOManager 自带一份私有登记表；跨实例看通道只经虚拟设备面。
 
 func (m *IOManager) ChannelRegistry() *ChannelRegistry { return m.channelReg }
@@ -796,7 +772,6 @@ func (m *IOManager) GetAllTools() []ToolDef {
 }
 
 // DeviceOfTool 返回提供该工具的**设备/输出通道名**（设备类工具才有）。
-//
 // 用途：设备类工具（device_ctl_*/screensee/computeruse/...）需要按"目标设备"
 // 做授权判断，调用方得先知道这个工具属于哪个设备通道。
 func (m *IOManager) DeviceOfTool(name string) (string, bool) {
@@ -818,7 +793,6 @@ func (m *IOManager) ExecuteTool(name string, args map[string]interface{}) (ret i
 }
 
 // ExecuteToolCtx 执行设备工具，并把 ctx 传给设备。
-//
 // ctx 同样不进 Device.Execute 的签名（那是插件作者的契约），而是**旁路**
 // 放进 args（键与 core.executeCtxArgKey 一致）。内置插件若要消费它，
 // 在自己的 handler 里取一次即可；不取就与今天完全一致。
@@ -907,7 +881,6 @@ func (m *IOManager) GetChannelCapabilities(channel string) OutputCapability {
 // SetToolBlocks 插件工具调用时注入多模态内容块（image_url/audio_url 等），
 // 下一条 tool message 追加这些块到 content 数组（OpenAI 多模态格式）。
 // SetToolBlocks 写入**当前调用**的多模态块（无 call_id 语境时的兼容入口）。
-//
 // ⚠️ 兼容语义：多模态插件（multimodal/plugin.go:136,246,320）调的是
 // **无参** SetToolBlocks —— 那时内核还拿不到"当前是哪个 call"。
 // 并行化后这条路径**不可靠**（无法区分同批多个工具），因此新增
@@ -933,10 +906,8 @@ func (m *IOManager) ConsumeToolBlocks() []interface{} {
 }
 
 // ConsumeToolBlocksFor 取走并清空**指定 call** 的块。
-//
 // 取走即消费（第二次返回空）：块被 ConsumeToolBlocksFor 拿走或
 // ClearToolBlocks 清理后不再返回。
-//
 // ⚠️ 未知 callID 返回空且**不影响他人**的块 —— 这一点是并行下的关键：
 // 若这里误取走别人的块，媒体会挂到错误的 tool 消息上。
 func (m *IOManager) ConsumeToolBlocksFor(callID string) []interface{} {
@@ -955,13 +926,11 @@ func (m *IOManager) ClearToolBlocks(callID string) {
 }
 
 // execCtxArgKey 是内核内部传递执行上下文的旁路键。
-//
 // ⚠️ 必须与 core.executeCtxArgKey 逐字一致（理由见 proc/execctx.go：
 // 复制常量是为了避免 core ↔ io 的导入环，不一致的表现只是"取消不生效"）。
 const execCtxArgKey = "\x00kernel.execute_ctx\x00"
 
 // bindExecCtx 把 ctx 放到 args 里随调用下传。
-//
 // 为什么不改 Device.Execute 签名：那会让全部内置插件跟着改（同一个理由
 // 见 StageHost.ExecuteToolCtx 的注释）。旁路键对不消费它的插件完全不可见——
 // 但**必须**在真正下发给插件前剥掉，否则严格校验参数的插件会报未知参数。
@@ -982,7 +951,6 @@ func bindExecCtx(ctx context.Context, args map[string]interface{}) map[string]in
 }
 
 // KernelAgentID 是内核内部虚拟 agent（agent0）的 id —— 编号全 0。
-//
 // ★ 它的职责：持有**全部未分配/悬空通道**。
 //
 //	彻底虚拟化后，根 agent 只看得到挂给它的通道；而"有哪些通道还没分配"
@@ -991,7 +959,6 @@ func bindExecCtx(ctx context.Context, args map[string]interface{}) map[string]in
 const KernelAgentID = "00000000"
 
 // ChannelConsolidation 是「记忆整理」这类**自输入**的通道名。
-//
 // ★ 为什么归 io：它是**通道名**（IO 契约的一部分），不是某个类型的私有值。
 //
 //	状态机、子 agent 实现、事件循环三条线都要判它。
@@ -1001,15 +968,12 @@ const ChannelConsolidation = "_consolidation_"
 const PayloadKeyPriority = "priority"
 
 // ───────────────────────── 标记（payload 键）契约 ─────────────────────────
-//
 // ★ 这些是**内核与注入方之间的契约**：键叫什么、取什么值由内核定义，
 //   **怎么解释归类型**（docs §7）。同一个 priority="L4"：
-//
 //	主 agent  抢占：取消当前 LLM + 现场入栈
 //	驻留子    高优先级入队（不挂起）
 //	rt        任何输入都覆盖当前轮（它没有"级别"概念）
 //	插件类型  插件自己的 Loop 定义
-//
 // 所以本文件只提供**取值原语**，不提供任何级别映射或中断判定。
 
 // Marks 是输入事件 payload 的标记视图（本类型只读）。
@@ -1033,7 +997,6 @@ func (m Marks) Flag(key string) bool {
 }
 
 // Priority 返回**已授权**的优先级原始字符串（"L1".."L4"，空 = 非中断）。
-//
 // ★ 只有取值，没有映射：把 "L4" 翻成"第几级中断"是类型自己的策略。
 //
 //	L4→L3 的夹取发生在注入时刻（安全闸门），到这里字符串已经可信。
@@ -1046,7 +1009,6 @@ func (m Marks) Priority() string {
 }
 
 // IsInterrupt 报告这条输入是否**声明了自己是中断**。
-//
 // ★ 这是"是否为中断"这个**事实**（注入方声明的），不是"该怎么处理"。
 func (m Marks) IsInterrupt() bool {
 	if m == nil {
@@ -1060,19 +1022,14 @@ func (m Marks) IsInterrupt() bool {
 
 // StartOutputDispatch 启动**输出通道分发器**：把 `outputCh` 上的每条事件
 // 送到 `OutputChannel` 指向的 device handler。
-//
 // ## 为什么它必须存在
-//
 // `EmitOutputTo` 只是把事件塞进 `outputCh`。这条链路上**没有人消费** ——
 // 于是 docs §9.2「输出通道调用本身就是流式载体」这句话在实践中不成立：
 // 事件进队列后原地蒸发，插件的通道 handler 一次都不被调。
-//
 // ## 为什么在 io 层而不是 kernelloop
-//
 // 分发是"IO 面的实现"，不是"推动机制"：它读的是本 IOManager 自己的
 // device 表与自己的队列。`kernelloop.StartOutputConsumer` 只是**载体**
 // （随循环生命周期、可秀回收），语义仍在这里。
-//
 // idempotent：重复启动只起一个 goroutine。
 func (m *IOManager) StartOutputDispatch(stop <-chan struct{}) {
 	if m == nil {
@@ -1096,7 +1053,6 @@ func (m *IOManager) StartOutputDispatch(stop <-chan struct{}) {
 }
 
 // dispatchOutput 把一条输出事件交给对应通道的 handler。
-//
 // ★ 找不到通道 ⇒ 响亮记日志，**不静默丢**：那通常意味着插件没注册
 // (RegisterOutputChannel 失败) 或通道名拼错，静默丢弃会让"agent 说了话
 // 但用户看不到"变成一个无从排查的现象。

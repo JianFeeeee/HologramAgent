@@ -63,7 +63,6 @@ export function pluginRowSubtitle(plugin: PluginRow): string {
   return parts.join(' · ');
 }
 
-/** 详情页状态行：状态 + 内置/外部 + 已废弃 + 工具数（顺序与原实现一致） */
 export function pluginDetailStatusLine(row: PluginRow, deprecated: boolean): string {
   const parts: string[] = [];
   parts.push(pluginStatusText(row));

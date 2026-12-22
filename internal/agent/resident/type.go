@@ -1,18 +1,13 @@
 package resident
 
 // resident_type.go —— **驻留子类型**的注册项（Descriptor）。
-//
 // ## ★ 归属说明（不要被文件位置误导）
-//
 // 这个文件是**驻留子类型模块的一部分**，只是暂时还在基座包里 ——
 // 因为 `residentChild` / `SpawnResident` 等实现也还在基座包（拆包未完成）。
 // 它们会**一起**搬到 `internal/agent/resident`，本文件一行都不必改语义。
-//
 // 所以这里出现"驻留子怎么创建、能做哪些动作"是**对的**：
 // 那是类型知识，不是基座知识。基座只通过 registry 查表调用它。
-//
 // ## 注册的时机
-//
 // `init()` —— 与"类型先注册、只能经 Instantiate 产生实例"同一纪律
 // （见 types.go）。内置插件经 EventBus 注册的路径走 registry.Register，
 // 与这里**同一张表**。
@@ -85,7 +80,6 @@ func residentDescriptor() registry.Descriptor {
 			}
 			installResidentHooks(a)
 			// ★ 上下文实现在这里装配（**与主 agent 同一路口**）。
-			//
 			// 上下文是"跑起来就需要的东西"，不是"恢复时才需要的东西"：
 			// 归属 Initialize（装配期），恢复只负责往里灌历史。
 			Wrap(a).OpenContext()
@@ -112,7 +106,6 @@ func residentDescriptor() registry.Descriptor {
 }
 
 // residentHelpText 是 `admin_child_help(type="resident")` 的正文。
-//
 // ★ 技术细节收敛在这里（与 outputch 的 `_help` 同一纪律）：主工具描述里
 // 只留一句话，参数语义与注意事项全部放这里 + skill。
 func residentHelpText() string {
@@ -146,7 +139,6 @@ func residentHelpText() string {
 const kindResident = "resident"
 
 // ── 类型实现：create / 独有动作 ──
-//
 // ★ 这两个函数是**驻留子类型**的实现（不是基座知识）。它们用 arg map 而不是
 //   ToolCall，因为注册面的入参已经是规范化的 map（kernel 已拆好参数）。
 
@@ -172,7 +164,6 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 	}
 	tempPath := filepath.Join(workDir, "graph.db")
 	// ★ 七档授权**一个解析点**（`registry.ParseGrantArg`）。
-	//
 	// 手抄键名的后果：`allowed_plugins` 这类后来才加的参数
 	// 没被任何创建路径读 ⇒ 父声明了、子完全不受限，而创建返回成功。
 	// 参数是模型给的，拼错不会报错，只会**静默不生效** —— 所以只许有一个
@@ -198,11 +189,8 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 		return "", err
 	}
 	// 记录创建参数（软重启与持久化共用）。
-	//
 	// ★ 用 EnsureInstanceManager（懒初始化）而不是 Instances（只读裸取）。
-	//
 	// 两者差一个 nil：`Instances()` 只返回"已装配的"那份。
-	//
 	// 记录创建参数是**创建动作的一部分**（软重启与持久化都靠它），
 	// 不能因为管理器此刻还没被挂上就静默丢掉。
 	if im := m.A.EnsureInstanceManager(); im != nil {
@@ -212,7 +200,6 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 }
 
 // residentAdmin 处理驻留子的动作（通用 destroy + 类型独有 compress/reclaim/table）。
-//
 // ★ `destroy` 落在这里而不是内核：残余怎么处置（keep/stash/drop）、
 //
 //	通道怎么交代 —— 全是**驻留子的语义**。内核只按 type 查表调用。
@@ -315,9 +302,7 @@ func splitComma(s string) []string {
 }
 
 // installResidentHooks 注册**驻留子自己**的七公共面槽位。
-//
 // ## 为什么这必须是驻留子的职责
-//
 // 基座不假设任何 loop 样式、不假设任何裁剪策略。驻留子的语义是
 //
 //	整窗上下文   —— 传统上下文只受"模型能收多少"这个**硬上限**约束；
@@ -338,10 +323,8 @@ func installResidentHooks(a *agent.Agent) {
 		h.ContextBudget = func(_ *agent.Agent, b kit.TokenBudget) int { return b.MaxContext }
 	}
 	// ★ 驻留子的 OverflowHandler = **自己算水位 → 上报父**（不急裁）。
-	//
 	// 整窗型不做相关性裁剪，撞窗口时交给父决定（压缩 / 回收 / 销毁）——
 	// 丢事件的决定权在父。
-	//
 	// ★ 水位怎么算、超了报给谁、只报一次的去重标记放哪 —— **全在这里**。
 	if h.OverflowHandler == nil {
 		h.OverflowHandler = func(x *agent.Agent, _ any, req agent.OverflowRequest) (bool, int) {
@@ -387,7 +370,6 @@ func installResidentHooks(a *agent.Agent) {
 }
 
 // residentContextFullText 是"子上下文已满"这条内核级中断的正文。
-//
 // ★ 正文由**类型自己**决定（基座不认识"驻留子的 contextfull"是什么）：
 //
 //	父看到的是"该决定压缩 / 回收 / 销毁"，而不是一段实现细节。
@@ -400,7 +382,6 @@ func residentContextFullText(id string) string {
 // 驱动是 `SchedulerLoop` → `executeNewTask` → `RunInputTask`。
 // 留着它的后果是记账静默消失：处理表恒 0 条，父永远读到「（尚无记录）」，
 // 而子其实处理完了（context.json 的 resp 有值）。
-//
 // 现在记账落在**真正被调用的那条路径**上（`driver.go` 的 `executeNewTask`）。
 // 判定标准因此不需要：没有第二个入口可以漏。
 

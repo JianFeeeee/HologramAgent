@@ -10,34 +10,25 @@ import (
 )
 
 // 场景式关联召回
-//
 // 词法与向量召回都建立在「字面/语义相似」上，而带**条件**的记忆天生不吃这一套：
-//
 //	QQ回复禁用Markdown格式 --规定--> 纯文本不用Markdown
 //	老大 --偏好--> QQ回复禁用Markdown格式
-//
 // 这些规则约束的是「回 QQ 消息这个场面」，而不是某个话题。
-//
 // 场景引用把「触发条件」变成一等索引：节点记住自己属于哪个场面，
 // 场面重现时按场景直接取回，与措辞无关。
-//
 // 场景键的形态是**分层字符串**，用 `/` 分隔，由宽到窄：
-//
 //	chan:qq                          通道级（在 QQ 上收发消息）
 //	chan:qq/peer:group_1027993713    再窄一层（具体群）
 //	tool:qq_get_message              工具级（取回消息正文这一步）
 //	chan:doc/src:qq                  文档归档的来源
-//
 // 召回按**前缀**匹配：当前场景 `chan:qq` 会取回它自己以及所有更窄的场景
 // （`chan:qq/...`）——越窄的场景越具体，不该被漏掉；反向不成立。
 
 // ★ 场景键的**构造规则就在这里**。
-//
 // 那个顶层叶子包的存在理由是「基座（distill / memorypass）也要用它，
 // 而基座不能 import 本包」。该理由已失效：`internal/memory` 不复存在，
 // 而 distill / memorypass **不是基座**，它们就在 `mainagent`（主 agent
 // 这一类型）内部。场景记忆是主 agent 自己的领域，规则不该住在顶层。
-//
 // 因此：规则即实现，不再有转发层；`ChannelScene` / `ToolScene` 是
 // 本包对外的场景键入口（测试与类型内部都用它）。
 // MaxKeyLen 是场景键的长度上限。
@@ -82,7 +73,6 @@ type SceneRecall struct {
 	Relations []Relation `json:"relations"`
 	Entities  []Entity   `json:"entities"`
 	// Blocks 是该场景下的一等记忆块（图/音/文）。
-	//
 	// 为什么场景要能取回块：块是流水线里最细的子项目，而「那场对话里发过来的
 	// 那张图」只记住名字是没用的——场面重现时要把块本身带回来。
 	Blocks []MemoryBlock `json:"blocks,omitempty"`
@@ -91,7 +81,6 @@ type SceneRecall struct {
 }
 
 // tagSceneTx 在事务内把「关系 + 实体」挂到场景上（幂等 upsert）。
-//
 // weight 取关系的置信度：场景内的记忆也要能排序，置信度是目前唯一现成的
 // 质量信号。重复写入同一节点只刷新 weight 与时间，不产生重复引用。
 func tagSceneTx(tx *sql.Tx, sceneKey string, relationID int64, entityIDs []int64, weight float64) error {
@@ -115,10 +104,8 @@ func tagSceneTx(tx *sql.Tx, sceneKey string, relationID int64, entityIDs []int64
 }
 
 // tagSceneRefTx 在事务内把一个节点挂到场景上（幂等 upsert）。
-//
 // kind ∈ relation | entity | block | document。textID 供非数值主键的节点使用
 // （块与文档的 id 是字符串），数值型节点传 0 并用 id。
-//
 // 为什么 weight 取 MAX 而不是覆盖：场景内的记忆也要能排序，置信度是目前唯一
 // 现成的质量信号；同一节点被低置信度的重复写入命中的，不该把它从场景前排挤下去。
 func tagSceneRefTx(tx *sql.Tx, sceneKey, kind string, id int64, textID string, weight float64) error {
@@ -191,7 +178,6 @@ func (g *GraphDB) TagScene(sceneKey string, relationIDs []int64) (int, error) {
 
 // TagSceneByEntityGlob 把「任一端实体名匹配 GLOB pattern」的活跃关系标进场景，
 // 返回标注的关系数。dryRun 时只统计。
-//
 // 这是**存量引导**用的窄口子：pattern 由调用方显式给出，不做任何自动猜测
 // ——猜错的代价是把无关记忆钉死在某个场景上，之后每次进入该场景都会被注入，
 // 比漏标更难发现。
@@ -204,10 +190,8 @@ func (g *GraphDB) TagSceneByEntityGlob(sceneKey, pattern string, dryRun bool) (i
 	defer g.mu.Unlock()
 
 	// ★★★ 改走块体系
-	//
 	// 块体系里的等价物：按**块文本**匹配找关系边的两端。
 	// 只取非 deleted 的关系边（与旧 WHERE r.status='active' 同义）。
-	//
 	// ★ 用 LIKE 而不是 GLOB：GLOB 模式串里 `*?[]` 都是元字符，
 	// 而 memgc --entity-glob 传的是**用户输入**，容易带出意外模式。
 	rows, err := g.db.Query(
@@ -269,11 +253,9 @@ func (g *GraphDB) TagSceneByEntityGlob(sceneKey, pattern string, dryRun bool) (i
 }
 
 // RecallByScene 按当前场景取回被钉在该场景上的记忆（前缀匹配，越窄越算命中）。
-//
 // 排序：weight（=写入时置信度）降序 → 关系时间降序。取回的是**关系全文**
 // （含 relation_type 与 JOIN 出的原句），不只是实体名——带条件的规则本体
 // 长在关系上，只给名字等于没召回。
-//
 // limit 同时约束关系数与实体数，避免一个场景把注入预算吃光。
 func (g *GraphDB) RecallByScene(scenes []string, limit int) (*SceneRecall, error) {
 	out := &SceneRecall{}
@@ -309,14 +291,11 @@ func (g *GraphDB) RecallByScene(scenes []string, limit int) (*SceneRecall, error
 	where := "(" + strings.Join(conds, " OR ") + ")"
 
 	// ★★★ 改走块体系
-	//
 	// 块体系里的等价物：
-	//
 	//	关系    → memory_block_edges（边自带 relation_type / confidence /
 	//	         session_id / turn_id / status / created_at）
 	//	两端名  → memory_blocks.text_content
 	//	原句    → 原句块 blk_src_<hash>，走 contains 边回溯
-	//
 	// ★ 原句不能丢：带条件的规则本体长在句子里，只给关系名等于没召回。
 	relQuery := `SELECT e.id, sb.id, tb.id, sb.text_content, tb.text_content,
 			e.edge_type, e.confidence, COALESCE(e.status, ''), e.session_id,
@@ -378,11 +357,9 @@ func (g *GraphDB) RecallByScene(scenes []string, limit int) (*SceneRecall, error
 	}
 
 	// ★★★ 改走块体系
-	//
 	// 块体系里两端块已在 rel.SourceBlockID / rel.TargetBlockID 上，
 	// 不必再查一次 —— 但排序口径要保持：weight 降序 → mention_count → id。
 	// 块没有 mention_count，用 created_at 兼之（语义近似：先出现的更稳定）。
-	//
 	// ★ 用 map 去重：两端块可能出现在多条关系的端点上，
 	//   而关系查询已按 limit 截断 —— 实体列表不应再套一次 limit 而漏掉
 	//   已召回关系的两端。
@@ -501,7 +478,6 @@ func (g *GraphDB) SceneStats() ([]SceneStat, error) {
 }
 
 // PurgeStaleSceneRefs 清理指向已不存在节点的场景引用，返回删除数。
-//
 // 节点被清理（PurgeNoise / PurgeOrphans / memory_delete_entity）时不会级联
 // 删 scene_refs（见建表注释），残留引用会让场景看起来很大却召回出空结果，
 // 也会让 SceneStats 说谎。这个函数把它们对齐。
@@ -513,9 +489,7 @@ func (g *GraphDB) PurgeStaleSceneRefs() (int, error) {
 
 func (g *GraphDB) purgeStaleSceneRefsLocked() (int, error) {
 	// ★★ kind='edge' 分支必须存在
-	//
 	// scene_refs 现在多了一种引用：指向 memory_block_edges.id（关系边）。
-	//
 	// ★ relation/entity 两个分支保留但已无数据来源
 	//   （07b8c23 把 718 条全迁到 block/edge），
 	//   它们现在是空转；等旧表删除时这两个分支也要删。
@@ -533,7 +507,6 @@ func (g *GraphDB) purgeStaleSceneRefsLocked() (int, error) {
 }
 
 // ScenesOfRelation 取回一条关系当前所属的全部场景键。
-//
 // 用途：memory_edit 是「删旧写新」——旧关系的 scene_refs 会随节点一起失效，
 // 新关系若不重新挂上场景，这条记忆就**静默地脱离场景**，此后场面重现也召不回。
 func (g *GraphDB) ScenesOfRelation(relationID int64) ([]string, error) {
@@ -559,7 +532,6 @@ func (g *GraphDB) ScenesOfRelation(relationID int64) ([]string, error) {
 }
 
 // TagSceneDocument 把 L3 文档节点挂到场景上（document 层与场景模型兼容）。
-//
 // 文档的「场景」不由存储字段决定，而由**来源**派生（chan:<source>）——存一份
 // 冗余的 Doc.Scene 会随来源改名而说谎，是同一事实的第二份真相。
 // 这里只登记「这份文档属于哪些场面」，供 scene 侧枚举与统计。
@@ -587,13 +559,10 @@ func (g *GraphDB) TagSceneDocument(sceneKey, docID string) error {
 // 场景去重（整备）：把「同一个场面的两个键」合成一个
 
 // DedupeScenes 合并归一化后同名的场景，返回合并组数。
-//
 // 两个节点互不可见：聚类只读 scene_features，所以 0-features 的那个永远不被看见；而 0-refs 的那个收不到任何写侧记忆。
-//
 // 合并口径：**只有归一化后完全同名才算重复**。相似但不同的场面
 // （chan:qq 与 chan:webui）绝不合并——去重不是"把像的一律合并"。
 // 场景之间的相似度判定是 EnterScene 的聚类职责，那是另一件事。
-//
 // 存活规则：保留 id 最小的那一行（先来者），其余并入它。
 // 强度相加、特征取并集（权重取大）、引用全部重定向。
 // 跨 origin 也合：现网存在 origin='emergent' 却长得像声明键的
@@ -714,7 +683,6 @@ func (g *GraphDB) DedupeScenes() (int, error) {
 }
 
 // globToLike 把 GLOB 模式转成 LIKE（只换通配符：* → %、? → _）。
-//
 // ★ 代价：LIKE 不支持 `[...]` 字符类（GLOB 支持）。
 //
 //	若调用方需要字符类，应改用显式的 name LIKE 参数，而不是走 glob。
@@ -723,12 +691,9 @@ func globToLike(pattern string) string {
 }
 
 // tagSceneTripleTx 在事务内把「两端块 + 关系边」挂到场景上。
-//
 // ★ 这是 tagSceneTx 的块版
-//
 // 旧 tagSceneTx 收 relationID + []entityID，写出 kind='relation'
 // 与 kind='entity' 的引用 —— 旧表退场后这两类引用全部悬空。
-//
 // 三条引用缺一不可：
 //
 //	block(两端)  场景召回时要能把关系还原成「谁 — 什么 — 谁」

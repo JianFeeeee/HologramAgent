@@ -21,12 +21,9 @@ type Manager struct {
 	done     chan struct{}
 
 	// wg 追踪 Start 里那个"跑一轮压缩 + 保留清理"的 goroutine。
-	//
 	// ## 为什么必须等它
-	//
 	// 那个 goroutine 不受 done 控制：Stop() 只关 done、不中断它。
 	// 于是`Stop()` 返回时压缩可能仍在写归档 —— 而调用方通常紧接着用**新的** Manager 接管同一目录（热重载、测试的两段式）。
-	//
 	// 判定标准本身只是在"压缩完成"这个前提下才成立，而 Stop 不保证那个前提。
 	wg sync.WaitGroup
 }
@@ -36,9 +33,7 @@ func NewManager(logDir string, cfg ConfigProvider) *Manager {
 }
 
 // 配置键：启动后立即补跑哪一层**压缩 + 保留清理**。
-//
 // ## 为什么需要它（不是测试专用开关）
-//
 // 三个循环的**首次 tick 是「下一个周一 01:00 / 下月 1 日 02:00 / 次年 1 月 1 日03:00」**，不是「从现在起 24 小时」。
 //
 //	weekly  首次 tick = 2h 后
@@ -46,9 +41,7 @@ func NewManager(logDir string, cfg ConfigProvider) *Manager {
 //
 // ⇒ 一个从旧数据目录接管的实例，最多要等半个月才第一次清理归档；
 // 磁盘紧张时那半个月正好是最需要的窗口。
-//
 // ## 为什么是「层级」而不是布尔
-//
 // 三层会**逐级收敛**（裸日志→week_→month_→year_）。全跑一轮会把任何足够老的
 // 日志一路塌到 `year_`，这对"补齐落后"是对的，但运维常常只想跑便宜的
 // weekly（把裸日志收进周归档）而不想触发整个级联。层级取值把选择交给运维。
@@ -60,27 +53,20 @@ func NewManager(logDir string, cfg ConfigProvider) *Manager {
 //	"all"          三层依次全跑
 //
 // ## `all` 的固有语义
-//
 // 三层是**逐级收敛**的：裸日志→`week_`→`month_`→`year_`。跑完 `all` 之后
 // 任何足够老的东西都塌进 `year_<年>.tar.gz`，于是按周/按月的保留粒度对它
 // 不再适用。这是级联的固有语义（不是 bug），但要知道后果再选它。
-//
 // 保留清理**不由本配置控制**：`Start` 总是先跑一次（见 Start 的注释）。
 const compressOnStartKey = "core.log.compress_on_start"
 
 func (m *Manager) Start(ctx context.Context) {
 	// 启动时**总是**跑一次保留清理（与 compress_on_start 无关）。
-	//
 	// ## 为什么不能只在压缩 tick 之后清理
-	//
 	// 三个循环的首次 tick 是「下一个周一 01:00 / 下月 1 日 02:00 / 次年 1 月 1 日03:00」，不是「从现在起 24 小时」。
-	//
 	//	weekly  首次 tick = 2h 后
 	//	monthly 首次 tick = **363h 后**（约 15 天）
-	//
 	// 而 `applyRetention` 只挂在压缩 tick 上 ⇒ 一个从旧数据目录接管的实例，
 	// 最坏要等半个月才第一次清理归档 —— 磁盘紧张时那半个月正好是最需要的窗口。
-	//
 	// 保留清理本身极便宜（列目录 + stat + 删除），且完全由 `core.log.retention`
 	// 决定行为：`forever` 什么都不删，`n_months` 只删按策略本就该删的。
 	// 所以「启动即跑一次」不改变语义，只是把第一次清理提前到启动。
@@ -106,7 +92,6 @@ func (m *Manager) Stop() {
 }
 
 // compressOnStart 按配置的层级补跑一轮压缩，随后执行保留清理。
-//
 // 幂等：压缩遇同名归档跳过、删除遇不存在忽略 —— 重复启动不会破坏任何东西。
 func (m *Manager) compressOnStart(level string) {
 	log.Printf("[log manager] compress_on_start=%s: running one immediate pass", level)
@@ -158,14 +143,11 @@ func (m *Manager) runLoop(ctx context.Context, name string, tickInterval time.Du
 }
 
 // applyRetention 执行一次归档清理。
-//
 // ## ★ 兜底值为什么必须是 n_months
-//
 // `core.log.retention` 是用 `regMeta` 登记的（只登记、不播种），而
 // `defDefault` 要求 `seeded[key]` 为真才回退 `ConfigDef.Default` ——
 // 所以 **GetString 返回的永远是这里传的兜底值**，registry 里写的
 // Default="n_months" 对实际行为没有任何作用。
-//
 // 现在兜底与 registry 的 Default 对齐（n_months / 3），两边由
 // `internal/kernelmod/security` 的同型判定标准哲学钉住：默认值只允许有一处事实来源。
 func (m *Manager) applyRetention() {

@@ -1,13 +1,9 @@
 // 静默启动的判据。
-//
 // ## 要判的是什么
-//
 // prefs.silentStart 曾是**死设置**：设置页有开关、gui-prefs.json 存了它、
 // 文案写着「启动时不显示主窗口，驻留托盘后台运行」，但主进程从来没读过它
 // —— whenReady 无条件 createWindow()，于是必然弹窗。
-//
 // 实测（本机，prefs.silentStart=true）：窗口标题 HologramAgent 照样出现。
-//
 // 本判据钉住三件事：
 //   1. whenReady 真的读 silentStart 并据此决定 show
 //   2. 静默时窗口**仍被创建**（不是"不建窗"）—— 否则渲染进程不启动，
@@ -15,7 +11,6 @@
 //      托盘菜单点了没反应，进程变成唤不起的僵尸
 //   3. loadGuiPrefs 去掉 UTF-8 BOM —— 否则 JSON.parse 抛错 → 返回默认
 //      prefs → 所有偏好静默失效（Windows 工具改过文件就会踩到）
-//
 // 运行：node silent-start.test.mjs
 
 import { readFileSync } from "node:fs";
@@ -76,12 +71,9 @@ check(
 );
 check(
   "非静默时经 ready-to-show 显示",
-  // ★ 2026-10-06：原来写死 `{0,120}` 字符窗口，被新增的**注释**挤爆而假红。
-  //
   // 实情：main.js 在 ready-to-show 与 show() 之间夹了 558 字符 —— 其中
   // 大部分是解释「为什么用 on 而非 once」的注释（7bd569ec 白屏修复）。
   // 实现是对的，判据的字节窗口太小。
-  //
   // ⇒ 判据该断的是**结构关系**（ready-to-show 处理器的回调里有 show()），
   //   不是两者相隔多少字符 —— 后者会随注释/排版无意义地红。
   //   去掉行注释后再量，且把窗口放到足够容纳该回调体。
@@ -115,11 +107,9 @@ check(
 );
 
 // ── 4) 偏好解析：**调接口**断言（不读源码）──────────────────────────
-//
 // 解析与归一化已抽到 `renderer/prefs-parse.js` 的 `parsePrefs(text)`。
 // 原判据正则匹配 `readFileSync(GUI_PREFS_FILE[...]replace(/^\uFEFF/`
 // —— 那只能证明"源码里出现过这个 replace"，不能证明 BOM 真的被处理掉。
-//
 // 现在喂真实字符串、断言产出的结构。
 {
   const P = loadPrefsParse();

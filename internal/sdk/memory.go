@@ -7,7 +7,6 @@ import (
 )
 
 // MemoryBlockView 是块的最小只读视图（供星图轮询端点）。
-//
 // ★ 不直接用 memory.MemoryBlock：那是内核内部类型，而本包是**插件边界**。
 type MemoryBlockView struct {
 	ID        string    `json:"id"`

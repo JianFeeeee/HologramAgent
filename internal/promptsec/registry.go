@@ -1,26 +1,18 @@
 package promptsec
 
 // 插件**声明式系统提示词段**：插件只声明内容，内核每轮重建时渲染。
-//
 // 于是"某个插件想告诉模型怎么用自己的工具"变成**插件自己声明的一段文本**：
-//
 //	skillmgr 声明 "skillmgr.skills" → 技能索引 + "调工具前先读同名 skill"
 //	qq       声明 "qq.identity"    → 身份绑定规则
 //	其他插件 声明 "<自己>.<段名>"  → 各自的说明
-//
 // 而内核只做两件事：**存**（按 section 覆盖）与**渲染**（每轮按 Order 拼进
 // system prompt）。内核不认识 skill、不认识 qq，也不判内容。
-//
 // ## 为什么必须由内核持有（不能是 Agent 字段）
-//
 // 教训：**能力归属内核，插件只声明**。放在 Registry 里，任何 agent
 // （含未来新类型）零改动自动可见；放在 Agent 字段里，每个构造点都是一根
 // 要记得接的线 —— 那正是"洋葱"退化成"莲藕"的形态。
-//
 // ## 幂等语义
-//
 // 同一 Section 重复声明 ⇒ **覆盖**，不是追加。
-//
 // 这条不是风格问题，是正确性问题：`stepPrepare` 在一次任务里可能被重入
 // （上下文裁剪后 `f.Step = StepPrepare`），而 system prompt 每轮重建。
 // 若声明是追加，索引会越堆越多，最终挤掉真正的对话历史。
@@ -36,7 +28,6 @@ import (
 // Section 是插件声明的一段系统提示词内容。
 
 // Registry 是**内核级**的声明表：一个进程一份，所有 agent 共享。
-//
 // ★ 并发：pluginmgr 在插件 Start 期间声明，agent 每轮渲染读取。
 // 读多写少，用 RWMutex；渲染时先拷贝快照再排序，不在持锁期做字符串拼接。
 type Registry struct {
@@ -50,7 +41,6 @@ func NewRegistry() *Registry {
 }
 
 // Declare 声明/更新一段。同 Section 覆盖（幂等）。
-//
 // 返回 error 的情形：
 //
 //	· 段名不符合 `<owner>.<名字>` 形式
@@ -91,7 +81,6 @@ func (r *Registry) Declare(s Section) error {
 }
 
 // Remove 撤销一段声明（等价于 Declare 传空 Content）。
-//
 // 单独提供是因为"撤销"在插件 Stop / 禁用时是常见动作，写成空串容易漏。
 func (r *Registry) Remove(section string) {
 	if r == nil {
@@ -103,7 +92,6 @@ func (r *Registry) Remove(section string) {
 }
 
 // RemoveOwner 撤销某插件的**全部**声明（插件停用/卸载时调用）。
-//
 // ★ 为什么必须有：插件停用后它的说明还在提示词里，模型会去调一个
 // 已不存在的工具 —— 这比"没有说明"更糟。单个 Remove 需要插件自己
 // 记住声明过哪些段，插件崩了就没机会记住。
@@ -121,7 +109,6 @@ func (r *Registry) RemoveOwner(owner string) {
 }
 
 // Snapshot 返回全部声明段的**副本**，按 Order 升序（同 Order 按 Section 字典序）。
-//
 // 与 Render 的分工：
 //
 //	Render   = 自己拼成最终文本（注册表独占的场景）
@@ -150,7 +137,6 @@ func (r *Registry) Snapshot() []Section {
 }
 
 // Render 渲染全部声明段，按 Order 升序（同 Order 按 Section 字典序）。
-//
 // 无声明时返回空串——调用点用 `if s != ""` 判断，不要自己判 nil。
 func (r *Registry) Render() string {
 	if r == nil {

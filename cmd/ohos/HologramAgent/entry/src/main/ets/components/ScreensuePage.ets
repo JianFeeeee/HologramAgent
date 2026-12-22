@@ -13,7 +13,7 @@ import { webview } from '@kit.ArkWeb';
  *
  * 内容可能是纯文本，也可能是 HTML（服务端两侧协议都允许，见 ScreensueHtml）。
  *
- * HTML 走 **Web 组件**（用户明确要求）：agent 推的常是完整文档 —— 带 <style>
+ * HTML 走 **Web 组件**：agent 推的常是完整文档 —— 带 <style>
  * CSS 动画、内联 <svg>、radial-gradient 背景。RichText 只认极小标签子集，
  * 对这些一律不渲染，实测只能看到满屏源码。
  *
@@ -175,7 +175,6 @@ struct ScreenWebView {
       .backgroundColor(Color.Transparent)
       // 控制器挂载完才 loadData：过早调用会抛 17100001（控制器未与组件关联）。
       .onControllerAttached(() => {
-        // 挂载完成才允许 loadData；此前的变更由 onDataChanged 记着，这里补一次。
         this.attached = true;
         this.load();
       })

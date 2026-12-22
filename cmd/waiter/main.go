@@ -199,7 +199,6 @@ func main() {
 			printlnC(colorYellow, fmt.Sprintf("device bridge: %v (continue without)", err))
 		} else {
 			// 命令白名单：waiter.yaml device_cmd_allowlist，留空用内置默认集。
-			//
 			// ★ 在 startDeviceBridge **之后**赋值：白名单只在收到命令时才用，
 			//   放在这里能保证它一定在第一帧命令到达前就绪。
 			if len(cfg.DeviceCmdAllowlist) > 0 {
@@ -222,7 +221,6 @@ func main() {
 	if oneShotMsg != "" {
 		// ★ -chat 是一次性问答，会立刻走到上面的 return 并触发
 		// defer stopDeviceBridge()，桥的生命周期只有几百毫秒。
-		//
 		// 等待 bind 确认（或短暂超时）再退出：既让登记完成，也不把一次性
 		// 命令拖长。bind 失败要明说，而不是静默丢掉设备。
 		waitDeviceBind(3 * time.Second)
@@ -490,7 +488,6 @@ func renderPlain(rl respLine, raw string) string {
 		return "[阶段] " + rl.Phase
 	case "system":
 		// 内核级状态（目前只有 plugin_crashed）。
-		//
 		// 为何要接：该事件一直在发，而 CLI 是唯一
 		// 完全接不到的客户端 —— 插件炸了终端里毫无提示，只能去翻 journal。
 		if rl.Event == "plugin_crashed" {
@@ -544,7 +541,6 @@ func printServerEventColored(rl respLine, raw string) {
 }
 
 // waitDeviceBind 等待服务端确认 bind（最多 timeout），返回是否确认。
-//
 // 用于一次性命令（-chat）：桥启动后立刻退出会让设备来不及登记。
 // 超时不报错（服务端可能只是慢），bind 明确被拒则打出来 —— 那通常意味着
 // 设备令牌不对或设备未授权，用户需要知道，而不是以为「桥起来了就好了」。

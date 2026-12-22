@@ -1,14 +1,11 @@
 package agent
 
 // adminchild.go —— `admin_child` 三件套的**执行侧**（内核统一入口）。
-//
 // ## 分工
-//
 //	工具表    registry.ToolDefs()      —— 从注册表生成（类型增删 ⇒ 工具表自动变）
 //	分发      registry.Dispatch()      —— 通用动作内核实现，类型独有动作转发
 //	执行      InstanceManager          —— 实例的创建/销毁/注入/重启
 //	本文件    这三者的**薄接线**：把 ToolCall 的参数拆出来交给 registry
-//
 // 本文件刻意不做业务判断：任何"某类型该怎么做"的知识都在类型自己的
 // Descriptor（Construct / Admin / Help）里。
 
@@ -32,7 +29,6 @@ func (a *Agent) ExecuteAdminChild(tc agentAPI.ToolCall) string {
 	action := strArg(tc, "action")
 
 	// ★ 顶层**只有四个参数**：type / action / meta / arg（文档 §7.1）。
-	//
 	// 现在：arg 是**唯一**的动作参数载体。顶层多写的键**不生效**（不静默兼容）——
 	// 那份执念交给 `admin_child_help` 去教模型。
 	arg := map[string]interface{}{}
@@ -78,7 +74,6 @@ func (a *Agent) ExecuteAdminChildList() string {
 }
 
 // strArg 取字符串参数（去空白）。
-//
 // ★ 本文件的本地小工具：`admin_child` 的参数本来就是平铺进 map 的，
 //
 //	与任何类型的 `strArg` 无关（那些在类型包里，各管自己的工具参数）。
@@ -91,7 +86,6 @@ func strArg(tc agentAPI.ToolCall, key string) string {
 }
 
 // topLevelExtraArgs 返回调用方写在顶层、但协议不接受的参数名。
-//
 // ★ 只报"明确不该在顶层"的键：模型偶尔会多写 description 之类的元信息，
 //
 //	那些也算违约（契约只有四个参数）。

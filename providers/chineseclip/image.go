@@ -6,14 +6,11 @@ import (
 	"image"
 
 	// 契约要求 provider 自行解码 Data，所以这里注册常见图像格式。
-	//
 	// ★ webp 必须注册：线上 551 个图像块里有 4 个是
 	// `image/webp`（由 see_image 抓取的第三方图片），它们**永远嵌不进去** ——
 	// 启动时向量迁移报「失败=4」，但错误被 continue 吞掉、没有任何日志，
 	// 只看到数字对不上。根因就是这里少了 webp 注册：
-	//
 	//     image.Decode(...) → "image: unknown format"
-	//
 	// Go 标准库不含 webp 解码器（那是 x/image 的子包），所以这是新增依赖的
 	// 唯一理由。x/image 是纯 Go、无 cgo，不改变二进制形态。
 	_ "golang.org/x/image/webp"
@@ -30,7 +27,6 @@ type plane struct {
 
 // preprocessImage 把原始图像字节变成 ONNX 需要的 NCHW 张量：
 // 缩放到 size×size（双三次，复刻 PIL 的系数）→ 归一化（x/255 - mean）/ std。
-//
 // 缩放在 RGB 三个通道上分别进行，与官方 ChineseCLIPFeatureExtractor 一致
 // （do_resize=true、do_center_crop=false、resample=BICUBIC、rescale 1/255）。
 func preprocessImage(data []byte, size int, mean, std []float64) ([]float32, error) {
@@ -71,7 +67,6 @@ func preprocessImage(data []byte, size int, mean, std []float64) ([]float32, err
 
 // resizeBicubic 复刻 PIL 的可分离双三次缩放（系数来自 PIL 的
 // precompute_coeffs + bicubic_filter，a=-0.5）。
-//
 // 为什么不引第三方 resize：本机 x/image 未进模块缓存，而它最新版还要求把整个
 // 工具链升到 Go 1.26；为一个缩放函数动工具链不划算。PIL 的算法只有几十行，
 // 照抄系数能保证与官方预处理足够接近（已用端到端 cos 验证）。

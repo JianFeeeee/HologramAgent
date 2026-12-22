@@ -1,34 +1,23 @@
 package agentcli
 
 // agentcli 的随包 SKILL 文档。
-//
 // ## 插件这边只做一件事：交出文档正文
-//
 // 写盘、幂等、事件通知、停用时清理——全部由内核统一处理
 // （internal/plugin/builtin_skill.go，挂载在 loadOne / StopPlugin / StopAll）。
-//
 // 这与 seq 的做法一致，理由见 seq/skill.go 的注释：skill 是插件能力的
 // 一部分，生命周期必须与插件同生共死。禁用插件后 skill 还留着，模型会
 // 看得到说明、点进去工具却不存在。
-//
 // ## 为什么 agentcli 必须有 skill
-//
 // 用户报告：agent 把 terminal_create 当成一次性命令执行器用。
-//
 // 日志实录：
-//
 //	terminal_create(command='cd /usr/lib/node_modules/@deepseek-ai && echo "=== 已安装的 dsh 包 ===" && ls -d */ | head -60 && …')
 //	→ read /dev/ptmx: input/output error
 //	→ 再开 term_7、term_8、term_9 …
-//
 // 成因有三层：
-//
 //	① cmd 插件 auto_start=false ⇒ 工具表里没有 cmd_run，需先 plugin_start cmd
 //	② terminal_create 的 command 参数描述写着"要执行的命令"，语义上像"跑一条命令"
 //	③ 没有一份文档说清"一次性命令该用 cmd_run、终端是给要持续输入的程序用的"
-//
 // ## description 的取值规则
-//
 // 内核的 extractDescription **跳过 frontmatter**，取正文第一个非空非标题
 // 段落。所以正文首段必须能独立看懂——它才是注入系统提示词的那一行。
 
@@ -42,7 +31,6 @@ func (p *Plugin) BuiltinSkills() map[string]string {
 }
 
 // agentcliSkillMarkdown 是 SKILL 正文。
-//
 // frontmatter 的 name 必须与 map 的键（也就是目录名）一致。
 const agentcliSkillMarkdown = `---
 name: agentcli-terminal

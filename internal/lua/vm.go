@@ -164,10 +164,8 @@ type VM struct {
 	pools map[string]*adapterPool
 
 	// adapterSync 决定盘上适配器与内置版不一致时怎么处理。
-	//
 	// "" / "off"（默认）：不覆盖，只告警。
 	// "auto"：备份为 <name>.lua.bak-<hash8> 后覆盖。
-	//
 	// ★ 为何默认 off：adapters/ 在**用户的数据目录**里，内核擅自改它比
 	// “落后一个版本”更糟；且“旧发行版残留”与“用户手工改过”在文件
 	// 内容上长得一模一样，无法自动区分。要长期定制就配 adapter_path。
@@ -179,7 +177,6 @@ func NewVM(dir string) *VM {
 }
 
 // SetAdapterSync 设置适配器同步策略（"off" / "auto"）。由模块层从配置注入。
-//
 // 未经注入时保持零值 = off（保守）。这条选择很重要：忘记注入时
 // 行为必须是“不动用户文件”，而不是“默默全量覆盖”。
 func (v *VM) SetAdapterSync(mode string) { v.adapterSync = strings.ToLower(strings.TrimSpace(mode)) }
@@ -614,7 +611,6 @@ func setupGlobals(L *lua.LState) {
 }
 
 // bundledAdapterNames 是内核内置的适配器清单。
-//
 // 单独提出来：writeBundledAdapters 与体检判定标准共用，避免两处各写一份而漏掉
 // 某个（漏掉的后果是该适配器永远不会被更新）。
 var bundledAdapterNames = []string{
@@ -637,14 +633,10 @@ var bundledAdapterNames = []string{
 //	无历史清单    ⇒ 不动，只补缺失的文件
 //
 // "上次内嵌的版本"记在 DataDir/adapters/.bundled（`<name>\t<sha256>`）。
-//
 // ⚠️ 代价：升级到本版本的**那一次**，已部署实例上的适配器不会更新
-//
 // （没有历史清单可比）。
 // 从第二次升级起自动生效。
-//
 // adapterVersion 从适配器源码里取 `adapter.version = "x"`（取不到返回 "?"）。
-//
 // 用途只有一个：让漂移告警能说清"盘上是哪一版、内置是哪一版"，
 // 而不是只让运维看两个 sha。判定标准不依赖它。
 func adapterVersion(src string) string {
@@ -728,7 +720,6 @@ func (v *VM) writeBundledAdapters() error {
 	}
 
 	// ★ off 模式的告警必须**可操作**。
-	//
 	// 所以告警要给出：数量、落后在哪个版本、以及一条能直接跑的命令。
 	if len(drifted) > 0 {
 		names := make([]string, 0, len(drifted))

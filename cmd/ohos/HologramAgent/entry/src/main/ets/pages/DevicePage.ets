@@ -177,8 +177,6 @@ export struct DevicePage {
 
         PageTopBar({ title: '设备' })
 
-        // 一级悬浮区：只留刷新（网关状态徽标按用户要求去掉，
-        // 状态已经在页面内的网关卡片里如实展示）
         NavFloatOverlay({ tab: 2 }) {
           NavFloatRow() {
             FloatIconButton({

@@ -9,9 +9,7 @@ import (
 )
 
 // pollEvtfd 等待 fd 可读，最多 timeoutMs 毫秒。超时返回 (false, nil)。
-//
 // 为什么不用 os.File.SetReadDeadline：eventfd/pipe 经 os.NewFile 包装后**不会**注册进 Go netpoller（os.NewFile 对非 open 得到的 fd 一律按非pollable 处理），Read 退化成阻塞 syscall，SetReadDeadline 返回错误且不生效。
-//
 // 用 poll(2) 显式加超时，消费循环才能周期性回到 stop 检查。
 func pollEvtfd(fd int, timeoutMs int) (bool, error) {
 	if fd < 0 {

@@ -29,13 +29,10 @@ const (
 )
 
 // ───────────────────── 受限事件总线（插件可见） ─────────────────────
-//
 // **本层只做适配，不做策略**：
-//
 //	internal/security    谁可以发/订阅什么事件（EventPolicy）+ 载荷过闸
 //	internal/sdk（本文件）  查策略 → 发/订 → 过闸 → 落到 *events.Bus
 //	sdk（公开）            只给接口与事件名
-//
 // 为什么策略必须住在 security：事件的边界就是**授权**。能发 skill_detected
 // 等于能驱动 skillmgr 接管；能发 update_request 等于能触发内核升级流程。
 // 这类判断与工具黑白名单是同一类，必须与它们同处一处，否则策略会有两份真相，
@@ -51,7 +48,6 @@ type eventsAPI struct {
 }
 
 // newEventsAPI 构造插件的受限事件面。
-//
 // ★ bus 为 nil 时返回**不可用实现**而不是 nil：
 // 返回 nil 会让 `s.Events().Publish(...)` 在未接总线的宿主里直接 panic
 // 插件不该为"宿主没接总线"写 nil 判断——那是一个该报错、而不是该崩溃的状态。
@@ -88,12 +84,9 @@ func (e *eventsAPI) EventPolicy() security.EventPolicy {
 }
 
 // Publish 以**本插件身份**发布事件。
-//
 // ## ★ 为什么必须走 PublishAs
-//
 // 后果是**同一条策略有两份实现**（本文件 + security.eventGuard），
 // 一旦口径漂移就会出现“总线放行、适配层拦截”或反之的分裂。
-//
 // 现在只保留一份：
 //
 //	e.bus.PublishAs(Publisher{Name: e.pluginName}, ...)

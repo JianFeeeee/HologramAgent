@@ -1,22 +1,15 @@
 package webui
 
 // 数据目录一致性端点。
-//
 // ## 为什么需要它
-//
 // 内核有**两处**数据目录来源，且不等价：
-//
 //	-data <dir>            ← systemd 单元，决定 ks.DataDir
 //	core.daemon.data_dir   ← 数据库，决定 ks.Cfg.Daemon.DataDir
-//
 // 不一致时数据会**分裂**：图记忆（memory/graph.db）在 -data 那个目录，
 // 而文本/知识/文档在 DB 那个目录 ⇒ 检索跨目录、备份会漏。
-//
 // 生产当前两者一致，所以从没暴露；但 WebUI 允许改 core.daemon.data_dir
 // 而**没有任何提示** —— 用户改完重启就会发现"数据丢了"。
-//
 // ## 只读 + 给命令，绝不自动改
-//
 // 本端点只返回诊断与**可直接粘贴执行的修复命令**（里面已内联 sed 替换）。
 // 不代用户改 systemd 单元：静默改单元比不提示更危险 —— 改错了服务起不来，
 // 而用户不知道是谁改的。修复必须由人执行。
@@ -28,7 +21,6 @@ import (
 )
 
 // kernelDataDir 返回**内核数据目录**（<data> 根，记忆库/文本/知识/文档都在它下面）。
-//
 // 为何不能用 SettingsAPI.DataDir()：那是**插件专属**目录
 // <data>/plugin_data/<name>（见 internal/sdk/settings_impl.go），只放插件自己
 // 的可写数据；而图记忆在 <data>/memory/graph.db、文本/知识/文档也在根下。
@@ -54,7 +46,6 @@ func (h *Handler) dataDirs() (runtimeDir, configDir string) {
 }
 
 // handleDataDirStatus 处理 GET /api/v1/system/data-dir
-//
 // 返回：
 //
 //	runtime_dir   当前进程实际用的（-data）

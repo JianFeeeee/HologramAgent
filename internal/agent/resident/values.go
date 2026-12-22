@@ -1,7 +1,6 @@
 package resident
 
 // values.go —— **驻留子自己的**值类型（create / info / 残余处置 / 通道处置）。
-//
 // ★ 为什么归本包（docs §0.3 隔离铁律）：这些只描述驻留子的创建参数与父对它的控制面决定，别的类型不需要它们。
 
 import (
@@ -75,5 +74,4 @@ const (
 )
 
 // OffloadOptions 是自动转投的判定与执行参数（主 agent 自己的决策参数）。
-//
 // 已归 mainagent（`mainagent/values.go`）。

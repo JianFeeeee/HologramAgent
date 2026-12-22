@@ -19,7 +19,6 @@ import (
 // eventLoop 已由 scheduler.go 的 schedulerLoop 取代（M2）。
 
 // InterceptLoop 是**无队列类型**（rt）的输入驱动：只处理"停止/打断"。
-//
 // ★ 这是类型能力，不是基座的：主 agent / 驻留子用 schedulerLoop 消费
 //
 //	同一个 channel（按 priority 分流），两条循环同时读会抢事件。
@@ -32,7 +31,6 @@ func (m *Module) InterceptLoop() {
 		}
 	}()
 	// ★ 本循环现在只服务**没有队列的类型**（rt：单槽覆盖，只处理"停止/打断"）。
-	//
 	// 主 agent / 驻留子有自己的 `schedulerLoop` 消费同一个 inputCh，
 	// 并在那里按 `priority` 标签分流（排队 vs 抢占）。两条循环同时读一个
 	// channel 会互相抢事件，所以**类型自己选**起哪一条 —— 这正是
@@ -61,7 +59,6 @@ func (m *Module) InterceptLoop() {
 }
 
 // handleInterruptEvent 是**类型侧**的中断处置（原 InterceptLoop 的函数体）。
-//
 // 它读标签决定级别、取消当前的 LLM/工具、把任务登记进中断队列。
 // 这些都是主 agent 的排队语义；rt 的"最新者胜"不经过这里（它走 rtSlot）。
 func (m *Module) handleInterruptEvent(evt *agentIO.InputEvent) {
@@ -73,11 +70,8 @@ func (m *Module) handleInterruptEvent(evt *agentIO.InputEvent) {
 	}
 	if stop {
 		// 停止：①立即结束当前 LLM 推理；②登记短路配额。
-		//
 		// 注意这里**只 arm、不 take**：takeStop 必须由 stepLLM 去消费，它才是决定“取消后不重跑”的那个人。
-		//
 		//	if n := armStop(); n > 0 || takeStop() { ... }
-		//
 		// 这个 `||` 在 queued=0 时会短路到 takeStop()，把标记先消费掉，于是 stepLLM 永远看不到它 → 取消后照样重跑一轮。
 		pending := 0
 		pending = m.a.PendingInputCount()
@@ -115,7 +109,6 @@ func (m *Module) handleInterruptEvent(evt *agentIO.InputEvent) {
 	// 决策交给调度器：requestPreempt 总会登记中断（进中断队列或 immediate，
 	// 因而不会丢），仅当它会真抢占时才告诉我“该取消可取消的步骤”。
 	// 本 goroutine 不碰任何帧——只写中断队列与让位信号。
-	//
 	// 级别由来源声明（InjectOptions.Priority → payload["priority"]）；
 	// 未声明一律 L1。L4（“立即打断”）只有内核级插件能声明，
 	// 外部插件即便报了 L4 也会被夹到 L3；内核自身另有 raiseKernelInterrupt。
@@ -126,7 +119,6 @@ func (m *Module) handleInterruptEvent(evt *agentIO.InputEvent) {
 }
 
 // RegisterToolCancel 登记一次工具调用的取消函数，返回注销用的句柄。
-//
 // ★ 取消栈是**内核设施**（抢占/停止要能从外面取消在跑的工具），
 //
 //	所以它住在基座；类型只是登记与注销。
@@ -138,14 +130,12 @@ func (m *Module) RegisterToolCancel(cancel context.CancelFunc) uint64 {
 func (m *Module) UnregisterToolCancel(id uint64) { m.a.UnregisterToolCancel(id) }
 
 // cancelRunningTools 取消当前所有在跑的工具调用。
-//
 // 为何存在：`cancelCurrentLLM` 停不了工具。
 func (m *Module) cancelRunningTools() { m.a.CancelRunningTools() }
 
 // agentIO.ChannelConsolidation 标记记忆整理类自输入：无记忆路径处理，不写入对话上下文、不向任何输出通道 emit 响应。
 
 // SelfKindAir 是"空中断"这个标签（**只有标签，没有语义解释**）。
-//
 // 谁投它、投了之后做什么，全在类型侧（见 mainagent 的 airinterrupt.go）。
 const SelfKindAir = "air"
 
@@ -190,7 +180,6 @@ func (m *Module) handleInput(evt *agentIO.InputEvent) {
 }
 
 // inputPayload 是一次输入在「模态」这个维度上的全部内容。
-//
 // 拆出这个结构，是为了让 processInput 只有一条主干：模态不再决定走哪个函数，只决定这里的字段填不填。
 type inputPayload struct {
 	// text 是进 LLM 与记忆的文本。纯媒体输入时它是 mediaToBlocks 给的 alt 文案。
@@ -200,13 +189,11 @@ type inputPayload struct {
 	// captureTool 是媒体落进 CAS 时记录的来源标签。
 	captureTool string
 	// selfKind 是自循环输入的**标签**（`payload["self_kind"]`，可能为空）。
-	//
 	// ★ 基座只透传，不解释。谁投的、投了之后做什么，全在类型侧。
 	selfKind string
 }
 
 // resolveInput 把 InputEvent 归一成 inputPayload。
-//
 // 三种来源在这里合流：
 //  1. evt.Type 是 image/audio —— 用户直接发的媒体，payload 里是 data/url；
 //  2. evt.Type 是 text 且 payload 带 media_blocks —— 插件经 IOInjector 的
@@ -247,7 +234,6 @@ func (m *Module) ResolveInput(evt *agentIO.InputEvent) (inputPayload, bool) {
 }
 
 // injectedBlocks 取出 payload 里插件注入的多模态块。
-//
 // 两种静态类型都要认：内核内部注入直接给 []agentAPI.ContentBlock，
 // 而经公共 SDK 的 IOInjector 过来的是 []pubsdk.ContentBlock。两者字段完全一致，
 // 但 Go 不会自动转换，只认一种的后果是另一种被静默丢弃。
@@ -343,7 +329,6 @@ func (m *Module) mediaToBlocks(payload map[string]interface{}, mediaType string,
 }
 
 // emitResponse 发送终态回执（不变量 I5：每任务恰一次）。
-//
 // 口径：按 OpenAI 语义报**本次请求**（turnUsage），不是会话累计 ——
 // 会话累计在链事件里的 usage_session（见 task.go 的记账处），两者不可互换，
 // 否则第二次请求会报出翻倍的数字。
@@ -356,19 +341,13 @@ func (m *Module) EmitResponse(evt *agentIO.InputEvent, response string, turnUsag
 		Extra:     map[string]interface{}{"output_channel": ch},
 	}
 	// ★ 把输入事件的 payload **原样透传**给 before_output / after_output。
-	//
 	// ## 为什么必须在这里透传
-	//
 	// 本函数**新建**了 stageCtx，而 `on_input` 的 stageCtx 是局部变量
 	// （stageCtxFromInput）—— 两者**不共享 Extra**。
-	//
 	// 后果：插件在 before_output 里只能读全局状态猜“这轮是谁引起的”，
 	// 并发时会串号（QQ 的「对方正在输入中」就踩到这个：A 的指示打到 B 身上）。
-	//
 	// ## 为什么是“透传 payload”而不是新造一个字段
-	//
 	// `InputEvent.Payload` 本就是通道送入内核的请求体，身份信息本就该在那里。
-	//
 	// 现在：插件用 `InjectOptions.Payload` 声明业务字段（内核不解释），
 	// 这里把它连同 `input_source` 一起带到 stageCtx.Extra。
 	// 任何注入路径都能用同一套机制。
@@ -437,12 +416,9 @@ func (m *Module) EmitResponse(evt *agentIO.InputEvent, response string, turnUsag
 
 // 默认**不裁剪**：ContextPolicy 必须在注入点（payload 的 context_policy）
 // 或通道定义（ChannelDef.ContextPolicy）上显式声明为 prune 才会裁剪。
-//
 // 为什么把无条件裁剪改成需声明：裁剪会把低相关事件归档到文档记忆并从上下文里移走，是破坏性的。
-//
 // 查询向量取**清洗后**的输入（通道 Cleaner 的输出），与工具侧同一套语义：
 // 原始输入里的 ANSI/base64/JSON 包装会把相关性打分带偏，裁掉本该保留的事件。
-//
 // 实际执行交由 memoryPass（与召回共用入口、query、预算与审计）。
 func (m *Module) PruneOnInput(evt *agentIO.InputEvent, cleanInput string) int {
 	if !m.pruneDeclared(evt) {
@@ -452,7 +428,6 @@ func (m *Module) PruneOnInput(evt *agentIO.InputEvent, cleanInput string) int {
 }
 
 // pruneDeclared 判定这次输入是否显式声明了裁剪。
-//
 // 优先级：注入点声明的（payload）> 通道声明的（ChannelDef）> 默认不裁剪。
 // 注入点是更窄的声明面，同一通道下的不同注入可以有不同意图。
 func (m *Module) pruneDeclared(evt *agentIO.InputEvent) bool {
@@ -466,10 +441,8 @@ func (m *Module) pruneDeclared(evt *agentIO.InputEvent) bool {
 }
 
 // recallDeclared 判定这次输入是否要触发记忆召回（注入）。
-//
 // 与 pruneDeclared **正交**：prune 管“踢出去”（归档低相关 L0 事件），
 // recall 管“取进来”。
-//
 // 默认值与 prune 刻意相反：召回是只读增量、日常对话本就需要，所以**默认 auto**；
 // 只有显式声明 recall_policy=none（如中断通知的 meta 文本）才关闭。
 // 优先级同 prune：注入点（payload）> 通道（ChannelDef）> 默认 auto。
@@ -487,10 +460,8 @@ func (m *Module) RecallDeclared(evt *agentIO.InputEvent) bool {
 }
 
 // cleanInputFor 解析这条输入在计算层应当使用的清洗文本。
-//
 // 优先级：注入点声明的 cleaner（payload.cleaner_name，引用某个已注册的通道
 // cleaner）> 按 source 查到的通道 cleaner > 原文。
-//
 // 声明的 cleaner 名字查不到时**记日志并回退**，而不是静默当没声明：
 // 注入是 fire-and-forget 的，插件那边看不到错误；至少要在内核日志里留下
 // 「你声明的清洗没生效」的痕迹，否则排查时只能看到「记忆里的内容很脏」。

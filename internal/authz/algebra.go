@@ -1,5 +1,4 @@
 // Package authz 是 per-agent 授权三档的**唯一表运算实现**（叶子包，零本仓依赖）。
-//
 // # 为什么它单独成包
 //
 //	plghost    Grant.ToolTable / PluginTable   ← 设备面、阶段面（虚拟视图）
@@ -10,9 +9,7 @@
 //	表 = (全量 ∩ allow) ∪ add − deny
 //
 // 三方（plghost / security / 渲染侧）都调它，谁也不许再写第二份。
-//
 // # 为什么不用 Grant 做参数类型
-//
 // Grant 是 plghost 的实现结构；security 与渲染侧不能 import 它（方向反了）。
 // 而三档本身就是**三个字符串切片**，没有比这更合适的签名。
 package authz
@@ -23,9 +20,7 @@ import (
 )
 
 // Table 计算 `(all ∩ allow) ∪ add − deny`。
-//
 // ## 实现要点
-//
 //   - `allow` 空 ⇒ 起点是**全量**（不是空集）；否则起点是 `all ∩ allow`
 //   - `add` 并进去（add 里的名字即使不在 all 里也保留：它可能是运行期才
 //     注册的，或者是通配形如 `cmd_*`，all 里查不到不代表无效）
@@ -93,7 +88,6 @@ func Table(all, allow, add, deny []string) []string {
 }
 
 // Visible 回答单个名字是否在表运算结果里（不需要构造整张表）。
-//
 // 与 Table 必须**逐字等价** —— 两处判定标准漂移会出现"渲染看得见、执行被拒"
 // 或反过来。所以它的逻辑与 Table 严格对应：
 //
@@ -129,7 +123,6 @@ func AnyHit(patterns []string, name string) bool {
 }
 
 // wildcardHit 匹配一个名字模式：精确，或尾部 `*` 前缀。
-//
 // ★ 只支持尾部 `*`：中间的 `*` 会诱导写出难以推理的规则，而授权规则必须
 // 一眼可判。与 `security.matchTool` / `agent.matchToolPattern` 同一约定。
 func wildcardHit(pattern, name string) bool {

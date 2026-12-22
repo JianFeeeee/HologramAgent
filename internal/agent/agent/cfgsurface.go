@@ -1,11 +1,8 @@
 package agent
 
 // cfgsurface.go —— agent 读写配置的**唯一入口**。
-//
 // ## 为什么配置不能落在 agent 状态里
-//
 // 现在：配置管理器由内核注入（`AgentConfig.Cfg`），**用到时才读**。
-//
 // 	配置 → 内核持有的事实（ConfigRegistry）
 // 	基座 → 只持句柄（本文件）
 // 	agent → `a.Cfg().GetXxx("core.agent.…")`
@@ -87,12 +84,10 @@ func (a *Agent) SetCfgValue(key string, value interface{}) error {
 }
 
 // ───────────────────────── 配置快照：**现读**，不存字段 ─────────────────────────
-//
 // ★ 现在一律现读（docs §2 结论：AgentConfig 只装配置项透传）。
 // 每读一次都是 `CfgStore.GetXxx`，它内部有缓存 —— 不会真的每次都打配置库。
 
 // CtxTuning 返回上下文预算的可调参数（`core.agent.context.*`）。
-//
 // 零值语义：未注入配置管理器时返回零值 —— 那是"独立工具/单测"的明确情形，
 // 调用方（kit.ComputeTokenBudget）对零值已有历史默认。
 func (a *Agent) CtxTuning() kit.ContextTuning {
@@ -154,12 +149,10 @@ func (a *Agent) ThinkingEnabled() bool {
 }
 
 // ───────────────── 父声明类：装配期写入，运行期只读 ─────────────────
-//
 // ★ 为什么不进 AgentConfig（docs §2 的 12 字段里没有它们）：
 // 它们的值是**父在创建这一刻声明的**，不是"配置中心里那条键"。
 // 但也不能纯现读 —— 子 agent 的优先源是本 agent 的父声明（可能被
 // admin_child 的 arg 覆盖），与"总默认源"不是同一个东西。
-//
 // 形状与 MountDevice / MountSemantic 一致：装配期写一次，之后只读。
 
 // SetPreferredProvider 设置本 agent 的优先模型源（空 = 继承/默认）。
@@ -173,7 +166,6 @@ func (a *Agent) SetPreferredProvider(name string) {
 }
 
 // SetSystemPrompt 设置本 agent 的系统提示词素材（父传给子的那份）。
-//
 // ★ 是**素材**不是渲染结果：渲染归类型（docs §0.3）。
 func (a *Agent) SetSystemPrompt(p string) {
 	if a == nil {

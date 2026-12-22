@@ -1,18 +1,13 @@
 package webui
 
 // safemode_page.go —— **安全模式（蓝屏页）**与"继续尝试"端点。
-//
 // ## 为什么需要它
-//
 // 主 agent 连续崩溃后内核进入受限启动（安全模式）：根 agent 是 safemode 类型，
 // 只装最小插件集（webui + …）。此时用户打开 webui，不应看到"聊天界面"，
 // 而应看到一个**明确的、居中的状态页**（仿 BSOD 样式），说明：
-//
 //	· 内核处于安全模式 / 正在恢复第 N 轮
 //	· 若轮次预算耗尽 ⇒ 显示两个选择：「继续尝试」「重启内核」
-//
 // ## 边界
-//
 // 本文件只做"读 Boot 状态 + 渲染 + 写一个 continue 哨兵"。判定"是否耗尽"
 // 在上游（guard 写 rounds.json → KernelStatus.Boot.Exhausted），webui 只转发。
 // 这与 WebUI 一贯的"只消费内核事实、不复制所有权"一致。
@@ -47,7 +42,6 @@ func (h *Handler) bootStatus() sdk.BootStatus {
 func (h *Handler) inSafeMode() bool { return h.bootStatus().Mode == "safemode" }
 
 // safeModeAllowedPath 是安全模式**放行**的路径前缀（其余一律渲染蓝屏页）。
-//
 // 放行项：登录相关（否则用户连登录都进不来）、静态资源（蓝屏页要 CSS/字体）、
 // 安全模式自身的端点（继续/状态）、健康探针 /api/v1/status。
 func safeModeAllowedPath(p string) bool {
@@ -63,7 +57,6 @@ func safeModeAllowedPath(p string) bool {
 }
 
 // safeModeGate 是**最外层业务中间件**：安全模式下把绝大多数请求拦成蓝屏页。
-//
 // 位置：`proxyDispatch(gzipMW(logged(safeModeGate(mux))))`。放在 proxyDispatch
 // 内侧 ⇒ 子域反代（其它插件 UI）不受影响；放在 authmux 外侧 ⇒ 蓝屏页不需要
 // 登录即可看到（用户此时最需要知道"系统在安全模式"）。
@@ -111,7 +104,6 @@ func (h *Handler) serveSafeModePage(w http.ResponseWriter) {
 }
 
 // handleSafeModeContinue 处理「继续尝试」：写 continue.request 哨兵。
-//
 // 哨兵由 worker 的恢复循环（runFailbackResident）轮询消费：检测到即删除、
 // 重置轮次预算、再跑一轮。**worker 自己推进**而不是这里直接跑 —— 因为恢复
 // 是 worker 侧的进程内动作，HTTP handler 只负责表达"用户想继续"。
@@ -239,7 +231,6 @@ const safeModeActionsExhausted = `
     </div>`
 
 // safeModeHTML 是仿 **Windows 10 蓝屏（BSOD）** 的自包含状态页（3s 自动刷新轮次）。
-//
 // 视觉参照 Win10 BSOD：纯蓝 #0078D7 全屏、Segoe UI 无衬线、左对齐、
 // 左上巨大 `:(`、主文案 "Your agent ran into a problem and needs to restart."、
 // "XX% complete" 进度、底部 Stop code + ⧉ 一键复制。
@@ -322,7 +313,6 @@ async function restartKernel(){
 </html>`
 
 // agentIDOfPayload 从一条 SSE 事件的 JSON data 里提取 agent_id（E2 按 agent 过滤用）。
-//
 // 顶层与嵌套 `payload` 都查：stage / agent_output 帧的 agent_id 在顶层
 // （push.go 的 addStageAgent/pushDeltaFrame 写 frame["agent_id"]），
 // 而内核事件（reasoning 等）可能把它放在 payload 里。取到即止，取不到返回 ""。

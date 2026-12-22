@@ -94,7 +94,6 @@ func (h *coreHandler) handleGraphMemory(method string, params json.RawMessage) (
 			return nil, err
 		}
 		return map[string]interface{}{"purged": n}, nil
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，
@@ -103,7 +102,6 @@ func (h *coreHandler) handleGraphMemory(method string, params json.RawMessage) (
 }
 
 // handleDocMemory 处理文档记忆：query / insert / insertWithMedia / remove / stats。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleDocMemory(method string, params json.RawMessage) (interface{}, error) {
@@ -199,7 +197,6 @@ func (h *coreHandler) handleDocMemory(method string, params json.RawMessage) (in
 			return nil, errUnavailable("doc memory")
 		}
 		return dm.Stats(), nil
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，
@@ -208,7 +205,6 @@ func (h *coreHandler) handleDocMemory(method string, params json.RawMessage) (in
 }
 
 // knowledgeMediaAdder 是 knowledge.addWithMedia 需要的扩展能力。
-//
 // 定义为局部接口而非直接依赖 internal/sdk.KnowledgeAPI：那样会让
 // internal/plugin/proc → internal/sdk，而后者已依赖 internal/plugin 的类型，
 // 形成循环（CoreSDK 的注释已说明这一点）。断言失败时返回"能力不可用"，
@@ -218,7 +214,6 @@ type knowledgeMediaAdder interface {
 }
 
 // handleKnowledge 处理知识库：search / add / list。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleKnowledge(method string, params json.RawMessage) (interface{}, error) {
@@ -331,7 +326,6 @@ func (h *coreHandler) handleKnowledge(method string, params json.RawMessage) (in
 			names = []string{}
 		}
 		return map[string]interface{}{"names": names}, nil
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，
@@ -340,7 +334,6 @@ func (h *coreHandler) handleKnowledge(method string, params json.RawMessage) (in
 }
 
 // handleTextMemory 处理文本记忆追加。
-//
 // 本函数体是 corehandler.go 里 Handle 那一个大 switch 的**整块平移**：
 // case 标签与 case 体逐字保留，只换了宿主函数（§3.2 的平移原则）。
 func (h *coreHandler) handleTextMemory(method string, params json.RawMessage) (interface{}, error) {
@@ -358,7 +351,6 @@ func (h *coreHandler) handleTextMemory(method string, params json.RawMessage) (i
 			return nil, err
 		}
 		return nil, tm.Append(p.Event)
-
 	}
 
 	// 组内不应到达：Handle 的分派表与本函数的 case 标签同源，
@@ -367,7 +359,6 @@ func (h *coreHandler) handleTextMemory(method string, params json.RawMessage) (i
 }
 
 // procMediaRef 是插件侧媒体引用（与 knowledge.MediaRef 的 JSON 形状一致）。
-//
 // ★ 为什么不在 proc 包引 knowledge 包：那会让 `internal/plugin/proc` →
 //
 //	`internal/plugins/knowledge` → `internal/plugin` 成环（插件要注册自己）。

@@ -10,14 +10,11 @@ import (
 )
 
 // 场景的**涌现**：从交互流自己长出场面来
-//
 // 这里换成人的记忆那种机制：
-//
 //	每轮交互都有一个可观察的**场面指纹**（在哪个通道、跟谁、在干什么、聊什么）；
 //	指纹反复重合的交互，会自己聚成一个场景（没人声明过它）；
 //	场景里写下的记忆自动挂上去；
 //	下次指纹再次重合，挂在这个场景上的记忆**自动被唤起**，与措辞无关。
-//
 // 三条与生俱来的性质：
 //   - 自动：指纹全部来自运行时可观察量，无需模型配合、无需人工标注；
 //   - 涌现：场景在重复中长出来（首次不建场景，见 minSceneEvidence）；
@@ -36,7 +33,6 @@ const (
 )
 
 // 聚类阈值。
-//
 // joinSceneThreshold 是「这轮属于既有场景」的下限——定在 0.5 意味着
 // 「要么主体特征重合，要么好几条信号一起重合」才算同一个场面。
 // recallSceneThreshold 比它低：**唤起**比**归属**宽松，想不起来是损失，
@@ -45,7 +41,6 @@ const (
 	joinSceneThreshold   = 0.5
 	recallSceneThreshold = 0.35
 	// minSceneEvidence 是长成场景所需的最少重现次数。
-	//
 	// 为什么首次不建场景：一次性的交互不是「场面」，给它建场景会让图库被
 	// 一次性事件撑满，之后每次路过都要召回一堆只发生过一次的事。
 	// 第 2 次出现同类指纹时才认定「这事会重复」。
@@ -74,12 +69,10 @@ func SituationKeys(s Situation) []string { return semantic.SituationKeys(s) }
 func SituationEmpty(s Situation) bool { return len(s.Features) == 0 }
 
 // labelFeatureWeight 是参与**场景身份**的最低特征权重。
-//
 // 为什么设门槛：part（时段）权重只有 0.2，是场面里最弱的维度——「在 QQ 上」和「在 QQ 上且是早上」是同一个场面，时段不该把它切成两个。
 const labelFeatureWeight = 0.5
 
 // Label 用权重达标的主导特征给场景起个**可读名**（`chan:qq+tool:qq_get_message`）。
-//
 // 两条硬约束（缺一就会造出写侧匹配不上的键）：
 //  1. 只取权重 ≥ labelFeatureWeight 的特征：时段/话题不进身份。
 //  2. 结果**必须过 NormalizeSceneKey**：'+' 会被 normalizeSceneSegment 归一成
@@ -158,9 +151,7 @@ func situationSimilarity(sig Situation, sc emergentScene) float64 {
 }
 
 // EnterScene 是本机制的主入口：给一轮交互的指纹找到（或长出）它的场景。
-//
 // 返回解析出的场景键与是否新建。
-//
 // 「首次不建场景」的例外：指纹只出现一次时返回空键——一次性交互不该有场面，
 // 见 minSceneEvidence 的说明。
 func (g *GraphDB) EnterScene(sig Situation) (string, bool, error) {
@@ -208,7 +199,6 @@ func (g *GraphDB) EnterScene(sig Situation) (string, bool, error) {
 }
 
 // loadEmergentScenesLocked 读入参与**被动聚类**的场景（origin='emergent'）及其特征权重。
-//
 // 为什么不带上声明场景：声明场景若也进相似度空间，它一旦吸收了整轮指纹就会
 // 以接近 1.0 的相似度吃掉后续所有同类轮次，被动路再也长不出更细的场面。
 // 声明路的泛化靠**层级键前缀**（chan:qq 覆盖 chan:qq/peer:x），各有各的机制。
@@ -309,7 +299,6 @@ func (g *GraphDB) createSceneLocked(sig Situation) (string, error) {
 	defer tx.Rollback()
 
 	// 键冲突（同一可读名已被占）时加后缀，不合并——真正的合并交给相似度判定。
-	//
 	// ★ 这里加出来的 #N 后缀**必须与原键一样合法**：它会被写进 scenes.key，
 	// 而写侧（effectiveScenes）与读侧（RecallByScene）都会对它做归一化。
 	// '#' 不在 normalizeSceneSegment 的白名单里，会被归一成 '_'——
@@ -341,7 +330,6 @@ func (g *GraphDB) createSceneLocked(sig Situation) (string, error) {
 		}
 	}
 	// 场景成立后，**只清本指纹那个桶**的线索（它们已被这次长出吸收）。
-	//
 	// ★ 桶键是 SituationLabel(sig, 2) 本身，**不带 "auto:" 前缀**（见
 	// recordSituationEvidenceLocked）——base 是带前缀的场景键，两者不是一回事。
 	if _, err := tx.Exec(`DELETE FROM situation_evidence WHERE label = ?`, SituationLabel(sig, 2)); err != nil {
@@ -354,7 +342,6 @@ func (g *GraphDB) createSceneLocked(sig Situation) (string, error) {
 }
 
 // recordSituationEvidenceLocked 登记一次「同类指纹出现过」，返回累计次数。
-//
 // 用 Label(2) 做粗聚类桶（Label 已过归一化、不含时段），只服务于
 // 「首次不建场景」的门槛判定，不参与后续匹配——匹配永远走 EnterScene 的相似度。
 func (g *GraphDB) recordSituationEvidenceLocked(sig Situation) (int, error) {
@@ -372,7 +359,6 @@ func (g *GraphDB) recordSituationEvidenceLocked(sig Situation) (int, error) {
 }
 
 // RecallBySituation 按**场面相似**取回记忆：不是键相等，而是「像不像同一个场面」。
-//
 // 命中多个场景时取并集，跨场景去重（同一关系只出现一次）；命中的场景先按
 // 相似度排序再交给 RecallByScene。最终顺序以**场景内引用权重**（写入时的
 // 置信度）为准，相似度只决定哪些场景参与、不参与每条关系的排序。
@@ -424,11 +410,9 @@ func (g *GraphDB) RecallBySituation(sig Situation, limit int) (*SceneRecall, err
 }
 
 // DecaySceneRefs 让久未重现的场景记忆按半衰期淡出，返回删除的引用数。
-//
 // 人的记忆是靠「用进废退」维持秩序的：不做衰减，一次性的巧合关联会
 // 永远留在场景里，每次路过都被注入，越攒越多直到注入预算被吃光。
 // 权重按半衰期折半；低于 floor 的引用直接删除（关联已无信息量）。
-//
 // 关键在「按半衰期」：每个引用**至多每 halfLife 衰减一次**，计时起点记在
 // scene_refs.decayed_at 上。只按 created_at 判龄会在每次心跳都把老引用对半
 // 砍——archive 心跳默认 60 分钟、halfLife 传 30 天，于是 30 天前的关联会在
@@ -464,9 +448,7 @@ func (g *GraphDB) DecaySceneRefs(halfLife time.Duration, floor float64) (int, er
 // TurnScene 是一轮交互解析出来的场景集合。
 
 // EnterSceneWithHint 同时走**主动声明**与**被动涌现**两条路。
-//
 // 主动路（declaredKeys 非空）：确保这些场景存在（不存在即建，不等第二次涌现——人明确说了"这是哪个场面"，就不该再等它自己涌现），强度 +1，并给它记下从**键自身**解析出的特征。
-//
 // 被动路（始终执行）：EnterScene 的聚类，指纹重复到 minSceneEvidence 次时
 // 自己长出场景。首次交互这里返回空，此时 Primary 落到声明场景兜底——
 // 这正是"只挂一条会丢东西"的那一半。
@@ -495,7 +477,6 @@ func (g *GraphDB) EnterSceneWithHint(sig Situation, declaredKeys []string) (Turn
 	}
 
 	// 被动路：指纹聚类（可能返回已聚合的场景、也可能首次为空）
-	//
 	// EnterScene 只在真的命中/新建时返回非空键；返回空键时 created 必为
 	// false（首次只登记足迹），所以这里无需再判 created。
 	if !SituationEmpty(sig) {
@@ -554,10 +535,8 @@ func (g *GraphDB) EnsureScene(key string) (bool, error) {
 }
 
 // FeaturesFromSceneKey 从场景键解析它自身蕴含的场面特征。
-//
 // chan:qq                          → {chan:qq}
 // chan:qq/peer:group_1027          → {chan:qq, peer:group_1027}
-//
 // 只有 `kind:value` 形态的层才算特征——猜不出结构的键宁可留空，
 // 也不要往特征空间里灌进会污染相似度的东西。
 func FeaturesFromSceneKey(key string) []SituationFeature {

@@ -10,14 +10,11 @@ import (
 )
 
 // 中心向量在库里的持久化。
-//
 // 为什么必须持久化（而不是每次查询现算）① 现算要扫全库所有块向量：O(n·d)。
-//
 // 失效条件（写进表里一起存）
 //  维度变（换 provider）        → 均值的定义域变了
 //  块数变（新增/删除块）        → 均值随样本变，但**不是所有变化都要重算**
 //  指纹变（换 embedding 空间）  → 同上
-//
 // 为什么块数变不总是要重算：中心是对"块的分布"的估计，
 // 少量新增不影响它的方向；而频繁重算会让相似度漂移。
 // 所以用**相对变化率**：新增/删除超过 20% 才判定失效。
@@ -65,7 +62,6 @@ func (g *GraphDB) ensureCentroidSchema() error {
 }
 
 // SaveCentroid 存中心向量及其元信息。
-//
 // 不校验 anomalous —— 上层决定要不要存。存了但 anomalous=false 时，
 // LoadCentroid 会返回 (centroid, false, nil)，调用方据此跳过校正。
 func (g *GraphDB) SaveCentroid(c *Centroid, fingerprint string) error {
@@ -120,7 +116,6 @@ func (g *GraphDB) SaveCentroid(c *Centroid, fingerprint string) error {
 }
 
 // LoadCentroid 读中心向量。返回的 bool 是"应当启用校正"。
-//
 // 失效判定见文件头。失效时返回 (nil, false, nil) —— 不是错误：
 // 「中心还没建」或「该重建」都是正常状态，调用方应跳过校正。
 func (g *GraphDB) LoadCentroid(fingerprint string, queryDim int) (*Centroid, bool, error) {
@@ -151,7 +146,6 @@ func (g *GraphDB) LoadCentroid(fingerprint string, queryDim int) (*Centroid, boo
 		return nil, false, nil
 	}
 	// 库里的带向量块数 vs 建中心时的样本数 → 相对变化率
-	//
 	// 两侧不完全相等是正常的（召回时会跳过维度/指纹不匹配的块），所以判定标准是「变化率超过 20%」而不是「不相等」。
 	curVectored := g.countVectoredBlocksLocked()
 	if vecCount <= 0 {
@@ -211,7 +205,6 @@ func (g *GraphDB) countVectoredBlocksLocked() int {
 }
 
 // RebuildCentroid 从库里所有带向量的块重建中心。
-//
 // fingerprint 为空时从块的 fingerprint 字段推断（取多数派）——
 // 库里混着多个空间时不能瞎猜，宁可要求调用方显式给出。
 func (g *GraphDB) RebuildCentroid(fingerprint string) (*Centroid, bool, error) {
@@ -283,7 +276,6 @@ func (g *GraphDB) RebuildCentroid(fingerprint string) (*Centroid, bool, error) {
 
 // scheduleCentroidRebuild 在后台重建中心（每 fingerprint 至少间隔
 // centroidRebuildMinInterval）。
-//
 // 为什么异步 + 节流：
 //   - 同步重建会与调用方的读锁冲突（见 LoadCentroid 里的注释）；
 //   - 中心过期是**常态**（块数持续增长），每次召回都重建会把召回拖到秒级。
@@ -329,7 +321,6 @@ type CentroidStatus struct {
 }
 
 // DominantBlockFingerprint 返回库内带向量块中出现最多的 provider 指纹。
-//
 // 独立重建中心时用它代替「用户手输指纹」—— 运维不该去翻配置找那串 hex。
 // 库内混了多个 provider 时（迁移期换过模型），取数量最多的那个，
 // 并把实际取值打印出来让用户确认。
@@ -403,7 +394,6 @@ func (g *GraphDB) CentroidStatusOf(fingerprint string) (CentroidStatus, error) {
 }
 
 // centerBoth 把查询向量与块向量都中心化后重算余弦。
-//
 // ★ 两边都必须中心化：中心化是"相对于这个库的公共方向做正交化"，
 //
 //	只处理一边的话结果没有意义 —— 一边带公共分量、另一边不带，

@@ -6,7 +6,6 @@ import "encoding/json"
 type StatusAPI interface {
 	GetKernelStatus() *KernelStatus
 	// RegisterSection 让插件把**自己持有的**运行事实挂进状态快照。
-	//
 	// 归属：谁持有数据谁注册（见 KernelStatus.Sections 的说明）。
 	// provider 在读取时调用，因此拿到的是当下事实。
 	RegisterSection(key string, provider func() any)
@@ -35,17 +34,14 @@ type KernelStatus struct {
 	Channels []ChannelInfo `json:"channels"`
 	// InputChannels 是 inputch 的**登记与归属**视图（谁注册、划给了哪个 agent、
 	// 容量、默认回程输出）。
-	//
 	// 为何单列：Channels 只描述设备侧能力，回答不了「这条输入归谁」。驻留子 agent
 	// 出现之后，归属才是运行态里最该看见的东西——只画设备能力，等于把
 	// 「输入路由发生在进内核之前」这条设计事实藏了起来。
 	InputChannels []InputChannelInfo `json:"input_channels"`
 
 	// Sections 是**由持有者注册**的状态段。
-	//
 	// 现在：谁持有数据谁注册（`Agent.RegisterStatusSection` / 插件
 	// `s.Status().RegisterSection`），消费方按 key 取、自己解码。
-	//
 	//	"context"      主 agent（自己的策略形态：5 个数字 + 记账）
 	//	"scheduler"    主 agent / 驻留子各自那份（各自持有实例）
 	//	"memory"       主 agent（数据由 memory 模块算）
@@ -58,11 +54,9 @@ type KernelStatus struct {
 	Sections map[string]json.RawMessage `json:"sections,omitempty"`
 
 	// Usage 是本进程的**累计**用量账目（token 与缓存命中）。
-	//
 	// 为何单列：内核早已在每次 LLM 调用后记账（agent.core 的 usageLedger），
 	// 但运行态里看不到 —— 回答「这个实例花了多少、缓存省了多少」只能翻日志。
 	// 放进状态快照后，/kernel、/api/v1/kernel、healthcheck_kernel 就都读得到。
-	//
 	// 口径：这是**进程生命周期内跨请求的累计**，与 /v1/chat/completions 回包里的
 	// usage（单次请求）不同，两者不可互换。
 	Usage UsageStatus `json:"usage"`
@@ -70,7 +64,6 @@ type KernelStatus struct {
 	// Boot 是**内核启动态**：普通启动 / 安全模式，以及安全模式下的
 	// 恢复轮次预算。webui 靠它渲染「蓝屏页」——安全模式常驻时显示恢复进度，
 	// 预算耗尽时显示「继续尝试 / 重启」。
-	//
 	// ★ 为什么不另立设施：boot 状态是「内核当前处于什么启动态」的**只读事实**，
 	// 与 Build/Usage 同层（都是内核自身的元状态）。webui 已经是内核插件、
 	// 经 StatusAPI 读快照，加一个字段即可，不需新接口/新设施。
@@ -120,7 +113,6 @@ type UsageStatus struct {
 	CacheReportedCalls int64 `json:"cache_reported_calls"`
 
 	// CacheHitRate 只在**有调用报过缓存**时给出，否则为 nil。
-	//
 	// 为何用指针而非 float64：必须能区分「命中率 0」与「无数据」。
 	// 混为一谈会把「没开缓存」显示成「命中率 0%」，
 	// 让人去优化一个本来就没开的功能 —— 拿假数据做的决定。
@@ -142,7 +134,6 @@ type SchedulerStatus struct {
 
 	// InterruptQueues 是**四条中断队列各自的深度**，下标即中断级别（1..4）；
 	// 下标 0 恒为 0，这样 level 可以直接当数组下标用，省掉调用方 ±1 的翻译。
-	//
 	// 为什么单列：PendingInterrupts 只是总数，看不清"堵在哪一级"——
 	// 四级中断是抢占优先级，堵在 L1 还是 L4 是完全不同的运行状态。
 	InterruptQueues [5]int `json:"interrupt_queues"`
@@ -174,7 +165,6 @@ type SchedulerFrame struct {
 }
 
 // AgentBrief 是一个 agent 实例的身份简报（基座持有并暴露）。
-//
 // 类型来源：根实例是 `AgentConfig.TypeName`，子实例是 `child.Registry`
 // 里每个 Entry 的 `Kind()` —— 二者都是**基座持有的事实**，由基座在状态面
 // 统一注册，不经各类型自己拼、也不让消费方去登记表猜。
@@ -189,7 +179,6 @@ type AgentBrief struct {
 }
 
 // AgentsStatus 是内核内全部 agent 实例的身份列表（含根 + 全部子）。
-//
 // 放在 SDK 状态面后：webui 的通道拓扑可以按 `(id, type)` 直观展示
 // “编号 / 类型 / 繁忙率”，而不必猜类型。`busy` 是调用方（UI）根据
 // scheduler/resident 段自算的衍生态，基线只给身份。
@@ -199,7 +188,6 @@ type AgentsStatus struct {
 }
 
 // ResidentStatus 是驻留式子 agent 的运行时视图。
-//
 // 为什么进状态面：驻留子是"常驻的独立 agent"，它们的数量、轮次与上下文占用
 // 是运行态里最需要一眼看到的东西。
 type ResidentStatus struct {
@@ -216,7 +204,6 @@ type ResidentStatus struct {
 	OffloadOwned bool `json:"offload_owned,omitempty"`
 
 	// 以下四项是该驻留子**自己的**调度器积压摘要，用于 per-agent 负载环形图。
-	//
 	// 根 agent 的积压看 KernelStatus.Scheduler；每个驻留子是独立 agent、
 	// 各跑各的调度器，必须分别给，否则「哪个子忙」在界面无从判断。
 	ReadyQueueDepth   int    `json:"ready_queue_depth"`
@@ -244,7 +231,6 @@ type ONNXStatus struct {
 	// Reason 是未启用时的原因（未配置 / 打开失败的具体错误 / 其它）。
 	Reason string `json:"reason,omitempty"`
 	// DepParser 是**依存句法分析器**的状态。
-	//
 	// 为什么单独报：ONNX 在内核里有**两个互不相关的消费者** —— 统一多模态向量空间（Enabled 字段）与依存句法分析器。
 	// 前者能启用不代表后者也在跑：解析器可以用二进制内嵌的模型（配置留空时），也可能因缺运行时降级到规则引擎。
 	DepParser DepParserStatus `json:"dep_parser"`
@@ -280,7 +266,6 @@ type ChannelInfo struct {
 }
 
 // InputChannelInfo 是一条 inputch 的登记与归属视图。
-//
 // 字段取自 agent/io 的 ChannelRegistry（根 agent 与驻留子**共用同一份**登记表），
 // 因此它天然覆盖驻留子的通道分配。
 type InputChannelInfo struct {
@@ -355,7 +340,6 @@ type BuildStatus struct {
 	// 可见链接，所以**修改后对外部署的分支必须把这个值改指向自己的源码仓库**。
 	SourceURL string `json:"source_url,omitempty"`
 	// License 是开源许可标识（SPDX，如 AGPL-3.0-only）。
-	//
 	// 为何与 SourceURL 分开：只看一个源码链接，使用者没法从界面上看出这是什么
 	// 许可、网络服务场景下有哪些义务。许可名与许可全文地址是两个独立事实。
 	License string `json:"license,omitempty"`

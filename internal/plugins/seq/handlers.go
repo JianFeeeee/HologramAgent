@@ -9,7 +9,6 @@ import (
 )
 
 // 本文件是 seq_* 工具的实现：解析参数 → 调 Store / 执行引擎 → 渲染结果。
-//
 // 两条贯穿全文件的纪律：
 //  1. **不静默降级**：参数缺失、序列不存在、目标不存在都**报错**并说明
 //     该怎么做。模型拿到含糊的"失败"只会原样重试。
@@ -135,7 +134,6 @@ func filepathToSlash(p string) string { return strings.ReplaceAll(p, `\`, "/") }
 
 // marshalGroups 把 groups 参数（[]interface{}）序列化为 JSON 文本。
 // marshalGroups 把 groups 参数（[]interface{}）序列化为 JSON 文本。
-//
 // ⚠️ name **必须**一起放进文档：Parse 要求 name 非空，而调用方传的 name在参数顶层。
 func marshalGroups(name string, raw interface{}) ([]byte, error) {
 	arr, ok := raw.([]interface{})
@@ -270,7 +268,6 @@ func (p *Plugin) seqCall(args map[string]interface{}, when string) (interface{},
 }
 
 // runSequence 顺序执行全部 group。
-//
 // group 间**串行**：后者可能依赖前者的出参槽（具名槽即数据边）。
 func (p *Plugin) runSequence(seq *Sequence, in map[string]interface{}, _ any) (interface{}, error) {
 	if p.callDepth >= maxCallDepth {
@@ -441,9 +438,7 @@ func renderGroupResult(res GroupResult) string {
 }
 
 // renderSlot 渲染一个变量槽的值。
-//
 // ⚠️ 截断**必须显式标注**（方案 B：只统计不静默裁剪）。
-//
 // 行为：≤ slotDisplayLimit 时给全；超过时给前段 + 显式的「已截断，共 N 字」。
 // 标注让模型能自己决定是否改用更窄的查询重取。
 func renderSlot(v interface{}) string {

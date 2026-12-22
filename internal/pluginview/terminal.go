@@ -9,7 +9,6 @@ import (
 )
 
 // TerminalView 是**插件侧**的终端会话与命令历史视图。
-//
 // ❗这是**视图**不是权威：状态真值在 agentcli。插件晚于会话启动时会缺早期
 // 会话（下次生命周期事件会补回），不要把这里当持久记录。
 type TerminalView struct {
@@ -214,7 +213,6 @@ func mapFieldFromResultPayload(payload map[string]interface{}, key string) strin
 }
 
 // terminalIDFromMapText / mapFieldFromMapText 解析 Go map 文本的字段。
-//
 // 为什么不能信 payload["result"] 是 map[string]interface{}：工具结果在
 // executeToolCall → ToolResultItem.Output 就已被 fmt 序列化成文本
 // （map[cols:80 command:sleep 120 id:term_2 ...]），事件负载里拿到的

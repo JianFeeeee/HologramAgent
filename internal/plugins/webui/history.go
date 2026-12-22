@@ -15,7 +15,6 @@ import (
 const defaultHistoryFile = "webui_chat_history.json"
 
 // historyStore 把聊天记录存在**独立文件**里。
-//
 // 现在改为独立文件：默认 <data>/webui_chat_history.json，插件设置 history_file
 // 可指定（相对路径按 data 目录解析）。写盘用 tmp+rename 原子替换，
 // 避免进程被杀时留下半截 JSON。
@@ -70,7 +69,6 @@ func (hs *historyStore) Save(msgs []ChatMsg) error {
 }
 
 // LoadWithMigration 返回聊天记录：以文件为准，并顺手收拾老版本的配置项。
-//
 //   - 文件里已有记录：老配置项若还在，直接清掉；
 //   - 文件为空/不存在但老配置项有内容：把记录搬到文件，搬成功后删除配置项
 //     —— 这条 5MB 的记录正是 config.db 膨胀与设置接口大响应的来源。

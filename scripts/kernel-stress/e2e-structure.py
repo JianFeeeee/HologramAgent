@@ -36,7 +36,6 @@ import socket
 import sys
 import time
 
-
 def connect(sock):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(90)
@@ -53,7 +52,6 @@ def connect(sock):
         if b"authenticated" not in buf:
             raise RuntimeError("auth failed: %r" % buf[:160])
     return s
-
 
 def run(sock, text, wait=90):
     """发一条输入，收集到本轮 response 为止的**全部**事件（按行解析）。"""
@@ -86,7 +84,6 @@ def run(sock, text, wait=90):
             continue
     return events
 
-
 def stages(events, phase, tool=None):
     out = []
     for e in events:
@@ -97,10 +94,8 @@ def stages(events, phase, tool=None):
         out.append(e)
     return out
 
-
 def tool_calls(events):
     return [e for e in events if e.get("type") == "tool_call"]
-
 
 def result_of(events, tool):
     """取某个工具 after_toolcall 的 result 文本。"""
@@ -110,9 +105,7 @@ def result_of(events, tool):
             return r
     return ""
 
-
 FAILS = []
-
 
 def check(name, cond, detail=""):
     if cond:
@@ -120,7 +113,6 @@ def check(name, cond, detail=""):
         return
     print("  FAIL  %s%s" % (name, ("  —— " + detail) if detail else ""))
     FAILS.append(name)
-
 
 def main():
     if len(sys.argv) < 2:
@@ -155,11 +147,7 @@ def main():
     check("走过完整三阶段（有 after_toolcall）", bool(after), "stage 缺失")
 
     # ── 4. 建子：admin_child(create) ──
-    #
-    # ★ 必须用**唯一 id**：实例登记表跨重启持久化（<data>/agents/instances.json），
-    #   固定 id 在第二次跑时会被判重跳过（Construct 幂等）⇒ create 报"已创建"
-    #   但**没有新建**，子侧事件不会出现。那不是缺陷，是判重的正确行为；
-    #   用固定 id 会让 e2e 把"判重正确"误读成"子没开工"（实测踩过）。
+    # ★ 必须用**唯一 id**：实例登记表跨重启持久化（<data>/agents/instances.json），固定 id 在第二次跑时会被判重跳过（Construct 幂等）⇒ create 报"已创建"但**没有新建**，子侧事件不会出现。
     child_id = "e2e-%d" % (int(time.time()) % 1000000)
     print("[4/5] !mkchild %s —— 建驻留子（跨实例视图的起点）" % child_id)
     ev = run(sock, "!mkchild " + child_id)
@@ -171,13 +159,8 @@ def main():
           "没有子侧事件")
 
     # ── 5. 子自己的视图 ──
-    #
     # ★ 这一步故意在**子侧**验，而不是"主 agent 列子"。
-    #
-    #   原因：`!mkchild` 把 cli 通道划给了子（`input_chs: "cli"` ⇒ Assign），
-    #   所以此后 cli 输入一律路由给**子**。于是 `!listchild` 由子执行，
-    #   它列出的是"子自己的下级"（没有）—— 语义完全正确，不是缺陷。
-    #
+    # 原因：`!mkchild` 把 cli 通道划给了子（`input_chs: "cli"` ⇒ Assign），所以此后 cli 输入一律路由给**子**。
     #   而"通道划给谁就归谁"正是本轮改造要验的东西（每实例按 Owner 过滤）。
     #   所以这一步改成：确认后续输入确实**由子处理**（is_child:true），
     #   即"通道归属生效、视图隔离生效"。
@@ -190,7 +173,6 @@ def main():
     check("执行者是子而非主 agent", child_id in handlers,
           "handler agent_id=%r（期望 %r）" % (handlers, child_id))
     # 子查自己的下级 ⇒ 空是对的（语义正确，不是失败）。
-    #
     # ★ 判据看"每个类型都是 0 个实例"，而不是某句固定文案：
     #   `admin_child(action=list)` 会先列**类型摘要**再列实例，
     #   所以"没有下级"的表现是"全部类型 0 个实例"，不是"返回空串"。
@@ -206,7 +188,6 @@ def main():
         return 1
     print("ALL PASS —— 五条执行路径在真实内核上均通")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

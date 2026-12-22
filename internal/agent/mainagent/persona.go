@@ -9,11 +9,9 @@ import (
 )
 
 // PersonaStore 是人格设定的读写面。
-//
 // 首启门禁（buildSystemPrompt）与 persona_set 工具都通过它工作，实现在 cmd/homed：
 // 读写配置项 core.agent.personal_prompt 与一次性标记 core.internal.persona_initialized
 // （落库逻辑与 WebUI 向导共用 internal/config 的实现）。
-//
 // 为什么放在内核而不是某个通道插件：人格是**任何通道都要问一次**的事。
 // 系统提示词每轮重建，门禁放在这里，WebUI / QQ / CLI / ACP / 邮件等全部通道自动覆盖。
 type PersonaStore interface {
@@ -24,7 +22,6 @@ type PersonaStore interface {
 }
 
 // executePersonaTool 落地首启人格设定。
-//
 // 成功即打一次性标记 → 之后 buildSystemPrompt 不再要求模型询问人格。
 // custom 模式返回「需重启生效」：人格在 homed 启动时载入。
 func (m *Module) executePersonaTool(tc agentAPI.ToolCall) string {

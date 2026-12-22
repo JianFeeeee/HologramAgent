@@ -9,7 +9,7 @@ import {
 } from '../common/StatusStore';
 
 /**
- * 运行状态摘要卡：嵌在设置一级页顶部（原「状态」Tab 已删除）。
+ * 运行状态摘要卡：嵌在设置一级页顶部。
  *
  * 只放一眼可读的东西：环形仪表 + 运行时长 + 三项 KPI + 版本，
  * 明细（内核 / 模型 / 记忆 / 运行时 / 工具清单）走二级页面。
@@ -20,7 +20,6 @@ export struct StatusSummaryCard {
   @StorageProp('themeIsDark') private isDark: boolean = true;
   @StorageProp(K_UP) private up: boolean = false;
   @StorageProp(K_VERSION) private version: string = '-';
-  /** 内核名 · commit。与版本号分开一行：版本号本身没有内核身份。 */
   @StorageProp(K_BUILD) private buildSub: string = '';
   @StorageProp(K_STARTED) private startedAt: string = '';
   @StorageProp(K_AGENTS) private agents: number = 0;
@@ -121,11 +120,6 @@ export struct StatusSummaryCard {
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })).animation({ duration: ANIM_ENTER, curve: Curve.EaseOut }))
 
         // 能力计数：图标 + 数字，只保留真正会变的两项（插件 / 工具）。
-        //
-        // 必须是**子组件**（@Prop 单向下发）而不是本组件里的 @Builder：
-        // ArkUI 的 @Builder 按值传参是“快照”语义，父组件重渲染时
-        // 不会用新值重跑 builder —— 实测：K_PLUGINS 已经是 35，
-        // 但 @Builder 里画的还是首次的 0，永远显示 '-'。
         Row({ space: 10 }) {
           KpiTile({ icon: $r('app.media.ic_plug'), label: '插件', value: this.plugins, tint: COLOR_ACCENT })
           KpiTile({ icon: $r('app.media.ic_tool'), label: '工具', value: this.tools, tint: COLOR_CYAN })
@@ -145,7 +139,6 @@ export struct StatusSummaryCard {
               .fontColor(this.palette().textSecondary)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            // 内核名 + commit：光有版本号会分不清是哪个内核、哪次构建
             Text(this.buildSub)
               .fontSize(10)
               .fontColor(this.palette().textMuted)
@@ -328,11 +321,6 @@ export struct StatusDetailContent {
         .padding({ top: 40, bottom: 40 })
         .transition(TransitionEffect.OPACITY.animation({ duration: ANIM_FAST, curve: Curve.EaseOut }))
       }
-
-      // 这里原本有一张"服务负载"卡，用两条容量条画插件/工具数量。
-      // 后端并不存在"插件上限/工具上限"这种容量概念，分母是两者取大值，
-      // 于是 31 个插件在 203 个工具旁边只剩一条短线 —— 读数没有意义。
-      // 数量本身已在摘要卡上以图标+数字直观呈现，这里不再重复。
 
       // 运行态面板（阶段管道 + 中断队列）放在明细页最前：
       // 明细卡回答「内核有哪些东西、多少」，运行态回答「现在在干什么」，

@@ -1,9 +1,7 @@
 package semantic
 
 // memoryops.go —— **记忆算子的纯计算实现 + MemoryOps 契约适配**。
-//
 // ## 为什么住在这里
-//
 // 与 `pure_compute.go` 已确立的方向一致。
 
 import (
@@ -37,7 +35,6 @@ func MediaBlockID(mime string, data []byte) string {
 // ───────────────────────── 排序模式 ─────────────────────────
 
 // ParseSortMode 解析排序模式（无法识别 ⇒ 默认 relevance）。
-//
 // 刻意不接受"看起来像"的字符串：认错会让调用方以为自己按时间排序了、
 // 实际拿到相关性顺序。
 func ParseSortMode(s string) string {
@@ -203,7 +200,6 @@ func IsTemplateSummaryName(name string) bool {
 }
 
 // IsNoiseEntity 判定实体名是否属于「不该进图记忆的噪音」。
-//
 // 刻意保守：只覆盖三类**客观**噪音（停用词 / 归档标记 / 模板摘要串），
 // 不做"这个词有没有信息量"的价值判断。
 func IsNoiseEntity(name string) bool {
@@ -243,7 +239,6 @@ func IsValidEntityName(name string) bool {
 
 // 基座（`agent/distill.go` 的 `coldDocToTriples`）要判"这个名字能不能落库"
 // 与"这个名字是不是噪声"，而判定属于内核纯计算能力 —— 任何类型共用同一份。
-//
 // ★ 零值语义（`artifacts.Norm` 的注释）：未装配 ⇒ 放行。
 //
 //	所以这里一定返回**已填满**的 Norm（不能让它退化成零值）。

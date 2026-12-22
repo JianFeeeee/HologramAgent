@@ -1,7 +1,5 @@
 // Package knowledgeplugin 是**知识库内部插件**。
-//
 // ## 为什么它是插件，不是内核模块
-//
 // 判定标准（§0 第 11 条）：**能不能只用 SDK 完整实现？**
 //
 //	能 ⇒ 内部插件，**且它的计算也归它自己**
@@ -9,7 +7,6 @@
 // 知识库的每一件事都满足：存储（文件 + 索引）、检索（稠密 + 词法 + 标识符）、
 // 分类树、导入、媒体关联、对外 HTTP —— 全是纯计算与纯 IO，没有一件必须读
 // 内核状态或被 eventloop 推动。所以它整体搬出内核。
-//
 // ## 它现在拥有什么（都在这个包里）
 //
 //	store.go    存储 + 检索 + 分类树 + 导入 + 媒体关联（原 internal/knowledge）
@@ -54,7 +51,6 @@ func New(name string) *Plugin { return &Plugin{name: name} }
 func (p *Plugin) Name() string { return p.name }
 
 // Start 装配存储、注册工具、起 HTTP 面。
-//
 // ★ 这里是知识的**唯一装配点**：它自己开 store、自己注册工具、自己注册
 // 状态段、自己起 HTTP —— 内核一行都不参与。
 func (p *Plugin) Start(s Host) error {
@@ -122,7 +118,6 @@ func (p *Plugin) Start(s Host) error {
 }
 
 // Store 返回本插件的存储（装配侧据此构造对外的能力视图）。
-//
 // ★ 只在装配侧用：插件自己不需要它（内部直接调方法）。
 func (p *Plugin) Store() *Store { return p.store }
 
@@ -154,7 +149,6 @@ type pluginConfig struct {
 }
 
 // newPluginConfig 从 SDK 配置面读取（缺失一律落到安全默认值）。
-//
 // ★ 为什么全走 `s.Config()`：插件不能读内核配置文件（那是内核的实现细节）。
 //
 //	`s.Config()` 是插件侧唯一的配置面 —— 运维在设置页改的就是它。
@@ -194,7 +188,6 @@ func newPluginConfig(s Host) pluginConfig {
 }
 
 // declareSettings 声明本插件的配置项（设置页据此渲染，无需硬编码）。
-//
 // ★ 配置归插件：listen_addr/token/expose 是知识库自己的运行参数，
 //
 //	内核不该知道它们叫什么（endpoint 暴露面属于模块自身）。

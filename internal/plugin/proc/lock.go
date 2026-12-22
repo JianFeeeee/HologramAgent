@@ -8,18 +8,15 @@ import (
 )
 
 // 为什么不用 robust pthread_mutex：- PTHREAD_PROCESS_SHARED + ROBUST 属性 Go 标准库无等价物，引入它意味着**为了一把锁保留 cgo**——与"C 整体退场"的目标冲突。
-//
 // 于是整个新架构可做到**完全无 cgo**。
 
 // lockWaitTimeout 是插件申请 stage 锁的最长等待时间。
-//
 // 取 30s：stage handler 自身受 60s 工具超时约束（toolcall.go），锁等待
 // 必须显著短于它，否则超时错误会指向错误的原因。超时返回错误而非
 // 静默继续——**持锁失败下改写共享段会破坏并发正确性**。
 const lockWaitTimeout = 30 * time.Second
 
 // stageLock 是内核侧为单个 stage 执行持有的互斥体。
-//
 // 一次 RunStage 对应一个 stageLock 实例：同阶段并发扇出的所有插件
 // （含跨进程的）在此排队，语义等价于今日内置插件共享
 // *StageContext 的 sync.RWMutex——这正是"保留并发扇出原始设计"
@@ -31,7 +28,6 @@ type stageLock struct {
 	owner   string // 当前持锁的插件名，空表示未持有
 	held    bool
 	// depth 是**重入深度**：同一插件嵌套进入同一临界区的次数。
-	//
 	// 为什么需要它：见 Acquire 的注释 —— 同一插件
 	// 可在同一 stage 注册多个 handler（内核 RegisterStageFor 用 append），
 	// 它们并发扇出各发一次 stage.lock，第二个进来时就是同插件重入。
@@ -41,11 +37,8 @@ type stageLock struct {
 func newStageLock() *stageLock { return &stageLock{} }
 
 // Acquire 为 plugin 申请写锁，带超时。
-//
 // # 同插件重入：直接通过
-//
 // 三个版本的设计与代价：
-//
 //  1. 重入即报错 —— 生产 93 条 qq 报错，第二个 handler 永不执行
 //     （对 qq 而言那是权限门失效）。
 //  2. 重入即等待 —— 同进程重入是自己等自己，30s 超时死锁。**更糟**：
@@ -101,7 +94,6 @@ func (l *stageLock) Acquire(plugin string) error {
 }
 
 // Release 释放写锁。非持锁者调用返回错误（防止串扰）。
-//
 // 可重入：depth 减到 0 才真正释放（见 stageLock.depth）。
 func (l *stageLock) Release(plugin string) error {
 	l.ownerMu.Lock()
@@ -130,7 +122,6 @@ func (l *stageLock) Release(plugin string) error {
 }
 
 // ForceRelease 在插件进程崩溃/退出时由内核代为释放其持有的锁（实验 9 的自愈机制）。
-//
 // 返回是否实际释放了锁。**这是"无需 robust mutex"的核心**：
 // 锁的所有权在内核进程，插件死亡由 cmd.Wait()/stdio EOF 检测到，
 // 内核直接解锁，不存在"持锁者死亡导致全局死锁"。

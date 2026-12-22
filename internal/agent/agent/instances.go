@@ -1,27 +1,19 @@
 package agent
 
 // instances.go —— **内核侧实例管理器**。
-//
 // ## 归属（为什么创建在这里而不是在主 agent 里）
-//
 // 创建子 agent = 装配一个 agent 实例 + 登记 + 绑定上行通路 + 起它的运行期。
 // 这四件事**一项都不属于主 agent**：
-//
 //	装配      用 AgentConfig + 类型的 Construct
 //	登记      子 agent 唯一登记表（child.Registry）
 //	上行通路  父的 IOManager + 那条入站 inputch（BuildCallParent）
 //	运行期   实例自己的 RuntimeHooks
-//
 // 主 agent 只是**调用方**：模型说"创建一个 resident"，内核执行，结果回给它。
-//
 // ## 本文件做什么
-//
 // 它实现 `registry.Host`：把类型注册表里的 Descriptor 与基座的子 agent登记表
 // 接起来。于是 `admin_child` 的通用动作（list/create/destroy/send/inspect）
 // 全部在内核侧完成，类型只提供 Construct / Admin / Help。
-//
 // ## 软重启
-//
 // `RestartInstance` = 停该实例 + 用**保存的创建参数**重建。
 // 它是"强行停止跑飞的主 agent"的实现形态：不需要内核重启，其余实例不受影响。
 
@@ -46,18 +38,14 @@ import (
 )
 
 // InstanceManager 是内核侧的**实例管理器**（`registry.Host` 的实现）。
-//
 // 它挂在**根 agent** 上（根是内核装配出来的唯一常驻 agent），但语义上它管理
 // 的是"这台内核下的所有子 agent"，不是"根 agent 的私有物"。
 type InstanceManager struct {
 	// host 是实例管理所需的**最小出生面**（不是 `*Agent`）。
-	//
 	// ## 为什么不是 `*Agent`
-	//
 	// 实例管理做四件事：装配（用类型的 Construct）、登记（记录表）、
 	// 上行通路（注入）、运行期（类型自己的 RuntimeHooks）。这四件
 	// **一项都不属于"某个 agent"** —— 它管的是"这台内核下的所有子 agent"。
-	//
 	// 持有 `*Agent` 的后果是：实例管理器能顺手读父 agent 的任意私有状态，
 	// 而"哪些能力是它真需要的"就再也没人知道了。收成接口后，
 	// 这个答案写在 `InstanceHost` 的五个方法里。
@@ -76,13 +64,11 @@ type InstanceManager struct {
 	// recs 的原存放处（`mu` + `recs` 两张结构）已并入 **agent 记录表**
 	// （§3.2.2 五表合一）：创建参数是 `AgentRecord.Arg`，生命周期是
 	// `AgentRecord.Lifecycle`，父声明事实是 `AgentRecord.Facts`。
-	//
 	// ⇒ 本类型只剩"把类型注册表接到记录表"的转发职责（见 remember/forget）。
 	// 记录表的写入侧由 kernelapi.AgentRegistry 提供；本包不自己存一份。
 }
 
 // InstanceHost 是实例管理器需要的**全部**出生能力（由根 agent 实现）。
-//
 // ★ 五个方法就是它的全部需求：身份、数据目录、子登记表、日志、
 //
 //	以及两个"按类型销毁"的命令。少一个都编译不过 —— 这正是接口的价值
@@ -104,9 +90,7 @@ type InstanceHost interface {
 func NewInstanceManager(host InstanceHost) *InstanceManager {
 	m := &InstanceManager{host: host}
 	// ★ 装配宿主交给的**外部动作**（docs §10：生命周期全部内核执行）。
-	//
 	// 现在只有一个执行点：本管理器的销毁链。
-	//
 	// 钩子都是**宿主自己的动作**（它才知道自己的通道名、策略视图、记录表），
 	// 所以由宿主在装配期交出来；管理器不认识任何 agent 类型的语义。
 	if a, ok := host.(*Agent); ok {
@@ -138,7 +122,6 @@ func NewInstanceManager(host InstanceHost) *InstanceManager {
 }
 
 // registry 取 agent 记录表的写面（未装配 ⇒ nil）。
-//
 // ★ 创建参数不再由本类型持有：它住在 `AgentRecord.Arg`。
 //
 //	一条记录同时承载"重建所需参数"与"父声明事实" ⇒ 清理点只有 Remove 一处。
@@ -152,7 +135,6 @@ func (m *InstanceManager) registry() kernelapi.AgentRegistry {
 	// ★ 独立使用（单测/裁剪版内核）时自建一张私有表：
 	//   **同一个实现**（agentreg.Store），不是第二套代码 —— 所以"有内核表"
 	//   与"没有内核表"两条路径的行为必然一致。
-	//
 	// 为什么不能"没有表就不持久化"：实例管理器存在的意义就是跨重启恢复；
 	// 缺表时静默不落盘会让单测通过而生产失效（正是本仓反复踩的形态）。
 	m.ownMu.Lock()
@@ -184,10 +166,8 @@ func (m *InstanceManager) DataDir() string {
 }
 
 // WorkDirOf 返回某个实例的**工作数据目录**（内核派生，类型只消费）。
-//
 // 布局：`<DataDir>/agents/<Type>/<ID>/`。三个组成部分都来自内核知道的事实
 // （数据根、类型名、实例 id），所以**任何类型都不需要也不允许自己拼**。
-//
 // ★ 为什么按 type 分一层：同一 id 换个类型重建时不继承上一代的残留文件
 //
 //	（那些文件属于另一种语义，读了就是错的状态）。这是内核的目录纪律，
@@ -275,7 +255,6 @@ func (m *InstanceManager) DestroyChild(id, residual, channels string) (string, e
 
 	// ★ 类型独有语义（残余处置 + 通道去向）走它自己的 Admin：
 	//   内核只按 type 查表调用，**不认识任何 type**。
-	//
 	// ★ 顺序：**先处置通道，再调类型的 Admin**。
 	// 通道是基座的资源，基座先收走自己的部分，类型再收它自己的（残余任务、记忆、temp）。
 	chMsg := m.applyChannelPolicy(id, e.Channels(), channels)
@@ -290,7 +269,6 @@ func (m *InstanceManager) DestroyChild(id, residual, channels string) (string, e
 	}
 
 	// 骨架级清理（Entry.Dispose + 策略撤销 + 注销入站登记）只写一遍。
-	//
 	// ★ 类型的 Admin 可能已经把实例**完整拆除**（驻留子的 destroy 要
 	//   先取残余再拆，中间不许它再收新任务 —— 那必须是原子的一步）。
 	//   所以这里只在实例仍在登记表里时才补骨架清理。
@@ -307,7 +285,6 @@ func (m *InstanceManager) DestroyChild(id, residual, channels string) (string, e
 }
 
 // HostDeps 是宿主（根 agent）在装配期交给实例管理器的**外部动作**。
-//
 // ★ 为什么不是 `InstanceHost` 接口的新方法：那会让"实例管理器需要父的什么"
 //
 //	无限增长（每加一种收尾动作就加一格），而接口是实现者必须全填的契约。
@@ -332,7 +309,6 @@ type HostDeps struct {
 }
 
 // childStopDeps 收集"停止一个子还需要什么"（骨架不 import agent 包）。
-//
 // ★ 三项都由宿主提供：
 //
 //	RevokePolicy      撤销父为该子声明的主体策略（同名重建会继承旧策略）
@@ -380,19 +356,14 @@ func (m *InstanceManager) SendToChild(id, text string) (string, error) {
 }
 
 // ── 软重启：**快照必须在销毁之前取** ──
-//
 // # 缺陷实况
-//
 // `restartChild`（registry 包）的序列是「先 DestroyChild，再 RecreateChild」。
 // 而 `DestroyChild` 末尾会调 `m.Forget(id)` —— 那是**正确的**：
 // 被销毁的实例不该在重启后被恢复。
-//
 // 但两者合起来就成了：
-//
 // 也就是说 **软重启永远不可能成功**，而它在功能清单里是“主 agent 跑飞时唯一的止血手段”。
 
 // RecreateChild 完成一次**软重启**：快照 → 销毁 → 用快照重建。
-//
 // 实现 `registry.RestartHost`。
 func (m *InstanceManager) RecreateChild(typeName, id string) (string, error) {
 	// ① 先取快照 —— 必须在销毁之前。
@@ -422,11 +393,8 @@ func (m *InstanceManager) RecreateChild(typeName, id string) (string, error) {
 }
 
 // DeclareOutputs 实现 registry.OutputGrantHost：把实例授权转交 device。
-//
 // ★ 这是"授权转交一处收口"的落点：registry.Instantiate
-//
 // 解析 arg 里的 allowed_outputs 后调这里，五个 agent 类型**一个都不参与**。
-//
 // device 经 kstate 设施取（agent 包不 import device 具体类型，只认窄接口）。
 func (m *InstanceManager) DeclareOutputs(agentID string, channels []string, isChild bool) {
 	ks := kstate.Get()
@@ -444,7 +412,6 @@ func (m *InstanceManager) DeclareOutputs(agentID string, channels []string, isCh
 
 // DeclareToolGrant 实现 registry.ToolGrantHost：把六档授权一处转交给 device
 // （唯一事实源；它的虚拟面按此裁工具/插件可见性，渲染与执行同一把尺）。
-//
 // ★ 经 kernelapi 窄接口取设施，agent 包不 import device 具体实现。
 func (m *InstanceManager) DeclareToolGrant(agentID, typeName string, g registry.GrantArg, typeDeny []string) {
 	ks := kstate.Get()
@@ -479,7 +446,6 @@ func (m *InstanceManager) snapshotOf(id string) map[string]interface{} {
 }
 
 // remember 记录创建参数（软重启与持久化共用）。
-//
 // ★ 落点是 **agent 记录**（`AgentRecord.Arg`）：创建参数与父声明事实是同一条
 //
 //	记录的两个字段，所以"重建所需信息"和"授权约束"不会各存一处。
@@ -593,7 +559,7 @@ func (m *InstanceManager) persist() {
 	if err := registry.Save(m.host.DataDir(), m.Records()); err != nil {
 		// 落盘失败**不阻断**创建/销毁：实例已经建好/拆掉了，
 		// 硬失败会让一次成功的操作看起来失败。但必须留痕。
-		log.Printf("[instances] 落盘失败（%v）—— 重启后这些实例不会被恢复", err)
+		log.Printf("[instances] persist failed (%v) — these instances will not be restored after restart", err)
 	}
 }
 
@@ -604,7 +570,7 @@ func (m *InstanceManager) Restore() (int, []string) {
 	}
 	recs, err := registry.Load(m.host.DataDir())
 	if err != nil {
-		log.Printf("[instances] %v（跳过恢复，避免把坏表当成空表）", err)
+		log.Printf("[instances] %v (skipping restore to avoid treating a corrupt table as empty)", err)
 		return 0, []string{err.Error()}
 	}
 	// ★ 记下"恢复之前谁已经在跑"：只对**本次新建出来**的实例调恢复回调。
@@ -617,7 +583,7 @@ func (m *InstanceManager) Restore() (int, []string) {
 
 	ok, errs := registry.Restore(m, recs)
 	for _, e := range errs {
-		log.Printf("[instances] 恢复跳过: %s", e)
+		log.Printf("[instances] restore skipped: %s", e)
 	}
 
 	// ★ 恢复回调由**内核驱动**：
@@ -629,12 +595,11 @@ func (m *InstanceManager) Restore() (int, []string) {
 		}
 		if ag, isAgent := e.Agent().(*Agent); isAgent && ag != nil {
 			if err := ag.RestoreInstance(m.WorkDirOf(string(e.Kind()), e.Base().ID)); err != nil {
-				log.Printf("[instances] %s(%s) 恢复回调失败: %v", e.Base().ID, e.Kind(), err)
+				log.Printf("[instances] %s(%s) restore callback failed: %v", e.Base().ID, e.Kind(), err)
 			}
 		}
 	}
 	// ★ **根实例自己也走同一个回调**。
-	//
 	// 现在：内核把根实例的目录也交给它自己的 `Runtime.Restore`。
 	// 主 agent 于是**没有任何特殊接口** —— 它只是"被内核选中、被默认拉起的
 	// 那个类型"（docs §0.1：按 `core.agent.main_type` 选定主 agent）。
@@ -643,17 +608,15 @@ func (m *InstanceManager) Restore() (int, []string) {
 			// 目录由内核派生（与子实例同一条规则）。
 			dir := m.WorkDirOf(ag.TypeName(), string(ag.ID()))
 			if err := ag.RestoreInstance(dir); err != nil {
-				log.Printf("[instances] 根实例 %s 恢复回调失败: %v", ag.ID(), err)
+				log.Printf("[instances] root instance %s restore callback failed: %v", ag.ID(), err)
 			}
 		}
 	}
 
 	// ★ 成功数与失败数必须**互斥**。
-	//
 	// 计数说谎比不报更糟：它让人相信恢复成功了（本次就是靠它一度误判
 	// "重启恢复没问题"）。
 	// ★ 不在这里打"恢复了几条"：调用方（内核的恢复挂载点）负责报告。
-	//
 	// 两处都报的后果：同一次恢复打出两行
 	// `restored 6 child agent(s) from instances.json` +
 	// `restored 6 child agent(s) after plugins ready` —— 看起来像恢复了 12 个。
@@ -689,9 +652,7 @@ func (a *Agent) EnsureInstanceManager() *InstanceManager {
 }
 
 // RestartInstance 是**软重启**单个实例。
-//
 // 语义：停掉这一个实例 + 用**保存的创建参数**重建；内核不停、其余实例不受影响。
-//
 // ★ 为什么要它：主 agent 跑飞（工具死循环、上下文爆掉、状态卡死）时，
 //
 //	重启整个内核会打断所有驻留子与在途任务。只重启该实例才是对的粒度。
@@ -744,7 +705,6 @@ func (m *InstanceManager) RestartInstance(id string) (string, error) {
 }
 
 // Root 返回宿主（装配点与状态面用）。
-//
 // ★ 返回**接口**而不是 `*Agent`：实例管理器不持有 agent，
 //
 //	所以"顺手读父的私有状态"这条路从结构上不存在。
@@ -758,7 +718,6 @@ func (m *InstanceManager) Root() InstanceHost {
 // ── registry.NewlyCreatedHost 的实现（两阶段装配用）──
 
 // NewlyCreated 返回**刚刚由 construct 造出来的**实例（any）。
-//
 // ★ 为什么要这个：`registry.Instantiate` 要在 construct 之后调
 //
 //	`Descriptor.Initialize(instance)`，而注册表不 import agent 包（会让
@@ -777,7 +736,6 @@ func (m *InstanceManager) NewlyCreated() any {
 }
 
 // MarkCreated 由**类型的 construct** 在登记成功后调用，交出刚造的实例。
-//
 // ★ 类型自己调它看起来像"多一步"，但那是**交接**而不是"知道注册表怎么查"：
 //
 //	实例管理器是宿主的公开能力（`host.(*agent.InstanceManager).MarkCreated(a)`），
@@ -795,7 +753,6 @@ func (m *InstanceManager) markCreated(a *Agent) {
 }
 
 // RollbackConstruct 回滚一次失败的装配（Initialize 失败时由 registry 调）。
-//
 // ★ 必须做：实例已经 children.Add、可能已 Assign 了 inputch。不回滚就是
 //
 //	"创建成功但跑不了"的僵尸 —— 它占着 id 与通道，重建时报"已存在"。
@@ -804,12 +761,11 @@ func (m *InstanceManager) RollbackConstruct(typeName, id string) {
 		return
 	}
 	if _, err := m.DestroyChild(id, "drop", ChannelPolicyRelease); err != nil {
-		log.Printf("[instances] 回滚 %s(%s) 失败: %v", typeName, id, err)
+		log.Printf("[instances] rollback %s(%s) failed: %v", typeName, id, err)
 	}
 }
 
 // 通道去向往基座预定义的几套策略。
-//
 // 类型在销毁时**只声明用哪个**（`admin_child` 的 `arg.channels`），
 // 不声明走悬空。类型不拿 io 管理器、不碰通道登记表 —— 那属于分层逃逸：
 // 通道归属是内核的资源分配，与"这个实例是哪种类型"无关。
@@ -818,7 +774,6 @@ const (
 	// 等显式接回或划拨。（**默认**）
 	ChannelPolicyOrphan = ""
 	// ChannelPolicyHandover 接给宿主（父）并**交出暂存任务**。
-	//
 	// 语义：这个子不干了，它的通道和通道上没处理完的活都回到父手里。
 	ChannelPolicyHandover = "handover"
 	// ChannelPolicyRelease 悬空并清掉暂存（彻底放手）。

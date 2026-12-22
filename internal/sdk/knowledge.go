@@ -6,7 +6,6 @@ import (
 )
 
 // KnowledgeAPI 是内置插件使用的全量知识库接口。
-//
 // 为什么不把多模态加进 pubsdk.KnowledgeAPI：那会改动
 // third_party/hologramagentsdk/sdk/ 的公开契约，而发布纪律要求
 // `git diff main -- third_party/hologramagentsdk/sdk/` 恒为 0
@@ -36,7 +35,6 @@ type KnowledgeAPI interface {
 	CategoryCounts() ([]KnowledgeCategoryCount, error)
 	// AddWithMedia 写入带媒体的知识。媒体是一等节点：其向量会与正文向量
 	// 在多模态统一空间内融合，使该条目能按图本身被召回。
-	//
 	// 未接入多模态空间时与 Add 等价（媒体仍被记录，只是不参与召回）。
 	AddWithMedia(name, content string, media []KnowledgeMediaRef) error
 	// AttachMedia 给已有知识追加媒体，并当场重算其稠密向量。
@@ -44,7 +42,6 @@ type KnowledgeAPI interface {
 	// ReindexDense 重建稠密向量（模型/维度变化后调用），返回新建与跳过条数。
 	ReindexDense() (built, skipped int)
 	// ImportDir 从目录批量导入知识（复制，不是引用），见 knowledge.ImportDir。
-	//
 	// 放接口里而不是只用内核：子进程插件与外部 agent 拿到知识库后，
 	// "把这份资料灌进来"是常见诉求，不该逼它们回去调内核工具。
 	ImportDir(opt knowledge.ImportOptions) (knowledge.ImportStats, error)
@@ -59,7 +56,6 @@ type KnowledgeImportOptions = knowledge.ImportOptions
 type KnowledgeImportStats = knowledge.ImportStats
 
 // KnowledgeMediaRef 是媒体在知识条目中的一等引用。
-//
 // 与内核 knowledge.KnowledgeMediaRef 是**类型别名**而非新类型：别名
 // 才能穿过 C ABI / JSON 边界；若是两种结构，core handler 还得再做一次
 // 手工转换，漏一处就是「媒体被静默丢弃」。

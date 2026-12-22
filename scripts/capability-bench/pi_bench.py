@@ -51,9 +51,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench
 
-# agent_settled 是 pi 的终态事件（实测）。
+# agent_settled 是 pi 的终态事件。
 TERMINAL_EVENT = "agent_settled"
-
 
 def _int(v: object) -> int:
     """尽力取整数。上游字段可能是字符串/None/浮点，取不到就记 0。"""
@@ -61,7 +60,6 @@ def _int(v: object) -> int:
         return int(v)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return 0
-
 
 def _usage_of(obj: object) -> dict:
     """从 pi 的 usage 归一成与 HomeAgent 同口径的字段。
@@ -98,7 +96,6 @@ def _usage_of(obj: object) -> dict:
         "reasoning": _int(u.get("reasoning")),
     }
 
-
 def _parse_line(line: str) -> dict | None:
     """解析一行 JSON；不是 JSON 对象就返回 None（调用方跳过）。"""
     try:
@@ -106,7 +103,6 @@ def _parse_line(line: str) -> dict | None:
     except json.JSONDecodeError:
         return None
     return obj if isinstance(obj, dict) else None
-
 
 def isolated_env(args: argparse.Namespace, port_base: int) -> dict:
     """构造一个**隔离**的环境变量集。
@@ -135,7 +131,6 @@ def isolated_env(args: argparse.Namespace, port_base: int) -> dict:
         if k in os.environ:
             env[k] = os.environ[k]
     return env
-
 
 def run_pi(task: dict, args: argparse.Namespace, port_base: int) -> dict:
     """跑一个任务，返回与 bench.run_task 同形状的记录。"""
@@ -229,9 +224,6 @@ def run_pi(task: dict, args: argparse.Namespace, port_base: int) -> dict:
 
     tool_calls = [
         e for e in events
-        # pi 的事件名是 tool_execution_start（**不是** tool_call），
-        # 且工具名字段是 toolName——三处都实测确认过。
-        # 用错字段不会报错，只是工具名恒为空（本 runner 第一版就是这样）。
         if e.get("type") in ("tool_execution_start", "tool_call", "tool_start")
     ]
 
@@ -263,7 +255,6 @@ def run_pi(task: dict, args: argparse.Namespace, port_base: int) -> dict:
         "events": len(events),
     }
 
-
 def _tool_name(ev: dict) -> str:
     """取工具名。
 
@@ -277,7 +268,6 @@ def _tool_name(ev: dict) -> str:
             return v
     return ""
 
-
 def _text_of(msg: dict) -> str:
     c = msg.get("content")
     if isinstance(c, str):
@@ -288,7 +278,6 @@ def _text_of(msg: dict) -> str:
             if isinstance(b, dict) and b.get("type") == "text"
         )
     return ""
-
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="pi 基线 runner（与 HomeAgent 标定台同任务同模型）")
@@ -367,7 +356,6 @@ def main(argv: list[str] | None = None) -> int:
           f"token {summary['total_tokens']}  缓存命中率 {bench.fmt_rate(summary['cache_hit_rate'])}")
     print(f"报告: {out / 'report.md'}")
     return 0 if summary["passed"] == summary["tasks"] else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

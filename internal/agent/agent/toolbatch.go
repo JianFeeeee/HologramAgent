@@ -1,9 +1,7 @@
 package agent
 
 // toolbatch.go —— 工具调用的**分层路由**。
-//
 // # 三层，逐层过滤
-//
 //	① 类型私有   类型自己的 agentloop 执行（`stablemem_*` / `social_*` /
 //	             `coldcontext_*` / `persona_set` …）。它们读类型私有状态，
 //	             永远不进这里。
@@ -13,9 +11,7 @@ package agent
 //	             它们要读写**本实例**字段 ⇒ 只有基座自己能执行。
 //	③ device     剩下的全归 device：插件工具 + io/设备工具。
 //	             device 是 tool + ch 的抽象，执行链也在它那儿。
-//
 // # 为什么是"逐层过滤"而不是"一路下派"
-//
 // 现在每层只碰自己的：基座把能执行的挑走，**剩下的**才交给 device。
 // device 不需要认识基座工具，也就不需要回调。
 
@@ -29,9 +25,7 @@ import (
 )
 
 // RunToolBatch 执行一批**非类型私有**的工具调用，返回与入参同序的结果。
-//
 // # 分层与合并
-//
 // 两层各自只碰自己负责的工具，然后**一起合并**回原位：
 //
 //	基座层挑走的  → 就地执行，结果放进 out[i]
@@ -70,14 +64,10 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 	}
 
 	// ── device 层：剩下的整批交给**本实例的面** ──
-	//
 	// ★ 入口是 `DeviceFace.Execute`，不是独立的"执行设施"。
-	//
 	// 为什么要经面而不是拿一个全局执行链：
-	//
 	//	面是按 agentID 算定的（插件表 / 通道归属 / 内核族工具都在它那儿）
 	//	执行链要判"这个插件在本实例可见吗" ⇒ 必须在实例语境里跑
-	//
 	// 拿全局执行链的后果是"渲染面裁了、执行面没裁"，
 	// 而且那个设施名会让人以为存在两条并立的执行路径。
 	face := a.DeviceFaceOf()
@@ -101,7 +91,6 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 }
 
 // ownsTool 报告某工具是否由**基座层**执行。
-//
 // 判定标准是 `registry` 里这条工具有没有 Handle —— 有就是有人登记了执行体。
 // 类型私有工具不在这张表里（它们由类型自己执行，不进 RunToolBatch）。
 func (a *Agent) ownsTool(name string) bool {
@@ -110,7 +99,6 @@ func (a *Agent) ownsTool(name string) bool {
 }
 
 // runOwnTool 执行一条基座登记的工具（含工具阶段的完整链路）。
-//
 // 与 device 执行链的阶段顺序一致（on_toolcall → before → 执行 → after），
 // 这样插件在不同层看到的工具调用行为是同一个语义。
 func (a *Agent) runOwnTool(ctx context.Context, c ToolCall) BatchResult {
@@ -199,7 +187,6 @@ func stageDeniedText(ctx *sdk.StageContext, tool string) string {
 }
 
 // toolSideDenied 判"这条基座工具能不能给本实例调用"（按 Side 声明）。
-//
 // 返回 (true, 理由) ⇒ 拒绝。Side 未声明 / SideAny ⇒ 放行。
 func (a *Agent) toolSideDenied(name string, args map[string]interface{}) (bool, string) {
 	t, ok := registry.LookupTool(name)

@@ -14,7 +14,6 @@ import (
 )
 
 // Plugin 是 registry 可加载的子进程插件，与内置插件同构的启停接口。
-//
 // 生命周期：
 //
 //	New()        创建（尚未 spawn）
@@ -55,14 +54,12 @@ type Plugin struct {
 	stopOnce sync.Once
 
 	// cancelIgnored 是「取消后未停手」的**连续**次数（成功响应即清零）。
-	//
 	// 与 onCrash 的分工：onCrash 是进程真的死了；这里是进程活着但
 	// 对取消无响应。两者都指向"该重启"，但成因不同，日志要能区分。
 	cancelIgnoredMu sync.Mutex
 	cancelIgnored   int
 
 	// stopping 标记「本次退出是内核主动发起的」，用于压掉 onCrash。
-	//
 	// 必要性：Stop() 宽限期超时与 Close() 都走 Process.Kill()，
 	// 而 Kill 产生的 `signal: killed` 是非 nil 的 waitErr——若不区分，
 	// 重载/禁用/卸载这些**内核自己发起**的停止会被 handleExit 当成崩溃上报，
@@ -71,21 +68,16 @@ type Plugin struct {
 }
 
 // New 创建子进程插件（不启动进程）。
-//
 // host 必须是全部子进程插件共用的实例（由 registry 创建一次）。
 // capabilities 来自 manifest 的 capabilities 字段；为空时不限制（存量插件向后兼容）。
-//
 // 建链超时用内核默认值。需要按插件声明覆盖时用 NewWithTimeout。
 func New(name, bin, dir string, config map[string]interface{}, host *Host, onCrash func(string, error), capabilities ...string) *Plugin {
 	return NewWithTimeout(name, bin, dir, config, host, onCrash, 0, capabilities...)
 }
 
 // NewWithTimeout 同 New，但可指定**建链（握手）超时**。
-//
 // timeout <= 0 ⇒ 用 DefaultHandshakeTimeout（与 New 行为一致）。
-//
 // ## 为何单独一个构造函数而不是改 New 的签名
-//
 // `New` 末尾是变参 `capabilities ...string`。中间插一个 duration 参数
 // 会让所有调用点错位（值会静默地用错），而编译器**不会**报错
 // （变参位置可吞类型兼容的实参）——那是本仓最怕的"静默错误"。
@@ -132,7 +124,6 @@ func (p *Plugin) Alive() bool {
 }
 
 // Start 启动子进程并完成注册。
-//
 // core 是内核为该插件构建的能力面（internal/sdk.PluginSDK 天然满足 CoreSDK）。
 func (p *Plugin) Start(core CoreSDK) error {
 	if p.host == nil {
@@ -143,7 +134,6 @@ func (p *Plugin) Start(core CoreSDK) error {
 	p.ownerID = p.host.NextOwnerID()
 
 	// 新进程 = 新状态：重启后取消无响应的计数必须归零。
-	//
 	// 不归零的后果：插件可能已经换成一个健康的新进程，而计数器还带着
 	// 旧进程的账——下一次偶发的一次取消无响应就会把刚重启好的插件再踢一次，
 	// 形成"越重启越容易被重启"的恶性循环。
@@ -241,7 +231,6 @@ func (p *Plugin) Stop() error {
 }
 
 // Close 强制结束子进程。
-//
 // **这里是真 kill + wait**——对比 cabi 路径的 Close 只做 dlclose，
 // 而 dlclose 对 Go c-shared 是 no-op（§1.1，热重载静默失效的根因）。
 func (p *Plugin) Close() error {
@@ -257,7 +246,6 @@ func (p *Plugin) Close() error {
 
 // handleExit 在子进程退出时把信号喂给 plugin_health（§2.3 逻辑复用），
 // 并释放该插件可能持有的 stage 锁。
-//
 // 后者是"锁仲裁回内核"的自愈价值：持锁者死亡不会导致全局死锁，
 // 无需 robust pthread_mutex（实验 9）。
 func (p *Plugin) handleExit(name string, err error) {
@@ -284,14 +272,11 @@ func (p *Plugin) handleExit(name string, err error) {
 // ---- 内核 → 插件的反向调用 ----
 
 // invokeTool 在插件进程内执行工具。
-//
 // 按 **funccall 模型**：内核是 caller，为每次调用**标定一块内存帧**
 // （参数段 + 结果预算段）交给插件（callee）。参数永远写在帧里，不再有
 // “小 payload 走内联”的按大小分支。
-//
 // 结果超出预算时插件才向内核申请扩容块，并在引用上打
 // sharedRefFlagExpand，内核据此单独归还。
-//
 // 控制面仍是 RPC（请求 ID 关联、ctx 取消、崩溃唤醒都由 Process 承载）。
 func (p *Plugin) invokeTool(name string, args map[string]interface{}) (interface{}, error) {
 	// 从 args 旁路取出内核放进来的执行上下文（见 core.executeCtxArgKey）。
@@ -300,7 +285,6 @@ func (p *Plugin) invokeTool(name string, args map[string]interface{}) (interface
 }
 
 // invokeToolCtx 在插件进程内执行工具，并把 ctx 传给 RPC。
-//
 // ctx 取消时 CallContext 会：① 让调用方立即返回，② 向插件发 call.cancel
 // 通知它别再跑了。**插件作者一行不需要改**——handler 签名不变，取消由
 // 模板运行时接住并让阻塞中的 handler 拿到 context.Canceled。
@@ -362,7 +346,6 @@ func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string
 }
 
 // invokeCleaner 在插件进程内执行工具或通道注册时提供的 Cleaner 函数。
-//
 // 数据面参数（输入槽 / 预分配响应槽）由内核在 params 里给出，
 // 插件只负责读输入、写结果，不做任何分配。
 func (p *Plugin) invokeCleaner(params CleanerInvokeParams) (CleanerInvokeResult, error) {
@@ -381,17 +364,14 @@ func (p *Plugin) invokeCleaner(params CleanerInvokeParams) (CleanerInvokeResult,
 }
 
 // cancelIgnoredLimit 是「取消无响应」的容忍次数。
-//
 // 判定标准的来源：长任务超时是**正常的**（时间给少了），
 // 不能作为插件不稳定的依据；真正说明插件卡死的是**喊停之后还不停**。
 // 因此只对"取消超时"计数，连续超过这个次数才重启。
-//
 // 取 2：一次可能是收尾特别慢（磁盘抖动、大文件落盘），两次就基本可以
 // 断定它不会自己回来了。注意这里是"连续"——成功响应一次取消就清零。
 const cancelIgnoredLimit = 2
 
 // noteCancelIgnored 记录一次"取消后未停手"，达到阈值则重启插件。
-//
 // 为什么重启而不是继续容忍：一个对取消无响应的插件进程会持续占着
 // 连接/子进程/文件句柄，且每次调用都要等满 cancelGrace 才收尾——
 // 后续所有调用都会被拖慢。重启是唯一能真正清掉这些资源的手段。
@@ -418,7 +398,6 @@ func (p *Plugin) noteCancelIgnored(callID uint64, grace time.Duration) {
 }
 
 // freeExpand 让内核代为回收插件申请的扩容块，失败时**说出来**。
-//
 // owner 必须是插件自己的 ownerID（见调用点注释）；失败必须留日志——
 // 之前是 `_ = arena.Free(...)`，把原因直接丢弃，线上排查代价极高。
 func (p *Plugin) freeExpand(what, name string, ref SharedRef) {
@@ -452,7 +431,6 @@ func (p *Plugin) invokeStage(ctx context.Context, stage string, seq uint64) erro
 }
 
 // invokeOutput 经插件输出通道发送，**同步等待真实结果**。
-//
 // 这是 §9.4 的根治：C ABI 下 cgo 不可嵌套，只能异步 fire-and-forget，
 // 导致 output_send 永远返回 {status:queued} + err=nil，模型永远以为发送成功
 // （现网 7 天内 2 次消息实际发不出）。进程模型下 RPC 天然可等应答。
@@ -469,7 +447,6 @@ func (p *Plugin) invokeOutput(channel string, args map[string]interface{}) (inte
 	// 与工具调用同一个 funccall 帧模型（§13.6）：payload 全在共享内存，
 	// RPC 只传偏移描述符。输出 payload 在真机上可能含图片/文件描述等大字段，
 	// 内联会撑爆 stdin/stdout 管道。
-	//
 	// 帧尾不预留结果区：output 的应答很小（"ok" 或 status map），直接走
 	// RPC 应答字段即可，不像 tool.invoke 那样需要几十 KB 的结果预算。
 	var params OutputInvokeParams
@@ -527,7 +504,6 @@ func (p *Plugin) invokeOutput(channel string, args map[string]interface{}) (inte
 	}
 
 	// 插件返回的是标量（如 "ok"）——**原样透传，不要伪造 status**。
-	//
 	// 为什么必须透传：核心 output.go 会把 map 结果格式化成富回执
 	// （"已通过 [qq] 通道发送: map[status:sent]"），模型看到"发送成功 +
 	// 详情"会把这一步当成"上一步完成、继续下一步"的信号，形成

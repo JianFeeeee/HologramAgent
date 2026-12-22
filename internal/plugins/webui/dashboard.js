@@ -437,8 +437,8 @@ async function api(p, o) {
 	return r.text();
 }
 
-// ★ 聊天流随**页面**滚动（2026-12-06）：#chat-msgs 不再是内层 scroll 容器，
-//   所以“贴底 / 触顶懒加载 / 位置补偿”都改走页面滚动（window）。
+// ★ 聊天流随**页面**滚动：#chat-msgs 不再是内层 scroll 容器，
+// 所以“贴底 / 触顶懒加载 / 位置补偿”都改走页面滚动（window）。
 function chatScrollToBottom(smooth) {
 	var doc = document.documentElement;
 	var top = doc.scrollHeight;
@@ -501,15 +501,12 @@ function toggleSidebar() {
 // ===== Tab Render Dispatch =====
 
 // TABS 是「哪个页签需要哪些数据」的**唯一真相表**。
-//
 // 为什么要有这张表（实测依据，非估算）：
-//
 //	改前 renderAll 无论当前在哪个页签，都无条件拉 9 个接口并渲染全部
 //	7 个页签。生产实例首屏 792,933 B 里，**约 230KB 花在用户看不见的
 //	隐藏 DOM 上**：/api/v1/kernel（152KB，只有「内核」页要）与
 //	/api/v1/settings（72KB，只有「设置」页要）——而 renderKernel() /
 //	renderOneSettings() 是在**隐藏的 tab 容器**里构建 DOM 的。
-//
 //	依赖关系是**实测**出来的（逐个 render 函数 grep 它读的 state.*），
 //	不是猜的：
 //	  renderOverview  → 无（只读 status/runtime/dom）★ 总览最便宜
@@ -519,18 +516,12 @@ function toggleSidebar() {
 //	                   state.disabledPlugins / state.pluginInfo
 //	  renderAdapters  → 无（自拉 /api/v1/adapters）
 //	  renderChat      → 自建布局；星图/终端/命令是其子面板
-//
 //	于是「切到哪页才拉哪页的数据」成为结构性正确，而不是靠 if 串联。
 var TABS = {
 	// ★ overview 必须拉 kernel：总览的 8 个 KPI 里有 5 个读它
 	//   （插件数 / 版本 / LLM / 记忆 / 文档 / 运行时），取值都写成
 	//   `(k && k.plugins)` 这种安全形式——于是缺数据时不报错，
 	//   **只显示「插件 0、记忆 —、文档 —」**，看起来像“服务坏了”。
-	//
-	//   我先前只 grep 了 renderOverview 直接读的 state.*，**漏了它间接
-	//   调用的 updateOverview**，就把 kernel 从总览的数据块里删掉了。
-	//   线上实测印证：state.kernel=false 而 status/runtime 有值。
-	//
 	//   教训：依赖分析必须覆盖**整个调用链**（render → 内部调用的 update*），
 	//   只看入口函数的直接引用会漏。kernel 拉过一次后不再重拉
 	//   （见 starmapFetchBlock 的节流），152KB 只在首屏付一次。
@@ -544,13 +535,13 @@ var TABS = {
 	},
 	plugins: {
 		// ★ proxyServices 必须在这里：renderPlugins 的第一行就是
-		//   renderProxyServicesCard()（读 state.proxyServices）。
-		//   漏了它 ⇒「服务入口」卡片永远显示「暂无被反代的插件服务」，
-		//   而 /api/v1/proxy/services 根本没被请求过（生产实测）。
-		//   历史：86690da 的懒加载重构把依赖分析写成了注释，注释里
-		//   列的 renderPlugins 依赖是 kernel/installedPlugins/disabledPlugins/
-		//   pluginInfo —— 漏了 proxyServices，因为它是**间接**经
-		//   renderProxyServicesCard 读的。见 TestTabsFetchCoversRenderDeps。
+		// renderProxyServicesCard()（读 state.proxyServices）。
+		// 漏了它 ⇒「服务入口」卡片永远显示「暂无被反代的插件服务」，
+		// 而 /api/v1/proxy/services 根本没被请求过。
+		// 历史：86690da 的懒加载重构把依赖分析写成了注释，注释里
+		// 列的 renderPlugins 依赖是 kernel/installedPlugins/disabledPlugins/
+		// pluginInfo —— 漏了 proxyServices，因为它是**间接**经
+		// renderProxyServicesCard 读的。见 TestTabsFetchCoversRenderDeps。
 		fetch: ["status", "kernel", "plugins", "runtime", "proxyServices"],
 		render: ["renderPlugins"],
 	},
@@ -612,7 +603,7 @@ async function starmapFetchBlock(name) {
 		case "kernel":
 			try {
 				state.kernel = await api("/kernel");
-				// ★ sections 兼容层（2026-11-18 重构回归修）：
+				// ★ sections 兼容层：
 				// 内核把 runtime/llm/memory/documents/text_memory/knowledge 等从
 				// KernelStatus 顶层字段改成了「持有者注册段」(ks.sections[key])。
 				// 但 /kernel 原样返回快照，而前端仍读顶层 k.runtime/k.llm/...，
@@ -648,7 +639,6 @@ async function starmapFetchBlock(name) {
 				state.settings = s2.settings || {};
 				state.meta = s2.meta || {};
 				state.settingsPlugins = s2.plugins || ["core"];
-			// ★ 插件配置已迁到插件页：设置页若停在某个插件分区，切回 core。
 			if (state.selectedSection !== "appearance" && state.selectedSection !== "core") {
 				state.selectedSection = "core";
 			}
@@ -686,13 +676,6 @@ async function renderAll(force) {
 	// force：变更操作后（保存设置/启停插件）需要重新拉那块数据。
 	if (force) _loadedOnce = {};
 	// 1) 只拉当前页签需要的数据（并发的别串行等）
-	//
-	// ★ 必须逐项容错（2026-10-05）：之前这里是裸的 Promise.all，
-	//   任一 fetch 块抛错 ⇒ 整体 reject ⇒ **后面的 spec.render 根本不执行**
-	//   ⇒ 整页白屏。真实案例：starmapFetchBlock("kernel") 里调用了
-	//   一个作用域不对的函数（ReferenceError），
-	//   而 TABS 的 overview / plugins / kernel 三页都含 "kernel" ⇒ 三页全白。
-	//
 	//   下面对照：第 2 步的 spec.render 有 typeof 守卫、星图有 try/catch，
 	//   唯独这一步没有。而它跑在 render **之前**，一旦炸后面全不执行。
 	var needs = spec.fetch || [];
@@ -749,8 +732,6 @@ async function renderAll(force) {
 	applyI18n();
 }
 
-// fmtBuild 把构建身份压成一行：commit + 构建时间（日期部分）。
-//
 // 未注入 ldflags 的本地构建会得到 "unknown"，此时只显示 SDK 版本，
 // 避免把 "unknown / unknown" 这种噪音摆在概览卡上。
 function fmtBuild(b, s) {
@@ -759,7 +740,6 @@ function fmtBuild(b, s) {
 	if (commit && commit !== "unknown") parts.push(commit);
 	var bt = (b && b.build_time) || (s && s.build_time) || "";
 	if (bt && bt !== "unknown") {
-		// 2026-09-03T05:55:35Z → 2026-09-03
 		parts.push(String(bt).split("T")[0]);
 	}
 	var sdkv = (b && b.sdk_compatible) || (s && s.sdk_version) || "";
@@ -796,10 +776,8 @@ function startUptimeTicker() {
 // ===== Overview =====
 
 // ===== 运行态面板：把内核的调度器/驻留子/通道画出来 =====
-//
 // 数据来自 /api/v1/runtime（内核 internal/sdk 暴露的 KernelStatus 子集），
 // 每 3 秒刷一次——运行态要"实时"，而 /kernel 是 30KB 级的全量状态，不适合秒级轮询。
-//
 // 面板从上到下：四个数字块回答"现在忙不忙"；阶段管道滑块回答"这一轮走到哪"；
 // 五条队列条形 + 中断栈回答"堵在哪一级/压了几层"；最后的分带拓扑回答
 // "哪条输入喂给哪个 agent、哪个 agent 往哪条输出写、各自负载多高"。
@@ -820,18 +798,15 @@ var RT_CAP_NAMES = {
 };
 
 // _rtSig 缓存上一次渲染的数据签名。
-//
 // 为什么必须缓存：运行态每 3s 轮询一次，数据绝大多数时候是**没变**的；
 // 无条件 `innerHTML =` 会把整块 DOM（含各级条的 transition）每 3s 重建一遍，
 // 视觉效果就是“首页一闪一闪”。签名相同就一个字节也不动。
 var _rtSig = null;
 
 // morph：把容器的 DOM 就地「形变」成 html 描述的样子。
-//
 // 为什么不用 innerHTML = html：整块重建会把**没变的**节点也换掉 ——
 // SVG 过渡从头播、图片重解码、展开态丢失、滚动锚点重置。运行态每几秒
 // 刷一次，未变节点占绝大多数，那些闪烁就是这么来的。
-//
 // 做法：按「子节点位置 + nodeName」递归对账。同名元素复用同一个 DOM 节点，
 // 只同步发生变化的属性与文本；只有标签真的不同才替换。元素身份不变 ⇒
 // CSS 过渡继续、不闪。
@@ -964,14 +939,9 @@ function rtOwnerColors() {
 }
 
 // ---- 阶段管道滑块 ----
-//
 // 七阶段与内核 sdk.Stage 一一对应（顺序即执行顺序），由 SSE `stage` 事件驱动：
 // 哪个阶段在执行，滑块就滑到哪一格。空闲时整条管道降透明度，不做假动画。
-//
-// 为什么放进总览：阶段管道回答"这一轮走到哪一步"，总览其余图形回答"积压了多少"，
-// 两者合起来才是运行态。此前它只是对话页一个 10px 的角标，等于看不见。
-// 阶段管道：**循环流程 + 本轮轨迹**，不是单向滑块。
-//
+// 为什么放进总览：阶段管道回答"这一轮走到哪一步"，总览其余图形回答"积压了多少"，两者合起来才是运行态。
 // 一轮里工具调用会反复回到「行动后」再接下一个工具（post_action →
 // before_toolcall → after_toolcall → post_action …），还可能中途多次
 // 输出，所以线性滑块本身就是错的表述。这里画成
@@ -1024,7 +994,6 @@ function rtShortTool(name) {
 	return n.length > 14 ? n.slice(0, 13) + "…" : n;
 }
 // rtSlots 画一组「车位」式格槽：槽位数量固定可见，被占用的点亮。
-//
 // 为什么不用进度条：队列为 0 时进度条宽度就是 0，整行只剩一串文字，
 // 看上去就是「这块空着」。格槽在 0 时仍有形状，占用多少一眼可数，
 // 也不用为了「看得见」而给 0 画一条假进度。
@@ -1060,7 +1029,6 @@ function rtChipEl(t) {
 	);
 }
 // rtPipelineHtml 画阶段管道：**五个等大的表框**，每框里是本阶段本轮发生的事。
-//
 // 为什么不是「小圆点 + 连接线 + 9px 小字」：那种画法在总览里几乎读不出
 // 「现在走到哪一步」，尺寸也远小于旁边的 KPI 框。现在与中断队列、KPI 用同
 // 一套视觉语言（等大框 + 大号加粗标题），并且事件直接落在它所属的框里，
@@ -1167,7 +1135,6 @@ function rtTrailPushTo(bucket, g, kind, label, short) {
 }
 
 // rtFlashLatestTool 让「工具」格里最新那条做一次「向上滚入」。
-//
 // morph 是就地改文本：新工具到来时 chip 节点不会被替换，纯 CSS 的
 // animation 因此不会自动重放。这里摘类 → 强制 reflow → 重加类，重置动画
 // 时间轴。prefers-reduced-motion 由样式表统一压到 0.01ms，无需在此判断。
@@ -1182,9 +1149,7 @@ function rtFlashLatestTool() {
 }
 
 // ---- per-agent 负载 ----
-//
 // 负载 = 该 agent **自己的**调度器积压折算成的百分比。
-//
 // 为什么按级别加权：四级中断里 L4 是内核独占、L3 是交互，堵在 L4 一条比堵在
 // L1 五条更严重；中断栈深度意味着有现场被压着。权重是启发式的（"满载"没有
 // 硬定义），因此函数做成饱和式 backlog/(backlog+K)：单调、上界 100、不越界。
@@ -1249,7 +1214,6 @@ function renderRuntime() {
 	_rtSig = sig;
 
 	// 外壳只建一次；随后**逐段**更新。
-	//
 	// 为什么不是整块 innerHTML：设备通道列表这类数据本来就会来回变（实测远程设备
 	// 通道 11→9 条），整块重建会把没变的段落（含条形 transition）也推倒重来，
 	// 视觉上就是「一闪一闪」。逐段比较后只替换真正变了的那一段。
@@ -1268,9 +1232,7 @@ function renderRuntime() {
 		morph(n, html);
 	}
 
-	// ★ 只保留「按 agent 的阶段管道」，删掉四个数字块 / 队列 / 栈。
-	//
-	// 为何删（用户裁定 2026-12-06）：那些部件（排队/中断/栈深度/L1–L4 队列）
+	// 为何删：那些部件（排队/中断/栈深度/L1–L4 队列）
 	// 假设了一种具体的调度模型（四级中断 + 可抢占栈）。而重构后的内核是
 	// **虚拟化、按 agentID 划分**的：每个 agent 各有自己的现场与进度，不存在
 	// 一个全局的“栈顶”或“四级队列”可看。强行画全局调度图会把多 agent 的
@@ -1278,7 +1240,6 @@ function renderRuntime() {
 	put("agents", rtAgentPipelinesHtml(rt));
 
 	// ---- Agent 拓扑 ----
-	//
 	// 每个 agent 一个方块（纯 DOM，无 SVG）：左输入、中卡片（编号/类型/繁忙）、
 	// 右输出；归属/路由/容量/负载全在同一图里。归属动画走方框边缘高亮。
 	put("topo", rtAgentTopologyBlocks(rt));
@@ -1287,7 +1248,6 @@ function renderRuntime() {
 }
 
 // rtAgentPipelinesHtml：按 agentID 分组渲染阶段管道。
-//
 // 每个 agent 一张卡（id + 类型徽标），里面是它自己那份 5 段管道与轨迹。
 // 数据来自 state.agentStages（由 SSE stage 帧按 agent_id 分桶），
 // 没有阶段数据的 agent 也显示空管道（读者能看到“它还没动”而不是“它不存在”）。
@@ -1404,11 +1364,7 @@ function startRuntimeTicker() {
 }
 
 // ===== Overview =====
-//
-// 总览页是**静态骨架 + 数据绑定**：DOM 只在首帧建一次，之后所有刷新只改
-// 文本/类名，绝不重建节点。此前 renderAll 每 15s 把整个总览（含运行态面板）
-// innerHTML 重建一遍 —— 那是页面上最刺眼的周期性闪烁的来源。
-//
+// 总览页是**静态骨架 + 数据绑定**：DOM 只在首帧建一次，之后所有刷新只改文本/类名，绝不重建节点。
 // 文字也压到最少：状态用彩色圆点表达，其余只留数字与两字标签，不再堆
 // 「未初始化 / 不可用」这类整句描述。
 var OV_ICONS = {
@@ -1462,7 +1418,7 @@ function renderOverview() {
 			ovKpi("docs", OV_ICONS.file, __("文档", "Docs")) +
 			ovKpi("runtime", OV_ICONS.cpu, __("运行时", "Runtime")) +
 			"</div></div>" +
-			// ★ 星图已从主页移除（用户裁定 2026-12-06）：只在聊天页的「星图」子面板保留。
+			// ★ 星图已从主页移除：只在聊天页的「星图」子面板保留。
 			'<div class="card" id="ov-legal"></div>';
 	}
 	updateOverview();
@@ -1489,8 +1445,6 @@ function updateOverview() {
 		state.startedAt ? fmtUptime(Date.now() - state.startedAt) : "-",
 	);
 	ovSet("ov-plugins", ((k && k.plugins) || []).length || 0);
-	// 内核身份：光有版本号分不清是哪个内核、哪次构建 —— 补上内核名与 commit。
-	// 之前 36b577b 改图标 KPI 时把 kernel_name 丢了，只剩余 "v1.4.0"。
 	var kb = (k && k.build) || {};
 	var kv = kb.version || s.version || "";
 	ovSet("ov-version", kv ? "v" + kv : "—");
@@ -1553,7 +1507,6 @@ function updateOverview() {
 				escHtml(src) +
 				"</a></span></div>";
 		}
-		// ★ 网络服务条款（§13）说明已删除（用户裁定 2026-12-06）。
 		var want = rows || "";
 		if (legal.__html !== want) {
 			legal.__html = want;
@@ -1596,8 +1549,6 @@ function buildChatLayout() {
 		escHtml(state.chatStage || "") +
 		"</span>" +
 		// 用量徐标：本会话累计 token 与缓存命中率。
-		// 内核一直在推 agent_llm_chain（带 usage/usage_session），
-		// 前端此前从未订阅 ⇒ 「发了但没人收到」，页面上看不到成本。
 		' <span id="chat-usage" class="badge" style="font-size:10px;font-weight:400;display:none;cursor:help"></span>' +
 		// 归属徐标：webui 输入通道当前由谁持有（主 agent / 某驻留子）。
 		// 输入通道归 root agent 统一管理，本页只**显示**当前归属，不做定向注入。
@@ -1634,8 +1585,7 @@ function buildChatLayout() {
 	html +=
 		'<div class="chat-panel" id="chat-panel-starmap"><div class="card">' +
 		'<div id="sm-container-chat" style="display:flex;align-items:center;justify-content:center;min-height:480px"><div class="loading-spinner"></div></div></div></div>';
-	// ★ 终端 + 运行中命令合并为一个「命令」页（2026-12-06）：上栏命令历史，
-	//   下栏终端会话。原来两个页签各自只有一个列表，切换成本高、内容也单薄。
+	// ★ 终端 + 运行中命令合并为一个「命令」页：上栏命令历史，下栏终端会话。
 	html +=
 		'<div class="chat-panel" id="chat-panel-cmd"><div class="card">' +
 		'<div class="cmd-split">' +
@@ -1651,9 +1601,7 @@ function buildChatLayout() {
 		"</div>" +
 		"</div></div></div>";
 	html +=
-		// ★ 知识库页双栏（2026-12-06）：左栏分类树 + 计数 + 「+」，右栏搜索与结果。
-		//   原来全部竖排：计数、折叠树、搜索框、结果堆成一列，分类树一展开就把
-		//   搜索结果挤到屏外。
+		// ★ 知识库页双栏：左栏分类树 + 计数 + 「+」，右栏搜索与结果。
 		'<div class="chat-panel" id="chat-panel-knowledge"><div class="card">' +
 		'<div class="know-split">' +
 		// ── 左栏：计数 + 添加 + 分类树 ──
@@ -1732,16 +1680,9 @@ function chanLetter(src) {
 }
 
 // ===== 列表对账（keyed reconcile）=====
-//
 // 为什么必须对账而不是 innerHTML 整块重建：整块重建会把**没变的**那些消息
 // 节点也推倒重来 —— 图片重新解码闪一下、工具卡片的展开态丢失、CSS 过渡从
 // 头播、滚动锚点被重置。这些闪烁几乎无法用"重建后再还原"消除。
-//
-// 做法：新 HTML 先在游离容器里解析成节点，然后按 data-key 逐个对账：
-//   - key 命中且内容一致 → 复用原节点（一个字节都不动）；
-//   - key 命中但内容变了 → 只替换这一个节点；
-//   - key 未命中 → 作为新节点插入；
-// 最后把多出来的旧节点删掉。未变节点因此完全不受影响。
 var _localKeySeq = 0;
 
 // chatMsgKey 给一条消息一个**稳定**的 key。
@@ -1822,23 +1763,13 @@ function renderChat() {
 			);
 		}
 		// 图片加载失败：**必须用捕获阶段**的委托，不能写成内联 onerror。
-		//
-		// ## 原来坏在哪（2026-10-30 实测）
-		//
 		// 原代码是：
 		//   onerror="this.parentElement.innerHTML='<span class=\"att-err\">图片加载失败</span>'"
-		//
 		// HTML **属性值里没有反斜杠转义** —— 那个 \" 就是引号本身，
 		// 于是 onerror 属性在 <span class= 之后就闭合了。浏览器切出来的属性是：
 		//   onerror = "this.parentElement.innerHTML='<span class="
 		// 剩下的 `att-err">图片加载失败</span>'"/>` 变成**文本节点**直接显示。
-		//
-		// 症状因此极具误导性：图片明明加载成功了（img 元素在、src 正确），
-		// 界面上却多出一行「图片加载失败"/>」；而那个 onerror 本身因为语法
-		// 错误永远不会执行 —— 真失败时反而什么都不显示。
-		//
 		// ## 为什么用 error 捕获而不是重写内联
-		//
 		// error 事件**不冒泡**，只有在捕获阶段才能委托到容器上。
 		// 改内联也能修（用单引号包属性值 + 不嵌套引号），但那仍然要求
 		// 以后每次拼 HTML 都记得转义规则；委托把这条规则从"每次都要做对"
@@ -2494,14 +2425,8 @@ function renderChatStarmap() {
 		return;
 	}
 	if (state.starmapLoading) return;
-	// ★★ 2026-10-13：星图容器不可见时不建图。
-	//
-	// 为何必须在这里拦（而不是只靠 starmapAnimate 的可见性守卫）：
-	//   starmapActiveContainer() 的最后一行 fallback 到 **sm-container-chat**
-	//   （聊天面板）。而 starmapAnimate 的渲染循环有 `cont.offsetParent` 守卫，
-	//   唯独建图没有 —— 于是“在默认的聊天页签上、根本没打开星图”也会
-	//   跑完整套建图（含 10.9 秒的布局）。实测：页面加载后首帧就卡 11.8 秒。
-	//
+	// 为何必须在这里拦（而不是只靠 starmapAnimate 的可见性守卫）：starmapActiveContainer() 的最后一行 fallback 到 **sm-container-chat**（聊天面板）。
+	// 而 starmapAnimate 的渲染循环有 `cont.offsetParent` 守卫，唯独建图没有 —— 于是“在默认的聊天页签上、根本没打开星图”也会跑完整套建图（含 10.9 秒的布局）。
 	//   offsetParent 为 null 时容器不可见（display:none 或未挂载）⇒ 不建。
 	//   等用户真的点到星图页签，renderChatStarmap / starmapWake 会重新进来。
 	var vis = starmapActiveContainer();
@@ -2516,22 +2441,13 @@ function renderChatStarmap() {
 }
 
 // smAdaptGraph 把后端图视图归一化成星图使用的 nodes/edges。
-//
-// ★ 为何需要适配（2026-10-08）：后端 `GraphData()` 同时返回**两套**数据 ——
-//
-//	nodes/edges              ← 旧表 entities/relations（2026-10-04 已停写）
-//	memory_blocks/block_edges ← 块/边体系（真实活跃的记忆）
-//
-// 而前端只读了前者 ⇒ 星图**结构性看不到新记忆**（生产实测：旧表停在 10-03，
-// 块表同期从 1294 涨到 3178）。这是「记忆系统已迁移、前端没跟上」的典型残留。
-//
-// 归一化后的节点字段与旧格式**保持一致**（id/name/type/mention_count），
-// 这样建图、布局、图例、脉冲那些已有逻辑不需各自判断数据源。
+// ★ 为何需要适配：后端 `GraphData()` 同时返回**两套**数据 ——
+// nodes/edges              ← 旧表 entities/relations
+// memory_blocks/block_edges ← 块/边体系（真实活跃的记忆）
 function smAdaptGraph(d) {
 	var blocks = d.memory_blocks || [];
 	var bEdges = d.memory_block_edges || [];
 	if (!blocks.length) {
-		// 后端仍是旧格式（或块表空）：照旧渲染，不报错。
 		return { nodes: d.nodes || [], edges: d.edges || [] };
 	}
 
@@ -2590,7 +2506,6 @@ function smAdaptGraph(d) {
 	}
 
 	// 3) mention_count 回填为**度数**。
-	//
 	// 块体系里没有 mention_count 这一列（那是旧实体表的概念），而星图的
 	// 节点大小/布局/标签优先级都靠它。度数是最好的替代：被引用越多的块
 	// 越大 —— 与「越常被提起的实体越大」是同一个直觉。
@@ -2605,12 +2520,8 @@ function smAdaptGraph(d) {
 async function loadChatStarmapData() {
 	try {
 		var resp = await api("/memory/graph");
-		// 星图现在有三个容器（总览/独立页签/聊天面板），写提示前必须重新
-		// 拿当前活跃的那个。原代码硬写 getElementById("sm-container-chat")，
-		// 而总览页与独立页签都没有这个 id —— 空图分支一进就抛
-		// 「Cannot set properties of null」（浏览器实测：首页首帧必现）。
-		// 症状是整个函数被 catch 吞掉、state.starmapInit 却没置上，
-		// 于是后续再也不会重试 —— 星图永远是空的。
+		// 星图现在有三个容器（总览/独立页签/聊天面板），写提示前必须重新拿当前活跃的那个。
+		// 原代码硬写 getElementById("sm-container-chat")，而总览页与独立页签都没有这个 id —— 空图分支一进就抛「Cannot set properties of null」。
 		var target = starmapActiveContainer();
 		if (!resp || !resp.success || !resp.data) {
 			if (target)
@@ -2623,11 +2534,6 @@ async function loadChatStarmapData() {
 			return;
 		}
 		// 空图判据取 memory_blocks 而不是 nodes。
-		//
-		// ★ 为何换源（2026-10-08）：`nodes` 读的是**旧表 entities**，而它自
-		//   2026-10-04 停双写后不再增长（生产实测最后写入停在 10-03）。
-		//   真实记忆全在 memory_blocks（同期 1294 → 3178 仍在涨）。
-		//   继续读 nodes 等于星图永远看不到新记忆。
 		var blocks = resp.data.memory_blocks || [];
 		if (blocks.length === 0 && (resp.data.nodes || []).length === 0) {
 			if (target)
@@ -2641,7 +2547,6 @@ async function loadChatStarmapData() {
 		}
 		var d = resp.data;
 		// smAdaptGraph 把块/边视图归一化成星图节点/边。
-		// 回退分支保留：若后端仍是旧格式（仅 nodes/edges），照旧渲染。
 		var norm = smAdaptGraph(d);
 		starmapNodes = norm.nodes;
 		starmapEdges = norm.edges;
@@ -2705,7 +2610,6 @@ function initChatStarmap() {
 	createStarField();
 	createNebula();
 	// 共享几何（低规格）：所有节点/光晕球复用这两份。
-	//
 	// ★ 细分从 (8,6) 降到 (6,4)：3753 个节点 × 2（主球+光晕实例）时，
 	//   (8,6) 球体约 84 三角形/个 ⇒ 60 万顶点变换/帧；(6,4) 约 36 ⇒
 	//   降到约 26 万。节点球在屏上半径本就只有 0.5–2.5 单位，这档细分
@@ -2741,19 +2645,13 @@ function starmapStartActivity() {
 	var pulseTimer = setInterval(() => {
 		starmapPullPulse();
 		// ★ 消费 starmapDirty（图结构变了就重拉全量）。
-		//
-		// 为何必须在这里消费：starmapDirty 此前**只被赋值、从未被读取**
-		// （且未声明 —— 赋值一个隐式全局），于是新写入的记忆块**永远不会**
-		// 出现在星图上，即使后端已经在发 memory_access 事件。
-		// 这是「图不跟着变」的最后一个断点。
 		if (starmapDirty) {
 			starmapDirty = false;
 			// 全量重拉会重建整个场景；图不可见时跳过，避免白白重建。
-			//
 			// ★ 节流：生产库 3178 块时 /memory/graph 响应体实测 **3.3MB**（压测库 7144 块
-			//   时更大）。若记忆密集写入（一次 batch commit 会连发十几个事件），
-			//   每 10s 重拉一次 3.3MB 是纯浪费——而 90% 的重拉内容与上次一样。
-			//   因此最少间隔 30s；写入稀少时（生产实测 27 次/8.5h）实际上很少触发。
+			// 时更大）。若记忆密集写入，
+			// 每 10s 重拉一次 3.3MB 是纯浪费——而 90% 的重拉内容与上次一样。
+			// 因此最少间隔 30s；写入稀少时实际上很少触发。
 			var nowMs = Date.now();
 			if (
 				starmapActiveContainer() &&
@@ -2786,11 +2684,11 @@ function buildChatStarmapGraph() {
 	});
 	starmapNodeMeshes = [];
 	starmapEdgeLines = [];
-	// ★ 必须同时清空形变活跃集（2026-10-08）：上面刚把旧 mesh 从场景摘掉，
-	//   而它们可能仍在 starmapMorphSet 里。若不清，这个集合会随每次重建图
-	//   单调增长（永不归零），于是「空集合时 O(1) 返回」的快速路径永远失效，
-	//   每帧又要遍历一批**已经不在场景里**的废弃 mesh —— 正好把本次优化
-	//   的努力又还回去了。
+	// ★ 必须同时清空形变活跃集：上面刚把旧 mesh 从场景摘掉，
+	// 而它们可能仍在 starmapMorphSet 里。若不清，这个集合会随每次重建图
+	// 单调增长（永不归零），于是「空集合时 O(1) 返回」的快速路径永远失效，
+	// 每帧又要遍历一批**已经不在场景里**的废弃 mesh —— 正好把本次优化
+	// 的努力又还回去了。
 	if (starmapMorphSet) starmapMorphSet.clear();
 	if (starmapNodes.length === 0) return;
 	// Calculate node degrees for leaf node detection
@@ -2815,12 +2713,7 @@ function buildChatStarmapGraph() {
 		rng = maxMc - minMc || 1;
 	// Layout positions
 	var pos = {};
-	// ★ 半径随节点数自适应（2026-10-08）。
-	//
-	// 原来是写死的 baseR=15 / maxR=80。而换到块体系后节点从 1294 增到 3178，
-	// 同样一个环带里塞两倍多的节点 ⇒ 节点间平均间距降到不足节点自身半径，
-	// 视觉上挤成一团 —— 这是“可读性差”的直接成因之一。
-	//
+	// ★ 半径随节点数自适应。
 	// 做法：保持**面密度**恒定 —— 环带面积随节点数线性增长，
 	// 于是半径按 √n 缩放。这样不管 1 千还是 1 万节点，
 	// 屏上的疏密观感一致，不会因为记忆变多而糊掉。
@@ -2873,20 +2766,9 @@ function buildChatStarmapGraph() {
 		};
 	});
 	// Force-directed simulation
-	//
-	// ★★ 2026-10-13：O(n²) → O(n·k) 网格法（relex 改动见 starmapLayoutRelax）。
-	//
-	// 旧实现在这里内联跑 50 轮 `for i / for j=i+1` 全对全斥力。生产库
-	// 3754 个块时每轮 704 万次配对、50 轮 3.52 亿次 —— CDP Profiler 实测
-	// **单次阻塞主线程 10.9 秒**（页面首帧 11.8 秒）。
-	//
 	// 而那段斥力体里本来就有 `if (d < 25)` —— 只对近邻施力。既然只关心
 	// 近邻，就没必要算全对全：把空间切成边长 == 斥力半径的格子，每点只与
 	// 自身格 + 相邻 26 格比较即可（距离 < 25 的点必然落在相邻格内，不遗漏）。
-	//
-	// 现在这段计算搬进了 Web Worker（static/starmap-layout-worker.js），
-	// 主线程在等待期间不阻塞。**同一个算法在两边各有一份**（此处为串行
-	// 回退），刻意保持一致 —— 若回退走旧实现，两条路径会给出不同布局。
 	var flat = new Float64Array(starmapNodes.length * 3);
 	for (var li = 0; li < starmapNodes.length; li++) {
 		var lp = pos[starmapNodes[li].id];
@@ -2924,11 +2806,9 @@ function buildChatStarmapGraph() {
 		applyFlat(flat);
 	}
 	// Create nodes
-	//
 	// ★ 低规格渲染（1151 节点实测后定的方案）：保留**全部**节点，
 	// 但把每节点开销从「一个独立球 + 一个独立球光晕 + 一张 256x64
 	// 文字贴图」降到「共享几何 + 共享材质 + 无常驻文字」。
-	//
 	// 改之前的实际开销（生产实例 1151 节点）：
 	//   - SphereGeometry(16,12) 主球 + 同样规格的光晕球 = 2302 个独立
 	//     BufferGeometry，共约 88 万三角形
@@ -2936,7 +2816,6 @@ function buildChatStarmapGraph() {
 	//     1151 个纹理，仅文字就吃约 72MB 显存
 	// 这两样在「星图只是个展示」的前提下纯属浪费：星图全图远看根本
 	// 读不清标签（256x64 贴在半径 0.5~2.5 的球上，本来就糊）。
-	//
 	// 现在：共享一份 SphereGeometry(8,6)（约 84 三角形/节点），
 	// 颜色靠每 mesh 的 material.color（材质本身仍每节点一份，
 	// 因为 MeshPhongMaterial 要独立发光强度才能做活动脉冲）。
@@ -2958,8 +2837,6 @@ function buildChatStarmapGraph() {
 			mnr = rng > 0 ? (mn - minMc) / rng : 0;
 		var rad = 0.5 + mnr * 2.0;
 		// 灰色调：亮度按重要度（度数归一化）——亮处即记忆稠密处。
-		// 旧实现是「按类型上色 + 小写归一化」，而真实图谱 99% 同类型，
-		// 那套配色在生产数据上实质只用得上一种颜色。
 		var col = smColorFor(n.type, mnr);
 		var ei = 0.3 + mnr * 0.7;
 		var mat = new THREE.MeshPhongMaterial({
@@ -2976,13 +2853,6 @@ function buildChatStarmapGraph() {
 		mesh.userData.baseEmissive = ei;
 		mesh.userData.baseScale = rad / 0.5;
 		mesh.userData.baseGlow = 0.12 + mnr * 0.08;
-		// ★★ 2026-10-13：光晕球不再每节点一个 Mesh。
-		//
-		// 原先 3753 个节点 = 3753 个主球 + 3753 个光晕球 = 7506 个独立 mesh。
-		// 实测 renderer.info.render.calls = **7512 draw call/帧**（另一台机子
-		// 上主线程 100% 忙）。而光晕球是**纯静态装饰**——全仓 grep 显示
-		// `glowSphere` 只有写入、从无读取，任何动画都不碰它。
-		//
 		// 因此可以安全合并成单个 InstancedMesh（3753 → 1 draw call）：
 		// 同一几何 + 同一材质，每个实例只差「位置/缩放/颜色」。
 		// ★ 不能用每节点材质做透明度：InstancedMesh 只有**一个**材质，
@@ -2998,28 +2868,18 @@ function buildChatStarmapGraph() {
 	});
 	starmapBuildGlowInstances(glowItems, pos);
 	// Create edges
-	//
-	// 866 条边原本每条一个 BufferGeometry + Line + LineBasicMaterial
-	// （866 个 draw call）。改为**按关系类型分组**的少量 LineSegments：
-	// 同类型边合并成一个几何体，draw call 从 866 降到「关系类型数」
-	// （生产实例实测 6 种左右）。
-	//
-	// 副作用：单条边不再能单独点选。星图此前也没有点选边的交互
-	// （onStarmapClick 只处理节点），所以这是纯粹的成本削减。
+	// 副作用：单条边不再能单独点选。
 	starmapBuildEdges(pos);
 }
 
 // starmapBuildGlowInstances 把全部节点的光晕球合并成一个 InstancedMesh。
-//
-// ★★ 为何要合并（2026-10-13 实测）：3753 个节点各自一个光晕 mesh
-//   ⇒ renderer.info.render.calls = **7512 次/帧**（主球 3753 + 光晕 3753
-//   + 少量边/星空）。在软件渲染环境下这会把主线程占满。
-//   合并后 calls 降到约 3759 —— 光晕从 3753 次降到 **1 次**。
-//
+// ★★ 为何要合并：3753 个节点各自一个光晕 mesh
+// ⇒ renderer.info.render.calls = **7512 次/帧**（主球 3753 + 光晕 3753
+// + 少量边/星空）。在软件渲染环境下这会把主线程占满。
+// 合并后 calls 降到约 3759 —— 光晕从 3753 次降到 **1 次**。
 // 为何能安全合并：光晕是纯静态装饰。全仓 grep 确认 `glowSphere` 只有写入、
 // 从无读取，任何动画（脉冲/形变/呼吸）都只动主球材质 —— 所以光晕可以
 // 彻底脱离每节点 mesh 体系。
-//
 // ★ 代价：InstancedMesh 只有**一个**材质，所以每实例的透明度差异没了，
 //   统一用固定 opacity（0.16，落在原 baseGlow 区间 0.12–0.20 的中间）。
 function starmapBuildGlowInstances(items, pos) {
@@ -3083,10 +2943,9 @@ function starmapRebuildGlowInstances(pos) {
 }
 
 // starmapBuildEdges 按关系类型分组，把边建成少量 LineSegments。
-//
-// ★ 单独抽出来的原因（2026-10-13）：Worker 异步算完布局后节点位置变了，
-//   已建好的边几何体会留在旧坐标上（图看着“线错位”）。所以需要一个
-//   可重复调用的构建函数，而不是内联在 buildChatStarmapGraph 里。
+// ★ 单独抽出来的原因：Worker 异步算完布局后节点位置变了，
+// 已建好的边几何体会留在旧坐标上（图看着“线错位”）。所以需要一个
+// 可重复调用的构建函数，而不是内联在 buildChatStarmapGraph 里。
 function starmapBuildEdges(pos) {
 	starmapEdgeLines.forEach((l) => {
 		starmapScene.remove(l);
@@ -3121,7 +2980,6 @@ function starmapBuildEdges(pos) {
 }
 
 // starmapRebuildEdgePositions 在布局更新后重建边几何。
-//
 // ★ 同时刷新光晕实例：光晕是 InstancedMesh，实例矩阵里**烧进了位置**，
 //   节点坐标一变就必须重写矩阵，否则光晕留在旧位置上（看着像“光斑漂移”）。
 function starmapRebuildEdgePositions(pos) {
@@ -3131,46 +2989,25 @@ function starmapRebuildEdgePositions(pos) {
 }
 // ===== BEGIN shared:starmap/layout =====
 // 星图力导向布局 —— WebUI 与 GUI 的**唯一事实源**。
-//
-// ===================================================================
 // 这个文件为什么存在（别把它当成“又一份副本”）
-// ===================================================================
-//
-// 下面这三个函数原本在 `internal/plugins/webui/dashboard.js` 与
-// `cmd/gui/renderer/app.js` 里各有一份手抄。分叉的代价已经兑现过两次：
-//
 //   1. WebUI 把 O(n²) 布局换成网格近邻（生产库 3754 块：3.52 亿次配对 →
 //      n·k 次），GUI 那份没跟着改 ⇒ 换客户端卡顿原样存在。
 //   2. 把空闲帧跳过从 WebUI 抄进 GUI 时抄了 `starmapMorphSet`（WebUI 独有），
 //      GUI 实际用 `state.starmapGrown` ⇒ 渲染循环每帧 ReferenceError、星图 0 帧。
-//
 // 所以这里放**唯一一份**实现，由 `tools/starmap-sync.mjs` 写进两个客户端文件
 // 的 `BEGIN/END shared:starmap/layout` 标记块内，并由判据钉住“三处逐字节相同”。
-//
-// ===================================================================
 // 算法
-// ===================================================================
-//
-// 被替换掉的旧实现是 50 轮 `for i / for j=i+1` 全对全斥力：
-// 生产库 3754 块 ⇒ 每轮 704 万次配对、50 轮 3.52 亿次。实测（CDP Profiler
-// + Electron）单次建图阻塞主线程 1.8–10.9 秒。
-//
 // 关键观察：原斥力体里本来就有 `if (d < 25)` —— **只对近邻施力**。既然只关心
 // 近邻，就没必要算全对全：把空间切成边长 == 斥力半径的格子，每个节点只与
 // 「自身格 + 相邻 26 格」（3×3×3）内的点比较即可。
-//
 // ★ 为何格边长必须恰等于斥力半径：这样「距离 < 25 的点」必然落在相邻 26 格内，
 //   **绝不遗漏** —— 这是敢跳过远处配对的唯一依据。格边长一旦小于斥力半径，
 //   就会漏掉真实邻居，图会塌成一团。
-//
 // 复杂度 O(n·k)：均匀分布下每格约 1 点 ⇒ 每轮约 27n 次比较。
 // 配合迭代数自适应与收敛早停，3754 节点实测 8365ms → 438ms。
 
 // 自适应迭代数：小图跑满 50 轮（值得精细），大图退到 14 轮。
-//
-// n=3754 时约 15 轮。旧实现固定 50 轮，且每轮是 O(n²)。
-// 下限 14 是观感值：网格法下每轮很便宜（n·k 而非 n²），轮数多一些布局更舒展；
-// 再少会让叶节点分布明显不均（母节点周围挤堆）。
+// n=3754 时约 15 轮。
 function starmapLayoutIterationsFor(n) {
 	if (n <= 400) return 50;
 	var it = Math.floor(60000 / n);
@@ -3190,7 +3027,6 @@ function starmapLayoutMaxMoveThreshold(n, maxR) {
 }
 
 // starmapLayoutRelax 就地松弛坐标。
-//
 // 入参/出参见调用方：flat 是扁平 Float64Array（长度 3n），
 // nodes 提供 id 与 mention_count（权重），edges 提供 source_id/target_id。
 // 用扁平数组而非对象数组，是为了让可行时能直接走结构化克隆交给 Worker。
@@ -3243,8 +3079,6 @@ function starmapLayoutRelax(flat, nodes, edges, maxR) {
 	shadow.set(flat);
 	for (var it = 0; it < iters; it++) {
 		rebuildGrid();
-		// 斥力：只算 3×3×3 邻格内的近邻；每对只处理一次（j > i），
-		// 与旧实现 `for j = i+1` 的语义一致，避免重复施力。
 		for (var i1 = 0; i1 < n; i1++) {
 			var cxi = Math.floor(flat[i1 * 3] / CUTOFF);
 			var cyi = Math.floor(flat[i1 * 3 + 1] / CUTOFF);
@@ -3343,7 +3177,6 @@ function starmapLayoutRelax(flat, nodes, edges, maxR) {
 // ===== END shared:starmap/layout =====
 
 // ===== 布局 Worker 调度 =====
-//
 // starmapLayoutWorkerAvailable 只在浏览器支持且脚本可加载时为真；
 // file:// 打开时 Worker 构造会抛错，自动落到串行回退。
 function starmapLayoutWorkerAvailable() {
@@ -3351,7 +3184,6 @@ function starmapLayoutWorkerAvailable() {
 }
 
 // starmapRequestLayout 把布局交给 Worker，返回主线程不阻塞。
-//
 // ★ 为何要 check 消息来回（而不是直接在 onmessage 里 resolve 更简单）：
 //   Worker 首次加载脚本有延迟，且同一页面可能连续触发多次布局。
 //   用自增 seq 丢弃过期应答，避免「先点开的图被后一次的布局覆盖」。
@@ -3378,7 +3210,7 @@ function starmapRequestLayout(flat, maxR, nodeDegs, onDone) {
 			};
 		}
 		var seq = ++starmapLayoutSeq;
-		// 图指纹做种子：同一张图每次打开得到同一布局（可复现）。
+		// 图指纹做种子：同一张图每次打开得到同一布局。
 		var seed = starmapGraphSeed();
 		var nodes = starmapNodes.map((nd) => ({
 			id: nd.id,
@@ -3445,26 +3277,17 @@ function endChatTurn() {
 	rerenderChat(true);
 }
 
-// ★★ 用量徐标渲染（2026-10-05 从 connectSSE() 内提到顶层）
-//
-// 此前它定义在 connectSSE() 内部（缩进一个 tab），而 starmapFetchBlock 的
-// kernel 分支在 renderAll 里调用它 —— 那是**顶层**调用，此时 connectSSE
-// 早已返回 ⇒ renderChatUsage 是 undefined ⇒
-//
 //	Uncaught (in promise) ReferenceError: renderChatUsage is not defined
 //	    at starmapFetchBlock (dashboard.js)
 //	    at async Promise.all (index 2)
 //	    at async renderAll (dashboard.js)
-//
 // 而 renderAll 里 `await Promise.all(needs.map(starmapFetchBlock))`
 // **没有 try/catch**，且 TABS 的 overview / plugins / kernel 三个页签都含
 // "kernel" ⇒ 任一页触发它，Promise.all 整体 reject，后面的 spec.render
-// 根本不执行 ⇒ 整页白屏（生产实测）。
-//
+// 根本不执行 ⇒ 整页白屏。
 // 教训与本仓其它「静默失效」同型：**声明位置就是契约**。
 // 判据见 dashboard_js_scope_test.go（node 真跑 + 缩进静态检查）。
 // 用量徐标渲染。
-//
 // 口径纪律（与内核 usageLedger 同一套，不能各写一套）：
 //   · cache_hit_rate **可能缺席** —— 那是「没有任何调用报过缓存细节」，
 //     必须显示「—」而不是 0%。把「不知道」画成 0% 会让人去优化一个
@@ -3619,7 +3442,6 @@ async function sendChatFile(fileObj, extraText) {
 }
 
 // 输入框自适应高度：textarea 随内容长高（上限 40vh），超出则内部滚动。
-// 此前是 <input>：长内容被横向截断，写一段话要左右拖，极不方便。
 function autoGrowChatInput(el) {
 	if (!el) return;
 	el.style.height = "auto";
@@ -3635,8 +3457,8 @@ async function sendChat() {
 	var stopBtn = document.getElementById("chat-stop-btn");
 	var text = inp.value.trim();
 	// ★ chatLoading 硬看门狗：任何异常路径（POST 从未返回、SSE 断连、
-	//   armTurnWatchdog 没跑）导致 chatLoading 卡住时，超过 150s 强制复位。
-	//   否则用户永远发不出下一条消息（实测：一次 504 后所有后续发送被静默拦截）。
+	// armTurnWatchdog 没跑）导致 chatLoading 卡住时，超过 150s 强制复位。
+	// 否则用户永远发不出下一条消息。
 	if (state.chatLoading && state._chatLoadingSince && Date.now() - state._chatLoadingSince > 150000) {
 		endChatTurn();
 	}
@@ -3655,23 +3477,14 @@ async function sendChat() {
 	rerenderChat(true);
 	// 触发式 POST：短超时仅确认受理；回复靠 SSE 流式渲染（对齐 GUI 行为）。
 	try {
-		// ★★ 受理超时（2026-10-17 内测故障修复）
-		//
-		// 原来写死 15s。实测（用户日志）agent 正常任务就要 **52.5 秒**
-		// （22 个工具：skill_info/memory_recall/cmd_run×6/terminal_create…），
-		// 于是 15s 一到前端就 abort：
-		//
+		// ★★ 受理超时
 		//   20:58:36  POST /chat 开始，agent 开始干活
 		//   20:58:52  ★ 15s abort → 服务端记 status=504 (15.89s)
 		//   20:59:29  agent 仍然正常跑完 52.5 秒并返回 —— 但连接已断，
 		//             回复送不回去，用户只看到「已取消（用户停止）」
-		//
 		// 危害不只是"慢"：它让用户以为自己误触了停止，或者以为系统坏了。
-		//
-		// 现在：不再有固定超时。这个 POST 是"触发式"的 —— 真正渲染靠 SSE
-		// （见下方 finally 的 armTurnWatchdog），所以**没必要**在这里抢时间。
-		// 只保留一个远大于任何正常任务的上限（10 分钟），用于兜住
-		// "连 TCP 都建不起来"这类真故障，避免请求永远挂着。
+		// 现在：不再有固定超时。
+		// 这个 POST 是"触发式"的 —— 真正渲染靠 SSE（见下方 finally 的 armTurnWatchdog），所以**没必要**在这里抢时间。
 		var ctrl = new AbortController();
 		var ackTimer = setTimeout(() => {
 			ctrl.abort();
@@ -3679,8 +3492,6 @@ async function sendChat() {
 		var r = null;
 		try {
 			// ★ async:true —— 受理即返回（202），回复全靠下方 SSE 流式渲染。
-			//   此前同步等待：复杂任务要几十上百秒，会撞反代 26s 超时切 504，
-			//   用户以为"发了没反应"。异步化后 POST 立刻回来，长任务不再受影响。
 			r = await api("/chat", {
 				method: "POST",
 				body: JSON.stringify({ message: text, async: true }),
@@ -3766,7 +3577,6 @@ async function interruptChat() {
 	}
 }
 
-
 async function queryMemoryContext() {
 	var q = document.getElementById("ctx-query")?.value;
 	var r = document.getElementById("ctx-result");
@@ -3780,9 +3590,7 @@ async function queryMemoryContext() {
 		var docs = data?.docs || [];
 		var tk = data?.token_estimate || 0;
 		var html = '<div style="font-size:11px">';
-		// ★ 召回是 L2+L3 **双路**（2026-10-27）：这里必须两路都显示。
-		// 此前只显示 L3 图记忆，而 L3 有 72h 冷化延迟 —— 冷化没跑起来时
-		// 面板会一直显示"无上下文"，让人以为召回彻底坏了（实际 L2 一直有命中）。
+		// ★ 召回是 L2+L3 **双路**：这里必须两路都显示。
 		if (docs.length) {
 			html +=
 				'<div class="kv-row" style="align-items:flex-start"><span class="key">' +
@@ -3850,10 +3658,6 @@ async function queryMemoryContext() {
 }
 
 // 知识库面板：搜索 / 创建 / 删除 / 刷新计数。
-//
-// 此前三处问题：搜索把裸 JSON 直接 stringify 丢进 <pre>（用户看到一坨
-// 机器码）；创建后不刷新计数（1644 行读的是 state.kernel 快照，创建
-// 完仍是旧值）；没有任何删除入口，也没有媒体上传。
 function knowEsc(v) {
 	return String(v == null ? "" : v)
 		.replace(/&/g, "&amp;")
@@ -3947,13 +3751,12 @@ function renderKnowledgeResults(views, q) {
 }
 
 // 知识库分类树浏览。
-//
 // 数据来自 /knowledge/tree（只读树接口）。当前分类存 state，
 // 搜索时自动带上 —— 这样"先定位分类再检索"这个更准的用法在 UI 上
 // 是一步的事，而不是要求用户手打分类名。
 var _knowCat = ""; // 当前分类的完整 path；"" = 全库
 
-// 分类树：分类可**折叠展开**，条目可**点开看正文**（2026-12-06）。
+// 分类树：分类可**折叠展开**，条目可**点开看正文**。
 // 之前条目只显示名字、无任何交互，分类也不能收起 —— 树一大就没法用。
 var _knowCollapsed = {}; // path → true 表示已收起
 
@@ -4429,11 +4232,7 @@ function applyServerMessages(list, tailOnly) {
 }
 
 // pollChatIncremental 轮询「自上次以来新增了什么」。
-//
-// 这就是「暴露数据查询 api，前端轮询后 patch 视图」那条路：after=游标
-// 只拿增量，再单独探一次尾部做原地更新（工具调用/最终文本是原地改的，
-// 不会产生新 seq，只靠 after 拿不到）。视图更新走 commitChatList 的
-// keyed 对账，未变消息节点一个字节都不动 —— 闪烁由此消失。
+// 这就是「暴露数据查询 api，前端轮询后 patch 视图」那条路：after=游标只拿增量，再单独探一次尾部做原地更新（工具调用/最终文本是原地改的，不会产生新 seq，只靠 after 拿不到）。
 function pollChatIncremental() {
 	var after = state.chatLastSeq || 0;
 	if (!after) {
@@ -4493,12 +4292,7 @@ async function loadOlderChat() {
 }
 
 // syncChatFromHistory 增量同步：先做一次极轻的"尾巴探测"，只有尾巴变了才拉整页。
-//
-// 原先每 30s（以及每次 SSE 报错）都直接拉一页 40 条：本地实测 180KB、
-// 生产消息更大时可达 ~1MB —— 这是"每次都在发完整聊天记录"的观感来源。
-// 探测只需 1 条（约几 KB），尾巴一致就直接跳过。
 var _syncingChat = false;
-// syncChatFromHistory 保留旧名（多处调用点）：内部改走游标增量轮询。
 function syncChatFromHistory() {
 	if (_syncingChat) return Promise.resolve();
 	_syncingChat = true;
@@ -4713,7 +4507,7 @@ function renderTerminals() {
 		return;
 	}
 	var html = "";
-	// ★ 按 agentID 分组（2026-12-06）：多 agent 并发时一眼看出哪个 agent 开的会话。
+	// ★ 按 agentID 分组：多 agent 并发时一眼看出哪个 agent 开的会话。
 	var _lastAgent = null;
 	list.forEach((t, i) => {
 		var ag = t.agent_id || "";
@@ -4792,12 +4586,6 @@ function renderTerminals() {
 function renderCmdHistory() {
 	// 面板标题是「命令历史」，数据源必须是 cmd_run 的执行记录
 	// （/api/v1/cmd/history → 内核 TerminalRegistry.CmdHistory）。
-	//
-	// ★ 旧实现渲染的是**终端列表**（state.terminals 里 running 的那些），
-	// 而 loadCmdHistory() 拉回来的 state.cmdHistory **从未被读过** ——
-	// 于是面板名叫「命令历史」，实际只显示运行中的终端：
-	//   · 已完成的命令（绝大多数）永远不出现，用户以为命令没执行；
-	//   · 终端的 uptime 被当成命令时长，语义也对不上。
 	// 现在分两段：先列 cmd_run 历史（带退出码/输出），再列运行中的终端。
 	var r = document.getElementById("cmd-list");
 	var cnt = document.getElementById("cmd-count-badge");
@@ -4988,9 +4776,7 @@ function connectSSE() {
 				lastM2._final &&
 				!lastM2.source
 			) {
-				// 去重：同一轮的重复帧（如 SSE 重连回放）内容相同则忽略；
-				// 内容不同视为新一轮输出（上一轮已 final 且无 source），开新消息。
-				// 旧逻辑无条件 return 会丢弃多轮连发时新一轮的最终回复。
+				// 去重：同一轮的重复帧（如 SSE 重连回放）内容相同则忽略；内容不同视为新一轮输出，开新消息。
 				if (lastM2.content === p.content) {
 					endChatTurn();
 					return;
@@ -5011,7 +4797,6 @@ function connectSSE() {
 	});
 	// 用量账目：内核在每次 LLM 调用记账后发 agent_llm_chain，
 	// payload 同时带 usage（本次）与 usage_session（会话累计）。
-	//
 	// 为何要显式订阅：后端**一直在推**这个事件（见 handler_chat.go 的 subTypes），
 	// 而前端从未监听它 —— 另一个「写了、发了、不报错，只是没人收到」。
 	// 后果是用户看不到缓存命中率与 token 用量。
@@ -5197,13 +4982,11 @@ function connectSSE() {
 	});
 	// 注：后端不发布 tool_result 类型事件（工具结果随 EventToolCall 一次发出），无此监听器。
 	// memory_access：图记忆的**真实**读写（哪个块被读/写/删/合）。
-	//
 	// ★ 为何它比 tool_call 可靠：tool_call 只带工具名（memory_recall），
 	//   而星图要的是**具体块 ID**。两者间没有映射——前端曾试着把工具名拆词
 	//   去匹配实体名，而实体名是中文概念（小宅/对话/待命）、工具名是英文，
 	//   实测每个工具名命中 0 个节点，于是每次都退回「亮 mention_count 前 8 个」，
 	//   即无论 agent 在干什么，亮起的都是同一批无关节点。
-	//
 	// 这条事件由**图数据库自己在读写处上报**（internal/memory 的 AccessHook），
 	// 携带真实块 ID ⇒ 反馈与动作一一对应。
 	es.addEventListener("memory_access", (e) => {
@@ -5339,13 +5122,11 @@ function connectSSE() {
 		syncChatFromHistory().catch(() => {});
 	});
 	// system：内核级状态事件（目前唯一发布者是 plugin_crashed）。
-	//
-	// ★ 为何必须补上（2026-10-13 协议审计）：这个事件一直在发
-	//   （internal/plugin/dynamic_proc.go:175），该处注释还写着「webui/诊断插件
-	//   可订阅」，但 SSE 白名单里没有它、前端也没有订阅 —— 事件发出来就掉地上。
-	//   后果：插件崩溃重启对用户完全不可见，只能去翻 journal 才知道
-	//   （而“插件炸了”正是用户最该被告诉的事）。
-	//
+	// ★ 为何必须补上：这个事件一直在发
+	// （internal/plugin/dynamic_proc.go:175），该处注释还写着「webui/诊断插件
+	// 可订阅」，但 SSE 白名单里没有它、前端也没有订阅 —— 事件发出来就掉地上。
+	// 后果：插件崩溃重启对用户完全不可见，只能去翻 journal 才知道
+	// （而“插件炸了”正是用户最该被告诉的事）。
 	// 处理分寸：用 toast 一次性告知，不进聊天流 —— 它不属于任何一轮对话，
 	// 插进消息列表会打乱会话语义（用户会以为自己发过什么）。
 	es.addEventListener("system", (e) => {
@@ -5371,12 +5152,7 @@ function connectSSE() {
 		}
 	});
 	// 终端 / 运行中命令的定时刷新。
-	//
-	// ★ 原来这段是**无条件**的 5s 轮询（浏览器实测：停在总览页 40s 内
-	// 打了 8 次 /terminals + 8 次 /cmd/history）。但这两个面板只存在于
-	// **聊天页**（buildChatLayout 里的 chat-panel-cmd），
-	// 在总览/设置/内核页渲染它们既没人看也只改看不见的 DOM。
-	//
+	// 但这两个面板只存在于**聊天页**（buildChatLayout 里的 chat-panel-cmd），在总览/设置/内核页渲染它们既没人看也只改看不见的 DOM。
 	// 改为「仅聊天页可见时才轮询」，且错过的那一拍在切回聊天页时由
 	// renderAll 补上（renderAll 的 terminals/cmdHistory 数据块带节流）。
 	if (state._sidebarRefresh) clearInterval(state._sidebarRefresh);
@@ -5403,11 +5179,9 @@ async function fetchTerminalsAndCmd() {
 
 // ===== Plugins =====
 // 「服务入口」：被反代的插件服务，点一下直接打开。
-//
 // 为什么单独一张卡而不是塞进每个插件的详情：入口是**跨插件**的（同一个
 // webui 端口、不同子域），用户的心智是「我要打开某个服务」，不是
 // 「我要进某个插件的管理页」。
-//
 // 链接带 ?__token=<api_key>：子域与门户不同源，浏览器不会带上会话 cookie；
 // 不带 token 会 401（这是刻意的受保护默认）。页面已登录，此处复用同一把 key。
 function renderProxyServicesCard() {
@@ -5451,12 +5225,6 @@ function renderProxyServicesCard() {
 			// ★ 不再展示 <host>.<base_domain>：那是部署者的私有域名，
 			//   面板不该把它印在页面上。入口用「打开」按钮即可。
 			"";
-		// 「打开」优先用**路径形态**（url_portal）：
-		//   - 它没有 DNS 依赖，单端口穿透 / 子域无证书时都能用；
-		//   - 子域形态要求 DNS 能解析 <host>.<基域名>，而这些域名
-		//     在外部常常不可达（实测：外层只放行一个 Host，三级子域
-		//     因通配证书不匹配而握手失败）。
-		// 保留子域链接作为次选（局域网内直连时它更直观）。
 		var primary = s.url_portal || url;
 		if (s.ok && primary) {
 			html +=
@@ -5500,7 +5268,7 @@ async function loadProxyServices() {
 }
 
 // openPluginConfig：点插件行「配置」→ 弹框显示该插件的全部配置项。
-// 设置页只放内核配置；插件配置按插件归口到这里（2026-12-06）。
+// 设置页只放内核配置；插件配置按插件归口到这里。
 async function openPluginConfig(name) {
 	var ov = document.createElement("div");
 	ov.className = "confirm-overlay";
@@ -5711,8 +5479,6 @@ function renderPlugins() {
 			var autoStart = meta.auto_start !== false;
 			var runtimeStopped = meta.runtime_stopped === true;
 			var crashed = loaded && meta.alive === false;
-			// 状态判定必须覆盖五种真实形态，缺一种就会把正常状态显示成故障：
-			//   已禁用 / 进程丢失 / 已运行 / 按需待命 / 该起没起
 			var statusHtml;
 			if (isDisabled && loaded) {
 				statusHtml =
@@ -5737,8 +5503,6 @@ function renderPlugins() {
 						: __("已运行", "Running")) +
 					"</span>";
 			} else if (!autoStart) {
-				// 按需插件不运行是**正常待命**，不是故障。旧版一律显示
-				// 「未加载」，用户以为插件坏了，实际它在等 plugin_start。
 				statusHtml =
 					'<span class="badge badge-blue">' +
 					__("按需待命", "On-demand") +
@@ -5790,7 +5554,7 @@ function renderPlugins() {
 					__("启动", "Start") +
 					"</button>";
 			}
-			// ★ 配置按钮：插件配置已从设置页迁到插件页（2026-12-06）。
+			// ★ 配置按钮：插件配置已从设置页迁到插件页。
 			actionsHtml +=
 				'<button class="btn btn-sm btn-ghost" onclick="openPluginConfig(\'' +
 				escHtml(name) +
@@ -6356,7 +6120,6 @@ function renderKernel() {
 		html += '<p style="color:var(--text-muted)">' + __("无", "None") + "</p>";
 	}
 	html += "</div>";
-	// 内核运维（更新/重启/关机）已迁至独立「运维」页（ops），此处不再重复。
 	document.getElementById("tab-kernel").innerHTML = html;
 }
 
@@ -6366,8 +6129,6 @@ function renderOps() {
 	var k = state.kernel || {};
 	var b = k.build || {};
 	var rt = k.runtime || {};
-	// ★ 运行时长在 /kernel **顶层**（sdk.KernelStatus.Uptime），不在 sections 的
-	//   runtime 段里 —— 此前读 rt.uptime 拿不到，运维页显示 "-"。
 	var uptime = k.uptime || rt.uptime || "-";
 	var html =
 		// ── 顶栏：版本 + 运行时数字 + 内核动作（横向排布，不再三个孤零零的竖排卡片）──
@@ -6412,7 +6173,6 @@ function renderOps() {
 }
 
 // ===== 运维页：实时日志 + goroutine 堆栈 =====
-//
 // 日志走后端 /ops/logs（读 <data>/log 下最新的 homed_*.log 尾部），
 // 前端每 2s 轮询增量（offset = 已显示行数），"跟随"开启时自动滚到底。
 var _opsTimer = null;
@@ -6626,51 +6386,35 @@ var starmapHovered = null,
 	starmapAutoView = true;
 var starmapRaf = null;
 // starmapAnimateRunning：渲染循环的开关。
-//
 // ★ 为何要显式开关而不是只靠 requestAnimationFrame：
 //   RAF 一旦排上就会一直回调（除非 cancel）。本循环在**不可见时自行 return**，
 //   若不用开关，那个 return 只是「不干活但仍在被 60fps 调用」，仍白耗一层
 //   调度；而开关让它能真正停下，由 starmapWake 重新点火。
 var starmapAnimateRunning = false;
-// starmapLastRenderKey：空闲帧跳过的状态（2026-10-13）。
-//
+// starmapLastRenderKey：空闲帧跳过的状态。
 // 为何需要：3753 节点 = 3760 draw call/帧，静止画面重绘一遍是纯浪费
 // （实测该环境下每帧把主线程占满）。判据见 starmapAnimate。
 var starmapLastRenderKey = null;
-// starmapLastRenderAt / starmapLastFrameTs：空闲心跳与星空时间驱动（2026-10-13）。
-//
-// ★ 为何要 star 时间驱动：以前星空每帧加固定角度，于是“让星空动”就等于
-//   “必须按帧重绘”；而每次重绘在软件渲染下要 90–110ms 主线程。
-//   改成按真实 dt 推进后，星空角度与重绘频率解耦，空闲时可以大幅降频。
+// starmapLastRenderAt / starmapLastFrameTs：空闲心跳与星空时间驱动。
 var starmapLastRenderAt = 0;
 var starmapLastFrameTs = 0;
 // SM_IDLE_RENDER_MS：空闲时的心跳重绘间隔。
-//
-// 实测背景（2026-10-13）：空闲时**每次**重绘在软件渲染下会让主线程卡
+// 实测背景：空闲时**每次**重绘在软件渲染下会让主线程卡
 // ~90–110ms（帧呈现开销，per-call 计时抓不到，只有长任务观测能看见）。
 // 因此重绘间隔直接决定「卡不卡」：
-//   0.5s 心跳 → 17% 主线程占用（每秒两次干咳）
-//   2s   心跳 →  5%
-//   5s   心跳 → ~2%
-//
+// 0.5s 心跳 → 17% 主线程占用（每秒两次干咳）
+// 2s   心跳 →  5%
+// 5s   心跳 → ~2%
 // 为何不做成“完全静止”（归零）：星空是画面里唯一的“活物”，彻底冻结会让
 // 星图看着像挂了。5s 是“看得出在转”与“不卡”的折中（星空按真实 dt 推进，
 // 所以降频不会让它跳变）。
-//
 // ★ 任何交互（拖动/悬停/点击）或活动脉冲都会改变 camKey ⇒ 立即重绘，
 //   不受此间隔限制 —— 手感不会因此变粘。
 var SM_IDLE_RENDER_MS = 5000;
 // starmapDirty：图结构发生变化（新建/删除/合入块），需要重拉全量。
-//
-// ★ 必须显式声明。此前两处 `starmapDirty = true` 赋的是**隐式全局**，
-//   而没有任何地方读它 ⇒ 新块永远不会出现在图上（星图看着“不长”）。
-//   消费点在 starmapStartActivity 的 pulse 轮询里。
+// ★ 必须显式声明。
 var starmapDirty = false;
 // 星图布局 Worker（力导向布局跑在主线程之外，见 starmapRequestLayout）。
-//
-// ★ 2026-10-13 实测动机：布局原先在主线程同步跑，生产库 3754 块时
-//   单次阻塞 10.9 秒（首帧 11.8 秒）。Worker 让主线程在计算期间完全不阻塞。
-//   workerBroken 是「脚本加载失败」的标记 —— 此后走串行回退而不是反复重试。
 var starmapLayoutWorker = null,
 	starmapLayoutWorkerBroken = false,
 	starmapLayoutSeq = 0,
@@ -6681,10 +6425,7 @@ var starmapLayoutWorker = null,
 // 真实半径由 scale 给出（见 buildChatStarmapGraph）。
 var starmapGeo = null,
 	starmapGlowGeo = null;
-// starmapGlowMesh：全部节点的光晕合并成的一个 InstancedMesh（2026-10-13）。
-//
-// 为何是单实例：原来每节点一个光晕 mesh（3753 个），使 draw call 达 7512/帧。
-// 光晕是纯静态装饰（不参与任何动画），故可合并。详注见 starmapBuildGlowInstances。
+// starmapGlowMesh：全部节点的光晕合并成的一个 InstancedMesh。
 var starmapGlowMesh = null;
 // starmapGlowItems：光晕实例的构建参数（id/scale/color）。
 // 存下来是为了在异步布局回传后重建实例矩阵（位置变了）。
@@ -6692,13 +6433,7 @@ var starmapGlowItems = [];
 // 标签角标：hover / 选中时显示的 HTML 元素（零显存，文字清晰）。
 var starmapLabelEl = null;
 
-// ===== 常驻节点名覆盖层（2026-10-08）=====
-//
-// ★ 为何不是“每节点一张 CanvasTexture”：那是本页原来的做法，1151 张
-//   256x64 贴图 ≈ 72MB 显存，且贴在半径 0.5~2.5 的球上本来就糊。
-//   改用**一个** canvas 覆盖层，每帧把节点名用 2D 文字画上去（同屏可见者
-//   才画、带视锥裁剪与去重），显存零开销、文字反而更清晰。
-//
+// ===== 常驻节点名覆盖层=====
 // ★ 为何要“全部标名”：不标名时 3178 个球彼此无区别，星图看不出“这是什么”。
 //   但全标会重叠成一团 ⇒ 用**字体与透明度分级**：命中/高亮的块名实色、
 //   其余名字压低透明当底纹，鼠标悬浮时再上提亮当前那个。
@@ -6709,24 +6444,14 @@ var starmapLabelCache = null; // { canvas, ctx, w, h } 惰性缓存，容器搬�
 // 服务端默认类型是 "Concept"（首字母大写，见 internal/memory/graph.go），
 // 原键全为小写 ⇒ 永远匹配不上 ⇒ 1150 个节点全渲染成同一个灰色 0xcccccc，
 // 分类配色实际上从未生效过。现已加小写归一化，映射是真的生效了。
-//
-// ★ 但色相换成**中性灰蓝**（用户裁定）：亮青绿（0x44ff88）配 1151 个
+// ★ 但色相换成**中性灰蓝**：亮青绿（0x44ff88）配 1151 个
 // 自发光球确实扎眼，而且它掩盖了一个更刺眼的事实 ——
-//
 //	实测图谱里 Concept 占 1148/1149 = 99%（nlp/extractor.go 完全不判类型，
 //	graph.go:451 在 type 为空时写死 "Concept"）。也就是说这套按类型
 //	配色的设计，对真实数据而言**只有一种颜色会被用到**。
-//
-//	所以真正的做法不是挑一个好看的色，而是：
-//	  1. 默认色改为低饱和灰蓝（全图统一，不假装在分类）
-//	  2. 类型色只在**真的存在多种类型**时才按类型区分（见 smColorFor）
-//	  3. 图例按实际节点集合动态生成，不列出永不出现的类型
-// ★ 2026-10-08 改为**灰色调**（用户要求）：
-//
 // 之前的分类型配色有它的道理（能区分类型），但真实图谱里 99% 是同一类
 // （实测 Concept 1293 / 其他 1），那套配色对生产数据只用得上一种颜色；
 // 而切到块体系后类型更杂（sentence/triple/legacy-entity/image…）又反而花了。
-//
 // 所以改为：**全图灰底，用亮度表达重要度**（度数越高越亮）。
 // 好处是星图变成一张“热度图”——亮的地方就是记忆稠密的地方，
 // 不需要读图例就能看出结构；而活动/悬浮/选中会在灰底上单独提亮（见
@@ -6755,7 +6480,6 @@ var smTypeColors = {
 };
 
 // smGreyFor 返回一个灰阶色：亮度随重要度（度数归一化值）变化。
-//
 // t ∈ [0,1]：0 = 最暗（孤立节点），1 = 最亮（连接最多的节点）。
 // 亮度区间刻意不拉到两端：纯黑节点在深色底上看不见，
 // 纯白又会与“活动提亮”混淆——活动态要在灰底上看出差别。
@@ -6773,10 +6497,8 @@ function smGreyFor(t) {
 var smPresentTypes = {};
 
 // smColorFor 取节点颜色。
-//
 // ★ 现在固定返回灰阶（不再按类型上色），亮度由调用方按度数给出。
 // 保留函数签名是为了不改动所有调用点（图例/建图都用它）。
-//
 // 为何不再按类型：真实图谱里 99% 是同一类，分类型配色在生产数据上
 // 实质只用得上一种颜色；而块体系下类型又碎成 sentence/triple/… 反而更花。
 // 改为灰阶 + 度数亮度后，星图变成热度图：亮处即记忆稠密处。
@@ -6793,9 +6515,7 @@ var smEdgeColors = {
 };
 
 // ===== 星图活动：让图跟上 agent 的动作 =====
-//
 // 改之前：starmapAnimate() 只转星空，节点完全静止。现在三路信号：
-//
 //  1. starmapPulse(kind)      —— 实时。SSE 的 tool_call / stage /
 //     agent_output 触发。命中的节点（按工具名匹配已知实体，否则随机
 //     取一批）做一次扩散涟漪 + 发光冲高。
@@ -6805,7 +6525,6 @@ var smEdgeColors = {
 //  3. starmapPullPulse()      —— /memory/graph/pulse，10s。
 //     最近变动的实体（新增概念 / mention_count 变化）做一次
 //     「生长」：从 0 缩放到正常大小，并留下余晖。
-//
 // 全部在渲染循环里推进，不额外起定时器。
 var SM_PULSE_MS = 1400; // 单个脉冲的生命期
 var SM_RIPPLE_R = 26; // 涟漪最大半径
@@ -6813,13 +6532,10 @@ var SM_RIPPLE_R = 26; // 涟漪最大半径
 // starmapPulse 发出一次活动脉冲。
 // kind: "tool" | "stage" | "output" | "grow"
 // ===== 图变化动画（插入/删除/合入）=====
-//
 // 时序设计（这是三者不互相打架的关键）：
-//
 //	插入  grow     : 0 → 1.0 弹回，1800ms（带过冲，像“长出来”）
 //	删除  dissolve : 1.0 → 0 收缩 + 粒子飞散，1200ms
 //	合入  merge    : 源块消散 1200ms → 停顿 120ms → 目标块 0→1 重生 900ms
-//
 // 为何合入要分两段且中间停顿：同时放会读成「一个变小一个变大」，
 // 看不出「两者变成了一体」。先看不到源、再看到目标从头冒出，因果关系才成立。
 var SM_GROW_MS = 1800;
@@ -6839,7 +6555,6 @@ function starmapStartGrow(ids) {
 }
 
 // starmapStartDissolve 让一批块消散（删除/被合入）。
-//
 // 实现：把 mesh 从主场景摘下来，改挂到「消散区」自己推进 —— 而不是原地缩小。
 // 若只缩小而不摘，在 1200ms 里它仍参与鼠标拾取与脉冲命中，
 // 用户会发“点了一个正在消失的节点”这种怪事。
@@ -6977,16 +6692,9 @@ function starmapTickParticles(now) {
 }
 
 // starmapPulseByIDs 按**真实块 ID** 高亮（memory_access 事件驱动）。
-//
-// ★ 为何必须新建这条路径：既有的 starmapPulse(kind, hint) 靠**工具名猜节点**
-//   （把 "memory_recall" 拆词去匹配实体名）。而实体名是中文概念、工具名是英文，
-//   两套命名空间永不交集 —— 生产实测每个工具名命中 0 个节点，于是每次都退回
-//   「按 mention_count 取前 8 个」，即**无论 agent 在干什么，亮起的都是同一批**。
-//   后端现在直接告诉内核「刚才读了/写了这几块」（见 events.EventMemoryAccess），
-//   这里按 ID 精确命中，反馈才真的与动作对应。
-//
+// ★ 为何必须新建这条路径：既有的 starmapPulse(kind, hint) 靠**工具名猜节点**（把 "memory_recall" 拆词去匹配实体名）。
 // ids 为块 ID 数组；kind 决定动画类型（tool/grow/output）。
-// 返回命中的节点数（供调用方决定要不要走旧的 hint 兜底）。
+// 返回命中的节点数。
 function starmapPulseByIDs(ids, kind) {
 	if (!starmapScene || !ids || !ids.length) return 0;
 	var now = Date.now();
@@ -7022,14 +6730,7 @@ function starmapMeshIndex() {
 }
 
 // smOnMemoryAccess 处理 memory_access SSE 事件：真实图读写 → 星图动画。
-//
 // 事件载荷（见 internal/events/bus.go 的 EventMemoryAccess）：
-//
-//	op:      recall | commit | merge | purge | delete
-//	blocks:  本次读/写的块 ID
-//	created: 本次**新建**的块 ID  → 生长动画（从 0 弹到正常大小）
-//	removed: 被删除/合入消失的块 → 粒子消散
-//	merged:  [{from,to}] 合入对   → 两节点消失又出现
 function smOnMemoryAccess(ev) {
 	var p = ev.payload || {};
 	var op = p.op || "";
@@ -7056,7 +6757,6 @@ function smOnMemoryAccess(ev) {
 	}
 
 	// 合入 ⇒ 两节点消失又出现。
-	//
 	// 时序（这是“又出现”的要点，不能与消散同时放）：
 	//   t=0        源块开始消散
 	//   t=DISSOLVE 源块消失；目标块开始「再生长」（从小弹回原大小）
@@ -7094,16 +6794,7 @@ function starmapPulse(kind, hint) {
 // starmapPickPulseTargets 选出该被点亮的节点。
 // 优先名字/类型命中 hint 的；不足时按 mention_count 补齐（高权重节点
 // 本身就是最常被 agent 触碰的，用它们代表「整体活动」合理）。
-//
-// ★ 匹配必须用「词」而不是子串包含：
-//   hint="knowledge" 与实体名 "k" / "e" 互为子串，会让半个图谱
-//   （含 "时"、"会" 这类单字实体）全部命中 ⇒ 脉冲退化成「全图齐亮」，
-//   既看不出关联，又把队列瞬间打满。浏览器实测：旧写法一次 pulse
-//   就选中 250 个节点、队列顶到 260 上限。
-//
-// ★★ 2026-10-13：hint 为空的「补齐」分支要全量排序 3754 项，而它每个
-//    SSE 事件都跑一次。实测（CDP Profiler 稳态）是纯 JS 里最贵的一项。
-//   按 hint 缓存结果，并在建图时失效 —— 补齐结果只依赖于图数据与 hint。
+// ★ 匹配必须用「词」而不是子串包含：hint="knowledge" 与实体名 "k" / "e" 互为子串，会让半个图谱（含 "时"、"会" 这类单字实体）全部命中 ⇒ 脉冲退化成「全图齐亮」，既看不出关联，又把队列瞬间打满。
 function starmapPickPulseTargets(hint) {
 	var out = [];
 	if (!starmapNodeMeshes.length) return out;
@@ -7130,10 +6821,6 @@ function starmapPickPulseTargets(hint) {
 		}
 	}
 	// ★ 只有「一个都没匹配上」时才用全局权重节点代表「整体活动」。
-	//   实测（浏览器里跑真数据）：词匹配对 knowledge_list 只命中 1 个，
-	//   但旧的补齐逻辑会把它补到 20 个 —— 于是脉冲看起来仍然是「一大片
-	//   无关节点在亮」，与要修的子串 bug 效果一样，只是换了个成因。
-	//   补齐只保留在真正无匹配的场景（hint 为空，如调度器脉冲）。
 	if (out.length > 0) {
 		starmapPulseTargetCache[ck] = out;
 		return out;
@@ -7177,11 +6864,6 @@ function starmapHintTokens(hint) {
 
 // starmapPullActivity 拉 /runtime，把调度器状态映射成图的整体节奏。
 // starmapPullActivity 用**已有的** /runtime 快照驱动图，绝不自己再发一轮请求。
-//
-// ★ 原来它直接 api("/runtime")，而 startRuntimeTicker 也在 3s 拉同一个
-//   接口 —— 浏览器实测：停在总览页 40s 内 /runtime 被打 **17 次**
-//   （= 3s 一次 × 2 + 15s 的 renderAll）。两个消费者拉同一份数据是纯浪费。
-//
 // 现在只读 state.runtime（由 startRuntimeTicker / renderAll 负责刷新）。
 // 星图慢一拍（最多 3s）无所谓：它只是把调度器状态映射成脉冲。
 function starmapPullActivity() {
@@ -7253,7 +6935,6 @@ function starmapPullPulse() {
 
 // starmapTickActivity 在渲染循环里推进所有脉冲与余晖。
 // starmapTickMorph 推进「生长」与「消散」两种形变。
-//
 // ★ 为何不用已有的 pulse 机制做这两件事：pulse 是**可叠加的短脉冲**
 //   （同一个节点可以同时有好几个），而生长/消散是**排他的状态机**
 //   （一个节点不可能同时在长又在消）。混用会让基值互相覆盖，
@@ -7267,11 +6948,6 @@ function starmapMorphAdd(mesh) {
 }
 
 // starmapTickMorph 推进「生长」与「消散」两种形变。
-//
-// ★ 性能（2026-10-08 修「非常卡」）：原先每帧无条件扫全部节点，
-//   生产库 3190 块 × 60fps ⇒ 每秒 19 万次 userData 读取与分支，
-//   而绝大多数帧里「正在形变」的节点是 0 个。
-//   改用 starmapMorphSet 记录活跃节点，空集合时 O(1) 返回。
 function starmapTickMorph(now) {
 	if (!starmapMorphSet || starmapMorphSet.size === 0) return; // 常见路径：零开销
 	var done = [];
@@ -7359,7 +7035,6 @@ function starmapTickActivity(t) {
 		state.starmapPulses = keep;
 	}
 	// 1.5) 生长 / 消散 / 合入（图变化动画）
-	//
 	// 放在活动脉冲之后、呼吸之前：图变化是**结构性**事件，优先级高于活动光晕，
 	// 而被呼吸的抽样提亮覆盖会看不出“长出来”。
 	starmapTickMorph(now);
@@ -7450,10 +7125,7 @@ function onStarmapMove(e) {
 	if (hits.length > 0) {
 		var n = hits[0].object;
 		if (starmapHovered !== n) {
-			// 复位用 baseScale，不能用 set(1,1,1)：节点现在是按 mention_count
-			// 缩放过的（userData.baseScale），置 1 会把大节点缩成最小尺寸。
-			// （这是低规格改造后必须跟着改的一处，旧代码能“跑”是因为那时
-			//  几何体本身就带半径、不靠 scale。）
+			// 复位用 baseScale，不能用 set(1,1,1)：节点现在是按 mention_count缩放过的（userData.baseScale），置 1 会把大节点缩成最小尺寸。
 			if (starmapHovered) {
 				starmapHovered.scale.setScalar(starmapHovered.userData.baseScale || 1);
 				if (starmapHovered.material)
@@ -7481,8 +7153,6 @@ function onStarmapMove(e) {
 }
 
 // starmapLabelShow/Hide：hover 时在容器角上显示一个 HTML 角标。
-// 取代原先每节点一张 256x64 CanvasTexture（1151 张贴图 ≈ 72MB 显存），
-// 文字用 DOM 渲染反而更清楚，且零 GPU 开销。
 function starmapLabelShow(mesh) {
 	var cont = starmapActiveContainer();
 	if (!cont) return;
@@ -7504,7 +7174,6 @@ function starmapLabelHide() {
 }
 
 // starmapActiveContainer 选出「该把星图画在哪」的容器。
-//
 // 规则：先看独立星图页签，不存在（该页签还没打开过）就退回总览页，
 // 再退回聊天面板。为什么要这个优先级：three.js 的 canvas 只能有一个
 // 父节点，同时往两处渲染就会一边黑屏。每次切页签都把 canvas 搬到
@@ -7513,7 +7182,6 @@ function starmapActiveContainer() {
 	// ★ 星图只剩聊天页一处（主页与独立页签都已移除）。
 	return document.getElementById("sm-container-chat") || null;
 }
-
 
 // smLegendLabel 把内部类型名转成可读标签。
 var SM_TYPE_LABELS = {
@@ -7531,11 +7199,9 @@ var SM_TYPE_LABELS = {
 };
 
 // smLegend 按**实际出现**的类型生成图例。
-//
 // ★ 为什么不用固定列表：原图例写死了「人物/概念/对象/地点/来源」五项，
 // 而实测图谱里只有 Concept（1148）与 Source（1）。列出四个永不出现的
 // 类型 = 对用户说谎（图例说“分类”，实际是一整片同色）。
-//
 // 现在：
 //   - 只有一种类型  → 只显示一项，并标注占比（如「概念 1149」）
 //   - 多种类型      → 按数量降序列出全部，每项带占比
@@ -7551,8 +7217,7 @@ function smLegend() {
 	var total = starmapNodes.length;
 	keys.sort((a, b) => smPresentTypes[b] - smPresentTypes[a]);
 
-	// ★ 图例改为说明**视觉编码**，而不是列出类型色（2026-10-08）。
-	//
+	// ★ 图例改为说明**视觉编码**，而不是列出类型色。
 	// 为何改：星图已改为灰色调 + 亮度按度数（见 smGreyFor），
 	// 再说“类型→颜色”就是骗人的图例——读者会去找不存在的颜色差别。
 	// 现在的图例应该回答“图上什么东西怎么看”：大小/亮度/名字/活动。
@@ -7652,12 +7317,6 @@ function onStarmapClick(e) {
 }
 
 // starmapShowDetail 显示/隐藏选中块的详情面板。
-//
-// ★ 为何必须补它（2026-10-08）：`starmapSelected` 此前**只被赋值、无人读取**
-//   （全仓 grep 确认），于是点击节点只会“飞过去”，看不到它是什么、连了谁——
-//   而“可读性差”正是用户反馈的核心。星图既然是一个**图的浏览器**，
-//   点一个节点而没有任何信息反馈就不算可用。
-//
 // 内容取 `userData.nodeData`（smAdaptGraph 归一化后的块信息），
 // 并附上它的邻居（从 starmapEdges 现算，不额外请求）。
 function starmapShowDetail(mesh) {
@@ -7764,16 +7423,12 @@ function onStarmapResize() {
 }
 
 // ===== 常驻节点名覆盖层 =====
-//
 // 用**一个** 2D canvas 把节点名画在 WebGL canvas 之上，而不是每节点一张纹理。
-//
 // 分三级可读性（这是「全部标名但不糊」的关键）：
-//
 //  ① 当前被活动命中的块（读写/生长/删除动画中）→ 实色 + 粗体，永远画
 //  ② 鼠标悬浮的块 → 实色 + 背景底块，永远画
 //  ③ 其余块 → 低透明度当底纹（能看出“这里有个东西、叫什么”），
 //     但**同屏去重**：名字空间重叠的只留靠前的那个
-//
 // 为何要去重而不是全画：3178 个块里有大量同文本块（原句块与实体块同文），
 // 全画会在同一个屏幕位置叠上十几层完全相同的字，既看不清又白花 CPU。
 function starmapEnsureLabelLayer() {
@@ -7809,7 +7464,6 @@ function starmapEnsureLabelLayer() {
 }
 
 // starmapMakeLabelPlan 选出本帧要画的标签，返回 [{mesh, text, kind}]。
-//
 // kind: "hot"（活动命中/悬浮，实色） | "dim"（底纹）。
 // 排序按「重要度」：hot 最后画（压在最上层），dim 里 mention_count 高的先画。
 function starmapMakeLabelPlan() {
@@ -7823,13 +7477,11 @@ function starmapMakeLabelPlan() {
 	if (starmapHovered) hot[starmapHovered.userData.nodeId] = true;
 	if (starmapSelected) hot[starmapSelected.userData.nodeId] = true;
 
-	// ★★ 计划缓存（2026-10-13）。
-	//
+	// ★★ 计划缓存。
 	// 为何必须缓存：本函数由 starmapDrawLabels 以 10Hz（SM_LABEL_MIN_INTERVAL
 	// = 100ms）调用，而每次都要：对 3754 个节点各跑一次正则清洗 + 分配
 	// 3754 个对象 + 全量 sort。实测（CDP Profiler，稳态 30s）它是纯 JS 里
 	// 最贵的一项（608ms / 2%），并伴大量 GC。
-	//
 	// 关键观察：plan 只依赖于「mesh 集合」与「hot 集合」。两者在稳态下
 	// 都不变（相机移动只影响哪些标签可见，不影响 plan 内容），所以缓存
 	// 命中时应当**零工作、零分配**返回上一个数组。
@@ -7874,29 +7526,21 @@ function starmapMakeLabelPlan() {
 }
 
 // starmapDrawLabels 把节点名画到覆盖层。每帧调用，但只在有变化时才重绘。
-//
 // ★ 性能：3178 节点 × 每帧 project() 会白白烧掉大部分帧。两道剪裁：
 //   ① 只在**视角变了**（相机/控件移动）或**脉冲集合变了**时重绘；
 //   ② 每个标签先做屏幕坐标与视锥检查，背面/屏外的直接跳过。
 var starmapLabelSig = "";
 var starmapLabelLastCamKey = "";
 // starmapLabelLastDraw：标签层上次重绘时刻（节流用）。
-//
-// 为何需要节流：OrbitControls 带阻尼，拖动/缩放时相机位置**每帧都在变**，
-// 于是 camKey 每帧不同 ⇒ 原先会每帧重建 3190 项的 plan 并对每个可见标签
-// 调 measureText（文字度量是同步布局，很贵）。标签是文字层，100ms 刷新
-// 肉眼已看不出滞后，而 3D 图形仍是 60fps。
 var starmapLabelLastDraw = 0;
 var SM_LABEL_MIN_INTERVAL = 100;
 // starmapTextWidth：measureText 结果缓存（键 = 字体 + 文字）。
-//
 // 为何要缓存：measureText 触发同步文字布局，每帧对上千个标签调用会卡主线程。
 // 同一文字在同字体下的宽度是确定的，缓存长期有效（字体模板只有两个）。
 // 上限保护：避免极端情况下无界增长（超出时整表清空重填）。
 var starmapTextWidth = {};
 var SM_TEXTWIDTH_MAX = 20000;
 // 标签计划缓存（见 starmapMakeLabelPlan）。
-//
 // baseVer 在每次建图（mesh 集合变化）时自增 —— 它是缓存失效的唯一信号，
 // 与 hot 集合的签名拼成一个完整的 cache key。
 var starmapLabelPlanCache = null,
@@ -8023,12 +7667,7 @@ function starmapAnimate() {
 	if (!starmapAnimateRunning) return;
 	starmapRaf = requestAnimationFrame(starmapAnimate);
 
-	// ★ 不可见时不做任何工作（2026-10-08 修「非常卡」）。
-	//
-	// 为何必须这一步：本循环原先**从不停**——切到聊天/终端页签、甚至浏览器
-	// 最小化到后台，它仍以 60fps 跑着每帧 3190 节点的全量遍历（渲染、标签、
-	// 形变推进）。用户感知就是整页卡。
-	//
+	// ★ 不可见时不做任何工作。
 	// 判据不用 document.hidden：星图可能在**未激活的页签**里（canvas 被搬到
 	// 别的容器），此时页面可见但星图看不到——document.hidden 为 false，
 	// 却白烧 CPU。故直接问「星图容器当前是否可见」。
@@ -8039,18 +7678,9 @@ function starmapAnimate() {
 	}
 
 	if (starmapCtrl) starmapCtrl.update();
-	// ★ 必须先判相机/控制器：starmapAnimate 可能被 starmapWake() 在相机尚未
-	//   建好的时刻点火（例如 renderChatStarmap → initChatStarmap 前的路径）。
-	//   下面 camKey 会直接读 starmapCam.position，无守卫时是 TypeError ——
-	//   同一个缺陷在 GUI app.js 已实测抛出（报在 switchChatPanel 调用栈上）。
+	// ★ 必须先判相机/控制器：starmapAnimate 可能被 starmapWake() 在相机尚未建好的时刻点火（例如 renderChatStarmap → initChatStarmap 前的路径）。
 	if (!starmapRen || !starmapCam || !starmapCtrl) return;
 	// 星空按**真实流逝时间**旋转（而非每帧固定 0.0001）。
-	//
-	// ★ 为何改成时间驱动（2026-10-13）：以前每帧加固定角度，所以为了
-	//   让星空“在动”就必须按帧重绘；而每次重绘在软件渲染下要 90–110ms
-	//   主线程（实测 40 个长任务 / 20s）。改成按 dt 推进后，**任何重绘
-	//   频率下星空角度都是连续的**（不会因为降频而出现跳变），于是可以
-	//   放心把空闲时的重绘频率大幅降低。
 	var nowMs = performance.now();
 	var dtSec = starmapLastFrameTs ? (nowMs - starmapLastFrameTs) / 1000 : 0;
 	starmapLastFrameTs = nowMs;
@@ -8060,12 +7690,9 @@ function starmapAnimate() {
 	}
 	// 推进活动脉冲 / 生长 / 呼吸（无活动时开销≈0）。
 	if (starmapNodeMeshes.length) starmapTickActivity();
-	// ★★ 2026-10-13：空闲帧跳过绘制。
-	//
 	// 实测依据：一台机器上 3753 个节点 = 3766 draw call/帧，13ms 的
 	// render() 提交，而**帧呈现**（swap/flush）在软件渲染下还要
 	// 90–110ms，且会阻塞主线程。静止画面按每秒两次重绘就是纯浪费。
-	//
 	// 判据取：相机姿态 + 活动集。任何交互（拖动/悬停/点击）或脉冲都会
 	// 改变 camKey ⇒ 立即重绘，不存在“交互了但画面没跟上”。
 	var camKey =
@@ -8105,7 +7732,6 @@ function starmapAnimate() {
 }
 
 // starmapWake 确保渲染循环在跑（幂等）。
-//
 // 为何需要：循环现在会在不可见时自行 return（见 starmapAnimate），
 // 因此切回星图页签时必须重新点火——否则图冻在最后一帧。
 function starmapWake() {
@@ -8117,7 +7743,6 @@ function starmapWake() {
 }
 
 // smStarmapFitDistance 估算能看到整个星图的相机距离。
-//
 // 为何不用固定值：节点数从 1294 变到 3178 后布局半径显著变大，
 // 固定机位会只能看到中心一块，用户第一眼（首屏）就会觉得“图很乱/看不全”。
 // 取 FOV 与当前节点规模算一个够用的距离即可，不需要精确。
@@ -8210,7 +7835,6 @@ function renderSettingsSidebar() {
 	};
 	el.appendChild(ap);
 	// ★ 设置页只放**内核配置**（core）+ 外观（webui 自己的）。
-	//   插件配置已迁到「插件」页 —— 每个插件行有「配置」按钮（2026-12-06）。
 	state.settingsPlugins.forEach((p) => {
 		if (p !== "core") return;
 		var a = document.createElement("span");
@@ -8226,7 +7850,6 @@ function renderSettingsSidebar() {
 
 // 外观设置区：主题（浅/深）+ 配色 + 背景图。与侧栏那个 palette-pop 同一套
 // setColor/applyBgImg/applyBgBlur，只是给它一个正式的、可发现的落点
-// （原来只有侧栏底部一个调色盘图标，找不到）。
 function appearanceHtml() {
 	var theme = document.documentElement.getAttribute("data-theme") || "light";
 	var color = localStorage.getItem("ha-color") || "mono";
@@ -8416,7 +8039,6 @@ function renderOneSettings() {
 					"</select>";
 			} else if (typ === "password" || m?.secret) {
 				// 敏感项：默认遮蔽，点「显示」才明文。
-				//
 				// 两种声明都走这里：Type=="password"（旧写法）与 Secret:true
 				// （新写法）。值本身是明文（内核透明解密），遮蔽只防肩窥/截屏，
 				// 不靠前端做保密 —— 真正的保护在落盘加密那一层。
@@ -8735,12 +8357,6 @@ async function saveSetting(k) {
 	var inp = document.getElementById("inp-" + k.replace(/\./g, "_"));
 	if (!inp) return;
 	// ★ 掩码占位符**不是值**，绝不能回传。
-	//
-	// 真实故障（2026-10-16）：列表接口为防泄漏把敏感值换成 `••••••••`，
-	// 而设置页「保存」按钮会**一并回传**该组的全部字段（含刚被掩码的 api_key）
-	// ⇒ 掩码被当真值存进内核 ⇒ 下游（commondev 的 pi 源导入器）把掩码
-	// 写进 auth.json ⇒ 模型调用 401 invalid api key。
-	//
 	// 两层防护：这里（前端不回传）与后端（PUT 拒绝占位符）。
 	// 前端这层必须独立成立：后端拒绝会让整组保存失败，用户以为"保存坏了"。
 	if (isSecretPlaceholderValue(inp.value)) {
@@ -8779,7 +8395,6 @@ async function saveSetting(k) {
 }
 
 // isSecretPlaceholderValue 判定输入框里的是否是掩码占位符（而非真实值）。
-//
 // 用**全等**而不是 includes：真 key 里恰好含这两个字符的概率极低，
 // 但反过来说，只要不是"整个值就是掩码"，就一律放行 —— 宁可放行也不误杀真值。
 function isSecretPlaceholderValue(v) {
@@ -9113,11 +8728,9 @@ setInterval(() => {
 }, 30000);
 
 // ===== 内核控制：重启 / 关机 =====
-//
 // 两个动作都会让内核进程消失，区别是：
 //   · 重启 → guard 用当前二进制重拉，断线数秒后页面可自动重连
 //   · 关机 → systemd 不再拉起，必须人工 systemctl start
-//
 // ★ 关机必须**二次确认且说清后果**：它不像重启那样能自己回来，
 //   误点一次就得 ssh 上去恢复。用原生 confirm（与其它危险操作一致）。
 async function kernelRestart() {
@@ -9178,7 +8791,6 @@ async function doKernelControl(action, okMsg) {
 }
 
 // waitForKernelBack 在重启后轮询 /status 直到内核回来，然后刷新页面。
-//
 // 最长等 60s：实测冷启动 1.5-2s，但机器忙时可能更久；
 // 超时就明确告诉用户"没回来，请查看服务状态"，而不是无限转圈。
 async function waitForKernelBack() {
@@ -9204,17 +8816,10 @@ async function waitForKernelBack() {
 	toast("内核 60 秒内未恢复。请检查：systemctl status homeagent", true);
 }
 
-
 // ───────────────────────── 通道拓扑（squarified treemap，纯 DOM，无 SVG） ─────────────────────────
-//
-// 用户设计：每个 agent 与它的输入/输出组成一个**正方形块**（左输入/中类型/右输出），
-// 块的大小按**分配的通道数量**定，全部块（含悬空、含空白填充块）共同拼成一个
-// **更大的正方形**且满铺无空洞 —— 即 squarified treemap。
-//
 // 动画：块在数据变化时**就地变换**（left/top/width/height 过渡 ⇒ 生长/收缩/移动），
 // 新块"出现"（缩放淡入）、消失的块"消失"（缩放淡出后再移除）。用**键控 DOM diff**
 // 复用节点，不整块重建 —— 这是"变换"能真正动画的前提。
-//
 // ★ 类型无关：只读 runtime 快照统一的 `agents` 段（id/type/state/channels）；
 //   `rt`=realtime 只是某种类型的能力位声明，前端绝不按类型名分支。
 
@@ -9248,15 +8853,11 @@ function _rtAgentIndex(runtimeSnapshot) {
 	if (rootID && !byId[rootID]) ensure(rootID, "", "running", false, null);
 
 	// 输入归属：先按 owner（权威），再按各实例 channels 兜底，剩余进悬空。
-	// 输入归属，**按优先级**（2026-12-06 修「qq 显示在 resident 而非 main」）：
-	//
+	// 输入归属，**按优先级**：
 	//   ① owner 明确指向某个 id        → 归它（内核权威判定）
 	//   ② owner 为空/指向 root         → 归 root
 	//   ③ 都没有：**只有唯一声明者**时才归它
-	//
-	// ★ 旧实现 ③ 用 result.filter(...)[0] —— 多个 agent 都声明同一通道时
-	//   按 result 顺序随便给第一个（resident 排在 main 前就抢走），
-	//   于是 qq 显示在 resident 上。现在多声明者一律不认，避免误导。
+	// 现在多声明者一律不认，避免误导。
 	var claimed = {};
 	function claim(a, c) {
 		if (!a) return false;
@@ -9297,34 +8898,26 @@ function _rtAgentIndex(runtimeSnapshot) {
 }
 
 // ---- 正方形网格布局（squarified treemap 的正方形变体）----
-//
-// 设计要求（用户原话）：**每个 agent 块是正方形**，全部块（含悬空/填充）
+// 设计要求：**每个 agent 块是正方形**，全部块（含悬空/填充）
 // 共同拼成一个更大的正方形且满铺无空洞。
-//
 // 纯 squarified treemap 只保证「面积与权重成正比」，不保证每块接近正方形 ——
 // 实测 19 通道的 main 与 2 通道的 resident 混排时会得到细长条。
-//
 // 这里改用**网格分配**：
-//
 //	1. 选网格阶 n（每边 n 格），使总格数 n² 刚好容纳 Σ 每块所需格数；
 //	2. 每块按 sqrt(权重) 定边长 d（占 d×d 格）—— d×d 天然是正方形；
 //	3. 用**贪心装箱**把正方形块塞进 n×n 网格（从左上到右下，找第一个放得下的位置）；
 //	4. 剩余空格填「空白填充块」并打破 → 整体仍是满铺的正方形。
-//
 // 结果：每块严格是正方形（边长 = d×cell），整图严格是正方形（n×cell）。
 function _rtSquareGrid(items, W) {
 	// ── 边长 = k · ln(通道数 + b) ──
-	//
 	// 用户给定公式：每块的**边长**是通道数的对数函数（b 是偏移，避免 ln(1)=0）。
 	// 面积 ∝ 边长²，所以面积自然按 ln² 增长 —— 通道多的块更大，但差距远小于
 	// 线性（19 通道 vs 2 通道：边长比 ln(21)/ln(4) = 3.04/1.39 ≈ 2.2 倍）。
-	//
 	// 归一化方式：设 d_i = ln(n_i + b)，则各块边长占比 = d_i / sqrt(Σd_j²)。
 	// 因为 Σ(占比²) = 1 ⇒ 面积总和正好铺满整图（正方形满铺的前提）。
-	//
 	// 整图尺寸 S 不是容器宽，而是**按最小块可读反推**：
-	//   minBlockPx = min(d_i)/sqrt(Σd²) · S ≥ MIN_BLOCK_PX ⇒ 解出 S。
-	// 总大小没有上限（用户原话），所以放大整图而不是压缩大块。
+	// minBlockPx = min(d_i)/sqrt(Σd²) · S ≥ MIN_BLOCK_PX ⇒ 解出 S。
+	// 总大小没有上限，所以放大整图而不是压缩大块。
 	var B = 2;               // 公式里的偏移 b
 	var MIN_BLOCK_PX = 190;  // 最小块边长下限（三栏 + 通道名放得下）
 
@@ -9474,7 +9067,6 @@ function _rtTileInner(b, w, h) {
 	var sidesN = (hasIn ? 1 : 0) + (hasOut ? 1 : 0);
 
 	// 侧宽：按**标签实际需要的像素宽**算，而不是写死 34%/42%。
-	//
 	// ★ 旧公式（两侧 34% / 单侧 42%）与块宽无关，块一窄格子就只剩十几像素，
 	//   通道名被截成 "devic…" / "calen…"。
 	//   现在：先估最长通道名与该列格子数需要的宽度，再夹在
@@ -9624,15 +9216,12 @@ function _rtRenderTiles(runtimeSnapshot) {
 	}
 
 	// 重量：通道数量（+1 保底，让没通道的 agent 也有可点面积）。
-	// ★ 权重**开方压缩**（2026-12-06）：
-	//
+	// ★ 权重**开方压缩**：
 	// 设计要求「块大小按通道数量定」——线性权重会让 main（19 通道）吃掉大半
 	// 面积，6 个 resident 挤成细条，格子窄到通道名溢出。总量没有限制（容器的
 	// 大小只取决于页面），所以正确做法是**压小大块、放大块**：
-	//
 	//   w = sqrt(通道数) —— 19 通道 vs 2 通道 从 9.5 倍差压到 3.1 倍，
 	//   排序与相对大小仍可辨，但每块都留得住标签。
-	//
 	// 悬空不是真 agent，给固定低权重（可点可读，不抢版面）。
 	var items = boxes.map((b) => {
 		var w;
@@ -9677,9 +9266,9 @@ function _rtRenderTiles(runtimeSnapshot) {
 		var el = _rtTiles[id];
 		var pw = Math.max(0, rc.w - GAP - 18), ph = Math.max(0, rc.h - GAP - 18);
 		var inner = _rtTileInner(b, pw, ph);
-		// ★ 字号随块尺寸放大（2026-12-06）：大块里的 id/类型/繁忙文字
-		//   若仍是固定 15px，视觉上就是「大方框里一行小字」，重心全空。
-		//   这里按块的短边算字号倍率，写进 --tp-scale 由 CSS 乘上去。
+		// ★ 字号随块尺寸放大：大块里的 id/类型/繁忙文字
+		// 若仍是固定 15px，视觉上就是「大方框里一行小字」，重心全空。
+		// 这里按块的短边算字号倍率，写进 --tp-scale 由 CSS 乘上去。
 		var shortSide = Math.min(rc.w, rc.h);
 		var tpScale = Math.max(1, Math.min(2.6, shortSide / 190));
 		// 格内标签倍率单独限顶 1.8：格子窄时字太大就溢出

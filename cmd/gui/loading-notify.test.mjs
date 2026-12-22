@@ -1,16 +1,5 @@
 // 加载动画 + 系统通知的判据。
-//
 // ## 要判的是什么
-//
-// 1) 加载动画：旧实现是 border + rotate 的 spinner（.loading /
-//    .loading-spinner / .live-spinner 三处），在消息气泡里刺眼，
-//    且"持续旋转"语义不对 —— 旋转暗示在加载某个确定的东西，
-//    而 agent 思考本身没有进度。改为 PiDeck 用的「等距三点 +
-//    透明度递减 + 轻微上浮」。
-//
-// 2) 系统通知：**此前完全不存在**（主进程无 Notification、preload 无接口、
-//    渲染层只有页面内 toast）。这是新增能力，容易被后续改动静默删掉。
-//
 // 运行：node loading-notify.test.mjs
 
 import { readFileSync } from "node:fs";
@@ -66,7 +55,6 @@ check(
   "live-spinner 仍是 inline-block 圆环",
 );
 
-// 旧的旋转实现不应再被这三类使用
 const usesOldSpin = /\.loading[^{]*\{[^}]*border-top-color/.test(css);
 check("没有残留的 border 旋转 spinner", !usesOldSpin, "仍有 border-top-color 旋转实现");
 
@@ -115,10 +103,8 @@ check("preload 暴露 notify.onClicked", /onClicked:/.test(preload));
 
 // ── 5) 渲染层 ──────────────────────────────────────────────────────
 // ── 去重决策：**调接口**断言 ───────────────────────────────────────
-//
 // 逻辑已抽到 `renderer/notify-once.js` 的 `decideNotify(prev, sig)`：
 // 返回 {state, notify}。语义是「同一轮只弹一次」。
-//
 // 原判据只匹配 `function notifyTurnOnce(` 是否存在 —— 那不能证明去重有效
 // （函数在、逻辑错，照样每段输出弹一次）。
 {

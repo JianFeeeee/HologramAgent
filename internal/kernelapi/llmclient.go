@@ -1,12 +1,9 @@
 package kernelapi
 
 // llmclient.go —— **LLM 设施**的对外契约（§3.2.1）。
-//
 // ## 归属
-//
 // 重试、fallback、可用性标记、活动源选择、用量记账**永远在内核**。
 // 基座只描述「这一轮我要一个补全」，并收到**可分类的错误**。
-//
 // 现在：基座只持一个 `LLMClient` 句柄并转发。
 
 import (
@@ -33,7 +30,6 @@ type LLMRequest struct {
 }
 
 // LLMSourceInfo 是一条候选源的**对外事实**：名字、声明能力、当前可用性。
-//
 // ★ 为什么类型需要它：主模型不支持视觉/音频时，回退要挑一个**声明了该能力**
 // 的源。挑选这一步归类型（它知道这批块是图还是音频），但"有哪些源、各自
 // 声明了什么能力、现在能不能用"是内核的事实 —— 类型只读这份快照，
@@ -48,14 +44,12 @@ type LLMSourceInfo struct {
 // LLMClient 是内核给基座的稳定抽象。
 type LLMClient interface {
 	// Complete 一轮非流式请求。
-	//
 	// 内部完成：源解析（含 Preferred 提前）→ 每源用自己的 model →
 	// 瞬时错误重试（NoRetry 时跳过）→ 跨源回退 → 可用性标记/复位 →
 	// 活动源更新。返回的错误**已分类**（见下面的哨兵值）。
 	Complete(ctx context.Context, req *LLMRequest) (*agentAPI.CompletionResponse, error)
 
 	// Stream 建立一条流。
-	//
 	// 语义与 Complete 一致，额外一条：流**建立失败**时回落到非流式的
 	// 逐块合成（某些 provider 不支持流式，它们用 Canceled 表示"请走非流式"）。
 	// 注意：响应**内容**的累积、增量事件的发布归**基座**（那是它与通道的约定）。
@@ -65,25 +59,21 @@ type LLMClient interface {
 	ActiveSource(agentID string) string
 
 	// MaxContextTokens 返回**默认源**的上下文窗口（0 = 未知/未装配）。
-	//
 	// ★ 为什么由设施回答：窗口是源（provider）的属性，而源表归内核。
 	//   类型的 token 预算计算要读它，但类型不持有源表。
 	MaxContextTokens() int
 
 	// SetDefault 切换**总默认源**（`llm_set_source` 工具与配置面用它）。
-	//
 	// ★ 为什么它在这里而不在基座：源的选择是内核策略，基座不持有源表。
 	SetDefault(name string) error
 
 	// Sources 返回候选源快照（按内核排序），含声明能力与可用性。
-	//
 	// 类型按能力挑源时读它，然后把选中的名字放进 `LLMRequest.Request.Source`；
 	// 排序、可用性判定、回退仍归内核，类型只是**点名**。
 	Sources() []LLMSourceInfo
 }
 
 // ───────────────────────── 错误分类（契约的一部分） ─────────────────────────
-//
 // 类型要按**类别**做不同处置，不能靠字符串匹配：
 //
 //	ErrLLMContextFull  调 OverflowHandler（A-1 的感知链）
@@ -120,7 +110,6 @@ func (e *AllFailedError) Error() string {
 func (e *AllFailedError) Unwrap() error { return e.Last }
 
 // ClassifyLLMError 把任意 provider 错误映射成上面的类别（唯一实现）。
-//
 // 为什么只有一处：类别决定处置，判定写两遍必然漂移（一处把 429 当瞬态、
 // 另一处当配额）。它是**纯协议事实**，与哪个 agent 类型无关。
 func ClassifyLLMError(err error) error {

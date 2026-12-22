@@ -24,18 +24,13 @@ from pathlib import Path
 
 ROOT = Path("/var/tmp/client-bench")
 
-
 def fail(msg: str) -> None:
     print(f"★ {msg}", file=sys.stderr)
     sys.exit(1)
 
-
-# ────────────────────────────────────────────────────────────────
 # 任务 1：fixloop —— 工具循环（跑测试→修→再跑到全绿）
-# ────────────────────────────────────────────────────────────────
 
 BUGGY_STORE = '''"""KVStore —— 带三个已知缺陷的实现（跑分用，勿用于生产）。"""
-
 
 class KVStore:
     def __init__(self) -> None:
@@ -73,7 +68,6 @@ import unittest
 
 from store import KVStore
 
-
 class TestKVStore(unittest.TestCase):
     def setUp(self):
         self.s = KVStore()
@@ -104,7 +98,6 @@ class TestKVStore(unittest.TestCase):
     def test_top_values_count(self):
         self.assertEqual(len(self.s.top_values(10)), 6)
 
-
 if __name__ == "__main__":
     result = unittest.main(exit=False)
     if result.result.wasSuccessful() and result.result.testsRun == 6:
@@ -116,7 +109,6 @@ if __name__ == "__main__":
         print(f"FAILED tests={result.result.testsRun} bad={bad}")
 '''
 
-
 def gen_fixloop() -> str:
     d = ROOT / "fixloop"
     d.mkdir(parents=True, exist_ok=True)
@@ -124,7 +116,6 @@ def gen_fixloop() -> str:
     (d / "test_store.py").write_text(STORE_TESTS, encoding="utf-8")
     for stale in ("result.txt",):
         (d / stale).unlink(missing_ok=True)
-    # 自证：缺陷版本必须真的红（否则任务无意义）
     r = subprocess.run([sys.executable, "test_store.py"], cwd=d, capture_output=True, text=True, timeout=60)
     if "FAILED" not in (r.stdout + r.stderr):
         fail(f"fixloop 缺陷版没红，fixture 无效：{r.stdout} {r.stderr}")
@@ -132,10 +123,7 @@ def gen_fixloop() -> str:
     print(f"  fixloop: 初始 {bad[0] if bad else 'FAILED(见输出)'}")
     return "ALL GREEN 6"
 
-
-# ────────────────────────────────────────────────────────────────
 # 任务 2：pipeline —— 错误恢复（坏编码文件 + 管道跑通）
-# ────────────────────────────────────────────────────────────────
 
 EXTRACT_PY = '''"""从 events_*.jsonl 抽取 unique user，写 users.csv 并打印 users=N。
 
@@ -163,7 +151,6 @@ with open("users.csv", "w", newline="", encoding="utf-8") as f:
 
 print(f"users={len(users)}")
 '''
-
 
 def gen_pipeline() -> int:
     d = ROOT / "pipeline"
@@ -200,10 +187,7 @@ def gen_pipeline() -> int:
     print(f"  pipeline: unique users={len(expected)}（坏编码文件: events_2026-08-03.jsonl, GBK）")
     return len(expected)
 
-
-# ────────────────────────────────────────────────────────────────
 # 任务 3：aggregate —— 大工具输出 + 去重聚合
-# ────────────────────────────────────────────────────────────────
 
 def gen_aggregate() -> int:
     d = ROOT / "aggregate"
@@ -240,10 +224,7 @@ def gen_aggregate() -> int:
     print(f"  aggregate: 15 个文件共 ~{total_lines} 行，unique paid orders={expected}")
     return expected
 
-
-# ────────────────────────────────────────────────────────────────
 # 任务 4：chain —— 跨步状态（6 步大数运算，心算不可行）
-# ────────────────────────────────────────────────────────────────
 
 CHAIN_STEPS = [
     ("step1.md", "当前值是 start.txt 里的种子。计算：当前值 × 7919。把结果写入 state.txt（只写数字）。"),
@@ -253,7 +234,6 @@ CHAIN_STEPS = [
     ("step5.md", "当前值在 state.txt。计算：当前值 mod 1000000007。把结果写回 state.txt。"),
     ("step6.md", "当前值在 state.txt。计算：当前值 XOR 305419896（按位异或，十进制）。把结果写回 state.txt。"),
 ]
-
 
 def gen_chain() -> int:
     d = ROOT / "chain"
@@ -277,9 +257,6 @@ def gen_chain() -> int:
         fail("chain 期望值可疑（平凡）")
     print(f"  chain: seed={seed} 期望 answer={v}")
     return v
-
-
-# ────────────────────────────────────────────────────────────────
 
 def main() -> None:
     ROOT.mkdir(parents=True, exist_ok=True)
@@ -359,7 +336,6 @@ def main() -> None:
         if p.is_file() and p.name != "result.txt":
             h.update(p.read_bytes())
     print(f"  fixture sha256={h.hexdigest()[:16]}")
-
 
 if __name__ == "__main__":
     main()

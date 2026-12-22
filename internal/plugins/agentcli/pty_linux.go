@@ -97,7 +97,6 @@ func (p *linuxPty) Kill() error {
 		return nil
 	}
 	// 杀整个进程组，而不是只杀直接子进程。
-	//
 	// newCommandPty 用了 Setsid，所以 sh 是新 session/pgid 的领头进程，pgid == sh 的 pid；命令真正的进程（如 sleep、vim）是它的子进程，同属这个 pgid。
 	pid := p.cmd.Process.Pid
 	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {

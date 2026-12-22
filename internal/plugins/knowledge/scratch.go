@@ -1,9 +1,7 @@
 package knowledgeplugin
 
 // scratch.go —— 写面的大正文落盘（见 http.go 的 writeRequest.BodyFile）。
-//
 // ## 安全边界（不能变成任意文件读取）
-//
 // 路径必须落在**本进程的临时目录**内（`os.TempDir()/knowledge-scratch`），
 // 且拒绝 `..` 与符号链接逃逸。理由：写面虽然是本机默认关闭的，
 // 但一旦打开，任意路径读取就等于把整机文件系统暴露给了带 token 的调用方。

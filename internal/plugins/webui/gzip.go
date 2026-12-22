@@ -9,9 +9,7 @@ import (
 )
 
 // gzip 中间件：给可压缩的响应加 Content-Encoding: gzip。
-//
 // ★ 为什么必须有：
-//
 // 放在哪一层：
 //
 //	包在 logged **外面**（链：proxyDispatch → gzip → logged → mux）。
@@ -21,7 +19,6 @@ import (
 //	HTML/CSS/JS、全部 JSON API）都该压。
 //
 // ★ 三个必须显式处理的坑：
-//
 //  1. **SSE / 流式不能压。** text/event-stream 一旦进了 gzip 缓冲，
 //     flush 语义就废了（表现为「前端收不到流式，要等缓冲攒够」）。
 //  2. **必须透传 http.Flusher。** handler 里有 `w.(http.Flusher)`
@@ -32,11 +29,9 @@ import (
 const gzipMinLength = 1024 // 与 nginx 的 gzip_min_length 对齐
 
 // gzipCompressibleContentType 判定是否值得压。
-//
 // 压「已经压缩过」的类型是纯浪费：webp/png/jpeg/gzip/zip 再压一遍
 // 几乎不缩小，却要付 CPU + 掉帧。webui 自带 mascot.webp（约 25KB）就是这类
 // ——注意体积大小与本判定无关：值得压的是「文本」，不是「大文件」。
-//
 // ★ text/event-stream 明确**不**列（虽然它在通用规则里可压）：
 // 压它会毁掉 flush 语义。宁可漏压也不要压坏流。
 func gzipCompressibleContentType(ct string) bool {
@@ -197,10 +192,8 @@ func (g *gzipResponseWriter) commit(mode gzipMode) {
 }
 
 // Flush 透传：SSE 依赖它逐帧下发。
-//
 // ★ 存在即必须正确：handler 里是 `w.(http.Flusher)` 断言，
 // 拿不到就等于没有 Flush，SSE 会卡到缓冲满。
-//
 // 若此刻仍在缓冲（可压但没写够阈值），必须先把已攒的内容发出去，
 // 否则 Flush 形同虚设、且数据永远滞留缓冲。
 func (g *gzipResponseWriter) Flush() {

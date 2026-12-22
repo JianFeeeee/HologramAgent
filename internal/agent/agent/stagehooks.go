@@ -1,9 +1,7 @@
 package agent
 
 // stagehooks.go —— **阶段钩子槽位 + 分层调度**（基座持有，类型注册）。
-//
 // ## SDK 定义的 7 个 stage → 4 个层次
-//
 //	sdk.StageOnInput        → LayerInput   整条输入一次
 //	sdk.StagePreAction      → LayerLLM     一轮一次（LLM 调用前）
 //	sdk.StagePostAction     → LayerLLM     一轮一次（LLM 返回后，类型发起）
@@ -13,30 +11,20 @@ package agent
 //	sdk.StageAfterToolcall  → LayerTool    **每个工具一次**（内核执行链触发）
 //	sdk.StageBeforeOutput   → LayerOutput  整条输出一次
 //	sdk.StageAfterOutput    → LayerOutput  整条输出一次
-//
 // **层决定调度语义**（基座只按层执行，不解释业务）：
-//
 //	input   一次；可被钩子**拦下**（ctx.Response 非空 ⇒ 不进入后续）
 //	llm     一次；钩子可改 LLMText / ReasoningContent / Memory
 //	tool    每个工具一份 ctx；scope=own-tools 的钩子只看自己那一族工具
 //	output  一次；可被钩子**拦下**（before_output 的 Response 非空 ⇒ 不发送）
-//
 // ## 层次内的顺序（Order）
-//
 // 同一 stage 内多个注册者按 `Order` 升序依次跑（同 Order 按注册顺序）：
-//
 //	OrderPre(0) → OrderDefault(100) → OrderPost(200)
-//
 // 后跑的看到前面的结果 —— 这正是"依次处理"的落点。
-//
 // ## 并发安全
-//
 //	注册表        RWMutex（装配期写、运行期读）
 //	调度          **快照后出锁**：拿一份拷贝再跑，不在持锁时跑用户代码
 //	StageContext  SDK 自带 mu（RLock/Lock），钩子内改字段自己上锁
-//
 // ## 基座不认识什么
-//
 // 它不知道 `pre_action` 该干什么、不知道 before_toolcall 要不要拦。
 // 它只知道：这个 stage 属于哪一层、层内怎么排序、怎么并发安全地执行。
 
@@ -71,7 +59,6 @@ const (
 )
 
 // stageLayers 是 SDK 的 7 个 stage → 4 个层的**唯一映射**。
-//
 // ★ 这是基座对 stage 的**全部理解**：不涉及业务语义，只回答
 //
 //	"它属于哪一层、由谁驱动"。
@@ -88,7 +75,6 @@ var stageLayers = map[sdk.Stage]StageLayer{
 }
 
 // StageLayerOf 返回 (层, 是否已登记)。
-//
 // ★ 两值形式是**唯一正确的用法**：`LayerOfStage` 返回空串时无法区分
 //
 //	"未登记的 stage"与"某个恰好等于空串的层"，而那正是拼错 stage 名
@@ -109,7 +95,6 @@ const (
 	// ScopeGlobal：所有 ctx 都收到（默认）。
 	ScopeGlobal StageScope = iota
 	// ScopeOwnTools：只在 LayerTool 生效，且只处理**本注册者拥有**的工具。
-	//
 	// ★ 用于"这个插件/类型只想管自己的工具"：否则它会收到别人的工具调用，
 	//   既读到了不该看的参数，也可能改坏别人的结果。
 	ScopeOwnTools
@@ -155,7 +140,6 @@ func (a *Agent) OnStage(stage sdk.Stage, h StageHook) {
 }
 
 // stageHooksFor 取某阶段的钩子快照（按 Order 升序，同 Order 保注册顺序）。
-//
 // ★ 返回副本：出锁之后才跑用户代码（慢钩子不能阻塞别人注册）。
 func (a *Agent) stageHooksFor(stage sdk.Stage) []StageHook {
 	if a == nil {
@@ -171,7 +155,6 @@ func (a *Agent) stageHooksFor(stage sdk.Stage) []StageHook {
 }
 
 // runStageHooks 依次执行钩子（层内串行；panic 与 error 都收进 ctx.Errors）。
-//
 // ★ 为什么层内串行：后跑的钩子要看到前面的结果（"依次处理"）。
 //
 //	层与层之间（LLM 前 / 工具前 / 输出前）本来就是不同的 ctx，天然分开。

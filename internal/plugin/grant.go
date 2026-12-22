@@ -1,23 +1,16 @@
 package plugin
 
 // grant.go —— **per-agent 授权三档**的集合运算（唯一实现）。
-//
 // ## 为什么是表运算，不是判定链
-//
 // 那种形态**接不住 add**：allow 非空即"封闭白名单"，add 进去的项根本无所
 // 安放（`({A} ) ∪ {B}` 里 B 不在 A 里 ⇒ 被拒）。而 add 是明确要求的能力
 // （运行期为已授范围补一项）。
-//
 // 所以三档改成对**同一张表**的运算：
-//
 //	表 = (全量 ∩ Allow) ∪ Add − Deny
-//
 // Deny 是**删除操作**，作用于当前结果 ⇒ 它天然既能撤销 Allow 里的，也能
 // 撤销 Add 里的，不需要区分来源。这正是"deny 面向表"与"deny 是否决票"
 // 的区别：前者只声明 deny 时结果就是"全量 − deny"。
-//
 // ## 三档全空的语义
-//
 // 不裁剪（= 全量）。这与存量 fail-open 契约一致：父不为子声明就完整授权。
 
 import (
@@ -26,7 +19,6 @@ import (
 )
 
 // Grant 是一个 agent 实例的授权声明（插件 + 工具两组三档）。
-//
 // 零值合法：三档全空 = 不裁剪。
 type Grant struct {
 	AllowPlugins []string
@@ -65,9 +57,7 @@ func (g Grant) ToolVisible(name string) bool {
 }
 
 // tableOf 是表运算的唯一实现：`(all ∩ allow) ∪ add − deny`。
-//
 // ## 实现要点
-//
 //   - `allow` 空 ⇒ 起点是**全量**（不是空集）；否则起点是 `all ∩ allow`
 //   - `add` 并进去（add 里的名字即使不在 all 里也保留：它可能是运行期才
 //     注册的，或者是通配形如 `cmd_*`，all 里查不到不代表无效）
@@ -135,7 +125,6 @@ func tableOf(all, allow, add, deny []string) []string {
 }
 
 // visibleIn 回答单个名字是否在表运算结果里（不需要构造整张表）。
-//
 // 与 tableOf 必须**逐字等价** —— 两处判定标准漂移会出现"渲染看得见、执行被拒"
 // 或反过来。所以它的逻辑与 tableOf 严格对应：
 //
@@ -171,7 +160,6 @@ func anyHit(patterns []string, name string) bool {
 }
 
 // wildcardHit 匹配一个名字模式：精确，或尾部 `*` 前缀。
-//
 // ★ 只支持尾部 `*`：中间的 `*` 会诱导写出难以推理的规则，而授权规则必须
 // 一眼可判。与 `security.matchTool` / `agent.matchToolPattern` 同一约定。
 func wildcardHit(pattern, name string) bool {

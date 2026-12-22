@@ -51,7 +51,6 @@ ARTIFACT_SUFFIXES = (
     "SHA256SUMS.plugins",
 )
 
-
 def is_artifact(name: str) -> bool:
     return name == "SHA256SUMS" or name.endswith(ARTIFACT_SUFFIXES)
 
@@ -62,7 +61,6 @@ def get_upload_url(tag: str, token: str, filename: str) -> tuple[str, dict]:
     with urllib.request.urlopen(req, timeout=30) as r:
         data = json.loads(r.read())
     return data["url"], data.get("headers", {})
-
 
 def put_file(url: str, headers: dict, path: str) -> tuple[int, str]:
     size = os.path.getsize(path)
@@ -81,7 +79,6 @@ def put_file(url: str, headers: dict, path: str) -> tuple[int, str]:
     except Exception as e:  # noqa: BLE001
         return 0, f"{type(e).__name__}: {e}"
 
-
 def project_root() -> str:
     """向上找带 go.mod 的目录作为仓库根。
 
@@ -97,7 +94,6 @@ def project_root() -> str:
         d = os.path.dirname(d)
     # 实在找不到（脚本被单独拷出仓库）就回退到 cwd，给 ASSET_DIR 一个机会
     return os.getcwd()
-
 
 def main() -> int:
     if len(sys.argv) < 3:
@@ -139,7 +135,6 @@ def main() -> int:
             failed.append(name)
     print(f"\n{'ALL OK' if not failed else f'{len(failed)} FAILED: ' + ', '.join(failed)}")
     return 1 if failed else 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

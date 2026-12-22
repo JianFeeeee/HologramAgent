@@ -40,10 +40,7 @@ from train_tagger import load_labeled, _lcs_len  # noqa: E402
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO_ROOT, "internal", "memory", "distill"))
 
-
-# ─────────────────────────────────────────────────────────────
 # 值形态分类（与 distill/drift.go 的 classifyValue 同思路）
-# ─────────────────────────────────────────────────────────────
 
 import re
 
@@ -62,7 +59,6 @@ PATTERNS = [
 ]
 PATTERNS = [(n, re.compile(p.pattern)) for n, p in PATTERNS]
 
-
 def value_shape(v: str) -> str:
     """值形态 → 类别名。"""
     v = v.strip()
@@ -77,10 +73,7 @@ def value_shape(v: str) -> str:
         return "混合"
     return "文本"
 
-
-# ─────────────────────────────────────────────────────────────
 # 判据 1 & 2：形态与属性名的关系
-# ─────────────────────────────────────────────────────────────
 
 def collect_fields() -> list[tuple[str, str, str]]:
     """返回 (句子, 属性名, 值)。只取属性名不在原句的（要判断的那类）。"""
@@ -100,7 +93,6 @@ def collect_fields() -> list[tuple[str, str, str]]:
                     continue          # 属性名在句子里 —— 不属本次判断范围
                 out.append((x["sentence"], k.strip(), v.strip()))
     return out
-
 
 def report_structure(fields):
     print("=" * 68)
@@ -129,10 +121,7 @@ def report_structure(fields):
               f"  Top: {', '.join(f'{n}×{v}' for n, v in top)}")
     return by_name, by_shape
 
-
-# ─────────────────────────────────────────────────────────────
 # 判据 3：分类器能做到多少
-# ─────────────────────────────────────────────────────────────
 
 def train_classifier(fields, holdout=0.3, epochs=200, seed=7):
     """极简分类器：值形态 → 属性名。
@@ -169,7 +158,6 @@ def train_classifier(fields, holdout=0.3, epochs=200, seed=7):
           f"{hit}/{len(hold)} = {hit/len(hold):.1%}")
     return acc
 
-
 def main():
     fields = collect_fields()
     print(f"属性名不在原句的字段: {len(fields)} 条，"
@@ -184,14 +172,10 @@ def main():
     print("=" * 68)
     train_classifier(fields)
 
-
 if __name__ == "__main__":
     main()
 
-
-# ─────────────────────────────────────────────────────────────
 # 判据 4：加上句上下文后，形态的区分度能否提升？
-# ─────────────────────────────────────────────────────────────
 
 def shape_with_context(sentence: str, value: str) -> str:
     """形态 + 「值在句中的邻居特征」。
@@ -218,7 +202,6 @@ def shape_with_context(sentence: str, value: str) -> str:
             ctx.append("后" + tag)
     return base + ("|" + ",".join(ctx) if ctx else "")
 
-
 def test_context_features(fields, holdout=0.3, seed=7):
     random.seed(seed)
     feats = [(shape_with_context(s, v), k) for s, k, v in fields]
@@ -244,7 +227,6 @@ def test_context_features(fields, holdout=0.3, seed=7):
     print("  ★ 覆盖率低 ⇒ 模型没见过这个组合 ⇒ 学不到；")
     print("    覆盖率够高而命中率低 ⇒ 见过但仍有歧义 ⇒ 需要更强的模型或更多特征。")
     return acc, cov
-
 
 if __name__ == "__main__" and len(sys.argv) > 1:
     _f = collect_fields()

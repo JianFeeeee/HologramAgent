@@ -1,14 +1,10 @@
 package kernelboot
 
 // 依赖图的**制品化**：编译期产出的精密二进制 + 双重 hash 保护。
-//
 // 设计权威：docs/zh/kernel-modularization-design.md §2.5。
-//
 // ## 两个不同的 hash，各防一类故障（★ 关键区分）
-//
 //	① 图内自校验 hash   防「图文件损坏」（磁盘错、传输截断、位翻转）
 //	② 内嵌 hash（二进制） 防「图与二进制不匹配」（改了 Requires 但图没重生成）
-//
 // 所以 §2.5.2 要求 hash 绑定二进制，且不一致时**拒绝启动**（不猜哪边对）。
 
 import (
@@ -32,7 +28,6 @@ const (
 	GraphFileName = "depgraph.bin"
 
 	// maxFieldLen 是单个字符串字段的长度上限（防损坏文件声明一个超大长度）。
-	//
 	// 为何必须设限：一个损坏的长度字段会让 make([]byte, n) 申请巨量内存
 	// （或直接 OOM）。解析器对**不可信输入**必须设边界。
 	maxFieldLen = 4096
@@ -47,14 +42,11 @@ type GraphEdge struct {
 	Requires []string
 
 	// ## 为什么把层号也编码进图（而不只存边）
-	//
 	// 若只存边，运行期就还得跑一次 BFS 才算得出顺序 —— 那等于
 	// **内核在运行期决定启动顺序**，与"编译期定序"的设计相悖
 	// （且运行期算法与编译期不一致时无人察觉）。
-	//
 	// 存下 Layer 后：运行期**读**它即可，不重算。
 	// `Build()` 仍保留（单测/无图场景用），但**生产路径不调它**。
-	//
 	// ★ 自校验：读图时仍会重算分层并与 Layer 比对（CheckLayers），
 	// 不一致 ⇒ 拒绝启动。这样"图里的顺序"与"声明"不会漂移。
 	Layer int
@@ -69,7 +61,6 @@ type GraphFile struct {
 }
 
 // buildGraphPayload 产出**参与 hash 与序列化**的全部字节（不含自校验 hash 本身）。
-//
 // ★ 所有字段**排序**：同一份声明必须产出逐字节相同的结果。
 // 否则代码里调换两个模块的顺序就会让 hash 变化 ⇒
 // "每次构建都说不一致" ⇒ hash 失去意义（人开始无视它）。
@@ -82,7 +73,6 @@ func buildGraphPayload(modules []GraphEdge) []byte {
 		ms[i].Requires = sortedCopy(ms[i].Requires)
 	}
 	// ★ 排序键是 **(Layer, Name)** —— 不是只按名字。
-	//
 	// 这样**解码后的顺序就是启动顺序**（先按层，层内按名字），
 	// 运行期读到即可直接执行，不必重算分层。
 	sort.Slice(ms, func(i, j int) bool {
@@ -128,7 +118,6 @@ func EncodeGraph(modules []GraphEdge) []byte {
 }
 
 // GraphDigest 返回制品自校验 hash 的十六进制（不含文件本身）。
-//
 // 供构建期把 digest 注入二进制（§2.5.2 的 ②）。
 func GraphDigest(modules []GraphEdge) string {
 	sum := sha256.Sum256(buildGraphPayload(modules))
@@ -136,7 +125,6 @@ func GraphDigest(modules []GraphEdge) string {
 }
 
 // DecodeGraph 解析制品字节，校验自校验 hash。
-//
 // 任何结构异常都**报错**（不返回"部分结果"）：
 // 图是启动调度的唯一依据，残缺的图比没有图更危险
 // （它会生成一个**看似合法**的调度计划）。
@@ -241,9 +229,7 @@ func splitNonEmpty(s string) []string {
 }
 
 // CheckAgainstBinary 校验磁盘上的图与**本二进制**是否配套（§2.5.2）。
-//
 // embeddedHash 是构建期注入的 digest（空 = 开发环境，跳过校验）。
-//
 // ★ 不一致时**拒绝启动**，不猜哪边对：
 // 图的作者是构建流程，二进制的作者也是它。两者不一致意味着制品装配出了问题，
 // 此时任何一边都不可信，猜一个是拿启动正确性赌运气。
@@ -281,7 +267,6 @@ func min(a, b int) int {
 //
 // 空值（默认）= 开发/单测环境：不做"图与二进制配套"校验，
 // 允许 homed 回退到运行期从声明重建图。
-//
 // ★ 为何默认空而不是某个占位值：`go test` / `go run` 不可能先跑生成器。
 // 若默认非空，所有本地开发与判定标准都会因"图不存在"而失败 ——
 // 那会逼着人绕过检查（比没有检查更糟）。
@@ -293,10 +278,8 @@ var EmbeddedGraphHash string
 //	PlanFromGraph(gf, …) ⇒ **读**编译期算好的层号，不重算
 //
 // ## ★ 自校验：仍会重算一次并比对（防"图与代码漂移"）
-//
 // 只读不验会有个危险：图里写的是旧顺序（改了 Requires 但没重出图），
 // 而文件自身 hash 完全有效 ⇒ 按**旧顺序**启动（正是 §2.5.2 的病 A）。
-//
 // 所以本函数：
 //
 //	① 从图里取模块与层号
@@ -305,9 +288,7 @@ var EmbeddedGraphHash string
 //
 // 第 ③ 步能同时抓两类问题：图内自相矛盾（边与层号不符）、
 // 生成器算法与运行期算法不一致。**两者都是制品装配错误，不该猜哪边对。**
-//
 // ## 参数 mods
-//
 // 是**当前二进制里真实登记的模块**（来自 kernelmod 注册表）。
 // 它有两个作用：
 //
@@ -400,10 +381,8 @@ func PlanFromGraph(gf *GraphFile, mods []Module) (*Plan, error) {
 }
 
 // LoadAndCheckGraph 读图并做"图与二进制配套"校验（§2.5.2）。
-//
 // path 为空时用默认位置（与二进制同目录，见 GraphFileName）。
 // embeddedHash 来自 -ldflags 注入（EmbeddedGraphHash）。
-//
 // 缺失策略（§2.5.4）：dev（embeddedHash==""）允许没有图 ⇒ 返回 (nil, nil)，
 // 由调用方回退到运行期 Build；生产（有 hash）必须有图，否则报错。
 func LoadAndCheckGraph(path, embeddedHash string) (*GraphFile, error) {

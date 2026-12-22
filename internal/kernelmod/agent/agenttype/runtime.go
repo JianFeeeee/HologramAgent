@@ -1,7 +1,6 @@
 package agenttype
 
 // runtime.go —— 给插件的**中立运行时视图**（AgentRuntime 的实现）。
-//
 // 插件只经这里碰内核：LLM / 工具 / 事件 / 日志。它拿不到 IO 通道、
 // 实例管理器、安全闸的原始策略。
 
@@ -41,7 +40,6 @@ func (r *pluginRuntime) IsChild() bool {
 }
 
 // Complete 跑一次阻塞的 LLM 调用。
-//
 // ★ 不做并发/重试/fallback：那些在内核的 LLM 设施里（`AgentConfig.LLM`），
 //
 //	agentloop 是**阻塞流水线**（target-architecture §5.2）。
@@ -83,7 +81,6 @@ func (r *pluginRuntime) Complete(req *pubsdk.CompletionRequest) (*pubsdk.Complet
 }
 
 // RunTools 提交一批工具，拿回同序结果。
-//
 // ★ 结果里带**工具声明**（`Tool`），标记（NoMemory / ContextPolicy / RecallPolicy）
 //
 //	由插件的 Loop 自己消费 —— 内核只执行、不解释。
@@ -109,7 +106,6 @@ func (r *pluginRuntime) RunTools(calls []pubsdk.ToolCall) []pubsdk.ToolResult {
 }
 
 // Publish 是**内核模块之间**的事件通道，不是 agent 的。
-//
 // ★ agent 侧没有事件总线（docs §9）：agent 与外界只有三条通道 ——
 //
 //	阶段钩子、输出通道、输入通道。插件类型要通知外界，走输出通道。

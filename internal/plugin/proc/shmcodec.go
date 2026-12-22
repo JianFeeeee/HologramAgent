@@ -8,20 +8,15 @@ import (
 )
 
 // StageContext 的跨进程编解码（§3.3 数据面 / §3.4 SDK 封装全部复杂度）。
-//
 // 设计要点：
-//
 //  1. **插件作者永远不接触 Slice{off,len}**。插件进程内保留原生
 //     *pubsdk.StageContext，handler 照常读写字段；stage 入口从共享段
 //     反序列化成本地对象，handler 返回时把**脏字段**写回共享段。
-//
 //  2. **字段级描述符消除 lost update**。只改 FinalText 的插件不触碰
 //     ToolResults 的描述符，故不存在"只读插件把旧快照写回覆盖他人改写"
-//
 //  3. **全部 16 个字段可见**。今日经 C ABI 只下发 10 个字段，外部插件永远
 //     看不到 ContextMsgs/ReasoningContent/TokenUsage/Memory/Extra/Errors（§8.3）；
 //     共享内存下全部可见可改——接口形式不变，能力变强。
-//
 //  4. **Extra 的 4 个键提升为具名字段**（§3.3 已核实全部使用点仅这 4 个）：
 //     media_blocks / media_type / input_source / output_channel。
 //     它们都是内核写、插件读，无并发改写需求；真正需要多插件并发改的
@@ -359,10 +354,8 @@ func (s *Segment) ReadInto(sc *pubsdk.StageContext) error {
 }
 
 // WriteDirty 只把与 base 快照不同的字段写回共享段（插件进程侧 handler 返回后调用）。
-//
 // **这是消除 lost update 的关键**：只读插件的 dirty 集为空 → 零写入 →
 // 不可能覆盖其他插件的改写。对比今日副本模型无条件回传 10 个字段的行为
-//
 // 返回实际写回的字段数，便于诊断与测试断言。
 func (s *Segment) WriteDirty(sc *pubsdk.StageContext, base *Snapshot) (int, error) {
 	sc.RLock()

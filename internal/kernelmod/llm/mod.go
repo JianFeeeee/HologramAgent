@@ -1,5 +1,4 @@
 // Package llm 是 llm 模块：多源 Provider 管理（经 Lua 适配器做协议转换）。
-//
 // 依赖 config + lua：`initLLMProviders(cfg, luaVM, baseAPIKey)`。
 package llm
 
@@ -22,7 +21,6 @@ type Module struct{}
 func (Module) Name() string { return "llm" }
 func (Module) Requires() []string {
 	// ★ FacSecurity：这是**真实存在**的依赖。
-	//
 	// ProviderManager.Register 在注册每个 provider 时套出向装饰器（明文→别名），而装饰器需要变量库。
 	return []string{kernelmod.FacConfig, kernelmod.FacLua, kernelmod.FacSecurity}
 }
@@ -32,11 +30,9 @@ func (Module) Init(ks *kstate.State) error {
 	// ★ 配置从设施取（本模块已声明 Requires{FacConfig}）。
 	cfg := kernelmod.MustValue[*types.Config](ks, kernelmod.FacConfig)
 	// ★ 敏感信息防火模块的装配点。
-	//
 	// 原 main 注释："必须在任何 provider 注册之前装配"—— provider 的出向
 	// 装饰器在 ProviderManager.Register 里读 security.Global()。装配晚了，
 	// 先注册的那批 provider 就没被装饰（静默漏掉一条出网路径）。
-	//
 	// 依赖图（Requires 里的 FacSecurity）保证 ks.Security 此时非 nil。
 	baseAPIKey := resolveBaseAPIKey(cfg)
 	var luaVM *luapkg.VM

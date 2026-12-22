@@ -1,23 +1,16 @@
 package security
 
 // 主体（principal）授权模型：**声明式**能力授予。
-//
 // ## 为什么需要它
-//
 // QQ 插件现在用 stage 管道自己实现了一套权限模型（`beforeToolcall`）：判身份 → 查用户白名单 → 查"硬私有"工具 → 内部委派放行 → 写拒绝消息。
-//
 //	① 每个插件各写一套，判定必然漂移（QQ 拦了、其他入口没拦）
 //	② 策略与被约束者在同一个进程里 —— 插件崩了/被替换，策略就没了
 //	③ 拒绝语义散落（写 denial / 返回 error 各有各的写法）
-//
 // 正确形态：插件**声明**策略（谁可以调什么），内核**执行**策略。
-//
 // ## 与本文件已有内容的关系
-//
 //	Policy        全局静态策略（黑名单/白名单/沙箱）
 //	ScopeOptions  轮次作用域（临时收紧）
 //	PrincipalPolicy（本文件）**按主体**授予的能力集合
-//
 // 判定顺序始终是：全局 deny → 主体 deny → 轮次 deny → 白名单 → 放行。
 
 import (
@@ -28,9 +21,7 @@ import (
 )
 
 // PrincipalKind 是主体**类别**。内核侧固定枚举，不接受自由字符串。
-//
 // ## 为什么必须是枚举而不是 string
-//
 // 收敛后：类别由**security 自己根据可信事实决定**（谁在调、有没有父），
 // 调用方只能传事实，不能传结论。
 type PrincipalKind string
@@ -42,7 +33,6 @@ const (
 	// KindInternal 是内核自身发起的调用（模块、内置定时任务）。
 	KindInternal PrincipalKind = "internal"
 	// KindSubAgent 是内核派出的子执行体（驻留子 / rtchild / 工作式子）。
-	//
 	// ★ 与 KindInternal 的区别：子执行体**是**内部委派（不该被
 	// HardPrivateTools 拦），但它们是长期自主运行的 —— 父可以在创建时
 	// 为它们**收窄**权限（AllowTools / DenyTools），而内核自身不受收窄。
@@ -58,7 +48,6 @@ type Principal struct {
 	// ID 是主体标识（QQ 用户 id、群 id、驻留子 id、内部标记）。
 	ID string
 	// Kind 是主体类别（固定枚举，见上方常量）。
-	//
 	// ★ 为何不只看 ID：内部委派与用户请求的 ID 可能相同
 	//（驻留子继承父的输入事件），但**权限模型完全不同**。
 	Kind PrincipalKind
@@ -72,7 +61,6 @@ func (p Principal) IsInternal() bool {
 }
 
 // IsSubAgent 报告是否内核派出的子执行体。
-//
 // 与 IsInternal 分开的理由：子执行体**可以**被父收窄（Allow/Deny），
 // 而内核自身不受收窄。两者共用 HardPrivateTools 豁免，但不共用收窄语义。
 func (p Principal) IsSubAgent() bool { return p.Kind == KindSubAgent }
@@ -82,7 +70,6 @@ type PrincipalPolicy struct {
 	// AllowTools 是该主体**可用**的工具模式（空 = 不额外限制）。
 	AllowTools []string
 	// AddTools 是**跳出 AllowTools 收窄**的追加档（§7.1）。
-	//
 	// ★ 为什么需要它：AllowTools 非空即"白名单模式"，此后任何没列进去的
 	//   工具都被拒。而"父给子一组工具，再补几个"是常见需求 —— 没有 Add
 	//   就只能把子集全重写一遍，且与建表运算（plghost 的 authz.Table）
@@ -91,7 +78,6 @@ type PrincipalPolicy struct {
 	// DenyTools 是该主体**禁用**的工具模式（优先于 AllowTools 与 AddTools）。
 	DenyTools []string
 	// HardPrivateTools 是**永不外借**的工具模式（如 calendar_ / email_ / memory_）。
-	//
 	// ★ 与 DenyTools 的区别：DenyTools 是"这个主体不能用"，
 	// HardPrivateTools 是"没有任何用户主体能用" —— 它防的是
 	// 用户偷看私人数据，而内部执行体（父的委派）本就有完整权限。
@@ -99,7 +85,6 @@ type PrincipalPolicy struct {
 }
 
 // principalRegistry 持有**部署级**主体策略（进程级，内核持有）。
-//
 // `byTag` 保留：它是**部署级**声明（插件事先声明 "external" 这类标签的策略），
 // 生命周期不跟随任何具体执行体 —— 撤销只能由声明方自己做，所以它不该跟着
 // 某个 agent 的注册/注销走。这是它与"父为子声明"的本质区别。
@@ -123,7 +108,6 @@ func (r *principalRegistry) SetByTag(tag string, p PrincipalPolicy) {
 }
 
 // DeclarePrincipalPolicy 是**插件声明主体策略**的入口（SDK 转发到这里）。
-//
 // scope 语义：
 //
 //	"id"  → 按主体 ID（一个具体的人/群/子 agent）
@@ -147,7 +131,6 @@ func (r *Runtime) DeclarePrincipalPolicy(scope, key string, p PrincipalPolicy) e
 }
 
 // RevokePrincipalPolicy 撤销主体策略（**只支持 tag**，见 principalRegistry 的注释）。
-//
 // scope="id" 的撤销已不需要：按 ID 的声明随 `AgentRegistry.Remove(id)` 消失。
 func (r *Runtime) RevokePrincipalPolicy(scope, key string) error {
 	if r == nil || r.principals == nil {
@@ -167,7 +150,6 @@ func (r *Runtime) HasPrincipalPolicy(id string) bool {
 }
 
 // CheckToolFor 按**主体**判定工具是否可用。
-//
 // ★ 这是替代"插件在 stage 里自己拦"的入口：插件只声明策略，
 // 判定与拒绝文案由内核统一产出（模型看到一致的拒绝语义）。
 func (r *Runtime) CheckToolFor(p Principal, tool string) Decision {
@@ -178,7 +160,6 @@ func (r *Runtime) CheckToolFor(p Principal, tool string) Decision {
 }
 
 // checkToolForWithProfile 是**主体判定 + 指定档位**的组合实现。
-//
 // ★ 为什么必须与档位一起传：
 // per-agent 视图的档位是**它自己的**（session/longtime）。若这里回头
 // 调 `r.CheckTool(tool)`（读进程级 active），per-agent 的档位就被丢了 ——
@@ -220,7 +201,6 @@ func (r *Runtime) checkToolForWithProfile(p Principal, profileName, tool string)
 	}
 
 	// ④ 主体 allow / add：`allow` 是白名单模式，`add` 跳出它。
-	//
 	// ★ 语义必须与 plghost 的表运算**逐字一致**（`(all ∩ allow) ∪ add − deny`），
 	//   否则"渲染时看得见、执行时被拒"或反之 —— 两处各算一次必然漂移，
 	//   所以两边都走 `internal/authz`。

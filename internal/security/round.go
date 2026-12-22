@@ -1,38 +1,26 @@
 package security
 
 // 轮次上下文（RoundContext）：**security 对外的输入接入点**。
-//
 // ## 为什么需要这一层
-//
 // 收敛前的形态：security 只暴露细粒度判定原语（`CheckTool` / `CheckToolFor` /
 // `ActivateProfile`），于是**每个消费方都得自己理解策略语义**：
-//
 //	agent/core/security_profile.go 里曾这样写：
-//
 //	    name, _ := payload["security_profile"].(string)   // 自己抠字段
 //	    a.security.ActivateProfile(name, 0)               // 再告诉 security
 //	    if a.parentID != "" {                             // 自己判断走哪条链
 //	        return a.security.CheckToolFor(Principal{Kind: "resident"}, tool)
 //	    return a.security.CheckTool(tool)
-//
 // 三个问题全出在这段：
-//
 //	① `security_profile` 是 security 自己的协议概念，解析却在外人手里
 //	② “我是父还是子”是策略语义，判断却在 agent 手里
 //	③ `Kind: "resident"` 是调用方**声明自己的类别** ⇒ 说自己是内部就享受
 //	   内部豁免，那是提权口子
-//
 // ## 本文件确立的形态
-//
 //	调用方只提供**事实**（谁在跑、有没有父、原始载荷）
 //	security 自己做**结论**（类别、档位、走哪条判定链）
-//
 // 对应 EventBus 那个已经跑通的范例：总线只交事件，guard 自己判。
-//
 //	events.Bus.Publish → Guard.AllowPublish(Publisher, EventType) → 判定在 guard 内
-//
 // ## 生命周期
-//
 // `End` 必须调：档位在 `Runtime` 上是**进程级状态**，不归位就会泄漏到下一轮
 // （guest 的收窄误伤后续输入；方向相反就是提权）。
 
@@ -42,12 +30,10 @@ import (
 )
 
 // RoundInput 是一次「输入到达」时调用方能提供的**全部事实**。
-//
 // ★ 这里刻意**不含 Kind**：类别由 security 自己从 AgentID/IsChild 推。
 // 调用方给不出“我是内部主体”这种结论 —— 它只能说自己是谁。
 
 // profileKey 是输入载荷里携带命名档位的键名。
-//
 // 与公开 SDK 的 `InjectOptions.SecurityProfile`（JSON 名 `security_profile`）
 // **逐字一致** —— 那是插件与 security 之间的协议，解析权属于 security。
 const profileKey = "security_profile"
@@ -66,11 +52,8 @@ type Round struct {
 }
 
 // CheckToolForAgent 按**执行体身份**判定工具是否可用（无轮次句柄时的入口）。
-//
 // ## 什么时候用它
-//
 // 此时由 security **自己**从事实推出主体类别，而不是让调用方声明 `Kind` —— 后者是提权口子。
-//
 // 与 `BeginRound` + `Round.CheckTool` 的区别：
 //
 //	BeginRound 路线  —— 带档位
@@ -95,7 +78,6 @@ func (r *Runtime) CheckToolForAgent(agentID string, isChild bool, tool string) D
 //	③ 激活档位
 //
 // 返回的 `Round` 必须 `End()`（defer 即可）。
-//
 // ★ 为什么档位解析在这里而不是在调用方：
 // 档位名是 `security` 的协议（`Profile.Name` 约定 `<owner>.<档位>`）。
 // 把它交给调用方解析，等于让 N 个调用方各写一遍，且每写一遍都可能漏。
@@ -109,7 +91,6 @@ func (r *Runtime) BeginRound(in RoundInput) (*Round, error) {
 }
 
 // roundProfileName 从原始载荷里取档位名。
-//
 // 独立成小函数是为了让“解析规则只有一处”这件事在代码上可见：
 // 任何调用方都不该再写 `payload["security_profile"]`。
 func roundProfileName(payload map[string]interface{}) string {
@@ -121,7 +102,6 @@ func roundProfileName(payload map[string]interface{}) string {
 }
 
 // classifyPrincipal 由 security **自己**判定主体类别。
-//
 // ## 判定规则（唯一事实来源）
 //
 //	IsChild        ⇒ KindSubAgent   （内核派出的子执行体）
@@ -207,7 +187,6 @@ func (rc *Round) End() {
 }
 
 // DeclareChildPolicy 让**父**为刚创建的子执行体声明工具策略。
-//
 // ★ 落点已从"主体表 byID"改到 **agent 记录**（§3.2.2 五表合一）：
 //
 //	声明与其它父声明事实（输出授权、长期档位）住同一条记录，
@@ -228,7 +207,6 @@ func (r *Runtime) RevokeChildPolicy(childID string) {
 }
 
 // classifyScopePrincipal 按 per-agent 视图的事实判定主体类别。
-//
 // 与 classifyPrincipal 同一套规则（**唯一事实来源**），
 // 只是入参来自 AgentScope 而不是 RoundInput。
 func (r *Runtime) classifyScopePrincipal(agentID string, isChild bool) Principal {
@@ -236,16 +214,12 @@ func (r *Runtime) classifyScopePrincipal(agentID string, isChild bool) Principal
 }
 
 // ## 与 ScanContent 的分工
-//
 // ★ 为什么不能让调用方自己取 EffectiveProfile() 再传给 ScanContentFor：
-//
 // ## 语义：标记，不阻断
-//
 // 敏感词是**插件按自己通道声明**的（Profile.SensitiveWords），不是部署方的
 // 全局红线；词表难免偏宽（"内部代号"在正常对话里也可能出现），
 // 直接阻断会误杀正常消息。所以返回 findings 供调用方自行处置
 // （主 agent 的处置是"正文前追加警示语"，见 ReviewInputContent）。
-//
 // 第二个返回值 blocked 仍按策略计算（敏感词默认即阻断、BlockInjection 可配），
 // **但当前接线刻意忽略它** —— 保留是为了将来接 A 档时不必改接口。
 func (rc *Round) CheckContent(ins Inspection, text string) ([]Finding, bool) {
@@ -263,7 +237,7 @@ func (rc *Round) CheckContent(ins Inspection, text string) ([]Finding, bool) {
 	findings, blocked, reason := rc.rt.ScanContentForTool(ins, text, name, ins.Tool)
 	if blocked && reason != "" {
 		// reason 已由 security 脱敏（不含命中原文），可直接进日志。
-		log.Printf("[security] content review hit: %s (profile=%q tool=%q, B 档：仅标记不阻断)",
+		log.Printf("[security] content review hit: %s (profile=%q tool=%q, tier B: mark only, not blocked)",
 			reason, name, ins.Tool)
 	}
 	return findings, blocked

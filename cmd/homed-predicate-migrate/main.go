@@ -1,9 +1,7 @@
 // Command homed-predicate-migrate 把存量关系谓词收敛到**封闭集**，默认只统计不写库。
-//
 // 背景：生产库 relations 表 964 条 active 边对应 690 种不同 relation_type，
 // 其中只出现 1 次的有 559 种（80%）。同一关系千种写法 ⇒ memory_recall
 // 不可能靠关系名命中。谓词不封闭是召回质量差的直接原因之一。
-//
 // 数据来源：封闭集与映射表由外部起草后交付（JSON），本工具只消费、不改它。
 //
 //	closed-predicate/predicates.md   30 个语义角色谓词（人读）
@@ -50,7 +48,6 @@ type mapEntry struct {
 }
 
 // invertSpec 是 invert.json 的**规则式**格式（不是 old→new 直映）。
-//
 // 为什么是规则：抽取侧把「值」提到了谓词位（如「教室」其实是属性名、
 // 真正的谓词空缺），需要按**宾语形态**反推真实关系，而不是按谓词查表。
 // 规则里 applies_to 指明它作用于哪类 reason（drop_unmapped / drop_funcword）。
@@ -87,7 +84,7 @@ func main() {
 	flag.Parse()
 
 	if *dbPath == "" || *mapDir == "" {
-		fmt.Fprintln(os.Stderr, "必须提供 -db 与 -mapping")
+		fmt.Fprintln(os.Stderr, "-db and -mapping are required")
 		os.Exit(2)
 	}
 
@@ -98,7 +95,7 @@ func main() {
 	inverts, err := loadInvert(*mapDir)
 	if err != nil {
 		// invert.json 可选：未到位时只报告，不阻断
-		fmt.Fprintf(os.Stderr, "[warn] invert.json 未就位（%v），pending_invert 将无法解析\n", err)
+		fmt.Fprintf(os.Stderr, "[warn] invert.json not present (%v); pending_invert cannot be resolved\n", err)
 	}
 
 	// dry-run 用只读 URI（mattn 驱动要求 file: 前缀）；-apply 才可写。
@@ -193,7 +190,6 @@ func loadInvert(dir string) (*invertSpec, error) {
 }
 
 // resolveInvert 按规则判定某条旧谓词是否应反转，返回反转后的谓词。
-//
 // 判定只用**谓词本身**能否命中规则条件（宾语形态规则需要读边表才能判，
 // dry-run 阶段只统计「谓词可判定」的部分，宾语相关的留给 apply 前的逐条检查）。
 func (sp *invertSpec) resolveInvert(e *mapEntry) (string, bool) {
@@ -257,7 +253,6 @@ func loadDBCounts(db *sql.DB) (map[string]int, int, error) {
 }
 
 // applyInvert 决定每条 mapping 的最终去向。
-//
 // 有 new ⇒ mapped；无 new 但 invert 表里命中 ⇒ pending_invert；
 // 否则按 reason 分 debris（碎片）或 unmapped（待判断）。
 func applyInvert(entries []*mapEntry, sp *invertSpec) {

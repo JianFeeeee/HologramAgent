@@ -1,9 +1,7 @@
 package mainagent
 
 // memoryToolDefs 声明**主 agent 私有**的记忆族工具。
-//
 // ## 为什么声明在这里而不是 internal/memory
-//
 // ★ `internal/memory.Indexer.GetToolDefinitions()` 仍保留，但它的用途降级为
 //
 //	**插件只读展示**（webui `/api/v1/memory/tools`、cli `/memory tools`）：

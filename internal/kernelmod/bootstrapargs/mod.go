@@ -1,11 +1,7 @@
 // Package bootstrapargs 是**依赖图的第一层**：承接命令行启动参数。
-//
 // ## 为什么它是模块
-//
 // 所以它进图，成为第 0 层（Requires=nil）。
-//
 // ## 谁填数据
-//
 // flag 解析必须在装配之前（--version 要能直接退出），所以由 cmd/homed 调
 // parseFlags 后 `Mount(opts)` 塞进来；本模块 Init 只把它转成**设施**
 // （`FacBootArg`），下游 `Requires{FacBootArg}` 即可取到。这样"命令行说了

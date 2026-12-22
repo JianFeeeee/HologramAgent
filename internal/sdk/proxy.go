@@ -1,7 +1,5 @@
 // Package sdk —— 反代声明的内核侧登记表。
-//
 // 契约定义在公开 SDK（pubsdk.ProxyDef）。本文件只做两件事：
-//
 //  1. 把公开类型重新导出，让内核侧调用方只需 import 本包。
 //  2. 维护**内置插件**的声明表（它们没有 plugin.json，扫目录发现不了）。
 //
@@ -51,7 +49,6 @@ func NormalizeProxyHost(plugin string) string { return pubsdk.NormalizeProxyHost
 func ValidProxyHostLabel(label string) bool { return pubsdk.ValidProxyHostLabel(label) }
 
 // 内置插件（编译进内核、无 plugin.json）的反代声明表。
-//
 // 版本号 builtinProxyVer 每次变更自增。反代层据此判断缓存的路由表是否过期 ——
 // 比每次请求都重新聚合一遍便宜得多。
 var (
@@ -61,7 +58,6 @@ var (
 )
 
 // RegisterBuiltinProxy 登记一个内置插件的服务声明（由 RegisterProxy 转发）。
-//
 // ProxyDef.Name 由调用方保证非空（RegisterProxy 会在缺失时兜底为 "service"）。
 func RegisterBuiltinProxy(plugin, name string, d ProxyDef) {
 	if plugin == "" || strings.TrimSpace(d.Target) == "" {
@@ -89,9 +85,7 @@ func RegisterBuiltinProxy(plugin, name string, d ProxyDef) {
 }
 
 // ClearBuiltinProxyDefs 清除某插件的声明，返回清掉了几条。
-//
 // 由 registry.detachPlugin 调用（插件停止 / 重载 / 卸载时）。
-//
 // ★ 返回条数而不是空：调用方要能区分「本来就没有」与「真清掉了」。
 // 前者在每次 Stop 都会出现（多数插件不声明反代），不值得打日志；
 // 后者是运维要知道的事件（尤其重载换 Host 时，旧声明是否真的下去了）。

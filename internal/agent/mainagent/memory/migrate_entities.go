@@ -10,19 +10,14 @@ import (
 )
 
 // 存量实体迁移为块节点（entities 退场第 3 步）。
-//
 // 为什么需要entities 是旧形态：只有 name/type/mention_count，没有向量；而块节点(memory_blocks) 带 vector+fingerprint/modality，是节点的正统形态。
-//
 // 迁成什么形态
 //	sentence(实体名作为一句「陈述」) --contains--> block(实体名, 带向量)
-//
 // 关系则转成 block 边：
 //	block(主语) -[关系类型]-> block(宾语)
-//
 // 为什么不拆字段：拆（LLM 三元组化）是**提升召回**的动作，与「换存储格式」
 // 是两件事。混在一起做会让这次迁移既不可回滚也不可验证 —— 迁完不知道
 // 召回变好还是变坏。拆分留给迁移后单独跑（有独立的探针判定标准）。
-//
 // 回滚
 // 全程单事务，任何一步失败整体回滚：半途中断会留下既没有实体也没有块的
 // 关系，信息静默消失（与 MigrateLegacyMediaEntities 同款考量）。
@@ -41,19 +36,15 @@ type MigrateResult struct {
 }
 
 // EntityEmbedder 为一个实体名算向量与空间指纹。
-//
 // 由调用方注入（持有 embedding provider 的一方）。返回 nil 向量表示
 // 「这个实体算不出向量」——迁移**继续但不计为成功块**，不编造零向量。
 type EntityEmbedder func(entityName string) (vec []float64, fingerprint string)
 
 // MigrateLegacyTextEntities 把文本类实体迁移成块节点。
-//
 // embed 为 nil 时仍迁移（块不带向量，只是不参与向量召回）—— 这是可接受的
 // 中间态：结构对了，向量可以后续回填（RecallBlocks 对无向量的块直接跳过）。// MigrateLegacyTextEntities 把文本类实体迁移成块节点。
-//
 // embed 为 nil 时仍迁移（块不带向量，只是不参与向量召回）—— 这是可接受的
 // 中间态：结构对了，向量可以后续回填（RecallBlocks 对无向量的块直接跳过）。
-//
 // ★ 三个阶段，慢操作不进事务
 //
 //	阶段一 读快照（RLock，短）    取出全部实体与关系到内存
@@ -98,7 +89,6 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 		// 实体名同时充当「句子」（陈述）与「块文本」：迁移期 1:1 对应，
 		// 不做内容改写 —— 改写属于拆分，不属于迁移。
 		// ★ 不再建 sentences 行（方案 A 退场）。
-		//
 		// 现在：原句块（blk_src_<hash>）--contains--> 迁移块
 		// 与蒸馏路径（0586f6b）用同一套原句块形态。
 		blockID := legacyEntityBlockID(e.id, e.name)
@@ -142,11 +132,8 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 			edgeType = "related_to"
 		}
 		// ★ 只在**真的新增**时计数 —— 否则报告会多算被去重的那些。
-		//
 		// ★★ 用 addMigratedRelationTx 而不是 addBlockEdgeTx：后者是**结构边**写入器，去重条件带 `session_id=''`⇒ 每一条带 session 的要迁移的关系都会被判成「已存在」而跳过。
-		//
 		// 读侧切块之后 Purge 只改块侧，旧 relations 行**仍停在 active**。
-		//
 		// ⇒ 迁移时额外查一次块侧：块侧已 deleted 的旧行不迁成 active。
 		// ★★ 判定标准：**精确**匹配块侧那条边
 		effectiveStatus := r.status
@@ -182,7 +169,6 @@ func (g *GraphDB) MigrateLegacyTextEntities(embed EntityEmbedder) (MigrateResult
 	}
 
 	// ★ 为 sentences 表的原文补建原句块。
-	//
 	// 形态与迁移块的父节点一致：blk_src_<sha256(Text[:12])>，无向量。
 	// 已有原句块（entities 迁移建的）会被 putBlockTx 的 ON CONFLICT 跳过，
 	// 所以重复跑是幂等的。
@@ -290,7 +276,6 @@ func (g *GraphDB) readLegacySnapshot() ([]legacyEnt, []legacyRel, error) {
 }
 
 // legacyEntityBlockID 由**实体 id**派生块 id。
-//
 // 用 id 而非内容：实体的 name 是 UNIQUE 的，但迁移期同一句话可能既是实体
 // 又是句子（下面第 3 步会把关系句子也建成块），用内容派生会撞。
 // 实体 id 保证块 id 稳定且可重复迁移（幂等）。
@@ -308,7 +293,6 @@ func shortHash(s string) string {
 }
 
 // legacyTimeLayouts 是旧库里时间列出现过的格式。
-//
 // entities.created_at 声明为 TIMESTAMP 但 SQLite 是弱类型：经由COALESCE 或历史写入路径存进去的可能是裸字符串，driver 会把它作为string 返回（直接扫进 time.Time 会报 unsupported Scan）。
 var legacyTimeLayouts = []string{
 	"2006-01-02 15:04:05.999999999-07:00",
@@ -352,7 +336,6 @@ func ensureSentenceTx(tx *sql.Tx, text string) (int64, error) {
 
 // ★ 返回值：第一个是**是否真的新建了行**（供星图「生长」动画区分新建/更新），
 // 第二个是 error。
-//
 // 为何要区分：星图的「生长」动画只该在**真·新块**上播。若把「写过了」
 // 也算新建，重复提交同一事实（LLM 高频重试）会让旧块反复长出来 ——
 // 看着像新记忆，实际是同一个东西。
@@ -367,12 +350,9 @@ func putBlockTx(tx *sql.Tx, b MemoryBlock) (bool, error) {
 	}
 	// 时间戳显式写入（COALESCE 兜底 NOW()）：值覆盖维度依赖块间先后，
 	// 全部落成同一时刻就等于把时序抹平。
-	//
 	// ★★ 但「零值」要区分两种语义
-	//
 	//	① 迁移/蒸馏显式指定时间  → 用它
 	//	② 调用方未指定（零值）    → 填 now，但**绝不覆盖已有时间**
-	//
 	// 而时序是**仲裁的前提**（arbitration.go 靠 CreatedAt 判断谁取代谁）。
 	// ⇒ 零值时 UPDATE 分支**不碰时间列**。
 	created := b.CreatedAt
@@ -394,7 +374,6 @@ func putBlockTx(tx *sql.Tx, b MemoryBlock) (bool, error) {
 		tsUpdate = "updated_at = memory_blocks.updated_at"
 	}
 	// ★ 先用 SELECT 判定「是否已存在」，而不是靠 RETURNING (xmax = 0)。
-	//
 	// 代价：多一次主键查找。这是索引点查，开销可忽略；
 	// 而它换来的是可靠的「新建 vs 更新」判定标准 —— 星图的生长动画依赖它，
 	// 报错就等于整个记忆写入失败（比多一次点查贵得多）。
@@ -488,10 +467,8 @@ type LegacyEntity struct {
 }
 
 // LegacyEntities 读出存量实体，供拆分/迁移命令使用。
-//
 // 只读，不删任何东西 —— 方案 A 里旧表的清理由调用方在验证通过后
 // 单独执行（见 cmd/homed-graph-migrate 的说明）。
-//
 // limit <= 0 表示不限。分批是为了让拆分能增量推进（CPU 上 1.7b 模型
 // 每条约 1~2 秒，全量 188 条要 3~6 分钟）。
 func (g *GraphDB) LegacyEntities(limit, minLen int) ([]LegacyEntity, error) {
@@ -527,15 +504,11 @@ func (g *GraphDB) LegacyEntities(limit, minLen int) ([]LegacyEntity, error) {
 }
 
 // CountLegacyEntitiesByType 统计旧表 entities 里某类型的行数。
-//
 // ★ 用途：判定标准「迁移后旧表不该残留 X」。
-//
 // 读侧切块之后，Recall 返回的东西既可能是块也可能是旧表行，
 // 而两者 Name/Type 可能完全一样 —— 光看召回结果分不出来。
 // 于是判定标准必须**直查旧表**，而那是本包的私有 db。
-//
 // ★ 只读，无副作用。minLen=0 表示不限名长。
-//
 // ★ 它存在的另一理由：`LegacyEntity` 只带 ID/Name（不含 Type），
 //
 //	所以拿它做「按类型核查」并不够用。
@@ -551,7 +524,6 @@ func (g *GraphDB) CountLegacyEntitiesByType(entityType string) (int, error) {
 }
 
 // LegacyRowCount 执行一条**只读**的 COUNT 查询并返回行数。
-//
 // ★ 为什么需要它
 //
 //	Introspect 的 entity_count / relation_count 在读侧切块之后
@@ -589,13 +561,11 @@ func (g *GraphDB) LegacyRowCount(query string) (int, error) {
 }
 
 // addMigratedRelationTx 迁移一条**旧 relations 行**到独立关系边。
-//
 // ★★ 为什么不复用 addBlockEdgeTx
 //
 //	addBlockEdgeTx 是**结构边**写入器：去重条件里带
 //	`COALESCE(session_id,'')=''`（结构边无 session），
 //	而且它只写 5 列，不带 confidence / session / turn / status。
-//
 //	而迁移的关系边**恰恰要带 session_id** —— 于是那个去重条件
 //	会让**每一条**要迁移的边都被判成「已存在」而跳过。
 //
@@ -645,13 +615,9 @@ func addMigratedRelationTx(tx *sql.Tx, src, tgt, edgeType string,
 }
 
 // SeedLegacyMediaEntity 为**测试**在旧表造一条媒体实体。
-//
 // ★★ 为什么需要它
-//
 // 迁移的输入是旧表 `entities WHERE type='Media'`。
-//
 // ★ 这比直接失败更糟：它让「迁移还对不对」这个问题**无法回答**。
-//
 // ★ 所以把「旧表长什么样」显式化：测试直接写旧表，
 //
 //	迁移动作与被迁数据彼此独立。
@@ -671,7 +637,6 @@ func (g *GraphDB) SeedLegacyMediaEntity(name, entityType string) (int64, error) 
 }
 
 // SeedLegacySentenceRow 为**测试**在旧表造一条原句行。
-//
 // ⚠ 仅供测试。与 SeedLegacyMediaEntity 同理 ——
 // 迁移的输入是旧表，测试必须能直接构造它
 // （Commit 已不写旧表，见那个函数的注释）。
@@ -699,7 +664,6 @@ func (g *GraphDB) LinkLegacyEntityToSentence(entityID, sentenceID int64) error {
 }
 
 // SeedLegacyEntity 为**测试**在旧表 entities 造一行。
-//
 // ⚠ 仅供测试。迁移的输入是旧表，而旧表双写已停
 //
 //	⇒ Commit 不再产生这份数据 ⇒ 测试必须能直接构造它。
@@ -726,7 +690,6 @@ func (g *GraphDB) SeedLegacyEntity(name, entityType string) (int64, error) {
 }
 
 // SeedLegacyRelation 为**测试**在旧表 relations 造一行（按实体名）。
-//
 // ⚠ 仅供测试，见 SeedLegacyEntity。
 func (g *GraphDB) SeedLegacyRelation(subject, object, relType string,
 	confidence float64, sessionID string, turnID int) (int64, int64, error) {
@@ -772,7 +735,6 @@ func (g *GraphDB) seedLegacyEntityID(name string) (int64, error) {
 }
 
 // LinkLegacyTripleToSentence 为**测试**把某条三元组的原句关联上。
-//
 // ⚠ 仅供测试。迁移靠 relations.sentence_id 找到
 // 「原句要建块」与「关系该挂到哪句上」。
 func (g *GraphDB) LinkLegacyTripleToSentence(subject, object, relType string, sentenceID int64) error {

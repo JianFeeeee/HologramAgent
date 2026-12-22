@@ -1,38 +1,26 @@
 package kit
 
 // outputpump.go 是输出通道的**异步壳**。
-//
 // # 它是什么
-//
 // 「就是在正常输出的情况下套一个异步的壳，rtchild 的所有调用都应该是异步的」
-//
 // 所以它**不改输出的语义**（还是把 text 交给同一个 outputch 设备），
 // 只是把"调用"这一步从调用方的 goroutine 里摘出去：
-//
 //	rtStream 的流式循环:  pump.Push(chunk)  ← 立即返回
 //	                        ↓ 有界队列（满则丢最旧）
 //	                    pump 的消费 goroutine → dev.Execute(...)
-//
 // # 为什么必须异步
-//
 // 原 rtEmit 直接 `dev.Execute(...)`，于是**插件侧的延迟直接节流模型的生成**：
-//
 //	插件做 TTS / 网络编码 / 字幕渲染，慢 50ms 一片
 //	→ rtStream 每读一个 chunk 就卡 50ms
 //	→ 模型的下一个 token 迟 50ms 才开始消费
 //	→ 用户听到的首字延迟被下游放大
-//
 // 「不攒整段」（契约 2）的收益全被这里吃掉。
-//
 //	阻塞     → 退化成现在的同步（等于没做）
 //	无界     → 插件卡死会吃光内存
 //	丢最旧   → 符合 rt 的"最新者胜"语义：过期的音频/字幕本来就不该播
-//
 // 丢弃必须**可观测**（dropped 计数 + 首次日志），否则"用户听不到最后几句"
 // 会变成一个没有任何痕迹的现象。
-//
 // # 为什么不复用 IOManager.outputCh
-//
 // 那条通道是给 `output_send__*` 工具用的（`EmitOutputTo` → OutputEvent →
 // 由 SDK 的 OutputChan 消费者取）。它的语义是"一条完整的输出事件"，
 // 而 rt 需要的是"逐 chunk 的增量流"，且需要 per-child 的队列与丢弃统计。
@@ -46,17 +34,14 @@ import (
 )
 
 // OutputPumpQueueSize 是每个 rtchild 输出队列的上限。
-//
 // 取值依据：rt 的 chunk 通常是几个到几十字节，64 片 ≈ 数百字节到数 KB，
 // 足以吸收一次网络抖动；再大就只是在缓存"用户已经听不到"的过期内容。
 const OutputPumpQueueSize = 64
 
 // OutputPump 是一个输出通道的异步壳。
-//
 // ★ 生命周期：SpawnRTChild 时创建，StopRTChild 时 Close（排空后退出）。
 type OutputPump struct {
 	// resolve 每次**重新**解析设备。
-	//
 	// ★ 必须是闭包而不是缓存的 dev 指针：插件崩溃时 releasePluginChannels
 	// 会 UnregisterDevice，恢复后重新注册。缓存指针会一直指向死设备 ——
 	// 现象是"插件重启后 rt 再也说不出话"，且日志里只有一行 execute 失败。
@@ -103,7 +88,7 @@ func (p *OutputPump) Push(text string) {
 		p.mu.Unlock()
 		p.firstDrop.Do(func() {
 			log.Printf("[rtchild] output pump %q queue full (%d), dropping oldest chunks — "+
-				"插件消费慢于模型生成，用户可能听不到最早的一段", p.name, OutputPumpQueueSize)
+				"plugin consuming slower than model generating; user may miss the earliest chunk", p.name, OutputPumpQueueSize)
 		})
 		return
 	}
@@ -176,8 +161,8 @@ func (p *OutputPump) Emit(text string) {
 		// ★ 设备缺失必须留痕（一次性）：插件崩溃期间会走到这里，
 		// 静默丢弃会让"用户听不到回应"变成一个没有任何线索的现象。
 		p.firstDrop.Do(func() {
-			log.Printf("[rtchild] output pump %q: 输出设备不存在（插件可能已崩溃/未注册），"+
-				"后续输出将被丢弃直到设备重新出现", p.name)
+			log.Printf("[rtchild] output pump %q: output device not found (plugin crashed or not registered); "+
+				"dropping output until device reappears", p.name)
 		})
 		return
 	}

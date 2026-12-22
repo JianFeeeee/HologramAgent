@@ -1,26 +1,14 @@
 // 对话页布局的判据 —— **调接口**，不读源码文本。
-//
 // ## 被测对象
-//
 // `renderer/chat-layout.js` 的 `buildChatLayout(params)`：输入状态 →
 // 返回 HTML 字符串。判据直接 require 它、拿输出断言。
-//
-// ## 原判据的问题（2026-11-16 改）
-//
+// ## 原判据的问题
 // 它从 `app.js` 源码里切出 HTML 片段，用正则把跨行字符串拼接还原成一段
 // 连续 HTML，再数 `<div>` 与 `</div>` 的个数。三重脆弱：
-//
-//   ① 切片起点写死 `chat-panel active` ⇒ **最外层 `<div class="chat-layout">`
-//      被跳过**，于是那个 div 漏闭合它看不见（实测确实漏了，浏览器"尽力修复"了）；
-//   ② 注释里出现一个 `<div>` 就误判；
-//   ③ 模板换成模板字符串（反引号）就假红。
-//
 // ## 为什么标签配平是真契约
-//
 // 不配平 ⇒ 浏览器尽力修复 ⇒ 后面的面板被塞进前一个内部 ⇒
 // 父级 display:none ⇒ getBoundingClientRect() 恒 0x0 ⇒ 面板看起来空白。
 // 而源码里完全看不出来（字符串拼接 + 跨行）。
-//
 // 运行：node cmd/gui/chat-panel-dom.test.mjs
 
 import { createRequire } from "node:module";

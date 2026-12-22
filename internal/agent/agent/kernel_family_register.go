@@ -1,32 +1,23 @@
 package agent
 
 // kernel_family_register.go —— **内核族工具**在基座登记（声明 + 归属 + 执行体齐全）。
-//
 // # 判准
-//
 //	「凡是非类型私有工具，都应该由基座呈现为公共工具表（差异化的）」
-//
 // 所以内核族的**三件事都归基座**，不该有任何一件挂在类型上：
-//
 //	声明     KernelToolDefs / SecretToolDefs / registry.Tool.Properties
 //	归属     registry.Tool.Owner = "" ⇒ "core"
 //	执行体   registry.Tool.Handle ⇒ 直接调本实例的方法
-//
 // 内核族的登记曾住在 `mainagent/tools_kernel_family.go`，并且用
 // `OwnershipOnly + DeclaredOnly` 把一个**完整工具**拆成"只有归属"和
 // "只有声明"两个残片：
-//
 //	OwnershipOnly  只登记归属，声明由类型渲染
 //	DeclaredOnly   只登记声明，执行体在基座设施
-//
 // 两个标记都是表形态的漏洞 —— 工具表本该是"名字 + 声明 + 归属 + 执行体"
 // 齐全的唯一一张表。拆开的后果是执行走了一条**平行的前缀路由**
 // （`toolroute.Dispatch` + `BuiltinToolHandlers`），而那条路由的族处理器
 // 只有一个类型注册过（`SetBuiltinTools` 全仓 1 个调用者）。
-//
 // 同一个内核工具，父能执行子不能 —— 而按"父子对内核唯一的区别是父被默认
 // 拉起"，这不该发生。
-//
 // 收进基座一张表之后，`dispatch` 的第 ① 步（registry.DispatchTool）就命中，
 // 不再需要第 ② 步那条前缀路由。
 
@@ -36,7 +27,6 @@ import (
 )
 
 // kernelFamilyTool 是一个内核族工具的登记项（声明 + 执行体）。
-//
 // Handle 用**方法表达式**（`(*Agent).Method`）而不是闭包：登记发生在包
 // init 里，那时没有实例；而 `registry.ToolCtx.Host` 在调用时就是本实例
 // （见 `childadmin_register.go` 的同款形态）。
@@ -74,7 +64,6 @@ func agentOf(c registry.ToolCtx) *Agent {
 }
 
 // kernelFamilyTools 返回**全部内核族工具**的登记项。
-//
 // ★ 这是内核族名字的**唯一清单**：声明渲染（`KernelToolDefs` /
 //
 //	`SecretToolDefs`）也从这里取，两处不再手抄。

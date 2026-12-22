@@ -1,25 +1,17 @@
 package plugin
 
 // virtual.go —— **按实例裁剪的虚拟插件管理器**。
-//
 // ## 它解决什么
-//
 // 插件的"存在"远不止工具：stage 回调 / IO 通道 / 提示词段 / skill / API。
-//
 // ## 为什么返回的是**同接口的对象**，不是一份清单
-//
 // 清单（`[]string`）只够渲染面用；执行面要的是"能不能用这个插件"。
 // 两处各算一次就会漂移（渲染看得见、执行被拒）。
-//
 // ## 复杂度内敛在模块内部
-//
 // 集合运算（`(全量 ∩ allow) ∪ add − deny`）在 `Grant`；
 // 多实例/多读写的并发在真实 plghost 的那把 `r.mu`；
 // 可见面变化走 `EventPluginsChanged`。
 // 基座与类型**感知不到**这些，只持有一个 `kernelapi.PluginHost`。
-//
 // ## 底层唯一事实
-//
 // 虚拟管理器**不复制插件对象**，只持 `real` 指针 + 该实例的 agentID。
 // 所有查询转给 real，再按授权裁。所以"底层事实上只有一个 plghost"成立。
 
@@ -37,18 +29,15 @@ type virtualHost struct {
 	agentID string
 
 	// grant 是本实例的授权**快照**（实例化时取一次，之后纯表运算）。
-	//
 	// ★ 为什么快照 grant 而不是插件全量表：授权是**创建时的事实**
 	//   （admin_child 声明 / SetGrant），变更走 SetGrant + EventPluginsChanged
 	//   通知 → 调用方重拉新的 virtualHost。插件全量表则仍现查 real
 	//   （插件会加载/卸载，不能快照）。
-	//
 	// ★ 快照的收益：`visible`/`List`/`ToolVisible` 都是对这张 grant 做
 	//   表运算，不再每次持锁现查 real —— 渲染与执行读到的是同一份授权。
 	grant Grant
 
 	// writable 表示本虚拟管理器是否允许**写操作**（Reload / Load 等）。
-	//
 	// 只有主 agent 的虚拟管理器可写：它是唯一调 admin_child 的实例
 	// （`registry.Meta.MayOffload` 只给它）。子实例拿到的是只读视图 ——
 	// 子 agent 不该能改全局插件状态，那是越权。
@@ -58,7 +47,6 @@ type virtualHost struct {
 var _ kernelapi.PluginHost = (*virtualHost)(nil)
 
 // VirtualPlugins 返回某实例视角下的虚拟插件管理器。
-//
 // 多次调用返回新对象，但代价极小（只持有两个字段，无快照）：
 // 每次查询现算，所以插件增删/授权变更**立刻**反映出来。
 func (r *Registry) VirtualPlugins(agentID string, writable bool) kernelapi.PluginHost {
@@ -81,7 +69,6 @@ func (v *virtualHost) grantOf() Grant {
 }
 
 // visible 报告某插件是否在本实例的可见表里。
-//
 // ★ 空 agentID（未声明授权的裸实例）= 不裁剪。这与存量 fail-open 契约一致。
 func (v *virtualHost) visible(name string) bool {
 	if v == nil || v.real == nil {
@@ -118,7 +105,6 @@ func (v *virtualHost) ListLoadedPlugins() []string {
 }
 
 // IsBuiltinPlugin 报告某插件是否为内置插件。
-//
 // ★ 不在可见表里 ⇒ **false**（而不是"去问 real"）：对不可见的插件报告
 // 它的任何属性，等于把"它存在"这条信息泄露给不该看见它的实例。
 func (v *virtualHost) IsBuiltinPlugin(name string) bool {
@@ -172,7 +158,6 @@ func (v *virtualHost) LoadSkipping(dir string, skip map[string]bool) error {
 }
 
 // SetLoadAllowlist **不**出现在虚拟管理器上（本方法只为实现接口而存在）。
-//
 // ★ 为什么明确拒绝：它是"允许加载哪些插件"的**进程级全局**开关（failback
 // 受限启动用）。让某个实例经虚拟管理器改它，等于让实例改别人的世界 ——
 // 那是越权，而且静默成功会让"我明明配了 failback 白名单"变得无法解释。
@@ -182,7 +167,6 @@ func (v *virtualHost) SetLoadAllowlist(names []string) {
 }
 
 // loadAllowlistIsSet 报告底层是否设了进程级白名单（判定标准用）。
-//
 // ★ 它存在的唯一理由是让"SetLoadAllowlist 真的没透传"这条能被**观测**：
 //
 //	接口签名无返回值，光看调用点看不出它是不是空操作。
@@ -196,7 +180,6 @@ func (v *virtualHost) loadAllowlistIsSet() bool {
 }
 
 // VirtualList 是给基座用的便利口：返回本实例可见插件名（已排序）。
-//
 // ★ 为什么不叫 List：`List()` 已经是接口方法。这个是给"需要稳定顺序做
 // 渲染/比对"的调用方用的（如提示词段按插件排序）。
 func (v *virtualHost) VirtualList() []string {
@@ -237,7 +220,6 @@ func (v *virtualHost) PluginOfChannel(channel string) string {
 func (v *virtualHost) Visible(name string) bool { return v.visible(name) }
 
 // ToolVisible 实现 kernelapi.ToolVisibleGate：某工具在本实例的工具级授权表里。
-//
 // ★ 空 agentID（未声明授权的裸实例）= 不裁剪（存量 fail-open 契约）。
 func (v *virtualHost) ToolVisible(name string) bool {
 	if v == nil || v.real == nil {
@@ -250,7 +232,6 @@ func (v *virtualHost) ToolVisible(name string) bool {
 }
 
 // ChannelDecls 转发到真实 Registry（声明是插件注册的全局事实，不按实例裁）。
-//
 // ★ device 经本方法**拉**声明，自己往 IOManager 建表 —— 这是 plghost → device
 //
 //	的唯一数据流方向，plghost 不碰 IOManager。

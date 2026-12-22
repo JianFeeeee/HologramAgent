@@ -36,7 +36,6 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 // isInternalSetting 判断某个插件的配置键是不是**内部数据**（不是用户设置项）。
-//
 // chathistory 是 webui 自己持久化的整段聊天记录。它躺在
 // 插件配置表里，于是会被设置接口当成普通配置项整块吐出：GET /api/v1/settings
 // 因此返回 8MB+，并且前端把它渲染成一个巨大的文本框。它只应由 chat 相关
@@ -154,7 +153,6 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 			body.Value = int64(f)
 		}
 		// ★ 掩码占位符**不是值**，绝不能存回内核。
-		//
 		// 这里拒绝并**明确告诉调用方怎么做**：它没说"保存失败"就完了，
 		// 否则用户不知道该如何保存其他字段。
 		if IsSecretPlaceholder(body.Value) {

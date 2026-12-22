@@ -1,20 +1,12 @@
 // connections.json 加载/保存的行为判据。
-//
 // ## 要判的是什么
-//
 // loadConnections() 的损坏恢复分支曾把「读到空/半截文件」当成
 // 「配置损坏」，于是**把文件改写成空配置**。而 saveConnections() 用
 // 非原子的 writeFileSync 截断重写，制造了产生半截内容的窗口。
 // 两者叠加 = 一次并发读就能让用户的连接列表永久消失。
-//
-// 实测事故（2026-10-01 17:21）：connections.json 变成
-// {"connections":[],"currentId":null}，连接全丢。
-//
 // ## 为什么用「跑真实函数」而不是检查源码文本
-//
 // 判据在 node:vm 沙箱里抽出 main.js 的**真实函数**执行，
 // 断言的是文件最终内容与返回值 —— 与线上走同一条代码。
-//
 // 运行：node connections-io.test.mjs
 
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, readdirSync, unlinkSync } from "node:fs";

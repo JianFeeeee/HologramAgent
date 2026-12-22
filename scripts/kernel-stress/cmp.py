@@ -77,7 +77,6 @@ class Conn:
         with contextlib.suppress(OSError):
             self.s.close()
 
-
 def has_error(frames):
     for f in frames:
         if f.startswith("{"):
@@ -88,15 +87,12 @@ def has_error(frames):
                 pass
     return False
 
-
 def tools_done(frames):
     """ 数出工具真正执行的个数（按 done-N 标记去重）。"""
     blob = " ".join(frames)
     return len({int(m.group(1)) for m in re.finditer(r"done-(\d+)", blob)})
 
-
 # ---------------------------------------------------------------- 单轮测量
-
 
 def measure(sock, key, marker, rounds):
     """连一次、跑 rounds 轮（每轮唯一输入）。
@@ -126,9 +122,7 @@ def measure(sock, key, marker, rounds):
             "mean": statistics.mean(dts), "min": min(dts), "max": max(dts),
             "all": dts}
 
-
 # ---------------------------------------------------------------- 并发轰炸
-
 
 def blast(sock, key, conns, inputs, tag):
     """conns 条连接并发，每条连接连发 inputs 条输入。返回通过率。
@@ -174,9 +168,7 @@ def blast(sock, key, conns, inputs, tag):
     return {"total": total, "good": good, "wall": wall,
             "rate": good / total if total else 0}
 
-
 # ---------------------------------------------------------------- 主流程
-
 
 def arg_int(pos, default, name):
     """解析位置参数为正整数；非法时给出可执行报错而不是裸 ValueError。"""
@@ -191,7 +183,6 @@ def arg_int(pos, default, name):
         sys.exit(f"参数 {name} 必须 > 0，收到 {v}")
     return v
 
-
 def tools_for(sock, key, n):
     """单跑一轮，数出真正执行的工具个数（连不上返回 0）。"""
     try:
@@ -205,7 +196,6 @@ def tools_for(sock, key, n):
         return 0
     finally:
         c.close()
-
 
 def main():
     if len(sys.argv) < 5:
@@ -267,7 +257,6 @@ def main():
         print("  %s版: %d/%d 无错误，中位 %.3fs，min %.3f / max %.3f"
               % (tag, m["ok"], m["rounds"], m["median"], m["min"], m["max"]))
     print()
-
 
 if __name__ == "__main__":
     main()

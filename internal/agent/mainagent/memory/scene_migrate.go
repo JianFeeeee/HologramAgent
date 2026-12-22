@@ -8,16 +8,12 @@ import (
 )
 
 // MigrateSceneRefsToBlocks 把 scene_refs 的旧引用**完整**迁移到块体系。
-//
 // ★★ 为什么要迁（不只是"能迁"）
-//
 // 场景式记忆（scene）是「条件型记忆召回」：给当前上下文匹配出该激活哪些记忆。
 // 它靠 scene_refs 记住"这个场景关联哪些记忆对象"。而它现在关联的是
 // **旧表的行号**（entities.id / relations.id）。
-//
 // 旧表退场后行号不存在 ⇒ scene 会指向虚无 ⇒ 场景式记忆整体失效。
 // ⇒ 迁移不是优化，是「旧表能不能删」的前置条件之一。
-//
 // ★ 迁移映射
 //
 //	kind='entity'   450 条 → 'block'  ref_id 清空，ref_text = blk_ent_<entityID>_<hash>
@@ -25,20 +21,13 @@ import (
 //	无法反解的引用               0 条
 //
 // ★ 为什么 entity 引用能反解
-//
 // 迁移块的 ID 是 `blk_ent_<entityID>_<hash8>`（见 legacyEntityBlockID），
 // 含 entityID ⇒ `LIKE 'blk_ent_'||id||'_%'` 就能定位。
-//
 // ★ 注意 Commit 新写的块（blk_ent_<hash24>）反解不出 entityID，
-//
 // 但它们**本来就没有 scene_refs 引用**（引用是迁移期建的），所以不影响完整性。
-//
 // ★ 幂等
-//
 // 迁移只处理 kind='entity'/'relation'，跑第二遍时没有可迁的行 ⇒ 无副作用。
-//
 // ★ kind='block' 用 ref_text 存块 ID（不是 ref_id）
-//
 // 这是既有契约（生产库已有 90 条 kind='block'，ref_id=0 而 ref_text=块ID），
 // 迁移沿用它，不新造格式。
 func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
@@ -54,7 +43,6 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 	moved := 0
 
 	// ---------- ① kind='entity' → 'block' ----------
-	//
 	// 先建索引：entityID → 迁移块 ID。用 SQL 的 LIKE 关联，
 	// 避免把 1294 个块全读进 Go 内存。
 	blockByEntity, err := tx.Query(`SELECT e.id, b.id
@@ -123,7 +111,6 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 			continue
 		}
 		// ★ 必须去重：scene_refs 有 UNIQUE(scene_id, kind, ref_id, ref_text)。
-		//
 		//   相关行为迁移映射完整 造的就是这种情形
 		//   （两条 entity 引用都指向 blkA）—— 首次实现直接撞了约束。
 		res, err := tx.Exec(`UPDATE scene_refs
@@ -147,7 +134,6 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 	}
 
 	// ---------- ② kind='relation' → 'edge' ----------
-	//
 	// 按（源块, 目标块, 边类型）定位对应的块边。边是独立单位，
 	// 可能有多条同类边 ⇒ 取 id 最小的那条（最老的事实）。
 	relRefs, err := tx.Query(`SELECT sr.id, r.id, r.source_id, r.target_id,
@@ -248,7 +234,6 @@ func (g *GraphDB) MigrateSceneRefsToBlocks() (int, error) {
 }
 
 // sceneRefDanglingDB 报告指向虚无的引用数（迁移后校验用）。
-//
 // kind='block' 看 ref_text 里的块 ID 还在不在；
 // kind='edge'  看 ref_id 指向的边还在不在。
 func sceneRefDanglingDB(db *sql.DB) (blockDangling, edgeDangling int, err error) {

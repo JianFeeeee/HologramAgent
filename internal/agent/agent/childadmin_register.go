@@ -1,10 +1,8 @@
 package agent
 
 // childadmin_register.go —— `admin_child` 三件套**登记进唯一那张工具表**。
-//
 // schema 由 `registry.ChildAdminTools()` 渲染（读的是类型表，每轮现算），
 // 执行体是基座的方法（`ExecuteAdminChild*`）。
-//
 // ★ 它不归任何类型：内核派发给选定主 agent 的 syscall（docs §0.1）。
 //   所以登记点在基座，`Owner: "core"`，`Side: SideParent`（只有父侧看得见）。
 

@@ -1,12 +1,8 @@
 // Package safemode 是**安全模式 agent 类型**（`safemode`）。
-//
 // ## 它为什么是一个"类型"，而不是 failback.go 里的一段过程式分支
-//
 // 这与 `main` / `resident` / `rtchild` / `worker` 完全同构（一张类型表、
 // 一个入口）。安全模式不再是"另一条启动路径"，而是"另一种根类型"。
-//
 // ## 它做什么 / 不做什么
-//
 // 系统提示词来自配置 `core.agent.safemode.trigger_prompt`（回退到
 // `core.agent.safemode.system_prompt`，再回退到内置文案）：安全模式 agent
 // 若日后接上 LLM 循环（恢复推理），身份已就位。

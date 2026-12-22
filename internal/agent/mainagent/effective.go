@@ -1,7 +1,6 @@
 package mainagent
 
 // effective.go —— 上下文保留条数的**类型侧推导**（原在 context.go）。
-//
 // ★ 为什么它留在基座而不是 ctxmgr：它读 `m.ComputeTokenBudget()` 与
 //   累计 token（**基座的事实**），而 ctxmgr 不认识 agent.Agent。
 
@@ -18,7 +17,6 @@ func countPlanPages(evict map[string][]int) int {
 }
 
 // recallBudget 是召回内容的可用 token（下限 = ContextTokens 的 1/4）。
-//
 // ★ 下限的由来：时间线接近满窗时预算会变成 0 或负数，那样**任何**召回
 //
 //	都会被判超预算而全部剔空，等于召不回来。

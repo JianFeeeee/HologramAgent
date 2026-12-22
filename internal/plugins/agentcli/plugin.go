@@ -158,7 +158,6 @@ func (t *TerminalSession) appendOutput(data []byte) {
 }
 
 // isClosing 报告该终端是否**已经被主动关闭**（close 工具 / 超时清理 / 停机）。
-//
 // 存在的理由：所有"终端结束"的通知都必须区分两种成因——
 //
 //	进程自己结束 → 是新闻，要告诉 agent
@@ -258,7 +257,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	}
 
 	// agentcli 通道：终端生命周期/输出事件经它注入 agent（见本文件 InjectText* 调用）。
-	//
 	// ★ 不吞错误：注册失败时这条通道根本不存在，之后所有
 	// InjectText("agentcli", ...) 都会投进虚空 —— 通知静默消失，日志里
 	// 一点痕迹都没有。宁可让插件启动失败，也不要静默降级。
@@ -482,7 +480,6 @@ func (p *Plugin) Stop() error {
 
 func (p *Plugin) shutdown() {
 	// 必须**先**关掉活跃终端，再等 wg。
-	//
 	// 为什么顺序不能反：readLoop 自己也记在 p.wg 上，而它的退出条件是「t.stopCh 收到信号」或「进程自行结束／超时」——它不监 p.stopCh。
 	p.mu.Lock()
 	sessions := make([]*TerminalSession, 0, len(p.sessions))
@@ -532,13 +529,10 @@ func (p *Plugin) handleCreate(s *sdk.PluginSDK, args map[string]interface{}) (in
 	}
 
 	// 通知模式：**默认不推送**。
-	//
 	//	「agentcli 没必要进行直接推送，因为本质它就类似人类开启的终端窗口」
-	//
 	// 终端窗口的语义是：人敲命令 → 自己去看输出。输出不该主动跳到眼前。
 	// 主动注入虽然走 inputCh（排队、不抢占），但每次都会唤醒 agent 跑一轮
 	// 推理；`tail -f` / `npm install` 这类长输出命令会让它被反复唤醒。
-	//
 	// 所以默认 onExit=false：结束、退出、超时一律静默，输出只由
 	// terminal_read 主动读取。需要推送时必须**显式**声明：
 	//   notify=exit            → 命令结束后提醒一次
@@ -611,7 +605,6 @@ func notifyModeString(w terminalWatch) string {
 }
 
 // terminalGoneResult 是「终端已不存在」的**结构化**答复。
-//
 // 为什么不能只回一句文本：模型拿到普通失败会继续用同一个 id
 // 重试。给出可执行的
 // 下一步，它才会停下来重建。
@@ -640,12 +633,9 @@ func (p *Plugin) handleWrite(s *sdk.PluginSDK, args map[string]interface{}) (int
 	key, _ := args["key"].(string)
 
 	// ★ input 与 key **可以同时提供**。
-	//
 	//	{"input":"ls","key":"enter"}   ⇒ 只发了 \r
-	//
 	// 命令从未输入，模型却收到 status=ok / bytes=1，以为成功、去读输出又
 	// 什么都读不到，然后反复重试 —— 这正是"终端没反应"的直接成因。
-	//
 	// 现在按**声明顺序**发送：先 input，再 key。"输入命令并回车"是最高频
 	// 的表达，不该要求模型拆成两次调用。
 	if input == "" && key == "" {
@@ -921,7 +911,6 @@ func (p *Plugin) handleList() (interface{}, error) {
 }
 
 // flushTermStream 把终端待推送的增量输出作为 terminal_output 事件发布。
-//
 // 必须抽成公共函数：退出路径（进程结束/超时/读取错误/stopCh）与常规 200ms
 // ticker 都要走同一条推送路径。否则短命令（echo/ls 这类在首个 ticker 之前
 // 就结束的）残留在 stream 里的输出永远发不出事件，只留在 buf 里——
@@ -951,7 +940,6 @@ func flushTermStream(s *sdk.PluginSDK, t *TerminalSession) bool {
 }
 
 // emitTermState 把终端存活状态作为 EventTerminalOutput 事件上报。
-//
 // 生命周期事件（创建/关闭/退出/超时）必须显式发：终端无输出时 ticker
 // 不会发事件，而所有插件（WebUI/CLI）的终端视图都依赖这些事件
 // 才能知道终端的存在与终止。payload 带 command 供无 ToolCall 事件的
@@ -970,7 +958,6 @@ func emitTermState(s *sdk.PluginSDK, t *TerminalSession, running bool) {
 }
 
 // releaseResources 幂等地释放终端后端：杀进程 + 关 PTY。
-//
 // 为何需要单独一个方法：readLoop 是终端自然的退出点（超时/进程结束/
 // 读取错误/插件停机），但 close(t.done) 的时机意味着它**不能**调
 // TerminalSession.Close()——后者会 <-t.done 等 readLoop 退出，而 readLoop
@@ -1015,7 +1002,6 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 	defer flushTicker.Stop()
 
 	// 退出时先把残留输出推出去，再报停止。
-	//
 	// defer 是 LIFO：下面这两行声明顺序决定执行顺序——先 flush 后 emit。
 	// 若反了，停止事件会先于最后一段输出到达，内核会先把 running 置 false
 	// 再追加输出（状态看着对但顺序错）；更重要的是短命令的输出
@@ -1024,12 +1010,10 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 	defer flushTermStream(s, t)
 
 	// ★ 不注入「终端已启动」通知。
-	//
 	// 理由：terminal_create 的**返回值本身**已经告知 agent 终端已建立，
 	// 且带 id/command/timeout/rows/cols/notify_mode —— 信息完整。
 	// 再用「用户输入」的形式注入一遍，等于同一条信息告知两次，
 	// 而每次注入都会唤醒**一整轮 LLM 推理**。
-	//
 	// 设计依据（本插件自己的 notify 参数）：什么该通知，本来就由 agent
 	// 在创建时通过 notify=exit/interval/buffer 指定。无条件旁路注入
 	// 与本插件自身的设计相矛盾。
@@ -1056,13 +1040,11 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 
 		if t.IsExpired() {
 			// ★ 只记日志，**不注入**。
-			//
 			// 两条理由：
 			// ① 超时时长已在创建时由 terminal_create 的 timeout 字段告知，
 			//    agent 完全能推导"它 5 分钟后会自己关"——再通知没有新信息。
 			// ② 注入后紧接着 removeSession，agent 去 terminal_list 查必然是
 			//    0 个，于是只能一遍遍排查"终端为什么消失"，而这是插件自己删的。
-			//
 			// 注意与下方 r.err 分支的一致性：那里已经把「超时清理」列为
 			// **必须静默**；同一函数内同一个 IsExpired() 不能一处静默一处注入。
 			log.Printf("[agentcli] terminal %s expired after %v (silent: timeout already reported at create)",
@@ -1116,16 +1098,13 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 		case r := <-readCh:
 			if r.err != nil {
 				// 读取错误/EOF：只在**进程自己结束**时通知。
-				//
 				// ★ 主动关闭（close 工具 / 超时清理 / 插件停机）必须静默：那条路径先关 stopCh → Kill 进程 → PTY 读端立刻返「read /dev/ptmx: input/output error」。
-				//
 				// 判定标准用 closed/stopCh 而不是 r.err 的文本：错误文案随平台
 				// 与内核版本变化，靠匹配字符串判断"是不是正常关闭"必然腐烂。
 				if p.isClosing(t) || t.IsExpired() {
 					return // 主动关闭 / 超时清理：不注入
 				}
 				// ★ 不把 r.err 原文灌进 prompt。
-				//
 				// 改为：给**结论**（进程已结束）而不是**机制**（什么 errno）。
 				// 原始错误只进日志，需要时人工看得到。
 				log.Printf("[agentcli] terminal %s read ended: %v", t.id, r.err)
@@ -1205,7 +1184,6 @@ type readResult struct {
 }
 
 // reader 从终端读取输出并通过 channel 交给 readLoop。
-//
 // 读到的数据**随结果一起传**而不是复用外层共享的 buf：
 // reader 是唯一写 buf 的 goroutine，readLoop 又常在 reader 尚未
 // 写完下一段时就从 buf[:r.n] 做 copy——同一个 shared buf 被并发

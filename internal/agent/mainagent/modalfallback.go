@@ -13,13 +13,11 @@ import (
 
 // 多模态回退链：主模型看不到图/听不到音频时，改用一个声明了 vision/audio
 // 能力的源把媒体转写成文字，再以 text block 注入。
-//
 // 为何必须有这条链：core.llm.model=AUTO 时实际落到哪个上游由网关按优先级决定，
 // 而网关可能把 image_url 块静默剥离后转发给纯文本上游（llmsproxy 的
 // opencode adapter 就明写着 "multimodal part not supported by zen" 并丢弃
 // 非 text part）。请求依然返回 200，带图与不带图的 prompt_tokens 完全相同，
 // 模型于是回答「我没有看到图片」，而内核以为注入成功。
-//
 // 没有这条链的话，multimodal 插件在任何非视觉主模型下都只能假成功。
 
 const (
@@ -49,7 +47,6 @@ type modalFallbackResult struct {
 }
 
 // resolveModalFallback 按配置挑一个能处理该模态的 provider。
-//
 // 顺序：配置指定的 fallback_provider → 任意声明了该能力的已注册源。
 // 后者是刻意的兜底：用户可能只在源上声明了 vision 而忘了填 fallback_provider，
 // 此时静默失败比多找一个能用的源更糟。
@@ -137,10 +134,8 @@ func (m *Module) modalFallbackPrompt(kind string) string {
 }
 
 // transcribeBlocksForFallback 把主模型看不懂的媒体块转写成文字。
-//
 // blocks 里的 text 块原样保留（它们本来就能被理解）；image_url/audio_url
 // **按模态批量合包，每类只发一次请求**。
-//
 // 返回的 Text 已带来源标注，让模型知道这是转写而非自己直接看到的。这点
 // 很重要：模型据此能判断细节可靠性，也不会在用户追问像素级细节时编造。
 func (m *Module) transcribeBlocksForFallback(blocks []agentAPI.ContentBlock) modalFallbackResult {
@@ -238,12 +233,10 @@ func (m *Module) transcribeBlocksForFallback(blocks []agentAPI.ContentBlock) mod
 }
 
 // prepareToolBlocks 判定当前主模型能否直接消费这批媒体块。
-//
 // 返回 (native, "")：能直接看/听，原样作为 Blocks 注入。
 // 返回 (nil, text) ：不能，已经回退链转写成文字，调用方并进纯文本 content。
 // 返回 (nil, "")  ：既不能直接看也没回退源且无话可说（理论上不发生，
 // transcribeBlocksForFallback 至少会给一条 notice）。
-//
 // 为何逐模态判定而不是一刀切：一批块里可能图能看、音频不能听（很多视觉
 // 模型就是这样）。全部走回退会白白把本可直视的图降级成二手文字描述。
 func (m *Module) prepareToolBlocks(blocks []agentAPI.ContentBlock) ([]agentAPI.ContentBlock, string) {
@@ -356,7 +349,6 @@ func (m *Module) chatModalFallbackBatch(srcName, kind string, urls, details []st
 }
 
 // providerCanVision 判定**当前主 provider** 能否看图。
-//
 // 先查配置层声明的能力（ProviderManager.Capabilities），配置没说才退回
 // 类型断言。这样 adapter/装饰器漏实现方法也不会让能力凭空消失。
 func (m *Module) providerCanVision() bool { return m.a.LLMSourceSupports("image") }

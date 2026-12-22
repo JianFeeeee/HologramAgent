@@ -1,14 +1,10 @@
 package device
 
 // syncchannels.go —— 从**虚拟插件管理器**拉通道声明，自己往 IOManager 建表
-//
 // # 为什么是"拉"而不是 plghost "推"
-//
 // 所以：
-//
 //	plghost 只记"插件注册了什么"（`ChannelDecl`），不碰 IOManager
 //	device  经虚拟插件管理器**拉**声明，自己建设备表 / 通道表
-//
 // 现在归属清楚：声明归 plghost，表归 device。
 
 import (
@@ -19,15 +15,12 @@ import (
 )
 
 // SyncChannels 按虚拟插件管理器的声明重建 IO 表（幂等）。
-//
 // 语义：**声明是事实，表是它的投影**。调用后 IOManager 里的设备与入站通道
 // 与 `decls` 一一对应（多出来的被摘除）。
-//
 // ★ 调用时机**只有一处**：`EventPluginsChanged` 到达时（`onPluginsChanged`）。
 //
 //	device 持有虚拟插件管理器对象 —— 平时需要通道表就**直接读那个对象**，
 //	不需要"拉取"。只有对象内容变了（插件注册/卸载/授权变更）才重建投影。
-//
 //	在装配期额外调一次是错的：那时对象还没有任何声明，同步是空转；
 //	而真正的时机由通知保证（plghost 的 noteDecl 会发一条）。
 func (d *Device) SyncChannels() {
@@ -74,11 +67,9 @@ func (d *Device) SyncChannels() {
 		}
 	}
 	// ③ **多的摘**：声明里没有的，说明插件卸载/注销了 —— 表里的投影必须一起消失。
-	//
 	//    不摘的后果：插件崩溃后它的 output device 仍在表里，
 	//    模型依旧看到 output_send__<ch> 并调用，只能拿到 ErrProcessExited；
 	//    插件重启时 RegisterDevice 又因同名已存在而报 already registered。
-	//
 	//    ★ 只摘"由声明投影而来"的那些：`declDevice` 是我们的类型，
 	//      别的实现（remotedevice 等自己注册的设备）不归这里管。
 	for _, dev := range d.io.ListDevices() {
@@ -111,7 +102,6 @@ func (d *Device) channelDecls() []kernelapi.ChannelDecl {
 }
 
 // declDevice 是"一条出站通道声明"在 IO 层的投影。
-//
 // ★ 它是 **device 包**的类型（不是 plugin 包）：IOManager 收的是设备，
 //
 //	而"这条设备由哪个插件声明"是 device 从虚拟管理器拉来的数据。
@@ -127,7 +117,6 @@ func (x *declDevice) Stop() error                                  { return nil 
 func (x *declDevice) OutputCapabilities() agentIO.OutputCapability { return x.decl.Caps }
 
 // Tools 报出**通道自身的工具投影** output_send__<ch> 与 _help。
-//
 // ★ 这是断链的根因修复：declDevice.Tools() 曾返回 nil ⇒ IOManager.ExecuteToolCtx
 //
 //	遍历 dev.Tools() 找 output_send__<ch> 永不命中 ⇒ 模型看得见（基座手写 schema）
@@ -142,7 +131,6 @@ func (x *declDevice) Tools() []agentIO.ToolDef {
 func (x *declDevice) ChannelDef() agentIO.ChannelDef { return x.decl.Def }
 
 // Execute 按工具名分派：_help 返回用法正文，其余走 sendViaChannel。
-//
 // scope 由执行链经 args 私有键下传（bindExecScope）；取不到时退回直接调
 // 通道 handler —— 保证无内核的独立调用（SDK 侧）仍可用。
 func (x *declDevice) Execute(tool string, args map[string]interface{}) (interface{}, error) {

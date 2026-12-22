@@ -130,7 +130,6 @@ func (r *EvtRing) Init() {
 }
 
 // Written 返回已写入的事件条数（含因环满而只标记未落盘的那些）。
-//
 // 供诊断与测试观测「某次 Publish 是否真的通过了 EventRing」——
 // 这比读内部字段稳定，也是关停退订验证所需的可观察量。
 func (r *EvtRing) Written() uint64 { return r.writeSeq.Load() }
@@ -177,7 +176,6 @@ type evtfdReader interface {
 }
 
 // evtfdFder 是可取出原始 fd 的通知句柄（*os.File 满足）。
-//
 // 有它才能用 poll(2) 加超时等待可读。**为什么不能用 SetReadDeadline**：
 // eventfd/pipe 经 os.NewFile 包装后不会注册进 Go netpoller（os.NewFile 对
 // 非 open 得到的 fd 一律按非 pollable 处理），Read 退化成阻塞 syscall，
@@ -287,7 +285,6 @@ func (c *EvtConsumer) drainEvents() {
 }
 
 // Stop 请求消费者退出。
-//
 // 非阻塞：Stop 返回**不代表** Run 已退出（最多 readWakeInterval 后退出）。
 // 若要在 Stop 之后释放 ringData（host.Close 会 munmap 整个区域），
 // 必须先 Stop() 再 Wait()。

@@ -29,7 +29,6 @@ import (
 
 // platformBinary 按当前 OS/ARCH 选择正确的插件二进制文件名。
 // 返回 (zip内文件名, 安装后重命名).
-//
 // 子进程模式下各平台产物统一叫 plugin.bin（进程边界即 ABI 边界，
 // 不存在 .so/.dylib/.dll 的区分），故 zip 内按平台加后缀区分，
 // 解包时挑当前平台那一份重命名为 plugin.bin。
@@ -50,7 +49,6 @@ var validBinaries = map[string]bool{
 }
 
 // isPlatformBinary 判断 zip 条目是否为平台特定二进制（bundle 模式下仅当前平台的被解压）。
-//
 // 形式：plugin.bin.<goos>.<goarch>。不用固定表是因为平台组合会增长
 // （linux/arm64、darwin/arm64 等），按前缀判断无需维护清单。
 func isPlatformBinary(name string) bool {
@@ -71,7 +69,6 @@ var downloadClient = &http.Client{
 }
 
 // defaultHTTPAddr 是 HTTP API 的**内置默认**监听地址。
-//
 // 现在改为实例字段 p.httpAddr（默认值走本常量），不再有可被任意代码改写的包级状态。
 const defaultHTTPAddr = "127.0.0.1:9876"
 
@@ -96,7 +93,6 @@ type Plugin struct {
 	// unsubUpdateReq 注销 update_request 订阅（Stop 时调用）。
 	unsubUpdateReq func()
 	// maxPackageBytes 是单个插件包 **压缩后** 的上限（0 = 不限）。
-	//
 	// 为什么是配置项而不是常量：内嵌运行时（node+pi 之类）就要 ~100MB，
 	// 硬编码一个数必然在某天成为纯粹的障碍。默认值给得很宽松（见
 	// defaultMaxPackageMB），有需要的部署可以调大或设为 0 关闭。
@@ -144,7 +140,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	// ★ pluginDir 的正确来源是**内核**（PluginMgrAPI.PluginDir），
 	// 不是 core.plugin.dir 配置项。
-	//
 	// 先问内核，配置项只作兼容回退。
 	if mgr := p.pluginMgr(); mgr != nil {
 		if dir := strings.TrimSpace(mgr.PluginDir()); dir != "" {
@@ -300,7 +295,6 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 	})
 
 	// ---- 持久启用/禁用（设计 §2.6.7.4）----
-	//
 	// 与 plugin_start/stop 的分工：
 	//   enable/disable ⇒ **持久**（写 disabled_plugins，跨重启保留）= 系统里"禁止运行"
 	//   start/stop     ⇒ **运行态**（不写配置）                = 现在关掉这个窗口
@@ -374,12 +368,9 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 	})
 
 	// ---- 运行态启停（设计 §2.6.7.4）----
-	//
 	// ★ 与 plugin_enable/plugin_disable 的分工：
-	//
 	//	plugin_enable/disable ⇒ **持久**：写 disabled_plugins，跨重启保留
 	//	plugin_start/stop     ⇒ **运行态**：现在启停，不写任何配置
-	//
 	// 缺了这两个的直接后果：agent 想"临时关掉某插件看现象"只能调
 	// plugin_disable ⇒ 顺带把开机自启也关了 ⇒ 用户下次开机发现"怎么不启动了"。
 	s.RegisterTool("plugin_start", sdk.ToolDef{
@@ -500,12 +491,10 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 	})
 
 	// ── 订阅：其他插件的更新请求（EventBus，避免它们直接 import internal/update）──
-	//
 	// 为什么用事件而不是让插件调函数：
 	//   · 请求方只说"我要更新"，不必知道怎么拉源码/编译/替换/回滚
 	//   · 外置插件根本 import 不到内核内部包
 	//   · 请求与进度都在总线上，WebUI 能显示"谁请求 → 到哪步 → 结果如何"
-	//
 	// 注意：内核升级的**重启**仍走既有 KernelControlAPI（restartCh → exit 42→ guard 重拉），本订阅只负责"受理请求 + 执行替换"。
 	if unsub, err := s.EventBus().Subscribe(events.EventUpdateRequest, p.onUpdateRequest); err == nil {
 		p.unsubUpdateReq = unsub
@@ -577,9 +566,7 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 }
 
 // pluginUpdate 是 plugin_update 工具的实现：两阶段（检查 / 升级）。
-//
 // ## 架构约束：三个入口共享一个底层
-//
 // 本方法与 WebAPI（/plugins/update）都调 internal/update 的
 // Check/Upgrade —— 两份实现必然漂移（"agent 说没有更新、WebUI 却升了级"）。
 // 这里只做**参数解析 + 范围选择 + 调底层 + 呈现**。
@@ -590,7 +577,6 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 //	  plugins=qq,memo → 只升指定项（不管有没有更新都试）
 //
 // ## 为什么编译副本放在 pluginDir/_src
-//
 // 拉下来的源码副本留在磁盘上（而不是用完就删）：升级失败时它是现场，
 // 用户能直接进目录看 hmapdev 的报错。目录以 _ 开头，不会被内核当成插件
 // 加载（入口判定标准是 plugin.json，_src 里没有）。
@@ -794,10 +780,8 @@ func (p *Plugin) HTTPURL() string {
 }
 
 // handlePluginsUpdate 是 /plugins/update 的 WebAPI 入口。
-//
 // GET            → 检查更新（apply=false 的语义，只读）
 // POST {plugins} → 升级（apply=true；plugins=all 或逗号名单）
-//
 // 与 agent 工具共用 p.pluginUpdate —— 本 handler 不含任何业务逻辑，
 // 只做 HTTP 形状的转换。若在这里重写更新逻辑，就会出现
 // "WebUI 查到有更新、agent 查不到"的分裂状态。
@@ -994,9 +978,7 @@ func (p *Plugin) installFromURL(rawURL string, overwrite bool) (interface{}, err
 }
 
 // preservedPluginDirs 是升级时必须**原样保留**的顶层目录。
-//
 // ## 为什么
-//
 // 升级实现是「旧目录改名 .bak → 解压新包 → 删 .bak」。而插件包里**不含**
 // 这些东西，它们按设计就在 .gitignore / 构建期注入：
 //
@@ -1090,7 +1072,7 @@ func (p *Plugin) installFromData(data []byte, overwrite bool) (interface{}, erro
 			}, nil
 		}
 		if keepErr != nil {
-			log.Printf("[pluginmgr] %s: preserve runtime dirs: %v (它们可能丢失)", pkg.Name, keepErr)
+			log.Printf("[pluginmgr] %s: preserve runtime dirs: %v (they may be lost)", pkg.Name, keepErr)
 		}
 		if err := extractPackage(data, dir); err != nil {
 			os.RemoveAll(target)
@@ -1329,7 +1311,6 @@ func (p *Plugin) pluginStatus(name string) (interface{}, error) {
 }
 
 // restartPlugin 重启单个插件（保留配置）。
-//
 // 与 plgreload 的区别：后者按入口文件 hash 增量重载，二进制没改就不动；
 // 而进程被 kill 时二进制正是没改的，所以一定要有一个无条件重启的入口。
 func (p *Plugin) restartPlugin(name string) (interface{}, error) {
@@ -1431,11 +1412,9 @@ type pluginPackage struct {
 	Entry     string   `json:"entry"`
 	Platforms []string `json:"platforms,omitempty"`
 	// Repository 是插件的源码仓库地址。
-	//
 	// ★ 复用既有字段名（PluginManifest.Repository 早已存在、plugin_install
 	// 也已在输出它），不另立 "repo" —— 同一件事记两处必然漂移。
 	// plugin_update 靠它「拉最新源码 → 现场编译 → 安装新版」。
-	//
 	// 为空表示未声明仓库（私有插件 / 内置插件 / 手工装的产物），
 	// 此时 plugin_update 必须**明确说"未声明仓库"**而不是假装可用。
 	Repository string `json:"repository,omitempty"`
@@ -1443,12 +1422,10 @@ type pluginPackage struct {
 
 const (
 	// defaultMaxPackageMB 是插件包默认上限（MB）。
-	//
 	// 为什么给这么大：内嵌运行时的插件包本身就接近 100MB
 	// （node 二进制约 50MB + pi 依赖闭包约 50MB，压缩后）。
 	// 这个值只作为"防止手滑传错文件"的兜底，真正的 DoS 防护
 	// 由 readLimited 在**读取前**按 Content-Length / LimitReader 完成。
-	//
 	// 需要更大（或不需要限制）时改插件设置 max_package_mb（0 = 不限）。
 	defaultMaxPackageMB = 512
 )
@@ -1459,13 +1436,11 @@ func errPackageTooLarge(limit int64) error {
 }
 
 // parseLimitMB 把配置值解析成字节上限（0 = 不限）。
-//
 // ★ 必须处理 string：插件配置从 DB 读出来是**字符串**
 // （config.PluginSettings.Get → openFromStorage 返回 string），
 // 不是 int/float64。初版照抄了 agentcli 的 `v.(float64)` 假设，
 // 于是 switch 一个分支都不匹配 ⇒ **配置被静默忽略**，
 // 用户改了 max_package_mb 却不生效，且没有任何提示。
-//
 // 兼容其它形态是为了稳健（不同装配路径可能给出不同静态类型），
 // 但 string 是真实路径，必须有（无自动守护，靠 review）。
 func parseLimitMB(v interface{}) int64 {
@@ -1501,9 +1476,7 @@ func parseLimitMB(v interface{}) int64 {
 }
 
 // readLimited 读入 reader 并在 **读取过程中** 施加上限。
-//
 // ★ 为什么必须在这里做，而不是读完再检查：
-//
 // limit <= 0 表示不限制。
 func readLimited(r io.Reader, limit int64) ([]byte, error) {
 	if limit <= 0 {
@@ -1523,7 +1496,6 @@ func readLimited(r io.Reader, limit int64) ([]byte, error) {
 }
 
 // validatePackage 只做**结构合法性**校验（元数据、平台二进制、路径安全）。
-//
 // 大小不在这里判：它必须在读入内存之前决定，见 readLimited。
 func validatePackage(data []byte) (*pluginPackage, error) {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -1706,7 +1678,6 @@ func extractPackage(data []byte, pluginDir string) error {
 
 // 为什么要挪而不是"先拷一份"：qq 的 work/ 是 2.2GB，拷贝既慢又要双倍空间，
 // 而同一文件系统内的 rename 是瞬时的、不占额外空间。
-//
 // 不存在的目录跳过（首次安装、或插件本来就没有这些目录），不算错误。
 func stashPreservedDirs(target, stashRoot string) ([]string, error) {
 	var moved []string
@@ -1728,7 +1699,6 @@ func stashPreservedDirs(target, stashRoot string) ([]string, error) {
 }
 
 // restorePreservedDirs 把 stashPreservedDirs 挪走的目录挪回 target。
-//
 // 挪之前先删 target 下的同名路径：那是新包解出来的（例如包内 rawfile/），
 // 而我们要的是含 napcat/models 的旧目录，两者不能混。
 // 只删我们确实 stash 过的那些相对路径，不碰其它内容。

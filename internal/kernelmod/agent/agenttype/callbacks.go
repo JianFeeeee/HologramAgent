@@ -1,13 +1,10 @@
 package agenttype
 
 // callbacks.go —— 把插件的中立回调**装进本类型自己的运行期**。
-//
 // ## 没有 Hooks.Loop 槽位（docs §0.3）
-//
 // 基座不认识"帧"，就不可能有"驱动一帧"的槽位。插件类型的帧是本包自己的
 // `pluginTask`，插件的 Loop 在 `Runtime.Start` 起的循环里被调用 ——
 // 与其他类型"自己起循环、基座只调 Start"完全同构。
-//
 // 插件看不到 `*agent.Agent` / 本包的帧；它只看到中立视图（runtime.go / frame.go）。
 
 import (
@@ -56,7 +53,6 @@ func contextBudgetFor(kind pubsdk.ContextKind, a *agent.Agent) func(*agent.Agent
 }
 
 // startLoop 起**本类型自己的**循环。
-//
 // ★ 队列 / 帧 / 中断栈都是这一种类型的内部实现（docs §0.1）：
 //
 //	插件声明 Scheduler 档位，本包按档位起一个本包的循环。
@@ -101,7 +97,6 @@ func runLoop(def pubsdk.AgentTypeDef, a *agent.Agent, queue bool) {
 }
 
 // nextInput 取下一条输入（nil = ctx 已结束，循环该退出）。
-//
 // queue=true 按到达顺序；false 用单槽（最新者胜 —— 排队中的旧值被丢弃）。
 func nextInput(ctx context.Context, in <-chan *agentIO.InputEvent, queue bool) *agentIO.InputEvent {
 	if queue {

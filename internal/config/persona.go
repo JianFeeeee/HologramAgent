@@ -6,7 +6,6 @@ import (
 )
 
 // 人格设定的两个键：内容与「首启向导/工具已经问过」的一次性标记。
-//
 // 现在人格是配置项（默认模板不含任何版本号），任何通道的第一次交互问一次，之后不再打扰。
 const (
 	// PersonaPromptKey 是人格设定内容（【人格设定】块的正文）。
@@ -57,10 +56,8 @@ func CurrentPersonaKV(kv PersonaKV) string {
 }
 
 // SetPersonaKV 落库人格并打一次性标记，返回 restartRequired。
-//
 // 生效时机：人格在 homed 启动时载入（拼成【人格设定】块进系统提示词），
 // 所以**自定义内容需重启**；default 与 later 都不改变当前已生效的人格，无需重启。
-//
 // 非法输入一律在打标记之前拒绝——否则向导会被跳过，用户再也没机会设。
 func SetPersonaKV(kv PersonaKV, mode, content string) (restartRequired bool, err error) {
 	if kv == nil {

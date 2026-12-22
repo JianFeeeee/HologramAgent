@@ -1,7 +1,6 @@
 package agenttype
 
 // entry.go —— 插件类型的**骨架登记项**（child.Entry 的实现）。
-//
 // 插件类型与内置类型走**同一套骨架**（`child.Registry` / `InstanceManager`）：
 // 于是自动获得持久化、admin_child_list、StopAll、安全策略声明 ——
 // 不需要为插件类型另写一套生命周期。
@@ -52,7 +51,6 @@ func (e *pluginChild) Disposition() string { return "" }
 func (e *pluginChild) OffloadOwned() bool { return false }
 
 // Dispose 按本类型语义收尾。
-//
 // ★ 不在这里停载体：骨架 Cleanup 在调用 Dispose **之前**已经 Stop + cancel，
 //
 //	这里只做类型自己的收尾（插件类型默认没有）。

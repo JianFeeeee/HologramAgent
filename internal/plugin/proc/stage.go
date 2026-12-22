@@ -11,16 +11,13 @@ import (
 )
 
 // stage 执行：把内核的 RunStage 并发扇出接到共享段（§3.4，风险 3.4 的落点）。
-//
 // 执行链路：
-//
 //	内核 RunStage（并发 go func，原始设计不变）
 //	  └─ 外部插件 handler = coreHandler.runStage()
 //	       ├─ Host.beginStage：首个到达者独占共享段并写入 StageContext
 //	       ├─ stage.invoke RPC → 插件进程
 //	       │    └─ 插件侧：stage.lock → 读共享段 → handler → 只写脏字段 → stage.unlock
 //	       └─ Host.endStage：最后离开者把共享段读回内核 StageContext + 压实 arena
-//
 // 关键性质：
 //   - **并发扇出保留**
 //   - **无副本**：全部插件 mmap 同一 memfd，在同一份状态上读改写，锁仲裁串行化临界区
@@ -39,9 +36,7 @@ func (r *lockRegistry) bind(l *stageLock) {
 }
 
 // unbind 在协调器结束时摘除路由。
-//
 // ★ 为什么必须有：协调器结束时它就不该再被路由到。
-//
 // 条件 compare 只在仍指向该锁时才摘（防止把新一轮的绑定误清）。
 func (r *lockRegistry) unbind(l *stageLock) {
 	r.mu.Lock()
@@ -52,7 +47,6 @@ func (r *lockRegistry) unbind(l *stageLock) {
 }
 
 // releaseIfLeaked 在协调器结束时释放可能没被释放的锁，并返回是否释放了。
-//
 // 自愈兜底：锁的所有权在内核进程（这正是 ForceRelease 存在的理由），
 // 那么“持锁的插件已经不在了”这件事内核必须能收尾——否则一把泄漏的锁
 // 会让整个 stage 通道逐轮卡死。
@@ -103,7 +97,6 @@ func (r *lockRegistry) forceRelease(plugin string) bool {
 }
 
 // stageInvokeTimeout 是单个插件执行 stage 的上限。
-//
 // 取 30s：与内核工具超时（60s，toolcall.go）留出差距，
 // 使 stage 超时能被识别为 stage 问题而非工具问题。
 // 超时后调用方返回错误，卡住的插件进程可由上层 Kill 回收——

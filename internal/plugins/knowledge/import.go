@@ -19,7 +19,6 @@ import (
 const defaultImportMaxItems = 500
 
 // importTextExt 是被当作正文导入的文本扩展名。
-//
 // 刻意白名单而非"非二进制都算"：.exe/.zip/.so 这类即便不是二进制，
 // 塞进知识库也只是污染检索面（还会被误算进 IDF）。
 var importTextExt = map[string]bool{
@@ -39,7 +38,6 @@ var importMediaExt = map[string]string{
 const maxImportErrors = 20
 
 // ImportDir 把一个目录里的文档复制进知识库，并完成索引与向量化。
-//
 // 语义是**复制**不是引用：
 //   - 文本经 Write 整份写入 <知识根>/<分类>/<名>/content.md
 //   - 媒体按 sha256 进媒体库（内容寻址，天然去重），条目只存 digest 引用
@@ -199,7 +197,6 @@ func (s *Store) ImportDir(opt ImportOptions) (ImportStats, error) {
 			continue
 		}
 		// 同名冲突：跳过，绝不覆盖。
-		//
 		// 为何要显式检查而不是靠 Write 返回错误：Write 对同名是**覆盖**
 		// （knowledge_create 靠它做更新，这是合理语义）。若让导入直接调它，
 		// 一次重导就会把人手工补充的内容悄悄抹掉，而日志只写"导入完成"。
@@ -280,7 +277,6 @@ type importCandidate struct {
 }
 
 // readContent 读候选的正文。
-//
 // 目录型条目读的是 content.md，文件型条目读自身 —— 这个区别若漏掉，
 // 目录型候选会 os.ReadFile 一个目录，报 "is a directory"。
 func (c importCandidate) readContent() ([]byte, error) {
@@ -341,7 +337,6 @@ func (s *Store) putMediaFile(path, kind string) (KnowledgeMediaRef, error) {
 }
 
 // writeMediaFiles 把引用携带的瞬态字节落进条目目录。
-//
 // 只写引用里带 Data 的条目（目录导入路径）；字节已在盘上的（如模型引用
 // 已有媒体）直接跳过。File 为空时补足。
 func (s *Store) writeMediaFiles(dir string, refs []KnowledgeMediaRef) error {
@@ -427,12 +422,10 @@ func mimeByExt(ext string) string {
 }
 
 // batch 模式：批量导入期间把逐条落盘换成"标脏 + 收口一次"。
-//
 // 为何需要：`Write` 每条末尾都调 flushDenseLocked，而
 // saveDenseCacheLocked 是**全量序列化整个 items map 再重写整个文件**。
 // 于是导入 N 条的总写入量是 O(N²)：按 512 维 float64 估，
 // 单条约 10KB，导入 500 条累计要写约 1.4GB —— 慢且伤盘。
-//
 // 用法：defer s.endBatch()，中途即使 return 也会收口，
 // 绝不能因为提前返回就把派生数据丢在"标脏未写"状态
 // （那会让这批向量在下次启动被当作缺失 → 全量重算）。

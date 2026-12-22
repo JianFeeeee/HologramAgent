@@ -182,10 +182,6 @@ export async function sendChatFile(text: string, path: string, name: string,
  *   - stop:true（无 message）= ①立即结束当前 LLM 推理（不重试）；
  *     ②对停止那一刻已排队的消息，后端在 pre-action 逐个短路。
  *   - message 非空 = 普通中断，模型看到被打断的上下文 + 新输入。
- *
- * 为什么必须带 stop：此前这里 POST 的是 null（空 body），后端把空内容当成
- * “无事发生”直接丢掉了——接口回 200 但生成继续跑到自然结束，也就是“按了没反应”。
- * 带中文字段比空 body 多不了几个字节，就把语义说清楚了。
  */
 export async function interruptChat(): Promise<void> {
   if (connStore.getCurrentConnection() === null) {

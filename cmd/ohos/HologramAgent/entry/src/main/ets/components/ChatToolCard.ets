@@ -1,7 +1,7 @@
 /**
  * 气泡内的两张"面板"卡：思考过程卡 + 工具调用卡。
  *
- * 从 pages/ChatPage.ets 抽出（原来分别是 ReasoningCard / ToolCard 两个 @Builder）。
+ * 从 pages/ChatPage.ets 抽出。
  * 折叠状态与开关动作都交回调用方（状态在 chatStore 里，且展开/收起要在
  * animateTo 帧内完成 —— 那需要组件上下文）。
  */
@@ -169,7 +169,7 @@ export struct ChatToolCard {
               .maxLines(1)
               .flexShrink(0)
           }
-          // 状态徽标去掉，只留一行小字（用户要求"去掉所有状态徽标"）
+          // 状态徽标去掉，只留一行小字
           Text(tcStateLabel(this.tc))
             .fontSize(9.5)
             .fontWeight(FontWeight.Medium)

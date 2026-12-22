@@ -1,24 +1,17 @@
 package security
 
 // 插件**命名安全限式**（policy profile）：插件声明风格，inputch 触发时选一个。
-//
 // 于是"谁能做什么"变成**插件自己声明的命名档位**：
-//
 //	qq 声明：  "owner"  → 允许开发类工具（cmd_* / files_write …）
 //	          "guest"  → 只允许聊天类工具
 //	          "group"  → 更窄（不得私发文件）
-//
 // 而每条 inputch 输入携带 `SecurityProfile: "qq.guest"`。
 // 内核据此在该轮激活对应档位 —— **插件一行判定代码都不写**。
-//
 // ## 为什么档位必须由内核持有
-//
 // ① 插件崩了/被重载，档位不能跟着消失（否则挂掉插件即可绕过）
 // ② 判定必须与全局策略、主体策略**同一条链**（否则又出现"两套语义"）
 // ③ 拒绝文案要统一（模型看到的拒绝语义必须一致，否则它会反复重试）
-//
 // ## 档位不是"提权"
-//
 // 档位只在**收窄**方向生效：它可以追加 deny、追加敏感词、收紧沙箱，
 // 但**不能**绕过全局黑名单或全局白名单（（无自动守护，靠 review）。
 
@@ -32,7 +25,6 @@ import (
 // Profile 是插件声明的一个命名限式。
 type Profile struct {
 	// Name 是**全局唯一**的档位名，约定 `<插件名>.<档位>`（如 "qq.owner"）。
-	//
 	// ★ 强制前缀约定：拼错时能被立刻发现（`qq.ownr` 找不到 ⇒ 走默认档位
 	// 而不是静默放行）。
 	Name string
@@ -43,16 +35,13 @@ type Profile struct {
 	// SensitiveWords 是这一档追加的敏感词。
 	SensitiveWords []string
 	// ToolSensitiveWords 是**按工具**追加的敏感词（在 SensitiveWords 之上再追加）。
-	//
 	// key 是工具名模式（支持尾部 `*`），value 是该工具额外追加的词。
 	// 语义**追加不覆盖** —— 见 SDK 侧同名字段的说明。
 	ToolSensitiveWords map[string][]string
 	// DetectInjection 让这一档开启内置的**提示词注入迹象**识别。
-	//
 	// 与 SensitiveWords 的分工：敏感词是插件给的**数据**（它知道自己的
 	// 哪些词敏感），注入迹象是内核内置的**形态**规则（ignore previous /
 	// 角色劫持 / 索要系统提示 / 伪造更高优先级）。
-	//
 	// ★ 默认 false：失败即静默。注入识别会命中"扮演""你现在是"这类
 	// 正常对话词，对所有插件默认开启会让常识对话充满误报；
 	// 由插件按自己的内容形态显式声明。
@@ -74,7 +63,6 @@ func newProfileRegistry() *profileRegistry {
 }
 
 // Declare 登记一个档位。
-//
 // 覆盖规则：**同一 Owner 可覆盖自己的档位**（便于插件更新），
 // 但**不能覆盖别人的**（否则任何插件都能改写 QQ 的 owner 档 = 提权口子）。
 func (r *profileRegistry) Declare(p Profile) error {
@@ -136,7 +124,6 @@ type activeProfile struct {
 }
 
 // profileActivator 持有"当前活跃档位"。
-//
 // ★ 为什么是"当前活跃"而不是"每次调用都传"：
 // 工具调用发生在 LLM 决定之后，此时插件已经不在调用栈上（异步通道、
 // 多轮工具循环）。唯一可靠的传递方式是**内核在输入进来时记住**，
@@ -202,7 +189,6 @@ func (r *Runtime) Profiles() []string {
 }
 
 // ActivateProfile 在 inputch 输入进来时激活插件选择的档位。
-//
 // 调用点：注入层拿到 `InjectOptions.SecurityProfile` 之后。
 // ★ 未声明的档位**不静默放行**：返回错误，让注入方能看见配置错了
 func (r *Runtime) ActivateProfile(name string, ttl time.Duration) error {
@@ -239,7 +225,6 @@ func (r *Runtime) ActiveProfile() string {
 var ErrNoRuntimeForBridge = &policyErr{"security: security runtime is not initialized"}
 
 // TTLSeconds 把秒数转成 Duration（0 = 用默认 TTL）。
-//
 // 为什么桥接层用秒而不是 Duration：SDK 是跨语言的（Lua/Go/外部进程），
 // 秒是唯一无歧义的单位。
 func TTLSeconds(n int) time.Duration {
@@ -255,9 +240,7 @@ func (r *Runtime) profilePolicy() (Profile, bool) {
 }
 
 // profilePolicyByName 按**指定**档位名取策略（per-agent 视图用）。
-//
 // ★ 与 profilePolicy 的分工：
-//
 // 之所以要拆：per-agent 视图的档位是**它自己的** session/longtime，
 // 不能去读 `Runtime.active` —— 那样多 agent 并发时仍会串档。
 func (r *Runtime) profilePolicyByName(name string) (Profile, bool) {

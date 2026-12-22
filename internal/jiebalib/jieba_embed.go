@@ -1,13 +1,10 @@
 // Package jiebalib 是 jieba 词库的**共享装配**（内核 memory 与 knowledge 插件共用）。
-//
 // 后果不是「少了个优化」而是**能力整体消失**：图记忆的关键词提取、文档
 // TF-IDF 分词、NLP 依存解析（进而 doc→graph 三元组抽取）全部退化为空。
 // 而本机之所以看起来正常，只是因为开发机与生产机重合、恰好有那份模块缓存。
-//
 // 内嵌后词库成为产物的一部分：与二进制同版本、随二进制分发、不依赖宿主环境。
 // 代价是包体大 ~11.6MB（jieba.dict.utf8 5.1M + idf.utf8 6.0M + hmm_model 0.5M + …），
 // 这是可接受的——它换来的是「装到哪都能用」。
-//
 // 关于 POS：gojieba 的 Tag() 不读 `pos_dict/` 目录，而是从主词典每行的
 // 词性列取 tag（cppjieba 的 PosTagger::LookupTag 走 dict->Find(...)->tag），
 // 取不到时用 SpecialRule 按字符类型兜底。所以这 5 个文件已足够同时支撑
@@ -39,7 +36,6 @@ var jiebaDictFiles = []string{
 }
 
 // materializeJiebaDict 返回可用的词库目录（gojieba 只接文件路径）。
-//
 // ## 取值顺序（第 4 项：数据外置）
 //
 //	① 部署目录 <DataDir>/jiebadict/（5 个文件齐备且非空）
@@ -47,12 +43,9 @@ var jiebaDictFiles = []string{
 //	③ 内嵌词库落盘（向下兼容：旧部署里二进制内就有）
 //
 // ## 为何要允许外置（这是 OTA 体积问题的根）
-//
 // 词库 12MB 是**数据**，不是代码。它 #go:embed 进二进制后：
-//
 // 外置后：词库可以独立发版，二进制只剩代码；掉电风险也不受影响
 // （词库坏了只是分词变差，不阻断启动）。
-//
 // ★ 外置目录只要**文件齐备且非空**就用，不做哈希校验：
 // 词库是数据不是可执行代码，装错版本最多分词效果差；而哈希校验会让
 // “用户手工换了一份词库”直接不可用，那是不必要的刚性。
@@ -103,7 +96,6 @@ func MaterializeDict(dataDirs ...string) (string, error) {
 }
 
 // externalJiebaDictComplete 判断外部目录里的 5 个词库是否齐备且非空。
-//
 // ★ 只查“存在且非空”，不跟内嵌版本比大小：外置的意义就是允许
 // 词库独立升级，拿内嵌版本当基准会让升级永远不生效。
 func externalJiebaDictComplete(dir string) bool {

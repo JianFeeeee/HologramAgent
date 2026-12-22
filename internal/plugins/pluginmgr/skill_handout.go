@@ -1,30 +1,21 @@
 package pluginmgr
 
 // 随包 skill 的登记（hand-out）。
-//
 // ## 为什么需要它
-//
 // 于是 commondev 的 `commondev-discipline`（用这套插件的全部纪律，798 行）
 // 装完插件的人**拿不到** —— 除非有人记得手动跑一次命令。
 // 这就是「知识在文件里躺着，用户手上没有」的典型断链。
-//
 // ## 为什么要走事件，而不是直接调 skillmgr
-//
 // 两个插件之间不该有直接依赖（pluginmgr 不该 import skillmgr）。
 // 内核已有现成的**事件式职责链**——原生 skillmgr 订阅 skill_detected
 // 并接管注册（`internal/plugins/skillmgr/plugin.go`），
 // 而发布者可以是任何持有完整 SDK 的内置插件。
-//
 // 所以这里只做**发现 + 移交**：解压后扫 `<插件目录>/skill/`，
 // 对每个条目发一个 skill_detected。归属与生命周期归 skillmgr。
-//
 // ## 为什么只对「目录」发
-//
 // skillmgr 的 loadOne 要求目录里有 SKILL.md 或 skill.json。
 // 直接对目录发是它已有的契约（clawhubadapter 也是这么发的）。
-//
 // ## 为什么失败不阻断安装
-//
 // 插件能装上、能跑，是主要目的；skill 登记是附带收益。
 // 但**不静默**：每个失败都记日志并回报在安装结果里。
 
@@ -39,7 +30,6 @@ import (
 )
 
 // SkillDirName 是插件包里约定存放 skill 的目录名。
-//
 // 与 `rawfile/` 并列：rawfile 是"任意随包资源"，skill 是"要登记给
 // skillmgr 的纯 SKILL 条目"。分开的理由是**意图不同** ——
 // 内核需要知道哪些是要注册的，靠子路径名去猜（如 rawfile/skills/）
@@ -47,7 +37,6 @@ import (
 const SkillDirName = "skill"
 
 // handOutPluginSkills 扫 `<插件目录>/skill/*` 并把每个条目移交 skillmgr。
-//
 // 返回 (成功移交数, 失败清单)。失败不阻断安装，但必须回报。
 func (p *Plugin) handOutPluginSkills(pluginDir, pluginName string) (int, []string) {
 	if p.sdk == nil {
@@ -74,7 +63,6 @@ func (p *Plugin) handOutPluginSkills(pluginDir, pluginName string) (int, []strin
 		}
 		path := filepath.Join(root, name)
 		// ★ 只发**看起来是纯 SKILL** 的条目。
-		//
 		// 不检查的话，一个误放在 skill/ 下的 sidecar 目录（含 main.js）
 		// 会被 skillmgr 拒收（它的 loadOne 要求 SKILL.md/skill.json），
 		// 于是每次安装都报一条无意义的失败。在源头过滤更干净。
@@ -104,7 +92,6 @@ func (p *Plugin) handOutPluginSkills(pluginDir, pluginName string) (int, []strin
 }
 
 // looksLikeNativeSkill 判断目录是否是 skillmgr 认得的纯 SKILL 条目。
-//
 // 与 skillmgr.isNativeSkillPath 的判定标准保持一致（SKILL.md 或 skill.json），
 // 但**故意不重复它的排除逻辑**（main.js/openclaw.plugin.json 等）：
 // 那些属于兼容层的职责划分，pluginmgr 不该复刻。这里只做"显然不是 skill
@@ -119,9 +106,7 @@ func looksLikeNativeSkill(dir string) bool {
 }
 
 // reHandOutAllPluginSkills 在**启动时**重新登记所有已装插件的随包 skill。
-//
 // ## 为什么必须有这个
-//
 // 移交只发生在**安装那一刻**（installFromData → handOutPluginSkills）。
 // 而 skill 在**插件目录**里（`<plugin.dir>/<name>/skill/`），不在
 // skillmgr 的扫描目录（`<data.dir>/skills/`）里。于是：
@@ -131,10 +116,8 @@ func looksLikeNativeSkill(dir string) bool {
 //	skillmgr 只扫 skillsDir → **skill 消失** ❌
 //
 // ## 为什么放在 pluginmgr 而不是 skillmgr
-//
 // 只有 pluginmgr 知道插件装在哪（它管 pluginDir）。skillmgr 去读插件目录
 // 会把"插件布局"这个知识复制到第二个地方 —— 正是本仓反复吃亏的模式。
-//
 // 顺序注意：pluginmgr 的 Start 与 skillmgr 的 Start 谁先跑不确定，
 // 而 skillmgr 的订阅在它 Start 里建立。若 pluginmgr 先发事件、skillmgr
 // 后订阅，事件就丢了。所以这里**延迟一小段再发**，并且 skillmgr 的
@@ -162,7 +145,6 @@ func (p *Plugin) reHandOutAllPluginSkills() {
 }
 
 // scheduleStartupSkillRescan 延迟重扫：等 skillmgr 的订阅就绪。
-//
 // 延时常量 intentionally 小；
 // 即便错过，loadOne 幂等 —— 下次安装或重启仍会补上，只是本次会话里晚一点。
 func (p *Plugin) scheduleStartupSkillRescan() {

@@ -1,7 +1,6 @@
 package mainagent
 
 // contextstats.go —— 主 agent 把自己上下文的**只读统计面**挂给基座。
-//
 // ★ 基座不持有上下文实现（§6.2 #1）：它只在状态面/诊断里读条数与水位。
 //   这里把读取闭包接上（`agent.AgentConfig.ContextStats`）。
 

@@ -1,7 +1,5 @@
 // Package security 是 security 模块：**安全防火墙**（Secret Firewall + 边界闸门）。
-//
 // ## 它是什么
-//
 // 所以本模块不是"某项能力"，而是**数据面边界**：
 //
 //	Core ──出向审查──▶ 外部（device / plugin / channel）
@@ -9,16 +7,13 @@
 //
 // 落地形态是**显式代理**（用户确认的说法只是方便解耦）：把 KernelState 上
 // 的公共挂载点换成本模块产出的安全对象，业务模块继续认为自己直接对端交互。
-//
 // ## 依赖与分层位置
 //
 //	config → security → memory / knowledge / agent / device / pluginhost
 //
 // 只依赖 config：它需要 `core.security.enabled` 与 `ks.DataDir`。
 // ★ 刻意**不依赖 agent**：agent 之后要用 `ks.Security`，反之成环。
-//
 // ## 与 Group 0 的关系（重要）
-//
 // ⇒ 本模块把密钥与 Store 的装配放进 Init，但**同时**提供`Prepare()` 供 Group 0 在 ToConfig 之前调用（幂等）。
 package security
 
@@ -97,7 +92,6 @@ func (Module) Init(ks *kstate.State) error {
 	// 后者只盖住了 s.Events() 那**一条**路径，而插件还有 s.Publish /
 	// s.Subscribe / s.EventBus() 三条能拿裸总线的路。不装在这里，
 	// “安全监控”就只对合规者生效。
-	//
 	// ★ rt 为 nil 或未 enable 时**仍然装**：enable=false 关掉的是凭据替换，
 	// “插件不许发 raw_input”这类授权与密钥无关（见 EventPolicy 头注释）。
 	// 不装就等于默认放行全部事件，方向错误。
@@ -135,15 +129,12 @@ func (Module) Init(ks *kstate.State) error {
 func init() { kernelmod.Register(Module{}) }
 
 // Prepare 装配安全运行时（**幂等**）。
-//
 // 可在 Group 0（`cfgReg.ToConfig()` 之前）先调一次，也可以由模块 Init 调。
 // 第二次调用直接返回已装好的实例 —— 因为 `InitGlobal` 会重读并重建变量库，
 // 而那会在 ToConfig 已经解出密文之后把 Store 换掉，徒增风险。
-//
 // 返回的 Runtime 里带着 Store 与 Gate（边界闸门）。
 func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error) {
 	// 幂等：Group 0 与模块 Init 都会调它，但只能装一次。
-	//
 	// 现在幂等状态是**装配器的私有状态**：它只保证 Prepare 只跑一次，
 	// 产物交给内核挂到 ks.Security，其它模块一律从 ks 取。
 	if rt := preparedRuntime(); rt != nil {
@@ -162,7 +153,6 @@ func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error
 	}
 
 	// ★ 先收敛敏感文件权限，再读密钥。
-	//
 	// 顺序有意为之：内嵌主密钥把密钥放进了 0755 的二进制里，而 config.db
 	// 出厂是 0644 ——「能读二进制就能解密数据库」。收紧到 0600/0750 是本机
 	// 缓解手段，必须在服务开始读写之前生效。失败不致命（权限问题不该让服务
@@ -225,11 +215,9 @@ func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error
 	setPreparedRuntime(rt)
 
 	// ★ 全局策略基线。
-	//
 	// 它必须在这里装（而不是等模块 Init）：`Prepare` 可能在 Group 0 被
 	// 提前调一次，而工具可能在那之后任意时刻被执行 —— 策略若晚一步生效，
 	// 就存在一个“工具已在跑、但黑名单还没上”的窗口。
-	//
 	// 注：配置里全空/全 false 时得到零值 Policy（不限制），
 	// 与加配置前的行为逐字一致。
 	ApplyPolicyFromConfig(rt, cfgReg)
@@ -240,7 +228,6 @@ func Prepare(dataDir string, cfgReg *config.ConfigRegistry) (*sec.Runtime, error
 }
 
 // secReadyEvent 构造"安全防火墙已装配"事件。
-//
 // 为什么带 enabled 与 variables：状态面要能回答"审查是否真的在生效"，
 // 而"配置开了但装配失败"与"配置显式关闭"是两件不同的事。
 func secReadyEvent(rt *sec.Runtime) *events.Event {

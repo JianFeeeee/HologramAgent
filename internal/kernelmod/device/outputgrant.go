@@ -1,19 +1,14 @@
 package device
 
 // outputgrant.go —— **输出通道授权表**。
-//
 // # 为什么在 device
-//
 // 输出授权回答的是"这个 agentID 能向哪些通道发东西"——而"有哪些通道"
 // 本来就是 device 的事实（IOManager 的设备表 + 通道登记表都由它持有）。
 // 授权表放在别处，就等于让"有哪些通道"和"允许用哪些通道"分居两个模块，
 // 每次判定都要跨模块取两份数据再对齐。
-//
 // # 空值语义
-//
 //	根实例（isChild=false）未声明  ⇒ 完整授权（它是未分配通道的兜底持有者）
 //	子实例（isChild=true）未声明   ⇒ **无授权**（没划就是没有）
-//
 // 旧语义"空 = 完整授权"对子实例是危险的默认值：新建子类型忘了声明，不会报错，而是拿到全部通道。
 
 import (
@@ -22,7 +17,6 @@ import (
 )
 
 // outputGrantTable 是"agentID → 被授权通道"的表。
-//
 // 零值可用（map 懒初始化）；读写都加锁 —— 授权在创建子时写、
 // 在每次渲染/执行时读，两者并发。
 type outputGrantTable struct {
@@ -40,7 +34,6 @@ func newOutputGrantTable() *outputGrantTable {
 }
 
 // declare 登记某 agent 的授权通道（幂等覆盖）。
-//
 // channels 为 nil/空：**仍然记录一条**（空集合 = 该子无授权），
 // 与"从未声明过"不同 —— 后者连 isChild 都不知道。
 func (t *outputGrantTable) declare(agentID string, channels []string, isChild bool) {
@@ -68,7 +61,6 @@ func (t *outputGrantTable) release(agentID string) {
 }
 
 // allowed 报告某 agent 能否用某通道（**事实查询，不是最终判定**）。
-//
 // 语义：
 //
 //	已声明 + 命中白名单       ⇒ true

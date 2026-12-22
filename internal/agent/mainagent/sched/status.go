@@ -1,7 +1,6 @@
 package sched
 
 // status.go —— 调度器状态面的**本地** DTO 转换。
-//
 // ★ 只有这一个函数是本包需要的（`resident` 有自己的那份）。
 
 import (

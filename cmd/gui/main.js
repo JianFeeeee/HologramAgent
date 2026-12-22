@@ -214,14 +214,6 @@ function loadConnections() {
         .readFileSync(CONNECTIONS_FILE, "utf-8")
         .replace(/^\uFEFF/, "");
       // ★ 空/纯空白 = 「还没有配置」，不是「配置损坏」。
-      //
-      // 原实现在这里直接 JSON.parse，空文件会抛错并掉进下面的 catch，
-      // 而 catch 会**把文件改写成空配置**。也就是说：只要读到一次空/半截
-      // 内容（写入竞争、上次异常退出的残留、另一实例正在改写），
-      // 用户的真实连接列表就被永久覆盖成空 —— 且没有二次确认。
-      //
-      // 实测（沙箱复现原函数）：空文件 -> 返回空配置，
-      // **并把文件写成 {"connections":[],"currentId":null}**。
       if (raw.trim() === "") {
         console.log("connections.json is empty; treating as uninitialized");
         return { connections: [], currentId: null };
@@ -234,8 +226,6 @@ function loadConnections() {
     console.error("Failed to load connections:", e);
     // 配置损坏：备份后重建，避免应用一直处于"无连接"状态
     try {
-      // 带时间戳：原实现只写一个固定的 .bak，反复损坏会把上一份
-      // 真实配置覆盖掉，于是「唯一的退路」也丢了。
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const backup = CONNECTIONS_FILE + ".corrupt-" + stamp + ".bak";
       fs.copyFileSync(CONNECTIONS_FILE, backup);
@@ -276,12 +266,6 @@ function normalizeConnections(data) {
 
 function saveConnections(data) {
   // ★ 原子写：先写同目录临时文件，再 rename 覆盖。
-  //
-  // 为什么必须：原实现直接 writeFileSync 截断重写，落地过程中存在
-  // 「已截断、内容未写完」的窗口。若此刻另一个实例（或本实例另一次
-  // loadConnections）读到那份半截内容，JSON.parse 抛错就走损坏分支 ——
-  // 于是「一次并发读」变成「配置被清空」。rename 在同一文件系统内
-  // 是原子的：读者只会看到改写前或改写后的完整文件。
   const tmp = CONNECTIONS_FILE + ".tmp-" + process.pid;
   try {
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
@@ -302,13 +286,6 @@ function findHomed() {
 }
 
 // ★ 探测服务端候选地址。
-//
-// 旧实现硬编码 http://localhost:8080/，在「服务端跑在 WSL/另一台机器」
-// 的常见部署下必然探不通，进而误判服务未启动、去拉起 GUI 旁边并不存在的
-// homed.exe，最后打印 "homed failed to start within timeout"。
-// 实测证据：localhost:8080 返回 000，而 connections.json 里配置的
-// 192.168.2.60:8080 返回 302 —— 服务一直好好地在那儿。
-//
 // 现在按「已配置的连接 → localhost」顺序探，命中任一即视为在线。
 function serverProbeTargets() {
   const targets = [];
@@ -411,16 +388,13 @@ function stopHomed() {
 }
 
 // createWindow 创建主窗口。
-//
 // ★ show=false = **静默启动**：窗口照常创建（渲染进程随之启动，SSE、
 // 设备桥、聊天全部可用），只是不显示。
-//
 // 为什么不是「不创建窗口」：不创建 ⇒ 渲染进程不启动 ⇒ app.js 整个不执行
 // ⇒ SSE 通道与设备桥轮询全废，GUI 退化成纯托盘图标；而且
 // showMainWindow() 只做 show()、不会创建窗口，app.on("activate") 又只在
 // macOS 触发 —— Windows 上托盘菜单点「显示主界面」将**毫无反应**，
 // 进程变成无法唤起的僵尸。
-//
 // 为什么不用 show:false 再 show()：那会先显示一帧再隐藏，肉眼可见闪一下。
 // 这里用 ready-to-show + 条件 show，避免闪烁。
 function createWindow(show = true) {
@@ -444,10 +418,9 @@ function createWindow(show = true) {
   });
 
   // 静默时不显示；非静默时在首帧就绪后显示，避免白屏闪现。
-  //
-  // ★ 用 on 而不是 once（2026-10-05 修白屏）：once 只等一次，首帧之后
-  //   监听就没了。而窗口可能被系统回收后重建、或GPU 重启后重新 load，
-  //   那时都需要再show 一次 —— once 的写法让那些路径静默失败。
+  // ★ 用 on 而不是 once：once 只等一次，首帧之后
+  // 监听就没了。而窗口可能被系统回收后重建、或GPU 重启后重新 load，
+  // 那时都需要再show 一次 —— once 的写法让那些路径静默失败。
   mainWindow.on("ready-to-show", () => {
     if (!show) return;
     try {
@@ -459,19 +432,14 @@ function createWindow(show = true) {
 
   mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
 
-  // ★ renderer 崩溃自愈（2026-10-05 修「长时间挂后台后打开白屏」）。
-  //
+  // ★ renderer 崩溃自愈。
   // 现象：GUI 在后台挂很久（数小时）后，从托盘打开是**白屏**，且不会自愈。
-  //
   // 原因链：
   //   长时间后台 → Chromium 回收 renderer 的 GPU context（或渲染进程
   //   本身被判定 hung 杀掉）→ 窗口对象仍在、isVisible() 仍返回 true，
   //   但内容是空的 → showMainWindow() 的 `if (!isVisible()) show()` 被跳过
   //   → 托盘点一下，窗口出现但是白的，永远不会好。
-  //
-  // 之前全代码没有任何 render-process-gone / unresponsive 监听，所以这条
-  // 路径完全无感知。仓库历史上有过「白屏修复(惰性Tray)」提交，但那只修了
-  // **首次**显示时机，没管**长期后台后**。
+  // 之前全代码没有任何 render-process-gone / unresponsive 监听，所以这条路径完全无感知。
   mainWindow.webContents.on("render-process-gone", (e, details) => {
     console.error(
       "[window] renderer gone: " + (details && details.reason) +
@@ -975,7 +943,6 @@ let deviceReconnectAttempt = 0;
 // 拉起意图：用户主动停用后置 false，作为 scheduleDeviceReconnect 的闸。
 let deviceWanted = false;
 // 当前生效的连接配置，重连时复用（连接断开后局部变量就没了）。
-//
 // 缓存而非每次读 gui-prefs：重连是定时器里的异步路径，重读偏好会引入
 // 「读到半写文件」与「用户刚改完就按新值连」两种意外；且重连必须用
 // **当初启动时那份**配置，否则退避语义就乱了。
@@ -1050,7 +1017,6 @@ function playDeviceAudio(audioBuf, mime, reqId) {
     if (platform === "linux") {
       if (porcp.spawnSync("which", ["aplay"]).status === 0) {
         cmd = "aplay";
-        // 支持用户选择的输出设备（默认 default）
         args = au.device && au.device !== "default" ? ["-D", au.device, tmp] : [tmp];
       } else if (porcp.spawnSync("which", ["paplay"]).status === 0) {
         cmd = "paplay";
@@ -1282,27 +1248,15 @@ function connectDeviceWS(url, token, onMsg) {
 }
 
 // ============ 设备桥心跳 + 断线重连 ============
-//
-// ★ 这里修的是 2026-10-05 实测到的两个洞，合起来的效果是
-//   「一次失联，终身失联」：
-//
 // 1. **不发 ping**。waiter 侧有 pingLoop（internal/devicebridge/client/
 //    bridge.go，每 30s 一个 0x9 帧），GUI 侧全文件一次 ping 都没发过。
 //    而 remotedevice 服务端**没有设备侧读超时**（registry.go 里没有
 //    SetReadDeadline）—— 不发心跳就没人能发现设备已死，网关会把一台
 //    半死的设备长期显示为 online。
-//
-//    实测症状：bind 能成功（bind_ok）、设备进了 devices 表（面板可见），
-//    但几秒后 push 就报
-//        {"error":"device gui-JianF not online"}
-//    —— conns 表已被 defer 里的 markOffline 清空，而 devices 表还在。
-//    「可见但不可下发」就是这个割裂的表象。
-//
-// 2. **不重连**。原来 startDeviceBridge 只有启动/配置变更两个调用点，
-//    失败就 console.error 结束。GUI 是最容易被休眠/切网/服务端重启打断的
-//    形态（合盖一次、WiFi 抖一下、服务端重启），设备桥就再也回不来，
-//    直到用户重启 GUI 或手动改一次配置。
-//
+// {"error":"device gui-JianF not online"}
+// —— conns 表已被 defer 里的 markOffline 清空，而 devices 表还在。
+// 「可见但不可下发」就是这个割裂的表象。
+// 2. **不重连**。
 // 判据：cmd/gui/device-bridge-liveness.test.mjs（用 node:vm 抽真实函数
 // 在沙箱里跑「连接→ 断线 → 重连 → 再断线」，数真实的 ping 帧与重连次数）。
 
@@ -1313,7 +1267,6 @@ const deviceReconnectBaseMs = 2000;
 const deviceReconnectMaxMs = 60000;
 
 // 发送 WS 控制帧（客户端帧必须带掩码位，RFC6455 §5.3）。
-//
 // 通用签名而非写死 ping：控制帧有 ping(0x9)/pong(0xA)/close(0x8) 三种，
 // 写死一种就换不来另外两种。payload 为 null 表示空载荷。
 function sendDeviceControlFrame(sock, opcode, payload) {
@@ -1339,7 +1292,7 @@ function sendDeviceControlFrame(sock, opcode, payload) {
   sock.write(Buffer.concat([hdr, mask, masked]));
 }
 
-// 启动心跳（先清旧的，避免重复 interval 叠加）。
+// 启动心跳。
 function startDevicePing(sock) {
   if (devicePingTimer) clearInterval(devicePingTimer);
   devicePingTimer = setInterval(() => {
@@ -1360,7 +1313,6 @@ function stopDevicePing() {
 }
 
 // 排程一次重连。退避随失败次数线性增长并封顶。
-//
 // ★ deviceWanted 是闸：用户主动 stopDeviceBridge（或改配置）之后
 //   再排程，就会把已停用的桥偷偷拉起来。GUI 是常驻托盘程序，
 //   这个「拉起来」没人看得见，表现为「我明明关了怎么又在连」。
@@ -1493,7 +1445,6 @@ async function connectDeviceBridgeOnce(cfg) {
 }
 
 // 真实连接：建 WS、起心跳、登记到全局。
-//
 // 「连上」与「开始对它发心跳」是同一件事的两半，放一函数里，重连路径
 // 才不会漏掉心跳。
 async function doConnectDeviceBridge(cfg) {
@@ -1659,11 +1610,6 @@ function onDeviceMsg(msg) {
     }
   } else if (op === "bind_ack") {
     // ★ bind 结果必须判 ok —— 与鸿蒙端（DeviceBridge.ets:209）对齐。
-    //
-    // 原实现与 Go 客户端同病：只打一行日志、不看 ok。服务端 bind 被拒时回
-    // {"ok":false,"error":"bind rejected"} 并**关闭连接**，GUI 却既不报错也
-    // 不重连，设备静默失联 —— TCP/WS 通但从未登记进网关，命令永远下发不到。
-    //
     // 另：成功时服务端**不含 device 字段**，原日志靠 `msg.device || deviceBridgeId`
     // 兜底才显示得像成功，掩盖了「没有真的读 ok」这件事。
     const accepted = msg.ok === true;
@@ -1675,7 +1621,7 @@ function onDeviceMsg(msg) {
       console.error(
         "[device-bridge] bind rejected: " +
           deviceBridgeBindError +
-          "（设备令牌不匹配或设备未授权）",
+          " (device token mismatch or device unauthorized)",
       );
     }
     try {
@@ -2251,16 +2197,12 @@ function executeHomeagentCmd(capability, reqId) {
       const action = params.action || "click";
 
       // ★ 注入模式：sendinput（默认）/ overlay / real
-      //
-      //   sendinput  SendInput 注入到系统输入队列。等价真实硬件事件，
-      //              Chromium/Electron/游戏等自绘界面都能接收 —— 可靠。
-      //              代价：会移动用户的真实光标，故操作前先等用户停手。
-      //              参考 Pal-AI-Lab/Coopanion 的 cortico-world-cua。
-      //   overlay    PostMessage 直投窗口句柄。用户鼠标纹丝不动，但自绘
-      //              界面常忽略合成消息 ⇒ 只能操作原生 Win32 程序。
-      //   real       同上但用旧代码路径（保留以兼容）。
-      //
-      // 默认 sendinput：用户要求「可靠 + 用户正在操作则暂缓」。
+      // sendinput  SendInput 注入到系统输入队列。
+      // 等价真实硬件事件，Chromium/Electron/游戏等自绘界面都能接收 —— 可靠。
+      // 代价：会移动用户的真实光标，故操作前先等用户停手。
+      // 参考 Pal-AI-Lab/Coopanion 的 cortico-world-cua。
+      // overlay    PostMessage 直投窗口句柄。
+      // 用户鼠标纹丝不动，但自绘界面常忽略合成消息 ⇒ 只能操作原生 Win32 程序。
       let cursorMode = "sendinput";
       try {
         const _p = loadGuiPrefs();
@@ -2312,22 +2254,15 @@ function executeHomeagentCmd(capability, reqId) {
       const oy = disp ? (disp.bounds.y || 0) : 0;
 
       // ★ 坐标空间：Win32 坐标与截图一样，都是**物理像素**，不要换算。
-      //
       // 实测（Electron 主进程内，cmd/gui/probe2）：
       //   screen API (DIP)      : 1260 x 840   scaleFactor=2
       //   GetSystemMetrics      : 2520 x 1680  ← Win32 用的是物理像素
       //   SetCursorPos(1260,840) -> GetCursorPos 读回 (1260,840)
       //                            而 Electron 读回 DIP (630,420)
       //   比值 = 2.000
-      //
       // 原因是 Electron 主进程默认 per-monitor DPI-aware：这种感知下
       // Win32 坐标 API 不做虚拟化，直接就是物理像素。
-      //
-      // ⚠ 本仓曾在这一段加过 `/ scaleFactor` 换算，理由是「SetCursorPos
-      //   期望 DIP」——那个前提是错的（那是 DPI-*unaware* 进程的行为）。
-      //   加了之后反而把原本正确的点击改坏：150% 缩放屏上点 (600,400)
-      //   会被送到 (400,267)，越靠右下偏得越远。现已改回直接使用。
-      //
+      // ⚠ 本仓曾在这一段加过 `/ scaleFactor` 换算，理由是「SetCursorPos期望 DIP」——那个前提是错的（那是 DPI-*unaware* 进程的行为）。
       // 保留 physical 开关：多数截图工具给物理像素（默认），若调用方
       // 明确声明坐标已是 DIP（physical:false），再乘回 scaleFactor。
       const scale = disp && disp.scaleFactor ? disp.scaleFactor : 1;
@@ -2338,7 +2273,6 @@ function executeHomeagentCmd(capability, reqId) {
       const absY = Math.round(oy + (physical ? rawY : rawY * scale));
 
       // === 模式 sendinput：SendInput 注入 + 用户在操作则暂缓 ===
-      //
       // SendInput 会动真实光标，因此注入前先等用户停手（deferMs 上限）。
       // 等不到就跳过本次操作并明确报错 —— 宁可失败，也不打断用户。
       if (os_ === "win32" && useSendInput) {
@@ -2352,7 +2286,6 @@ function executeHomeagentCmd(capability, reqId) {
           const fail = (m) => fin(false, m);
 
           // 等待用户停手
-          //
           // 注意：executeHomeagentCmd 是**同步函数**，不能 await。
           // 故改为「同步查询 + 轮询回调」：先看用户是否在操作；若是，
           // 定时轮询到空闲或超时再继续；全程不阻塞主进程。
@@ -2464,11 +2397,7 @@ function executeHomeagentCmd(capability, reqId) {
           };
           startDefer((proceed) => { if (proceed) runAction(); });
           // ★ 必须在这里 return。
-          //
-          // runAction 里的 `return fin(...)` 只退出 runAction，不会退出
-          // executeHomeagentCmd。少了这句，执行完 sendinput 后会继续往下
-          // fall through 到旧的 real 鼠标路径 —— 同一条命令被彻底执行两遍
-          // （实测：8 条命令回了 16 个 cmd_result，且真光标被额外抢一次）。
+          // runAction 里的 `return fin(...)` 只退出 runAction，不会退出executeHomeagentCmd。
           return;
         } catch (e) {
           try { agentCursorBusySafe(dispIdx, false); } catch (e2) {}
@@ -2641,7 +2570,6 @@ function executeHomeagentCmd(capability, reqId) {
           const VK_EXTENDED = new Set([0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2e,0x5b,0x5c,0x6f,0x74]);
 
           // keybd_event 全局声明（拿得到 user32 后用）
-          //
           // ★ 类型名必须是 uint8：koffi 不认 Win32 头文件里的 `byte`，
           //   实测 `void keybd_event(byte bVk, ...)` 抛
           //   "Unknown or invalid type name 'byte'"，而 uint8 可正常解析。
@@ -2713,7 +2641,6 @@ function executeHomeagentCmd(capability, reqId) {
               sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse rightclick @ (" + absX + "," + absY + ")", ""));
               break;
             case "scroll": {
-              // 旧实现固定向上滚 120*dy，且不支持横向。
               // 现在按参数给方向/量级，并支持 dx（横向滚动）。
               doScroll();
               sendCmdResult(
@@ -2770,7 +2697,6 @@ function executeHomeagentCmd(capability, reqId) {
               sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse hover @ (" + absX + "," + absY + ")", ""));
               break;
             case "keypress": {
-              // 支持 "ctrl+c" 这类组合键；旧实现只发单键
               const err2 = tapVk(params.key || params.keys || params.text);
               if (err2) {
                 sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse keypress: " + err2));
@@ -2899,9 +2825,6 @@ function executeHomeagentCmd(capability, reqId) {
         case "keypress":
         case "hotkey":
         case "combo": {
-          // xdotool/ cliclick 的 key 参数本身就接受 "ctrl+c" 这类组合键，
-          // 但旧代码把整个字符串原样透传，模型传 "Ctrl+C"（大写/带引号）就失效。
-          // 这里做一次归一化。
           let spec = String(params.key || params.keys || params.text || "").trim();
           spec = spec
             .replace(/\+/g, " plus ")
@@ -3011,8 +2934,7 @@ function executeHomeagentCmd(capability, reqId) {
       }
     }
     case "clipboardsee": {
-      // 读取设备剪切板当前文字内容（仅文本）。隐私提示：可能含密码，仅用户明确要求时读。
-      // 协议: homeagent-clipboardsee
+      // 读取设备剪切板当前文字内容（仅文本）。
       try {
         const txt = clipboard.readText();
         const has = !!(txt && txt.length);
@@ -3100,34 +3022,24 @@ return ($wins | ConvertTo-Json -Compress)
 }
 
 // 设备命令闸：**白名单**。
-//
-// ## 为什么必须是白名单而不是黑名单（2026-11-16 实测）
-//
-// 原实现是一份 11 条子串黑名单。它在 node 里实跑的结果：
-//
+// ## 为什么必须是白名单而不是黑名单
 //	"rm    -rf   /"   → ALLOW   （多空格躲过 "rm -rf"）
 //	"rm -r -f /"      → ALLOW   （拆开写）
 //	"rm -fr /"        → ALLOW   （换序）
 //	"/bin/rm -rf /"   → blocked （反而拦对了，纯属巧合）
-//
 // 也就是说：**看似更危险的写法全被放行，只有最常见的那种被拦**。
 // 根因是它匹配**字面子串**，而命令语义由分词后的 argv 决定。
-//
 // ★ 关键前提：触发这道闸的是 **agent**（经 device_ctl_cmdrun），不是人。
 //   人会看一眼再回车，agent 不会。所以这里必须是机器闸 ——
 //   白的确定性，黑的反脆弱性。
-//
 // ## 语义
-//
 //	· 取 argv[0] 的 basename 进白名单（/bin/ls 等价于 ls）
 //	· 跳过 `VAR=value` 形式的赋值前缀（常见于 `LANG=C ls`）
 //	· 配置为空 / 全空白 ⇒ **回退默认集**，绝不「全放行」
 // ★ 刻意**只列只读命令**，不放任何写/删命令。
-//
 // 为什么：这道闸拦的是 **agent**，不是人。白名单按 argv[0] 判，
 // 它没法判断 `rm -rf /` 与 `rm /tmp/x.log` 的区别 —— 所以只要放 `rm` 进来，
-// `rm -rf /` 就直接通过（实测：这正是白名单按 argv[0] 判的必然结果）。
-//
+// `rm -rf /` 就直接通过。
 // 想删临时文件、装包、改配置这些写操作，走**专用工具**
 // （cmd_run / device_ctl 的具名能力），那里有结构化参数可校验。
 const defaultGuiCmdAllowlist = [
@@ -3142,7 +3054,6 @@ const defaultGuiCmdAllowlist = [
 let guiCmdAllowed = null;
 
 // buildGuiCmdMatcher 构造一个「命令是否被允许」的判定函数。
-//
 // list 为空 / null / 全空白 ⇒ 回退默认集（绝不因为配置缺失而放行一切）。
 function buildGuiCmdMatcher(list) {
   let allow = list;
@@ -3540,16 +3451,12 @@ function destroyTray() {
 
 app.whenReady().then(async () => {
   installAuthRule();
-  // 清理历史遗留的重复开机自启项（产物改名会累积指向同一 exe 的旧项）。
-  // 不依赖用户去设置里手动开关：否则旧项会一直留着、开机启动两次。
   try {
     cleanupStaleLoginItems();
   } catch (e) {}
   const running = await isServerRunning();
   if (running) {
     // 已探测到可用端点：服务端在别处正常运行（远程/WSL/另一台机器）。
-    // 这类部署下 GUI 不该、也拉不起 homed —— 此前仍会去 startHomed()
-    // 再等 8s 超时，刷出误导性的 "homed failed to start within timeout"。
     console.log("server reachable, skip homed autostart");
   } else if (!findHomed()) {
     // 没有本地 homed 可执行文件 ⇒ 本机根本不具备托管服务端的能力，
@@ -3591,13 +3498,7 @@ app.whenReady().then(async () => {
   }
 
   // ★ 静默启动：prefs.silentStart 为真时不显示主窗口，驻留托盘。
-  //
-  // 此前这个开关是**死的**：设置页有它、gui-prefs.json 存了它、文案写着
-  // 「启动时不显示主窗口，驻留托盘后台运行」，但主进程从来没读过它 ——
-  // whenReady 无条件 createWindow()，于是必然弹窗。
-  //
   // 实测（本机，prefs.silentStart=true）：窗口标题 HologramAgent 照样出现。
-  //
   // 与 applyAutoLaunch 里的 openAsHidden 是两回事：那个是告诉 OS「开机自启
   // 时如何启动」（仅 Windows/macOS 生效），这里是本进程自己决定要不要显示，
   // 对手动启动同样生效。
@@ -3664,11 +3565,9 @@ app.on("child-process-gone", (e, details) => {
   }
 });
 // ============ 系统通知（Electron 原生）============
-//
 // 之前**完全没有**这个能力：主进程没引入 Notification、preload 没暴露接口、
 // 渲染层只有页面内的 toast（用户不盯着窗口就看不到）。
 // 这套是补齐：渲染层判断"该不该通知"，主进程负责弹系统通知。
-//
 // 为什么点击要回传会话：点了通知却不知道该看哪句话，等于没通知。
 // 点击时通过 webContents 回到渲染进程，由它切到 chat 视图并滚到该条。
 let notifSeq = 0;
@@ -3731,8 +3630,6 @@ ipcMain.handle("device:identity", () =>
 );
 const GUI_PREFS_FILE = path.join(app.getPath("userData"), "gui-prefs.json");
 
-
-
 function loadGuiPrefs() {
   // 解析与归一化抽在 renderer/prefs-parse.js（纯函数，判据直接调它）。
   // 这里只负责读文件；BOM 去除 / 缺省值合并都在那边。
@@ -3758,9 +3655,6 @@ function saveGuiPrefs(p) {
 //   electron.app.HologramAgent     = "E:\program\homeagent\...\homeagent-gui.exe"
 //   electron.app.homeagent-gui =  E:\program\homeagent\...\homeagent-gui.exe
 // 两条指向同一 exe，所以表面看是两个自启动，实际是同一份的重复。
-//
-// 修法：每次写入前，删掉所有指向当前 exe 的 electron.app.* 旧项，
-// 只保留当前名字对应的那一条。
 function cleanupStaleLoginItems() {
   if (process.platform !== "win32") return 0;
   let removed = 0;
@@ -3874,10 +3768,6 @@ ipcMain.handle("device-bridge:get", () => {
     gateway: db.gateway || "",
     tokenSet: !!(db.token || ""),
     // 设备接入面（/device/online 等）走服务端 requireToken，只认 X-API-Key。
-    // 渲染进程要用同一份令牌去拉设备列表，而此前只给了 tokenSet（布尔），
-    // 于是渲染侧永远拿不到明文 ⇒ 设备页恒 401（显示为空列表）。
-    // 明文本来就存在本机 gui-prefs.json，不新增任何密钥存储面；
-    // 且只经 contextBridge 送到渲染进程，不落日志、不进 URL。
     token: db.token || "",
     connected: !!deviceBridge,
     deviceId: deviceBridgeId,

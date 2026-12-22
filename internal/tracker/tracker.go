@@ -158,7 +158,6 @@ func (t *Tracker) capture() *FSState {
 }
 
 // ErrOverlayNoPrivilege 表示**权限不足**导致 overlay 挂不上（不是不支持）。
-//
 // 用途：上层据此给出可执行说明（降权运行 vs 提权运行），而不是一律说
 // "no overlayfs support?" —— 那会让排查方向完全错。
 var ErrOverlayNoPrivilege = errors.New("overlayfs requires mount privilege")
@@ -170,11 +169,9 @@ func (t *Tracker) mountOverlay() error {
 	data := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", t.lowerDir, t.upperDir, workDir)
 
 	// ★ 直接走 mount(2)，**不要** exec `/bin/mount`。
-	//
 	// 原因：util-linux 的 mount 在 euid != 0 时会**提前**拒绝
 	// （"must be superuser to use mount"），即使进程持有 CAP_SYS_ADMIN
 	// 环境能力。而内核的判定是 ns_capable(CAP_SYS_ADMIN) —— 环境能力足够。
-	//
 	// 现场：服务降权到 hologramagent 后，overlay 一直挂不上（exit status 32），
 	// 而 systemd 已给 AmbientCapabilities=CAP_SYS_ADMIN。
 	// 换成 syscall.Mount 后同一能力集即可生效。
@@ -423,7 +420,6 @@ func (t *Tracker) Stats() map[string]interface{} {
 var _ sdk.TrackerAPI = (*Tracker)(nil)
 
 // PreActionView / PostActionView 是**窄视图**：只给出"这次动作改了哪几个文件"。
-//
 // 用途：消费方（agent 等）只经 kernelapi.Tracker 调它，不必 import 本包。
 // 完整变更记录（Type/Size/Hash/Content）留在实现侧 —— 那是回滚用的。
 func (t *Tracker) PreActionView(action string) *model.TrackedChange {

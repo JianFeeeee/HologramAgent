@@ -41,7 +41,6 @@ type MCPContent struct {
 }
 
 // MCPCallResult 是 tools/call 的响应体。
-//
 // ★ isError 字段必须声明。
 type MCPCallResult struct {
 	Content []MCPContent `json:"content"`
@@ -123,7 +122,6 @@ func (s *Server) CallTool(name string, args map[string]interface{}) (string, err
 }
 
 // classifyCallResult 把 tools/call 的响应判成（文本, error）。
-//
 // 抽成独立函数是为了让判定标准能**直接拿真实回包驱动它**，而不必起一个
 // 真的 MCP 子进程（第三方二进制 + 真实凭证，环境依赖太重）。
 // 生产路径与判定标准走的是同一份逻辑。
@@ -149,7 +147,6 @@ func classifyCallResult(serverName, toolName string, resp *rpcResponse) (string,
 		}
 	}
 	// ★ isError=true ⇒ 这是**失败**，必须以 error 形态上抛。
-	//
 	//   不能只把文本原样返回：那样模型收到的是一段「看起来像结果的说明」，
 	//   无从知道工具失败了。
 	//   也不能丢弃错误文本 —— 那正是服务端给的**唯一**诊断线索。

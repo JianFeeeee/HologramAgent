@@ -2,15 +2,12 @@
 
 // Package qwen3vlgen implements the generation.Provider SPI on the same
 // Qwen3-VL weights this package already uses for embeddings.
-//
 // 一份权重，两种模式
 // 向量（高频，检索时）：TokenEmbedding.onnx + Transformer.onnx（末 token 池化）
 // 生成（低频，蒸馏时）：TokenEmbedding.onnx + SequenceWithHead.onnx（tied head）
-//
 // 两者共享 TokenEmbedding 段与全部 28 层 Transformer 的权重语义；生成侧
 // 多出来的那张图只是「不池化 + 接 tied head」。embed_config.json 的
 // `generation` 段声明了这个能力，Open 时据此判断模型目录是否可用作生成。
-//
 // tied lm_head：零新增权重
 // Qwen3-VL 的 tie_word_embeddings=True，输出层就是 embed_tokens 转置
 // 。embed_tokens 已在
@@ -187,7 +184,6 @@ func (g *Generator) Generate(ctx context.Context, req generation.Request) (gener
 }
 
 // forward 跑一次前向，返回 argmax token id。
-//
 // 全量前向：没有 KV cache，每步重算全序列。蒸馏输出短（N≈200），
 // 这个代价是可接受的 —— 见包注释。
 func (g *Generator) forward(ids []int) (int, error) {

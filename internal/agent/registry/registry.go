@@ -1,5 +1,4 @@
 // Package registry 是**子 agent 类型的注册表 + 管理调用分发**（内核侧）。
-//
 // ## 归属划分（本包的存在理由）
 //
 //	内核（本包）    类型注册表 · 通用动作（list/create/destroy/restart/send）
@@ -10,9 +9,7 @@
 //
 // 所以「创建」不在主 agent 里：主 agent 只发一个 `action=create` 的请求，
 // 内核按 type 查 Descriptor、调它的 Construct、登记实例、绑定上行通路。
-//
 // ## 为什么 Descriptor 里带函数值（方案 B）
-//
 // 内置插件与内核**同地址空间**（线程化运行），所以注册事件可以携带真正的
 // Go 函数值；跨进程插件（lua/proc）拿不到这条路径 —— 它们本来也没有资格
 // 注册 agent 类型（见 security 的 EventPolicy：只有内置插件能发注册事件）。
@@ -35,24 +32,20 @@ type Meta struct {
 	// Description 是一句话说明（进 admin_child 的 type 枚举说明）。
 	Description string
 	// NeedsInputCh 声明该类型**必须**划入至少一个 inputch 才能创建。
-	//
 	// 为什么由类型声明而不是内核硬编码：rt 必须成对（inputch+outputch），
 	// 驻留子至少要一个 inputch，工作式子两个都不要 —— 这是类型语义。
 	NeedsInputCh bool
 	// NeedsOutputCh 声明该类型**必须**成对给出 outputch（rt 的成对契约）。
 	NeedsOutputCh bool
 	// MayOffload 声明该类型**可以**为转投拉起新实例。
-	//
 	// 只给主 agent（文档 §8.2）：让子再去拉孙子会形成无界增殖。
 	MayOffload bool
 	// AgentCap 是本类型**能承接的通道能力位**（能力面，文档 §8.1.1）。
-	//
 	// ★ 它是**数据声明**，不是行为：内核与基座只做位掩码比较，
 	//   不认识任何一个具体能力名（`rt` 只是 io 包里的一个位）。
 	//   加第三种能力（音频 / 图像 / 结构化）时，本字段与基座代码都不用改。
 	AgentCap io.OutputCapability
 	// DenyTools 是本类型**固有的禁用**工具（支持尾部 `*` 前缀通配）。
-	//
 	// ★ 与父的六档授权是两个来源：这是"这个类型天生不许用什么"
 	//   （如 worker 禁 output_send__* / admin_child / plgreload），
 	//   父的授权是"这个实例被授予什么"。device 创建实例时合并，类型
@@ -61,7 +54,6 @@ type Meta struct {
 }
 
 // Action 是**类型独有**的管理动作声明（生成工具 schema 与 _help 用）。
-//
 // ★ 通用动作（list/create/destroy/restart/send）**不在这里声明**：
 //
 //	它们由内核统一实现，任何类型都可用。类型只声明它自己额外能做的事。
@@ -80,37 +72,27 @@ type Descriptor struct {
 	Actions []Action
 
 	// Construct 装配**本类型**的一个实例。
-	//
 	// ⚠️ **不要直接调它** —— 用 `Instantiate(d, host, arg)`：后者在它之后统一跑 `Initialize` 并负责回滚。
-	//
 	// ★ 为什么私有：装配有两个阶段——"把实例造出来"与"把它的运行时服务装进去"。
-	//
 	//	主 agent    在 `New()` 里自己调 `Runtime.Initialize`
 	//	resident    在自己的 Construct 里 `registry.Lookup(kind)` 再调 `.Initialize`
 	//	rtchild     同上
 	//	worker      根本不调（没有 Initialize 字段）
 	//	插件类型    由内核 `kernelmod/agenttype` 调
-	//
 	// 于是"所有 agent 对内核一致"只在 construct 这一层成立，Initialize
 	// 这一层完全不统一 —— 类型为了让自己能工作，必须知道"注册表怎么查"，
 	// 这是倒挂。收成一个入口之后，两阶段都由 registry 保证。
-	//
 	// 参数 host 是内核侧的实例管理器（分配 id、查重、登记、绑定上行通路
 	// 都在它那）；arg 是调用方给的参数。返回给模型看的结果文本。
-	//
 	// ★ 内核不在这里替类型做事：它只负责"按 type 找到这个函数并调用"。
 	Construct func(host Host, arg map[string]interface{}) (string, error)
 
 	// Initialize 装配**本类型实例**的运行时服务（基座不替任何类型决定它需要什么）。
-	//
 	// ## 为什么签名是 any 而不是具体 agent 类型
-	//
 	// registry 是纯注册表，**不 import agent 包**（那会让注册表变成基座的一部分）。
 	// 所以实例以 `any` 传入，由**类型模块自己断言**回它的载体类型 ——
 	// 与基座的 `impl any` 同一纪律：契约边界上不出现具体实现类型。
-	//
 	// ## 为什么它与 Construct 分开
-	//
 	// Construct 回答"怎么把一个实例装配出来"（父的决定 + 通道划拨 + 登记），
 	// Initialize 回答"这个实例跑起来需要哪些服务"。两者失败点不同、时机不同：
 	// Construct 失败 ⇒ 实例没建起来；Initialize 失败 ⇒ 实例建起来了但跑不了，
@@ -122,7 +104,6 @@ type Descriptor struct {
 	Admin func(host Host, action string, arg map[string]interface{}) (string, error)
 
 	// Help 返回本类型的 `_help` 正文（技术性细节收敛在这里与 skill）。
-	//
 	// ★ 内核不承载类型的语义文档：与 outputch 的 `_help` 同一纪律。
 	Help func(host Host) string
 }
@@ -137,7 +118,6 @@ type ChildBrief struct {
 }
 
 // Host 是**内核侧实例管理器**向类型暴露的最小面。
-//
 // ★ 类型拿到的是这个接口，不是"父 agent" —— 因为创建/销毁/登记都属于
 //
 //	实例管理，不属于某个 agent。父 agent 只是调用方。
@@ -157,7 +137,6 @@ type Host interface {
 	// DataDir 是宿主的工作目录（类型的 Construct 需要它派生 temp 路径等）。
 	DataDir() string
 	// WorkDirOf 返回某个实例的**工作数据目录**（内核派生，类型只消费）。
-	//
 	// ★ 类型**不许**自己拼 `<data>/residents/<id>/graph.db` 这类路径：
 	//   目录是内核统一的资源分配（一条记录 = 一个实例 = 一个目录），
 	//   改布局只改内核一处，加类型不必再发明一套目录规则。
@@ -165,11 +144,8 @@ type Host interface {
 }
 
 // OutputGrantHost 是"把授权事实交给 device"的窄接口（由宿主实现）。
-//
 // ★ 为什么在 registry 收口：五个 agent 类型（main/resident/rtchild/
-//
 // safemode/worker）全经 Instantiate 创建，arg 里都带 `allowed_outputs`。
-//
 // registry 不 import device（会倒挂）⇒ 只认这个窄接口；宿主（InstanceManager）
 // 实现它并转给 device。
 type OutputGrantHost interface {
@@ -179,9 +155,7 @@ type OutputGrantHost interface {
 }
 
 // ToolGrantHost 是"把工具/插件六档授权交给内核"的窄接口（由宿主实现）。
-//
 // ★ 与 OutputGrantHost 同一收口点：六档也不再由类型抄 AgentConfig，
-//
 // 而是 registry.Instantiate 一处解析后交给宿主 → plghost.SetGrant（唯一事实源）+ security 判定面。
 type ToolGrantHost interface {
 	DeclareToolGrant(agentID, typeName string, g GrantArg, typeDeny []string)
@@ -216,7 +190,6 @@ func Register(d Descriptor) error {
 }
 
 // Unregister 撤销一个类型。
-//
 // ★ 撤销仍有存活实例的类型会被**拒绝**（返回错误并列出 id）：
 //
 //	实例的 Admin/Dispose 都在该 Descriptor 里，撤掉后它们立刻变成悬空调用。
@@ -247,7 +220,6 @@ func Unregister(typeName string, alive []string) error {
 //	② Initialize  把它的运行时服务装进去（失败必须回滚，否则留下僵尸）
 //
 // ★ 为什么必须由 registry 保证顺序（而不是各类型自己调）：Initialize 失败时实例已经建好（可能已 children.Add、已 Assign inputch），回滚的责任在**谁造的**。
-//
 // ★ 主 agent 不是特例：它也走这里（`Construct` 里交回根实例，Initialize
 // 照常对它跑）。「所有 agent 对内核一致」于是真正落在代码上。
 func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, func(), error) {
@@ -269,7 +241,6 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 	}
 
 	// ★ 授权转交：五个类型都不参与搬运。
-	//
 	// ★★ 必须在 **construct 之后**、用**实例的真 id**：`arg["id"]` 对某些类型是**任务 id** 而不是实例 id —— worker 的实例id 由它自己分配（`child_N`），与 arg 里的任务 id 不同。
 	if id := instanceAgentID(instance); id != "" {
 		grant := ParseGrantArg(arg)
@@ -291,11 +262,9 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 		return "", nil, fmt.Errorf("registry: 类型 %q 的 Initialize 失败（实例已回滚）: %w", d.Type, err)
 	}
 	// ★ 这里**只做装配，不做启动**。
-	//
 	// `Start` 需要一个前置：**面已挂好**（IO / 阶段管道 / 安全闸）。
 	// 面由装配点在实例建好后挂（`MountSurface`），所以启动必须排在它之后，
 	// 不能塞进 Instantiate —— 否则运行期一起来就撞 nil IO。
-	//
 	// 启动由内核在**面挂完之后**调（`StartInstance`）；本函数返回的实例
 	// 由调用方决定何时起（装配点/实例管理器各在自己的时机调）。
 	return out, func() { /* 已成功，无回滚动作 */ }, nil
@@ -313,7 +282,6 @@ func instanceAgentID(instance any) string {
 }
 
 // StartInstance 由**内核**在"面已挂好"之后调用（docs §10）。
-//
 // 顺序不可换：`Instantiate`（construct + Initialize）→ 装配点挂面
 // （`MountSurface` 等）→ 本函数。把 Start 塞进 Instantiate 会让 IO/
 // StageHost 还是 nil 时运行期就起来了。
@@ -324,14 +292,12 @@ func StartInstance(instance any) {
 }
 
 // Starter 是"能起自己运行期"的实例（*agent.Agent 满足它）。
-//
 // ★ 注册表不 import agent 包，所以经这个窄接口调用。
 type Starter interface {
 	Start()
 }
 
 // NewlyCreated 由宿主实现：返回**刚刚由 construct 造出来的**实例（any）。
-//
 // ★ 为什么是独立接口而不是塞进 Host：只有需要两阶段装配的宿主才实现它
 //
 //	（实例管理器有"刚造那个"的概念；判定标准里的假宿主没有）。
@@ -421,7 +387,6 @@ var genericActions = []Action{
 func GenericActions() []Action { return genericActions }
 
 // Dispatch 执行一次管理调用。
-//
 // 通用动作在这里实现；类型独有动作转发给 Descriptor.Admin。
 // 未知动作**响亮报错**并列出可用动作（不静默降级）。
 func Dispatch(host Host, typeName, action string, arg map[string]interface{}) (string, error) {
@@ -516,15 +481,11 @@ func Dispatch(host Host, typeName, action string, arg map[string]interface{}) (s
 }
 
 // restartChild 是**软重启**。
-//
 // 语义：销毁该实例（不带残余转回，因为它可能已经跑飞）→ 用**同类型同参数**
 // 重建。参数由 Host 保存（创建时记录），所以调用方只需要给 id。
 // restartChild 完成一次**软重启**（停掉某实例并用它的创建参数重建）。
-//
 // ★ 整个动作委托给宿主的 `RecreateChild`，**不在本包拆成“先销毁再重建”**
-//
 // 于是**软重启永远不可能成功**，而报错指向“没有快照”，看起来像记录没写。
-//
 // 重启是一个原子语义（“换上新的同参实例”），快照的取用归宿主：
 // 它才知道自己的销毁链会清理什么。
 func restartChild(host Host, d Descriptor, id string) (string, error) {
@@ -539,7 +500,6 @@ func restartChild(host Host, d Descriptor, id string) (string, error) {
 }
 
 // RestartHost 是支持**软重启**的实例管理器（可选能力）。
-//
 // ★ 为什么拆成可选接口：不是所有宿主都能保存"创建参数"。做不到时
 //
 //	`restart` 必须**响亮失败**，而不是假装成功（那会让用户以为跑飞的

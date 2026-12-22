@@ -1,24 +1,17 @@
 // Package model 是内核**共享值类型**的叶子包（纯数据，零业务依赖）。
-//
 // ## 为什么它必须单独存在
-//
 // 目标架构要求 `internal/kernelapi` 只依赖 stdlib + 纯类型。而接口方法集
 // 必然收发记忆/文档/知识的值类型（`Triple`、`MemoryBlock`、`ColdDoc`…）。
 // 若这些 DTO 仍声明在 `internal/memory` / `internal/memory/coldcontext` /
 // `internal/knowledge`，接口包就必须 import **实现包** —— 那正是本次要消灭的
 // 形态（「解耦的目的是让其他模块在不 import 实现的前提下通过 import 接口
 // 进行调用」）。
-//
 // 所以：**DTO 声明搬到这里**（唯一声明点），实现包反过来 import 它，
 // 并通过类型别名（`type Triple = model.Triple`）保持既有调用点不变。
-//
 // ## 命名
-//
 // 包名 `model`（导入路径 `internal/kernelapi/model`）：它是内核接口层的
 // 共享模型，不是某个模块的私产。
-//
 // ## 边界（违反即破坏解耦）
-//
 // - 本包**只能** import 零依赖的叶子包（`internal/tfidf` 的 `Vector` 是`map[string]float64`，它自己不 import 任何 internal 包 —— 用它而不是另造一份，是为了让 `ColdDoc.Vector` 的类型与实现侧逐字一致）。
 // - 本包**只放数据**：不许有业务逻辑。
 // （`SituationFeature.Key/Weight`、`ColdDoc.HasEvents`、
@@ -53,7 +46,6 @@ type MemoryBlock struct {
 	// Text 是文本块（Modality=text）的负载。
 	Text string `json:"text,omitempty"`
 	// Data 是媒体块（Modality=image/video/audio）的负载：内容的原始字节。
-	//
 	// 落盘形态随所在层而定：L0/L1 的块内联在 JSON 里（Data 序列化为 base64），
 	// L3 的块落 SQLite 的 BLOB 列。无论哪层，字节都不脱离块单独存在。
 	Data        []byte    `json:"data,omitempty"`
@@ -66,7 +58,6 @@ type MemoryBlock struct {
 	Source      string    `json:"source,omitempty"`
 	Tool        string    `json:"tool,omitempty"`
 	// Scene 是这个块所属的场景键（可空）。
-	//
 	// 块是记忆流水线里最细的「子项目」：一段转写、一张图的描述、一份附件。
 	// 场景要贯穿到流水线底，就得从块开始——否则「QQ 那场对话里发过来的那张图」
 	// 在场面重现时永远拿不回来。块进 L3 时按 Scene 挂 scene_refs(kind='block')，
@@ -77,27 +68,20 @@ type MemoryBlock struct {
 	SemanticType string `json:"semantic_type,omitempty"`
 
 	// ─────────── 段页式身份───────────
-	//
 	// ## 为什么需要这三个字段
-	//
 	// 所以最小单位不是单块，而是**页**。
-	//
 	//	段 Frame = 一次完整任务（一个 FrameTS）
 	//	  └─ 页 Page = 一次完整往返
 	//	       ├─ llm_round  : llm_input  ──→ llm_output
 	//	       └─ tool_round : tool_call  ──配对(CallID)──→ tool_result
-	//
 	// ## 为什么不跨帧
-	//
 	// 同一 FrameTS 的块不管走到哪层，**整批待在同一层**。原因不是洁癖：
 	// 帧是最小可渲染单元，拆开就会出现"有 call 没 result"的破帧。
 	// （无自动守护，靠 review）。
-	//
 	// ★ 旧数据（FrameTS 为零值）视为"独立帧"，各自成帧、不参与配对校验。
 	//   这是迁移的兼容路径：不能因为它们没有帧号就拒绝写入或丢弃。
 	FrameTS time.Time `json:"frame_ts,omitempty"`
 	// PageSeq 是帧内的**页序号**（从 1 开始，连续不减）。
-	//
 	// 与 FrameTS 一起构成页的身份：`(FrameTS, PageSeq)`。
 	// 同一页内的块（request/response，或 call/result）靠它归组。
 	PageSeq int `json:"page_seq,omitempty"`
@@ -107,7 +91,6 @@ type MemoryBlock struct {
 	BlockRole BlockRole `json:"block_role,omitempty"`
 	// CallID 是 tool_round 的**配对键**：tool_call 块与它的 tool_result 块
 	// 必须同 CallID。llm_round 的页此字段为空。
-	//
 	// ★ 为什么不靠 (FrameTS, PageSeq) 配对：并行工具调用时，
 	//   一页里有 N 个 call（assistant 一次声明多个），它们共用 PageSeq
 	//   但各自配对不同的 result —— 必须有 CallID 才分得清。
@@ -116,11 +99,9 @@ type MemoryBlock struct {
 	Inactive bool `json:"inactive,omitempty"`
 
 	// LastRecalledAt 是最近一次被召回的时间（P6 回收判定）。
-	//
 	// ★ 为什么用「被召回」而不是「被创建」判死活：
 	//   判断一块记忆有没有用，看它有没有被想起来，不是什么时候写进来的。
 	//   旧块若一直命中查询，它是活的 —— 不能因为"老"就回收。
-	//
 	// 零值 = 从未被召回（回收候选）；非零 = 至少用过一次（按时间窗判定）。
 	// 两者刻意分开：从不被召回 与 很久没被召回 是不同的病。
 	LastRecalledAt time.Time `json:"last_recalled_at,omitempty"`
@@ -139,7 +120,6 @@ type MemoryBlockEdge struct {
 	CreatedAt  time.Time `json:"created_at"`
 
 	// ★ 以下是「边作为独立单位」需要的属性列。
-	//
 	// 结构边（contains 等）不填这些；关系边填。
 	// 旧 relations 表有同名列 —— 块化后属性挂在**边**上，
 	// 而不是挂在一张独立的 relations 表上（那才是「边不是独立单位」的根源）。
@@ -165,7 +145,6 @@ type BlockRecallQuery struct {
 	// MinScore 低于此分数的候选被丢弃（0 表示不设下限）。
 	MinScore float64
 	// Modality 非空时只召回该模态的块（空 = 不限）。
-	//
 	// ★ 为何需要它：CAS 时代视觉路查 `FROM media`（只含媒体），结构上不可能被文本块挤掉。
 	// 所以“取全局 top-K 再过滤掉文本块”是错的取法：过滤发生在截断之后。
 	// 必须在 SQL 层就限定模态，让 top-K 在目标模态内部竞争。
@@ -186,7 +165,6 @@ type Entity struct {
 	// MatchRank 是**实词关键词**上的最佳命中层级（0=完全相等, 1=前缀, 2=包含）。
 	MatchRank int `json:"match_rank,omitempty"`
 	// Seq 是该实体最新一次被写入时的**句子 id**（sentences.id，自增单调）。
-	//
 	// ★ 为什么实体时间排序需要它：entities.updated_at 来自SQLite CURRENT_TIMESTAMP，只到**秒**，而一批记忆常在同一秒内批量写入。
 	Seq          int64     `json:"seq,omitempty"`
 	ID           int64     `json:"id"`
@@ -197,15 +175,12 @@ type Entity struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 
 	// blockKey 是对应的**块 ID**。
-	//
 	// ★ 为什么 ID 不能直接用块 ID：Entity.ID 是 int64（JSON 与 SDK 契约），
 	//   而块 ID 是内容派生的字符串（blk_ent_<hash>）—— 放不进去。
 	//   所以 ID 退化为「本次召回内的序号」，块 ID 走这个新字段。
-	//
 	// ★ 为什么需要它：召回内部要用块 ID 做 map 键（跨关键词去重、
 	//   深度扩展的前沿集合），而出口排序 sortRecallEntities 按
 	//   Entity.ID 建索引 —— 两者需要一次映射。
-	//
 	// ★ 不导出到 JSON（omitempty + json:"-"）：它是内部索引键，
 	//   不是对外契约的一部分 —— 对外应该是 block_id 而不是这个临时序号。
 	BlockKey string `json:"-"`
@@ -216,7 +191,6 @@ type Relation struct {
 	SourceID int64 `json:"source_id"`
 	TargetID int64 `json:"target_id"`
 	// ★★ 块体系的端点 ID
-	//
 	// 旧 SourceID/TargetID 是 relations 表的行号，退场后无效。
 	// 块体系里端点是 memory_blocks.id（字符串，内容派生的稳定 ID）。
 	SourceBlockID string    `json:"source_block_id,omitempty"`
@@ -235,7 +209,6 @@ type Relation struct {
 	// SentenceBlockID 是原句块的 ID（blk_src_<hash>），供场景引用与去重。
 	SentenceBlockID string `json:"sentence_block_id,omitempty"`
 	// SourceVec / TargetVec / SentenceVec 是端点块与原句块的**稠密向量**。
-	//
 	// 不落 JSON / 不入库：它们只用于本次比较，块向量本身仍在 memory_blocks 里。
 	SourceVec   []float64 `json:"-"`
 	TargetVec   []float64 `json:"-"`
@@ -260,7 +233,6 @@ type Triple struct {
 	Scene string `json:"scene,omitempty"`
 	// Scenes 是同一批多场景挂载（可空）：主动**声明**的场景（如 chan:qq）
 	// 与被动**涌现**出来的场景（如 auto:chan:qq+peer_group:1027）可以同时挂。
-	//
 	// 为什么要两条都挂：声明路是"我知道这是哪个场面"，稳定、可读、可兜底；涌现路是"这轮看起来像哪个场面"，细粒度、不需要任何人声明。
 	Scenes []string `json:"scenes,omitempty"`
 }
@@ -322,12 +294,10 @@ type ColdDoc struct {
 	ArchiveLastError string `json:"archive_last_error,omitempty"`
 
 	// Blocks 是本文档持有的**全部**块（事件里的文本块 + 媒体块去重后的并集）。
-	//
 	// ★ 为什么还留一个扁平列表而不是只看 Events：
 	//   · 向量检索／跨模态融合要能不遍历事件就拿到所有块；
 	//   · L2→L3 蒸馏按块迁移；
 	//   · 存量文档（无 Events）只有这一个字段有块。
-	//
 	// ★ 它是**视图**，不是事实源：块的真实归属在 Events[i].Blocks 里。
 	//   两者由 ContextToColdContext 同一处产出，不得分别修改。
 	Blocks []MemoryBlock `json:"blocks,omitempty"`
@@ -345,12 +315,10 @@ type ColdEvent struct {
 
 	// NoMemory 继承自 L1 的 ContextEvent.NoMemory（声明源：插件注入的
 	// payload.no_memory 或 ChannelDef.NoMemory）。
-	//
 	// ★ 为什么必须一路带到 L2：
 	// 声明说的是「不参与记忆计算」，而 **L3 蒸馏（coldDocToTriples）会
 	// 拿 L2 的原文重新跑一遍三元组抽取**。若声明在 L2 边界断了，
 	// 同一段内容就在第一次蒸馏被挡、第二次蒸馏被放行 —— 声明等于失效。
-	//
 	// 生产后果：`context_archived` 文档以终端日志/ADB 截图回执为正文，
 	// NLP 抽出「、」「（」「，」当主语，被 validEntityName 全数拒掉 ⇒
 	// 块数不涨 ⇒ 文档被永久扣在 L2，每小时重试一次，连跑 3 天 2950 次。
@@ -359,7 +327,6 @@ type ColdEvent struct {
 	ToolCalls []ToolCallItem `json:"tool_calls,omitempty"`
 
 	// Blocks 是本事件持有的块，**正文就在里面**。
-	//
 	// 顺序约定（复原时按此顺序回填 ContextEvent）：
 	//   Input 文本块 → Response 文本块 → 媒体块…
 	// 由 docBlocksForEntry 保证；回填由 blocksToInOut 对称解读。
@@ -368,7 +335,6 @@ type ColdEvent struct {
 
 type ColdHit struct {
 	// Doc 是命中的冷上下文条目。
-	//
 	// 字段名保持 Doc：它是**字段**不是类型，改名会波及所有 h.Doc 调用点，
 	// 而与"类型叫什么"无关。
 	Doc   *ColdDoc
@@ -407,7 +373,6 @@ type ContextEntry struct {
 }
 
 // TextEvent 是文本记忆（internal/memory/text）的一条原始 I/O 记录。
-//
 // ★ 名字带前缀：本包同时承载事件总线口径的 Event，两个值类型不能同名。
 type TextEvent struct {
 	Timestamp int64    `json:"ts"`
@@ -419,11 +384,9 @@ type TextEvent struct {
 }
 
 // PromptSection 是插件声明的一段系统提示词（渲染期只读）。
-//
 // ★ 名字带前缀：本包已有一个 Section（若将来有别的段类型，同名会撞）。
 type PromptSection struct {
 	// Section 是**全局唯一**的段名，约定 `<插件名>.<名字>`（如 "skillmgr.skills"）。
-	//
 	// ★ 强制前缀约定（与 security 的 Profile.Name 同型）：拼错能被立刻发现，
 	// 且插件之间不可能互相覆盖。
 	Section string
@@ -438,20 +401,16 @@ type PromptSection struct {
 	Content string
 
 	// Volatile 表示内容会频繁变化（如技能索引随 skill 增删变化）。
-	//
 	// 仅用于诊断输出（状态面能看到哪些段每轮都在变），不参与渲染决策。
 	// 存在的理由：技能索引是本类声明里唯一"随时可能变"的段，
 	// 出问题时需要能一眼区分"这段是静态说明"还是"这段每轮重算"。
 	Volatile bool
 
 	// SourcePlugins 是**本段内容涉及哪些来源插件**（§7.2）。
-	//
 	// # 为什么需要它
-	//
 	// 一段正文可能混着多个插件的条目（skillmgr 的索引就是）。内核**不解析**
 	// 正文格式（那会让插件的内容格式变成内核契约），所以它只能按"段属于哪些
 	// 来源"来裁：段级剔除必须等价于条目级剔除。
-	//
 	// 空 = 无来源（内核/用户声明的段）⇒ **恒渲染**，不受实例插件表影响。
 	SourcePlugins []string
 }
@@ -483,14 +442,12 @@ type TreeIndex struct {
 
 type ImportOptions struct {
 	// Dir 是源目录，**必须是绝对路径**。
-	//
 	// 为什么强制绝对：agent 调工具时 cwd 不受控（内核 daemon 的 cwd 是
 	// 工作目录，不是 agent 心智模型里的那个"项目目录"）。相对路径会
 	// 静默导到错误的地方，而用户以为导的是他指定的目录。
 	Dir string
 
 	// Category 是**前缀叠加**在源目录结构之上的分类路径。
-	//
 	// 选"叠加"而非"替换"：替换会丢掉源目录本身的层级信息
 	//（导入 ~/docs/go/x.md 配 category=tech 得到 tech/x，
 	//  而"go" 这一层正是这份资料最有价值的组织信息）。
@@ -541,14 +498,12 @@ type FusedHit struct {
 	VectorHit float64 // 向量路分数（0 = 未命中）
 	SymbolHit float64 // 符号路分数（0 = 未命中）
 	// ExactHit 表示「查询里的精确数字串/版本串命中了本块」。
-	//
 	// ★ 这是**布尔信号**不是强度信号：它的价值在于「存在与否」。
 	ExactHit bool
 	Why      []string // 可读的归因，给调试与模型解释用
 }
 
 // Vectorizer 是文本向量化能力（稀疏词向量，TF-IDF/倒排检索用）。
-//
 // 与 MultimodalEmbedder 刻意区分：后者是稠密共享空间，用于媒体块的余弦召回。
 // MultimodalEmbedder 是稠密多模态编码器接口（内嵌 ONNX 或外部 HTTP 服务均可）。
 type MultimodalEmbedder interface {
@@ -618,7 +573,6 @@ type Publisher struct {
 func (p Publisher) IsKernel() bool { return p.Name == "" }
 
 // Dispatcher 是投递驱动者的契约（声明点在值模型里，实现包做别名）。
-//
 // 「投给谁」由总线给出（handlers 已按通配/类型两轮合并），
 // 「什么时候投、按什么顺序投」由驱动者决定。授权与脱敏不在这里 ——
 // 它们在发布时刻已完成（见 events.Bus.publishAs 的注释）。
@@ -627,7 +581,6 @@ type Dispatcher interface {
 }
 
 // Handler 是事件订阅处理器（声明点与事件值类型同处，供接口层命名契约）。
-//
 // ★ 用**具名类型**而不是裸 func：接口方法集要能被叶子包逐字声明，
 // 而调用方写匿名函数时仍可直接传入（同一底层类型 ⇒ 可赋值）。
 type Handler func(*Event)
@@ -659,7 +612,6 @@ type Decision struct {
 }
 
 // FindingKind 是内容审查命中的类别。
-//
 // ★ 取值定义在本包，实现包（internal/security）以常量转发，既有写法不变。
 type FindingKind string
 
@@ -747,7 +699,6 @@ type Knowledge struct {
 }
 
 // SecretPattern 是一条凭据识别规则（由实现侧提供，消费方只传不造）。
-//
 // ★ 刻意只暴露"名字 + 是否可能命中"两个只读面：模式的真正匹配逻辑
 // （正则 + 前缀预筛）留在实现包里，消费方不需要知道它怎么实现。
 type SecretPattern struct {
@@ -763,14 +714,11 @@ type AgentRecord struct {
 	ParentID string                 `json:"parent_id,omitempty"`
 	Arg      map[string]interface{} `json:"arg,omitempty"`
 	// WorkDir 是本 agent 的**工作数据目录**（内核派生并管理，类型只消费）。
-	//
 	// ## 为什么它是记录的一部分，而不是类型自己拼
-	//
 	// 目录是内核统一的资源分配：一条记录 = 一个实例 = 一个目录。
 	// 由记录持有 ⇒ ① 落盘后重启能算回同一个位置；② 改布局只需改内核一处；
 	// ③ 类型永远不写 `filepath.Join(dataDir, "residents", id, ...)` 这种
 	// 硬编码（那会让"加一种类型"变成"再拼一套目录规则"）。
-	//
 	// 空表示未分配（根 agent 或未落盘的临时实例）。
 	WorkDir string `json:"work_dir,omitempty"`
 	// Lifecycle 是运行态（running / contextfull / stopped）。

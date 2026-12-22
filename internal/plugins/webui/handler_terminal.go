@@ -7,12 +7,10 @@ import (
 )
 
 // 终端面：终端会话列表与命令历史接口。
-//
 // 职责边界：终端状态归 agentcli，内核**不**再维护终端语义
 // 。WebUI 在
 // NewHandler 里订阅事件总线（EventTerminalOutput + EventToolCall）攒自己的视图，
 // CLI 用同一份 internal/pluginview 实现，两个插件的解析口径一致。
-//
 // 为什么不塞进 KernelStatus：那是全量快照，前端每 3 秒轮询 /kernel，
 // 把每终端最多 64KB 的输出缓冲背进去会让轮询成本爆炸。
 

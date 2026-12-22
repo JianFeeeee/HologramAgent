@@ -62,7 +62,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	p.filesDir = abs
 
 	// ★ L0 写前留档已**收归内核**。
-	//
 	// 本插件不再持有留档目录、也不再调内核函数：它在注册工具时声明
 	// `PathArgs: []string{"path"}`，内核据此在**执行前**做沙箱判定与留档
 	// （见 security.ArchiveBeforeWrite 与 agent/core/toolcall.go 的执行前闸）。

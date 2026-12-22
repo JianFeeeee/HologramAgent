@@ -1,5 +1,4 @@
 // homed-depgraph 产出内核模块的**启动依赖图制品**（设计 §2.5）。
-//
 // 本工具就是那个"编译期生成器"：
 //
 //	① import 模块登记表（internal/kernelmod/all ⇒ 各模块 init 自注册）
@@ -7,7 +6,6 @@
 //	③ 把【模块 + 边 + 层号】编成 depsgraph.bin，并输出 digest
 //
 // 运行期内核**读**这份图即可（不再自己算顺序）。
-//
 // ## 用法
 //
 //	homed-depgraph -out <homed 目录>/depgraph.bin   # 产出制品
@@ -15,7 +13,6 @@
 //	homed-depgraph -digest                          # 只输出 digest（供 -ldflags 注入）
 //
 // ## ★ 拒绝产出空图 / 无解图
-//
 // 空图会让内核认为"没有依赖" ⇒ 按一个**错误的计划**启动 —— 比报错危险得多。
 // 依赖图无解（缺依赖/环/重名）时也拒绝产出：那是结构性错误，
 // 应在编译期就报出来，而不是留给运行期。
@@ -44,7 +41,7 @@ func main() {
 	flag.Parse()
 
 	if d := kernelmod.Duplicates(); len(d) > 0 {
-		fmt.Fprintf(os.Stderr, "homed-depgraph: 模块名重复注册: %v\n", d)
+		fmt.Fprintf(os.Stderr, "homed-depgraph: duplicate module registration: %v\n", d)
 		os.Exit(1)
 	}
 	mods := kernelmod.Registered()
@@ -55,7 +52,7 @@ func main() {
 	{
 		orphan, perr := checkSDKFacilities("third_party/hologramagentsdk", mods)
 		if perr != nil {
-			fmt.Fprintf(os.Stderr, "homed-depgraph: SDK facility 校验失败: %v\n", perr)
+			fmt.Fprintf(os.Stderr, "homed-depgraph: SDK facility check failed: %v\n", perr)
 			os.Exit(3)
 		}
 		if len(orphan) > 0 {
@@ -70,7 +67,7 @@ func main() {
 		for _, m := range mods {
 			miss, perr := provideReport(m)
 			if perr != nil {
-				fmt.Fprintf(os.Stderr, "homed-depgraph: 查账 %q 失败: %v\n", m.Name(), perr)
+				fmt.Fprintf(os.Stderr, "homed-depgraph: facility check for %q failed: %v\n", m.Name(), perr)
 				os.Exit(3)
 			}
 			for _, f := range miss {
@@ -97,7 +94,7 @@ func main() {
 	// ★ 编译期就算出分层 —— 这是"顺序由编译期决定"的落点。
 	plan, err := kernelboot.Build(mods)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "homed-depgraph: ★ 依赖图无解，拒绝产出制品:\n%v\n", err)
+		fmt.Fprintf(os.Stderr, "homed-depgraph: ★ dependency graph has no solution, refusing to produce artifact:\n%v\n", err)
 		os.Exit(1)
 	}
 
@@ -115,7 +112,7 @@ func main() {
 	if path == "" {
 		exe, err := os.Executable()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "homed-depgraph: 无法确定输出目录: %v\n", err)
+			fmt.Fprintf(os.Stderr, "homed-depgraph: cannot determine output directory: %v\n", err)
 			os.Exit(1)
 		}
 		path = filepath.Join(filepath.Dir(exe), kernelboot.GraphFileName)
@@ -124,11 +121,11 @@ func main() {
 	//（自校验也能拦住截断，但原子替换能避免"那一刻读到坏图"的噪音）。
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "homed-depgraph: 写 %s: %v\n", tmp, err)
+		fmt.Fprintf(os.Stderr, "homed-depgraph: write %s: %v\n", tmp, err)
 		os.Exit(1)
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		fmt.Fprintf(os.Stderr, "homed-depgraph: 替换 %s: %v\n", path, err)
+		fmt.Fprintf(os.Stderr, "homed-depgraph: replace %s: %v\n", path, err)
 		os.Exit(1)
 	}
 	fmt.Printf("已产出启动依赖图: %s（%d 个模块，%d 层）\n", path, len(edges), len(plan.Layers))
@@ -159,7 +156,6 @@ func planToEdges(plan *kernelboot.Plan) []kernelboot.GraphEdge {
 }
 
 // renderPlan 把分层计划渲染成**给人看**的文本（供 -print）。
-//
 // 格式刻意稳定：它会进 PR / 运维记录，因此同一份声明必须渲染出逐字相同的结果。
 func renderPlan(plan *kernelboot.Plan) string {
 	var b strings.Builder

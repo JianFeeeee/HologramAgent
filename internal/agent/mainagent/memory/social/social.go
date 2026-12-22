@@ -42,12 +42,10 @@ func (s *SocialStore) GetPerson(name string) (*PersonProfile, error) {
 
 	// 查找指定 person 的 ID
 	// ★ 按**名字**匹配，不按 ID
-	//
 	//   而「张三的特质」这个语义本来就与 ID 无关，只关乎名字。
 	//   ★ 用 ID 匹配还有个隐患：同一个人可能有两个块
 	//   （历史数据里 blk_ent_a 与 blk_ent_b 文本相同），
 	//   按 ID 只认其中一个，另一个的特质就丢了。
-	//
 	// 先确认人在召回结果里 —— 找不到就报错，不静默返回空档案。
 	found := false
 	for _, e := range result.Entities {
@@ -272,18 +270,13 @@ func (s *SocialStore) ListPersons() ([]string, error) {
 	}
 
 	// ★★★ 改从**图结构**推断人物
-	//
 	// ★ 而「谁是人物」在社交图里本来就是**结构可判定的**：
-	//
 	//	人物 = 社交关系（非 trait 关系）的任一端点
 	//	     ∪ trait 关系的**源**（特质挂在主体上，trait:性格→开朗）
-	//
 	// 这不是权宜之计 —— 它比 type 更可靠：type 是写的时候声明的（调用方可能不声明、可能声明错），而结构是数据本身的性质。
-	//
 	// ★ 保留一个回退：若图里一条边都没有（纯空库），
 	//   返回空列表而不是全部 —— 那才是「没有人物」。
 	// ★ 改走 RecentRelations
-	//
 	// 即为了 30 条关系白付了 3266 个块的向量反序列化。而本函数只看
 	// result.Relations。改成只取关系（同一 WHERE/ORDER/LIMIT，4ms）。
 	rels, err := s.db.RecentRelations(30)

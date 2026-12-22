@@ -1,35 +1,25 @@
 package kstate
 
 // state.go —— 内核的**统一挂载点**：纯共享数据 + 能力挂载表。
-//
 // 后果：本包必须 import 十九个实现包 ⇒ 它不再是叶子，任何"想被挂上来"的
 // 模块都不能反向 import 它；而消费方读字段就等于**编译期依赖实现**。
 // 那正是"层层嵌合"的根。
-//
 // ## 现在的形态
-//
 //	真·共享数据（内核自己的，非模块产物）：
 //	    Cfg / CfgReg / DataDir / AgentWorkDir / CLISocket / HTTPAddr
 //	    Ctx / Stop / BootMode / Closers / Quiescers
 //	能力挂载点（**不持有类型**）：
 //	    deps map[string]any
 //	    Provide(name, impl) / Require(name)
-//
 // 「谁 Provides 什么名字」的知识只出现在两处，且都是纯字符串：
-//
 //	internal/kernelapi/kernelapi.go   （设施名常量 + 能力的**接口**定义）
 //	internal/kernelboot 的依赖图 + 各 kernelmod/*/mod.go 的 Init
-//
 // 消费方用法（编译期只依赖接口包与挂载点）：
-//
 //	impl, ok := ks.Require(kernelapi.FacSecurity)
 //	gate, _ := impl.(kernelapi.SecurityGate)
-//
 // ## 并发
-//
 // 真·共享数据字段**不加锁**：同层模块并行 Init 时各自只写自己那一个字段
 // （字段互不相同 ⇒ 无竞争），读方直接读 + 判 nil。
-//
 // deps 表必须加锁：它是全部模块共同读写的**同一张表**，装配期写入与运行期
 // 读取必然跨 goroutine（且同层模块并行 Provide）。Closers/Quiescers 同理
 
@@ -94,7 +84,6 @@ func New() *State {
 }
 
 // Provide 把一个能力挂到指定设施名下（模块在 Init 里调用，只做这一件事）。
-//
 // ★ 同名重复 Provide 会**响亮报错**（本函数无返回值，因此写日志 + 保留首个）：
 // 两个模块声称提供同一设施名意味着装配计划有错（Provides 冲突），
 // 静默覆盖会让"到底谁在提供"变成不可判定。
@@ -117,7 +106,6 @@ func (s *State) Provide(name string, impl any) {
 }
 
 // Require 取指定设施名上的能力实现。
-//
 // ★ 返回 (nil, false) 而不是 panic：热路径上的调用点散布各处，
 // "未装配"必须能零成本跳过（单元测试、独立工具如 memgc）。
 // 但**消费方必须显式判 ok 并响亮报错**（见 kernelapi 的文档约定）；
@@ -139,7 +127,6 @@ func (s *State) Has(name string) bool {
 }
 
 // FacilityNames 返回已装配的设施名快照（按名排序由调用方决定，便于断言）。
-//
 // 用途：装配自检与 healthcheck 的"内核装了什么"只读视图。
 func (s *State) FacilityNames() []string {
 	if s == nil {
@@ -155,7 +142,6 @@ func (s *State) FacilityNames() []string {
 }
 
 // AddCloser 注册一个关闭函数（模块在 Init 里调用）。
-//
 // 关闭时按**注册顺序的逆序**执行（LIFO，与 `defer` 语义一致）：
 // 先初始化的一般是底层（config → memory → llm），停机应反向拆。
 func (s *State) AddCloser(fn func()) {
@@ -169,7 +155,6 @@ func (s *State) AddCloser(fn func()) {
 }
 
 // CloseAll 逆序执行全部关闭函数。
-//
 // ★ 失败策略：**继续执行剩余关闭**（返回首个错误）。
 // 一个模块关不掉不该阻止其他模块关 —— 那会造成更多泄漏。
 // 关闭函数 panic 也被隔离（否则一个模块的问题会连带其他模块都关不掉）。

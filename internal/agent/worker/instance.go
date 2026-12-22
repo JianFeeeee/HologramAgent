@@ -1,12 +1,9 @@
 package worker
 
 // instance.go —— 造**工作式子自己的** agent 实例（与 resident 同构）。
-//
 // ## 与 resident 的差别
-//
 //	resident  长期驻留：有自己的输入队列、调度器、轻量图记忆、上下文落盘
 //	worker    一次性：跑完就退役，不接通道，不要图记忆，不要上下文落盘
-//
 // 所以这里的 `AgentConfig` 明显更薄 —— 但**实例是独立的**：
 // 它有自己的 ctx、自己的 ID、自己的 ParentID，走自己的 `RunToolBatch`
 // （安全闸按**它自己**的身份判，不是父的）。
@@ -29,7 +26,6 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int) (*workerEn
 	}
 
 	// ★ 子自己的 io：独立输入入口 + **共享通道登记表** + 父视图回退。
-	//
 	// 为什么仍要给 io（worker 不接通道）：`output_send__*` 都要经它；
 	// 而"不接通道"的意思是**不划 inputch**，不是没有 io。
 	// ★ 只作队列：worker 不接通道，可见性经它自己的设备面。

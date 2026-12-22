@@ -16,10 +16,8 @@ type ToolAPI interface {
 	// GetAllTools returns all tools exposed by IO devices/channels.
 	GetAllTools() []ToolDef
 	// CanUse 报告「执行该工具是否被授权」。
-	//
 	// 语义与内核那道闸**必须一致**（两处判定分岔本身就是漏洞；无自动守护，靠 review
 	// 钉住这一点），否则两条路径判定不同同样是漏洞。
-	//
 	// 零值实现返回 true：未实现者行为不变（存量插件与测试替身不受影响）。
 	CanUse(toolName string, args map[string]interface{}) bool
 	// ToolDefByName 按名字查任一来源（StageHost 插件工具 / IO 设备工具 /
@@ -33,19 +31,16 @@ type ToolAPI interface {
 }
 
 // 内核内置工具的注册面（方案 B）
-//
 // 背景：`memory_*` / `knowledge_*` / `doc_*` / `person_*` 这 20+ 个工具是
 // **内核内置**的，在 core.executeToolCallInner 里按**前缀分派**，
 // 从不进 StageHost / IOManager ⇒ 插件经 ToolAPI 既查不到也调不了。
 // 真机实跑实证：seq_run 报「工具 knowledge_list 不存在或未注册」，
 // 而同一轮模型直接调 knowledge_list 是成功的。
-//
 // 为什么用**晚绑定注入**而不是让 toolImpl 直接依赖 core：
 // toolImpl 在 internal/sdk，而内置工具的执行依赖 core 的 *Agent
 // （它持有 memory/knowledge/store 等状态，且这些状态**逐 agent 不同**
 // —— 驻留子是轻量内核，memory 为 nil）。sdk 不能依赖 core（方向反了），
 // 且 ToolAPI 是**全局单例**，无法天然携带 per-agent 状态。
-//
 // 注入方（core/bootstrap）负责提供两个函数；未注入时行为与今天完全一致
 // （内置工具在 ToolAPI 上不可见），故存量插件与测试替身不受影响。
 
@@ -60,16 +55,13 @@ type BuiltinToolDef struct {
 	// Serial 声明此工具必须串行，优先于 ParallelSafe。
 	Serial bool
 	// Timeout 声明本工具单次执行允许的最长时间（如 "3m"）。
-	//
 	// 与 ToolDef.Timeout 同义（对外插件 / 内置插件两条路都要能声明）。
 	// 留空 = 内核默认 60s。
 	Timeout string
 	// NoMemory 声明本工具的**输出**不参与记忆计算（向量化/关键词/蒸馏），
 	// 但原文仍留在上下文的 ToolResults 里可读。
-	//
 	// 与 ToolDef.NoMemory 同义（对外插件经 proc 桥、内置工具经这里，
 	// 两条路必须能声明同一件事 —— 否则内置工具的输出无法抑制）。
-	//
 	// The coldcontext_query result includes recalled event text, so it must be marked no-memory.
 	//   那些正文**已经在记忆体系里**（来自 L2/L3），若工具的返回文本再
 	//   参与一次向量化与蒸馏，就等于把同一内容重新注入记忆 ——
@@ -106,7 +98,6 @@ type BuiltinProvider interface {
 var builtinProv BuiltinProvider
 
 // SetBuiltinProvider 注入内核内置工具的查询/执行面。
-//
 // 传 nil 表示撤销注入（测试隔离用）。注入后，内置工具对插件可见可调。
 func SetBuiltinProvider(p BuiltinProvider) { builtinProv = p }
 

@@ -1,50 +1,36 @@
 package proc
 
 // Exchange Arena：**内核独占管理**的跨进程共享内存块分配器（§13.2 重设计）。
-//
 // ── 所有权模型（架构约束）────────────────────────────────────────────
-//
 //	共享内存由内核全权管理。插件需要使用共享内存时，通过 syscall 风格的
 //	RPC 向内核申请，内核返回偏移与大小；使用完毕后插件再通知内核回收。
-//
 //	因此分配器只存在于**内核进程内**，用一把普通 sync.Mutex 保护即可：
 //	不需要任何跨进程原子操作，也不存在"共享游标被两个进程各自更新"这一
 //	类竞态——这正是前几版（bump 游标 / CAS 位图跨进程分配）失败的根本原因。
-//
 //	共享内存是**内部实现**，不对插件开发者暴露：插件的公开 API 仍是
 //	普通字符串/Map（见 SDK 的 IOInjector / ToolHandler）。模板运行时在
 //	传输层完成全部搬运，开发者无感。
-//
 // ── 为什么是变长块而不是定长槽 ──────────────────────────────────────
-//
 //	定长槽唯一的理由是"跨进程无法安全地做变长分配"。分配器收回内核后这个
 //	约束消失，于是可以采用真正的变长块分配（first-fit + 邻块合并）：
-//
 //	  - 内核可以按需**标定**每块大小（funccall 帧模型）而不是一律给固定槽
 //	  - 大 payload（文件内容、长工具输出）不再受 16KB 槽容量限制
 //	  - 块用尽时插件才请求扩容，而不是事先把池铺满
-//
 // ── 布局 ──────────────────────────────────────────────────────────
-//
 //	│ Arena Header 64B                             │
 //	│   magic / version / capacity / blockBase     │
 //	│ Block 0: [size | state | owner | prevSize]   │
 //	│          [data ...]                          │
 //	│ Block 1: ...                                 │
 //	│ Block N-1: ...（最后一块的 size 到 arena 末尾）│
-//
 //	块头 16B，size 含头并按 8 字节对齐，因此所有数据起点都是 8 字节对齐的。
 //	prevSize 让 Free 能 O(1) 找到前驱做向后合并（经典分离/合并做法）。
-//
 // ── 安全边界 ──────────────────────────────────────────────────────
-//
 //	插件归还/读取时提交的是 SharedRef（offset 由插件转述）。内核必须把它
 //	当成不可信输入：Free 会重新走一遍块链确认 offset 确实是一个已分配块的
 //	数据起点、owner 匹配，才改动分配器状态；否则伪造的 offset 会直接破坏
 //	块链。Read 同理。
-//
 // ── 惰性物理内存 ──────────────────────────────────────────────────
-//
 //	arena 很大（MB 级）但底层是 memfd：**未触碰的页不占物理内存**。所以
 //	把容量开大不会带来常驻内存开销，只是虚拟地址空间。
 
@@ -73,7 +59,6 @@ const (
 	arOffReserved  = 28
 
 	// 分配表项布局（32 字节，8 字节对齐 ⇒ 单次读取不撕裂）。
-	//
 	// 表项是**真实地址的唯一来源**：搬块时只改 offset/checkId，
 	// 下标（Handle）不变，因此持有者手上的 ref 永远有效。
 	tblEntrySize   = 32
@@ -114,7 +99,6 @@ const (
 )
 
 // arenaDefaultCapacity 是统一区域里预留给 arena 的字节数。
-//
 // 取 4MB：memfd 惰性分配，未触碰的页不占物理内存，所以开大无成本；
 // 但它让单个工具调用可以承载 MB 级 payload，不必再退回内联 RPC。
 const arenaDefaultCapacity = 4 * 1024 * 1024
@@ -124,10 +108,8 @@ const arenaDefaultCapacity = 4 * 1024 * 1024
 // 留着一个"看着能改、改了没效果"的开关比没有更危险。
 
 // arenaRegion 是块分配器视图。
-//
 // region 始终是**完整**统一区域 mmap：SharedRef.Offset 是相对区域起始的
 // 绝对偏移，因此读写都直接落在 region 上。
-//
 // mu 只在**内核进程内**使用——分配器完全由内核持有（见文件头所有权模型）。
 type arenaRegion struct {
 	// mu 保护分配器结构（块链、分配表）。**只在改结构时持有**，
@@ -155,7 +137,6 @@ func arenaMinSize() uint32 {
 func align8(n uint32) uint32 { return (n + 7) &^ 7 }
 
 // initArena 在统一区域的 arena 段上初始化块分配器。
-//
 // 布局（均在 arena 段内，偏移相对段起点）：
 //
 //	[0, 64)                     Arena Header
@@ -327,7 +308,6 @@ func (a *arenaRegion) nextBlock(off uint32) uint32 {
 func (a *arenaRegion) DataOffsetOf(off uint32) uint32 { return a.blockDataOff(off) }
 
 // Alloc 分配一块至少 n 字节的块，owner 写入块头。
-//
 // first-fit：从首个块开始找第一个容量足够的空闲块。分配器由内核独占，
 // 因此这里的线性扫描不需要任何跨进程同步。
 func (a *arenaRegion) Alloc(owner uint32, n int, gen uint64) (SharedRef, error) {
@@ -389,7 +369,6 @@ func (a *arenaRegion) carveLocked(off, need uint32) {
 
 // claimBlockLocked 把块标记为已用、占一个分配表项、写块头校验头，
 // 返回只含表下标的引用。调用方须持 a.mu。
-//
 // 校验头（checkId）同时写进表项和块头：查表拿到 offset 后比对两者，
 // 不一致即说明"查表与访问之间块被搬过"，调用方必须重查表。
 func (a *arenaRegion) claimBlockLocked(off uint32, n int, owner uint32) (SharedRef, error) {
@@ -460,7 +439,6 @@ func (a *arenaRegion) Put(owner uint32, payload []byte, gen uint64) (SharedRef, 
 }
 
 // findBlockByData 在块链上找到数据起点等于 dataOff 的块。
-//
 // 这是对**插件提交的不可信 offset** 的校验入口：只有真的走完块链确认
 // 该 offset 是一个块的数据起点，才允许后续改动分配器状态。
 func (a *arenaRegion) findBlockByData(dataOff uint32) (uint32, bool) {
@@ -483,7 +461,6 @@ func (a *arenaRegion) findBlockByData(dataOff uint32) (uint32, bool) {
 }
 
 // findBlockContaining 找到数据区包含 off 的块。
-//
 // 与 findBlockByData 的区别：后者要求 off 恰好是块数据起点（用于 Free），
 // 前者允许 off 落在块数据区的任意位置（用于 Read：调用帧内的结果区就
 // 位于帧块中间，而不是块起点）。
@@ -507,20 +484,15 @@ func (a *arenaRegion) findBlockContaining(off uint32) (uint32, bool) {
 }
 
 // ErrStaleRef 表示引用指向的块在"查表 → 访问"之间被迁移过。
-//
 // 调用方（SDK / 内核内部）应**释放持有的锁后重新查表**再试，
 // 而不是在锁里重试（那会把搬块的写者饿死）。
 var ErrStaleRef = errors.New("arena: 块已迁移（校验头不一致），需重新查表")
 
 // resolveRef 查分配表得到真实数据偏移，并在块锁内校验块头校验头。
-//
 // ## 为什么在锁内校验
-//
 // 校验头与块内容必须是**同一时刻**的一致快照。
 // 所以整个"校验 + 取数据"都在 a.mu 内完成。
-//
 // ## 为什么返回 error 而不是重试
-//
 // 搬块需要写锁，而这里持的是同一把锁 —— 在锁内重试只会自锁。
 // 调用方必须退锁后重新查表（见 ErrStaleRef 的说明）。
 func (a *arenaRegion) resolveRef(ref SharedRef) (uint32, uint32, error) {
@@ -559,7 +531,6 @@ func (a *arenaRegion) resolveRef(ref SharedRef) (uint32, uint32, error) {
 }
 
 // Read 按 SharedRef 读取数据。
-//
 // 校验顺序：表下标 → 表项存活 → 块内偏移 → 块锁内校验头 → 块状态。
 // 校验头不一致返回 ErrStaleRef（块被迁移），调用方须退锁后重查表。
 func (a *arenaRegion) Read(ref SharedRef, gen uint64) ([]byte, error) {
@@ -577,9 +548,7 @@ func (a *arenaRegion) Read(ref SharedRef, gen uint64) ([]byte, error) {
 }
 
 // ReadDup 读取引用指向的数据并**拷贝一份独立切片**。
-//
 // ## 为什么需要它（Compact 引入后的必需项）
-//
 // ReadDup 在锁内拷贝，调用方拿到的是自己的副本，搬块不再影响它。
 func (a *arenaRegion) ReadDup(ref SharedRef, gen uint64) ([]byte, error) {
 	if ref.IsZero() {
@@ -622,7 +591,6 @@ func (a *arenaRegion) writeRef(ref SharedRef, payload []byte, gen uint64) error 
 }
 
 // Free 归还 owner 名下的块（引用计数归零时才真正释放）。
-//
 // 校验走分配表：handle 必须存在、owner 必须匹配。伪造引用不能改动分配器状态。
 func (a *arenaRegion) Free(owner uint32, ref SharedRef) error {
 	if ref.IsZero() {
@@ -694,12 +662,10 @@ func (a *arenaRegion) coalesceLocked(off uint32) {
 }
 
 // ReclaimRefs 强制回收**指定的一批**块（不校验 owner），返回回收块数。
-//
 // 用途：取消超时的强制回收。这些块的 owner 是**插件**，而回收决策来自内核——
 // 内核在此刻是全权的（见文件头的所有权模型），所以这里刻意**不**走
 // Free 的归属校验：那条校验是防"插件伪造 ref 动别人的块"，
 // 而这里要防的是完全相反的事——插件已经不打算/已经不能归还了。
-//
 // 安全边界仍在：每个 ref 都必须真的是一个**已分配块的数据起点**
 // （findBlockByData 走完整块链），伪造/越界的 offset 一律跳过。
 func (a *arenaRegion) ReclaimRefs(refs []SharedRef) int {
@@ -755,15 +721,12 @@ func (a *arenaRegion) releaseTableEntryLocked(handle uint32) (uint32, bool) {
 }
 
 // Compact 把存活块向段首紧凑排列，消除碎片，返回搬动的块数。
-//
 // ## 为什么搬活块是安全的（本设计的全部意义）
-//
 // 现在 SharedRef 只存表下标（Handle），真实地址经分配表查询，所以：
 //
 //	搬块 → 只改表项的 offset + 换一个新 checkId ⇒ 句柄不变，引用保持有效
 //
 // ## checkId 的作用
-//
 // SDK 侧查表是**无锁只读**的（表在内核共享内存头）。若插件刚查完表、
 // 内核算好搬了块，插件拿到的就是过期的 offset。块头里的 checkId 与表项
 // 比对不一致即说明"这次查表结果已过期"，插件重查一次即可 —— 不会读错数据。
@@ -854,7 +817,6 @@ func (a *arenaRegion) compactLocked() bool {
 }
 
 // ReclaimOwner 归还 owner 名下所有块，返回回收块数。
-//
 // 用于插件进程退出：崩溃的插件无法归还自己申请的块，若不管会把 arena
 // 慢慢耗尽，最终让所有走共享内存的调用退化成内联 RPC。
 func (a *arenaRegion) ReclaimOwner(owner uint32) int {

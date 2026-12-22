@@ -13,11 +13,9 @@ import (
 )
 
 // 媒体记忆接线：把对话里出现的图片/音频变成一等记忆块。
-//
 // 媒体进入对话有两条路：用户直接发图（ContentBlock data URL）、插件注入
 // （SetToolBlocks）。两条都在这里收口成块，挂到当轮 mainctx.ContextEvent；
 // 事件被 Prune 时块随之迁移到 L2 文档（块本身不变，只换持有层）。
-//
 // 不再生成任何描述文本，也不再往正文写 media marker：图片只按自己的
 // 统一空间向量被检索，描述式索引是将就方案。
 
@@ -36,10 +34,8 @@ func blockModalityFromMIME(mime string) model.BlockModality {
 }
 
 // captureBlockMedia 把 blocks 里的 data URL 媒体变成一等记忆块，返回块列表。
-//
 // 只处理 data URL：http(s) URL 拿不到字节，而"下载它再存"会把一次对话变成
 // 一次网络请求（超时、鉴权、SSRF 全来了），不在本层解决。
-//
 // 块 ID 由内容派生（memory.MediaBlockID）：同内容 ⇒ 同 ID ⇒ 落库时
 // ON CONFLICT 天然去重（这正是内容寻址当年的好处，但现在由块 ID 直接提供，
 // 不需要一层独立的寻址存储）。
@@ -132,7 +128,6 @@ func (m *Module) BindEventMedia(evt *mainctx.ContextEvent, blocks []model.Memory
 }
 
 // blockLabel 渲染一行媒体块标签，供提示词告知"这条记忆带着哪份媒体"。
-//
 // 不含任何生成的描述文本：图片按自己的向量被检索，标签仅提供 MIME 与
 // 短块 ID，让模型知道有这份媒体、并可据此取回（块 ID 是它的唯一身份）。
 func blockLabel(b *model.MemoryBlock) string {
@@ -174,7 +169,6 @@ func parseDataURL(url string) (mime string, data []byte, ok bool) {
 }
 
 // newEventID 生成 mainctx.ContextEvent 的稳定标识。
-//
 // 沿用 document.Store 的 doc_<unixnano> 手法（同一份代码库里保持一致，
 // 也避免为此引入 uuid 依赖）。纳秒精度足够：同一 agent.Agent 的事件由
 // schedulerLoop 单 goroutine 串行 Append，不存在同纳秒两条。

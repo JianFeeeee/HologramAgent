@@ -17,7 +17,6 @@ import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-
 def _port_from_argv() -> int:
     """从 argv 取端口，缺失或非法时退回默认值。"""
     if len(sys.argv) > 1:
@@ -26,7 +25,6 @@ def _port_from_argv() -> int:
         except ValueError:
             print(f"非法端口 {sys.argv[1]!r}，退回默认值", file=sys.stderr)
     return 18099
-
 
 PORT = _port_from_argv()
 # 固定的用量数字，便于断言。第一轮用小值，第二轮用大值，
@@ -38,7 +36,6 @@ USAGE_TURN2 = {"prompt_tokens": 700, "completion_tokens": 70, "total_tokens": 77
 USAGE_PLAIN = {"prompt_tokens": 1000, "completion_tokens": 200, "total_tokens": 1200,
                "prompt_cache_hit_tokens": 768, "prompt_cache_miss_tokens": 232}
 
-
 def _usage_for(body):
     """按对话轮数决定报哪一组用量（模拟多轮工具回环）。"""
     msgs = body.get("messages") or []
@@ -46,7 +43,6 @@ def _usage_for(body):
     if body.get("_force_plain_after"):
         return USAGE_PLAIN
     return USAGE_TURN2 if has_tool else USAGE_TURN1
-
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -143,7 +139,6 @@ class H(BaseHTTPRequestHandler):
         send({**base, "choices": [], "usage": usage})
         self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()
-
 
 if __name__ == "__main__":
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

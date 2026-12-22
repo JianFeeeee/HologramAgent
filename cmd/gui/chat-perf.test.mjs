@@ -1,27 +1,13 @@
 // 聊天页重渲性能的判据 —— 在**真实 Electron 渲染进程**里跑。
-//
 // ## 要判的是什么
-//
-// 2026-09-28 用户报「聊天页面卡得让人没有用的欲望」。真机实测
-// （Xvfb + Electron + CDP）确认：`renderChat()` 单次耗时随消息数
-// **严格线性**，约 1.33ms/消息：
-//
 //   10 条 →  13.7ms      100 条 → 128ms
 //   50 条 →  61.7ms      200 条 → 259ms
 //                      400 条 → 534ms
-//
 // 而流式追加时每个 chunk 也会走这条路（即使有节流，放行时就是一次
 // 全量重渲）。⇒ 聊到几百条时，单次重渲要 **0.5 秒**，体感必然是「卡」。
-//
 // ## 为什么必须真浏览器跑
-//
 // 瓶颈在 **DOM 操作与 markdown 渲染**（innerHTML 赋值 + 布局），
 // 在 node 里跑毫无意义 —— jsdom 不会做布局，测出来的数是假的。
-//
-// ★ 我第一版在无后端连接时测，得到「0ms / 0 DOM 节点」—— 那是
-//   `buildChatLayout()` 走了「请先添加后端连接」分支、聊天区压根没建
-//   出来，**测不到**而不是「不卡」。这类假绿灯必须排除。
-//
 // 运行：node cmd/gui/chat-perf.test.mjs
 // 需要：DISPLAY 或 xvfb-run、已构建的 electron、正在运行的 GUI 实例
 //       （脚本自己会拉起，见 main()）。
@@ -71,10 +57,6 @@ async function ensureGui() {
     "setsid",
     ["xvfb-run", "-a", "--server-args=-screen 0 1280x900x24", bin, "--no-sandbox",
      `--remote-debugging-port=${PORT}`, "."],
-    // ★ detached 只脱离**进程组**，不脱离**会话**；脚本结尾 process.exit()
-    //   仍会把它带走（实测：GUI 明明 [tray] READY 起来了，判据却报
-    //   「找不到 GUI 页面」—— 因为它被自己启动的父脚本杀了）。
-    //   彻底的做法是 setsid：新建会话，父进程退出后不受影响。
     { cwd: GUI, detached: true, stdio: ["ignore", "ignore", "ignore"] },
   );
   child.unref();
@@ -129,8 +111,6 @@ async function evalInGui(expr) {
 await ensureGui();
 
 const PROBE = `(async () => {
-  // ★ 必须先有后端连接，否则 buildChatLayout() 走「请先添加」分支，
-  //   chat-msgs 压根不建 ⇒ 后面全是 0ms / 0 DOM 的假绿灯。
   const K = ${JSON.stringify(process.env.GUI_API_KEY || "probe-key")};
   state.connections = [{id:'p',name:'p',type:'webui',url:'http://127.0.0.1:8080',apiKey:K}];
   state.currentConn = state.connections[0];
@@ -223,14 +203,7 @@ if (rows && rows.error) {
 }
 
 // ── 判据：打开页面必须直接停在最新消息 ───────────────────────────
-//
 // 用户报「打开 app 和 webui，没有停在最新消息处，还要反复滑动」。
-//
-// 真机实测（200 条 / 3500 DOM 节点）：
-//   behavior:"smooth" → 立即 scrollTop=0，300ms 后只到 6894（上限 22838）
-//                       ⇒ 既慢又**没到位**
-//   scrollTop=scrollHeight → 立即 22838，一次到位
-//
 // 原因：紧邻的 innerHTML 全量重建让 smooth 动画的起点算在**旧**布局上。
 const STICK = `(async () => {
   const K = ${JSON.stringify(process.env.GUI_API_KEY || "probe-key")};
@@ -270,9 +243,7 @@ if (st && st.error) {
 }
 
 // ── 判据：增量渲染不能丢消息 ─────────────────────────────────────
-//
 // ★ 快了但丢消息就白搭 —— 这条比性能判据更重要。
-//
 // 覆盖增删改四种路径：尾部追加（发消息/工具轮）、头部前插（loadOlderChat）、
 // 中间修改（内容更新）、尾部删除（去重/截断）。
 const CORRECT = `(async () => {

@@ -90,8 +90,6 @@ struct Index {
   private screensueTimer: number = -1;
   private snapshotBuilder: CustomBuilder = (): void => { }; // 由 @Builder 传入的实际锚点
 
-  // 「状态」Tab 已删除：运行状态并入设置页（顶部摘要卡 + 二级明细页），
-  // 底部导航只保留四项，胶囊内每项更宽、点按更好命中。
   private tabs: TabItem[] = [
     { icon: $r('app.media.ic_tab_chat'), label: '聊天', pageId: 'chat' },
     { icon: $r('app.media.ic_tab_plugins'), label: '插件', pageId: 'plugins' },

@@ -1,19 +1,14 @@
 package security
 
 // kernelapi_adapter.go —— 把 security 的实现面适配成 `internal/kernelapi` 的接口。
-//
 // ## 为什么需要它
-//
 // agent 是内核模块，但它**不该 import security 实现包**：那样它就被绑死在
 // 安全模块的内部形状上（Store / Runtime / AgentScope / Round / Patterns 一堆
 // 具体类型）。用户还强调：
-//
 // ⇒ 透明层意味着消费方**看不见它**：既不该看到它是否装配，也不该看到它的
 // 内部类型。所以 agent 只经 `kernelapi.SecurityGate` 调用，由本文件把
 // 实现面转成那个接口。
-//
 // ## 这里的适配不是"多一层包装"
-//
 // 接口方法集是**按消费方实际用到**的（见 kernelapi.SecurityGate 的注释），
 // 所以适配层只有薄薄的转发。它存在的价值是让 `go list -deps ./internal/agent/agent`
 // 里**没有 internal/security**。
@@ -24,7 +19,6 @@ import (
 )
 
 // AsGate 把安全运行时暴露为 kernelapi.SecurityGate。
-//
 // ★ rt 为 nil 时返回 nil（装配期缺依赖 ⇒ 调用方响亮失败）。
 // 语义上"未启用"不是 nil：那是 Disabled Runtime（所有判定零成本透传），
 // 见 Runtime.Enabled 的注释。

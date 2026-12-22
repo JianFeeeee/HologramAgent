@@ -50,7 +50,6 @@ func (h *StageHostType) RegisterStageFor(plugin string, stage sdk.Stage, handler
 }
 
 // UnregisterPluginStages 摘除某插件注册的全部 stage handler，返回摘除数量。
-//
 // 与 `ToolRegistry.UnregisterPluginTools` 成对：卸载/重载/崩溃时两者都得做，
 // 否则插件的工具没了但 stage handler 还在，继续打向不存在的插件。
 func (h *StageHostType) UnregisterPluginStages(pluginName string) int {
@@ -80,7 +79,6 @@ func (h *StageHostType) UnregisterPluginStages(pluginName string) int {
 }
 
 // RunStageFiltered 与 RunStage 相同，但在**同一把锁内**按 allowed 筛条目。
-//
 // ★ 为什么必须在这里筛（而不是让调用方先筛一遍再调 RunStage）：
 //
 //	两次加锁之间条目可能变化（插件正在加载/卸载）⇒ 会调到一个刚被摘除的
@@ -132,7 +130,6 @@ func (h *StageHostType) PluginsAt(stage sdk.Stage) []string {
 }
 
 // RunStage 并行调用同阶段所有注册的处理函数。
-//
 // 各 handler 共享 *StageContext，通过其内置 RWMutex 安全读写：
 //   - 只读操作先调用 ctx.RLock() / defer ctx.RUnlock()
 //   - 写操作（如设置 ctx.Response）先调用 ctx.Lock() / defer ctx.Unlock()
@@ -151,7 +148,6 @@ func (h *StageHostType) RunStage(stage sdk.Stage, ctx *sdk.StageContext) {
 }
 
 // runEntries 执行已取好的条目快照（并行 + 错误收集）。
-//
 // ★ **不隔离 panic**：「内置插件永远不崩溃，崩溃就
 // 说明没有达到上线标准」。handler 在独立 goroutine 里跑，panic 会直接带崩
 // 进程 —— 这正是要的效果：崩溃本身就是最响亮的报错，而不是留一个"状态已

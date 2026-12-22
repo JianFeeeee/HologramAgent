@@ -1,23 +1,11 @@
-// 星图性能判据 —— 钉住 2026-10-13 的两轮优化。
-//
 // ## 为什么需要这一组（真实现象，不是理论）
-//
-// `cmd/gui/renderer/app.js` 与 `internal/plugins/webui/dashboard.js` 的星图
-// 代码是**两份手抄的副本**（当年 diff 为 0）。WebUI 先修了性能，GUI 因为
-// 是独立文件**完全没跟着变** ⇒ 用户换 GUI 客户端时同样的卡顿原样存在。
-//
+// `cmd/gui/renderer/app.js` 与 `internal/plugins/webui/dashboard.js` 的星图代码是**两份手抄的副本**（当年 diff 为 0）。
 // 更糟的是「照抄会抄错」：本轮把 WebUI 的空闲帧跳过抄进 GUI 时，直接抄了
 // `starmapMorphSet` —— 那是 **WebUI 独有的变量**，GUI 用的是
 // `state.starmapGrown`。结果是渲染循环**每帧 ReferenceError、星图 0 帧**
 // （实测 frame 恒为 1）。这类错误在语法检查里看不出来（JS 不校验未声明
 // 标识符），必须靠运行或静态判据抓。
-//
 // ## 判据取「结构性事实」而不是性能数字
-//
-// 跑真 Electron 量毫秒数需要后端 + 生产图数据，不适合做单测；而这几处
-// 缺陷都有确定的结构特征（全对全双层循环 / 每节点一个光晕 mesh /
-// 每边一个 Line / 无空闲跳过），源码静态可判且回归立刻红。
-//
 // 运行：node cmd/gui/starmap-perf.test.mjs
 
 import { readFileSync } from "node:fs";
@@ -40,11 +28,9 @@ function funcBody(name) {
 }
 
 // loadLayout 加载**唯一事实源** shared/starmap/layout.js 并取出三个纯函数。
-//
 // 它不是模块（没有 module.exports）：它是被 tools/starmap-sync.mjs 注入到
 // 两个客户端标记块里的源码片段，用 var 声明。所以这里用 new Function 包一层
 // 把三个函数导出 —— 等价于「渲染进程 script 标签加载后全局可用」。
-//
 // ★ 不用 require 是因为它确实不是 CJS 模块；不改成 CJS 是因为那样
 //   渲染进程（<script src>，无 require）就用不了，sync 工具也注入不了。
 function loadLayout() {
@@ -72,23 +58,12 @@ const check = (name, ok, detail) => {
 console.log("星图性能判据（GUI）：");
 
 // ── ① 力导向布局必须是「近邻施力」而不是全对全（O(n²)）──
-//
-// 旧实现 `for (it<50) { for (i) { for (j=i+1) } }`：生产库 3754 块
-// = 每轮 704 万次配对、50 轮 3.52 亿次。实测单次建图阻塞主线程 1.8–10.9 秒。
-//
-// ★ 判据改成**测行为**（2026-11-16）。
-//
-// 原先断的是「源码里有 grid / CUTOFF 这两个词」—— 那是**实现形态**：
-// 换个同样快但不用网格的实现（k-d tree / 八叉树）会假红，
-// 而它给出的理由是"源码里少了某个词"，排查的人拿到这条红会去加两个词。
-//
+// ★ 判据改成**测行为**。
 // 现在直接 require **唯一事实源** `shared/starmap/layout.js`（纯函数，
 // 零 DOM/THREE/state）。它由 `tools/starmap-sync.mjs` 注入两个客户端的
 // BEGIN/END 标记块，所以测它就等于同时测 WebUI 与 GUI 的布局数学。
-//
 // 行为判据：**规模翻倍时工作量必须近线性**。
 // 用时间比做代理：n 从 500→2000（4 倍），全对全会是 16 倍耗时。
-//
 // ★ 阈值取 7（不是 10）：实测正常实现 3.4~3.5x，把网格退化成全表遍历
 // 得到 9.8x —— 10 的阈值刚好放过它。7 把两者分开，且仍留 2 倍噪声余量
 // （CI 机器比本机慢，但比值不受绝对速度影响）。
@@ -185,14 +160,12 @@ console.log("星图性能判据（GUI）：");
 }
 
 // ── ④ 空闲帧跳过 + 星空时间驱动 ──
-//
 // ★ 这一组仍是形态断言，与 ①②（已改成对共享源的行为测）不同。
 // 原因：这几条的判定逻辑**与渲染循环、THREE 对象、全局 state 深度耦合**
 // （camKey 由相机位置 + 脉冲数 + 悬停/选中组成），要抽成纯函数得先把
 // 相机/state 都参数化 —— 那是重构渲染循环，不是抽一个函数。
 // 而 WebUI 侧的同名逻辑形态不同（dashboard.js:7856 是另一种 camKey 组成），
 // 硬合并会把两份都改坏。
-//
 // 折中：保留形态断言，但**明确它钉的是什么** —— 「这几处性能优化还在不在」，
 // 而不是「性能好不好」。后者需要真 WebGL 计时，CI 跑不了。
 {
@@ -236,12 +209,8 @@ console.log("星图性能判据（GUI）：");
 }
 
 // ── ⑤ 布局代码必须与 WebUI 同源（shared/starmap/layout.js）──
-//
-// 为何单独钉这一条：这份布局曾在 GUI 与 WebUI 各存一份手抄，两次真实事故
-// 都出自这个分叉（WebUI 换网格法 GUI 没跟上；反向抄时抄了 WebUI 独有的
-// starmapMorphSet ⇒ GUI 每帧 ReferenceError、星图 0 帧）。
-// 现在唯一事实源在 shared/starmap/layout.js，由 tools/starmap-sync.mjs
-// 写进本文件的标记块。这里校验「本文件里的块 == 共享源」。
+// 现在唯一事实源在 shared/starmap/layout.js，由 tools/starmap-sync.mjs写进本文件的标记块。
+// 这里校验「本文件里的块 == 共享源」。
 {
   const BEGIN = "// ===== BEGIN shared:starmap/layout =====";
   const END = "// ===== END shared:starmap/layout =====";
@@ -268,7 +237,6 @@ console.log("星图性能判据（GUI）：");
 }
 
 // ── ⑥ 首屏不得为隐藏的星图面板建图 ──
-//
 // GUI 默认视图是 chat，而 renderAll 在 chat 视图会调 renderChatStarmap()。
 // 无守卫时每次启动都为「看不见的」星图面板付 943ms 建图 + 433ms 纹理上传。
 {
@@ -276,11 +244,6 @@ console.log("星图性能判据（GUI）：");
   check("renderChatStarmap 存在", rcs !== null);
   if (rcs) {
     // ★★ 必须先剔除注释再判！
-    //    本判据第一版写的是 `body.includes("offsetParent")`，而**注释里
-    //    恰好写了这个词**（解释为何要加守卫），于是把真正的守卫代码删掉、
-    //    只留注释，判据仍然通过 —— 变异测试当场拆穿过这个假绿。
-    //    教训：凡「某标识符是否出现在函数体」类判据，都要先去注释，
-    //    否则注释会变成判据的挡箭牌。
     const code = rcs
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/(^|[^:])\/\/[^\n]*/g, "$1");

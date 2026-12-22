@@ -53,7 +53,6 @@ func (h *Handler) handleOpenAICompletions(w http.ResponseWriter, r *http.Request
 	defer cancel()
 
 	// ★ 流式与非流式是**两条不同的实现路径**，不能共用「先同步等完再分帧」。
-	//
 	// 真流式必须**订阅增量事件边收边转**：先写 SSE 头（把响应状态锁定为
 	// 200，之后再出错也无法改状态码），随后把 EventContentDelta 逐块转成
 	// chunk，最后用同步调用拿到的完整回复收尾（补 usage、发 finish）。
@@ -116,7 +115,6 @@ func (h *Handler) handleOpenAICompletions(w http.ResponseWriter, r *http.Request
 }
 
 // streamOpenAI 是 /v1/chat/completions 的真流式实现。
-//
 // 结构与 handleSSE 一致：订阅增量 → 收集 → 写 writer goroutine → 收尾。
 // 关键差异：SSE 端点是在「最终回复已就绪」后才开始收尾，本端点必须**边收边发**。
 func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model, userText string) {
@@ -147,7 +145,6 @@ func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model
 	// 写 goroutine：批量合并（16ms 窗口）后 flush，降 syscall 次数。
 	// 不 close(deltaCh) —— 订阅回调可能在 handler 返回后仍被总线异步触发，
 	// close 后再发会 panic（生产日志里出现过单日数千次）。
-	//
 	// ★★ 并发契约：本函数内 w 只有一个写者 = 下面这个 writer goroutine。
 	finishCh := make(chan finishItem, 1)
 	writerExit := make(chan struct{})
@@ -215,7 +212,6 @@ func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model
 
 	// sendFinish 把「终止」交给唯一写者，并等它把终止帧真正写完（含 Flush）。
 	// 此后 handler goroutine 不再碰 w 一个字节。
-	//
 	// 必须**先发再等**：writer goroutine 只在「收到 finishCh」或「done 关闭」
 	// 时退出，而 done 的关闭在 defer 里（本函数返回之后）——先等退出后发
 	// 终止就是死锁。select 的 <-done 是防御：done 已关时 writer 可能已不在，
@@ -237,7 +233,6 @@ func (h *Handler) streamOpenAI(ctx context.Context, w http.ResponseWriter, model
 
 	// ★ 增量**不再订阅事件**：
 	// 它们由输出通道 handler 经 `h.addDeltaSink` 直接投递到这里。
-	//
 	// 必须在启动注入**之前**登记，否则会漏掉开头几个分片。
 	var unsubs []func()
 	h.addDeltaSink(func(payload map[string]interface{}) {
@@ -325,7 +320,6 @@ type deltaItem struct {
 }
 
 // isResetMarked 判定增量事件是否要求重置。
-//
 // 内核在「流式失败、回退到非流式」时会发一个 content="" + reset=true 的
 // 事件（见 internal/agent/agent/process.go）。若忽略它，客户端会看到
 // 半截内容后又接上完整内容（重复且自相矛盾）。
@@ -340,11 +334,9 @@ type openAIMessage struct {
 }
 
 // handleOpenAIModels 实现 GET /v1/models。
-//
 // 为什么本端点「返回什么模型」并不重要，重要的是**结构合法**：
 // OpenAI 客户端把它当作能力探测（probe）。请求方要的不是模型清单本身，
 // 而是一个「这个端点讲 OpenAI 协议」的确认。
-//
 // 所以这里返回 HologramAgent 自身作为唯一条目：调用方无论填哪个 id 都会
 // 被路由到同一个 agent（本端点的 model 参数确实只是透传）。
 // 不谎报 GPT 之类的名字 —— 那会让用户以为能选模型，而实际不能。
@@ -368,7 +360,6 @@ func (h *Handler) handleOpenAIModels(w http.ResponseWriter, r *http.Request) {
 }
 
 // openAIModelID 返回对外暴露的模型标识。
-//
 // 与 /v1/chat/completions 接受任意 model 值保持一致：本端点不做模型选择，
 // 请求里的 model 只是回显。给一个稳定的名字，便于客户端写死在配置里。
 func openAIModelID() string { return "homeagent" }

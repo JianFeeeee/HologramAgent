@@ -16,7 +16,6 @@ const (
 	// exitGuardRestartRequested 是 guard 自身的退出码：L2 需要「重启本单元」但
 	// restart_command 指向自己所在单元时（systemctl restart 会自杀），
 	// guard 改为直接退出，由 systemd 的 Restart=always 重新拉起 —— 等价且无自杀窗口。
-	//
 	// 刻意取 41（小于 worker 的 42-44 区间），避免与 worker 退出码协议混淆。
 	exitGuardRestartRequested = 41
 )

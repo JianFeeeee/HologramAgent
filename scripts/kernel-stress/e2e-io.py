@@ -44,13 +44,11 @@ import time
 FAILS = []
 LOG = os.environ.get("KSTRESS_LOG", os.path.join(tempfile.gettempdir(), "kernel-stress", "boot-io.log"))
 
-
 def connect(sock):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(180)
     s.connect(sock)
     return s
-
 
 class Cli:
     def __init__(self, sock_path, key=""):
@@ -95,14 +93,12 @@ class Cli:
                     return evs
         return evs
 
-
 def run(sock, text, key="", timeout=180):
     c = Cli(sock, key)
     c.send(text)
     evs = c.events_until_idle(timeout)
     c.s.close()
     return evs
-
 
 def kernel_results(logfile, tool):
     """取某工具**最后一次**执行的结果块。
@@ -131,14 +127,12 @@ def kernel_results(logfile, tool):
         block.append(ln)
     return "\n".join(block)
 
-
 def check(name, cond, detail=""):
     if cond:
         print("  PASS  %s" % name)
     else:
         print("  FAIL  %s   %s" % (name, detail))
         FAILS.append(name)
-
 
 def wait_result(logfile, tool, needle="", timeout=60):
     """轮询等某工具结果里出现 needle（空 needle = 有结果即可）。"""
@@ -151,7 +145,6 @@ def wait_result(logfile, tool, needle="", timeout=60):
         last = res
         time.sleep(1)
     return last
-
 
 def main():
     if len(sys.argv) < 2:
@@ -204,8 +197,6 @@ def main():
 
     # ── 5. 插件工具面仍通（工具表合入 plghost 后）──
     print("[5/6] 插件工具面 —— 工具表归 plghost 后仍可达")
-    # ★ 用 knowledge_list（内置插件工具，一定已加载）而不是 get_plugin_tools：
-    #   后者按插件名查，插件名拼错会得到"无工具"的空结果，判据会假红。
     run(sock, "!plugtool", key)
     res = wait_result(LOG, "knowledge_list", "", timeout=30)
     check("knowledge_list 有结果", bool(res), "内核日志里没有该工具结果")
@@ -228,7 +219,6 @@ def main():
         return 1
     print("ALL PASS —— IO 声明链路与 SDK 面在真实内核上均生效")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

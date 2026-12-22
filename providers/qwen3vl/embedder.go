@@ -162,12 +162,10 @@ func (e *Embedder) VectorizeDense(text string) ([]float64, error) {
 }
 
 // EmbedImageDense 把一张图片编码到统一空间。
-//
 // mime 决定这个模态是否在本空间的原生覆盖范围内：Qwen3-VL 能原生编码文本、
 // 图像与视频，但**不原生支持音频**（模型卡与 config 双重确认：没有
 // audio_token_id / audio_config）。音频必须返回 ErrModalityUnsupported，
 // 而不是拿视觉塔去编码——那会往统一空间里灌入语义错误的坐标，而错误是静默的。
-//
 // video/*（视频文件）也在这里拒绝：本函数的入参是**单帧字节**，Go 侧没有
 // 视频解码器；多帧请走 EmbedVideoDense。
 func (e *Embedder) EmbedImageDense(raw []byte, mime string) ([]float64, error) {
@@ -182,20 +180,15 @@ func (e *Embedder) EmbedImageDense(raw []byte, mime string) ([]float64, error) {
 }
 
 // EmbedVideoDense 把已按时间排序的视频帧编码到统一空间（原生跨帧时序）。
-//
 // frames 是已解码的帧（PNG/JPEG 字节），相邻两帧构成一个时间组；
 // groups = len(frames)/2 必须恰好是导出时固定的某一档（Vision_g{G}.onnx），
 // 否则本方法明确报错并告知已导出哪些档位。
-//
 // 为何必须精确匹配而不能“差不多就行”：视觉塔的注意力按 grid 划分，用 G=2 的图喂 G=3 的数据是未定义行为。
-//
 // 帧数为奇数时只用得上前 2×floor(n/2) 帧，多余一帧被丢弃（不补重复帧：
 // 那会改变跨帧注意力看到的运动）。
 func (e *Embedder) EmbedVideoDense(frames [][]byte, mime string) ([]float64, error) {
 	// 暂时硬失败，而不是算出一个「看起来正常但语义错」的向量。
-	//
 	// 原因：本 provider 的 Go 侧视频提示词模板与 HuggingFace processor 不等价——processor 会按时间组插入字面时间戳文本（`<0.0 seconds>` / `<1.0 seconds>`），而 Go 侧只拼`<|vision_start|>{G×576 pads}<|vision_end|>`。
-	//
 	// 差异的后果是向量整体偏移，**不报错**：检索出来的相似度没有任何意义，
 	// 而且看不出是谁的错。视觉图本身（Vision_g2/g3/g4）已逐档对过 PyTorch
 	//（cos≥0.999999），差的只是模板。
@@ -514,7 +507,6 @@ func (e *Embedder) Embed(_ context.Context, in embedding.Input) ([]float64, erro
 		// 公共契约把视频交给 provider 自行解码，而本 provider 没有视频解码器
 		// （Go 标准库不含 H.264/MP4）。这里必须明确说「本 provider 不提供视频
 		// 文件编码」，而不是假装支持后再拿错数据算出一个语义错误的向量。
-		//
 		// 可用的视频路径是本 provider 自己的 EmbedVideoDense：调用方先抽帧，
 		// 由本 provider 按自己的时序窗口分组。
 		return nil, fmt.Errorf("%w: video（本 provider 不内嵌视频解码器；"+
@@ -525,7 +517,6 @@ func (e *Embedder) Embed(_ context.Context, in embedding.Input) ([]float64, erro
 }
 
 // Info 只声明本 provider 能通过**公共契约**提供的模态。
-//
 // 视频不在其中：契约要求 provider 自行解码 Data，而本 provider 没有视频
 // 解码器；列进来会让核心据以创建 video 输入，然后在运行时全部失败。
 // 视频能力由本 provider 自己的 EmbedVideoDense（接收已解码帧）提供，
@@ -607,7 +598,6 @@ func computeFingerprint(modelDir string) string {
 }
 
 // FindOnnxLib 返回本机 onnxruntime 共享库路径，找不到时返回空串。
-//
 // 导出给同模型族的其它 provider 用（如 providers/qwen3vlgen）：
 // 库路径的候选清单（含发行包内置位置与两个历史环境变量）必须**只有一份** ——
 // 各写一份的话，新增安装位置时必然漏掉某一个，而漏掉的表现是

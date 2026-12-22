@@ -1,5 +1,4 @@
 // Package skillmgr 实现原生 SKILL 插件管理器。
-//
 // 职责边界：
 //   - 本插件是 native skill（SKILL.md / skill.json 指令文档型插件）的唯一归属者，
 //     负责其全生命周期：加载、卸载、启停、生成（模板）、导出（.skm 包）、安装。
@@ -66,7 +65,6 @@ type Plugin struct {
 	sdk    *sdk.PluginSDK
 
 	// published 是"本次已声明的段名集合"（按来源分段 ⇒ 多个段）。
-	//
 	// ★ 为什么要记：索引按来源分段后，来源消失（插件卸载）时要能**撤掉**
 	//   对应那段。只记住一个段名会让多出来的段永远留在注册表里。
 	published map[string]bool
@@ -224,7 +222,6 @@ func (p *Plugin) loadOne(path string, fromPlugin string) (*SkillEntry, error) {
 	defer p.mu.Unlock()
 	if old, ok := p.skills[name]; ok {
 		// 幂等：同路径同内容不重复加载。
-		//
 		// ★ 但**归属要补记**：启动全扫（scanExisting）先于移交事件到，
 		//   那时还不知道来源（fromPlugin=""）。事件到达时若不补记，
 		//   "禁插件 ⇒ 它的 skill 不可见"仍然失效 —— 归属永远停在空。
@@ -278,14 +275,12 @@ func (p *Plugin) get(name string) (*SkillEntry, bool) {
 }
 
 // skillSectionPrefix 是索引段的公共前缀（每个来源一段）。
-//
 // ★ 为什么按来源分段：内核**不解析**索引的文本格式（那会让插件的内容格式
 // 变成内核契约）。而"禁了 cli 但 seq 还在"这种需求要求条目级裁剪 ——
 // 分段让**段级剔除等于条目级剔除**，同时内核只认识"段属于哪些来源"。
 const skillSectionSuffix = "skills"
 
 // skillSectionPrefix 返回本插件的段前缀（`<插件名>.skills`）。
-//
 // ★ 不能用常量写死 "skillmgr"：段名的命名规则由 SDK 强制
 //
 //	（`<owner>.<名字>`，owner 必须等于**插件实例名**），而插件实例名
@@ -295,7 +290,6 @@ const skillSectionSuffix = "skills"
 func (p *Plugin) skillSectionPrefix() string { return p.name + "." + skillSectionSuffix }
 
 // skillSectionName 返回某来源的段名（空来源 ⇒ 无归属那段）。
-//
 // 命名规则由 SDK 强制：`<owner>.<名字>`，owner 必须等于插件实例名。
 func (p *Plugin) skillSectionName(source string) string {
 	if source == "" {
@@ -317,13 +311,11 @@ func pluginTableSet(list []string) map[string]bool {
 }
 
 // skillSectionOrder 让技能索引排在**工具与技能使用说明**区段（100–199）。
-//
 // 为什么不是更靠前：索引里列的是工具名，模型要先知道"这轮有哪些工具"
 // 再读"怎么用"才有意义。顺序约定见 sdk/systemprompt.go 的 PromptSection.Order。
 const skillSectionOrder = 100
 
 // buildIndex 生成已启用技能的精炼索引（名称 + 版本 + 一行描述）。
-//
 // 这是**声明内容**，由 publishIndex 推给内核；不再是让内核来 pull 的接口。
 func (p *Plugin) buildIndex() string {
 	const header = "[Skills] Usage manuals for plugins. Before calling a plugin's tool " +
@@ -352,16 +344,11 @@ func (p *Plugin) buildIndex() string {
 }
 
 // publishIndex 把当前技能索引声明到内核的**统一系统提示词注册表**。
-//
 // ## 为什么是"声明"而不是"让内核来问"
-//
 // 现在是声明式：插件声明自己的段，内核每轮重建时按 Order 渲染。
 // 任何 agent（含未来新类型）读同一份注册表 —— **零接线**。
-//
 // ## 为什么每个变更点都要调
-//
 // 段内容是**静态字符串快照**（不是回调），所以技能集合变了必须重新声明。
-//
 // 内核侧同段重复声明是**覆盖**（幂等），所以无条件调用是安全的。
 func (p *Plugin) publishIndex() {
 	if p.sdk == nil {
@@ -391,7 +378,7 @@ func (p *Plugin) publishIndex() {
 		}); err != nil {
 			// 不静默：声明失败意味着模型看不到任何 skill 索引，
 			// 而 skill_list 仍能列出 —— 这种"工具能列但模型不知道"最难查。
-			log.Printf("[skillmgr] WARN: 系统提示词段声明失败（模型将看不到技能索引）: %v", err)
+			log.Printf("[skillmgr] WARN: failed to declare system prompt section (model will not see skill index): %v", err)
 		}
 	}
 	// 撤掉本次不再存在的段（来源消失：插件卸载 / skill 全删）。
@@ -426,7 +413,6 @@ func (p *Plugin) setPublishedSections(set map[string]bool) {
 }
 
 // unpublishIndex 撤销本插件的声明（Stop / 停用时）。
-//
 // 不撤销的后果：插件已停用，但提示词里还留着"用 skill_info 读某 skill"，
 // 模型于是去调一个不存在的工具。那比"没有说明"更糟。
 func (p *Plugin) unpublishIndex() {
@@ -482,13 +468,10 @@ func (p *Plugin) truncateDesc(desc string) string {
 }
 
 // buildIndexBySource 生成**按来源分段**的索引（source → 段正文）。
-//
 // # 为什么按来源分段（不是一次返回一大段）
-//
 // 内核**不解析**索引的文本格式 —— 那会让插件的内容格式变成内核契约。
 // 而"禁了 cli 但 seq 还在"要求条目级裁剪。分段让**段级剔除等于条目级裁剪**，
 // 同时内核只认识"段属于哪些来源"这一件事。
-//
 // 返回的 map：key 是来源插件名（"" = 用户直接放的、无归属），value 是段正文。
 func (p *Plugin) buildIndexBySource() map[string]string {
 	const header = "[Skills] Usage manuals for plugins. Before calling a plugin's tool " +
@@ -528,13 +511,10 @@ func (p *Plugin) buildIndexBySource() map[string]string {
 }
 
 // snapshotForCaller 返回**本实例可见**的 skill 条目（按来源插件裁）。
-//
 // # 为什么只问不判
-//
 // "某插件在这个实例下可见吗"是**内核事实**（plghost 的实例插件表）。
 // 本插件既看不到别的实例，也无权代内核判 —— 自己判等于把约束交给被约束方。
 // 所以这里只做一件事：拿到本实例的插件表，然后用它裁**自己记得的归属**。
-//
 // 空 callerAgent（非实例路径 / 单测）⇒ 不裁剪（存量 fail-open 契约）。
 func (p *Plugin) snapshotForCaller(callerAgent string) []*SkillEntry {
 	if callerAgent == "" || p.sdk == nil {
@@ -557,7 +537,6 @@ func (p *Plugin) snapshotForCaller(callerAgent string) []*SkillEntry {
 }
 
 // getForCaller 按名字取一条**本实例可见**的 skill（不可见 ⇒ ok=false）。
-//
 // ★ 不可见与不存在必须是同一个回答：区分它们等于确认"这个 skill 存在"，
 // 而那正是实例授权要隐藏的事实。
 func (p *Plugin) getForCaller(name, callerAgent string) (*SkillEntry, bool) {

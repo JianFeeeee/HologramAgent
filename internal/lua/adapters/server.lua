@@ -6,17 +6,11 @@ adapter.endpoint = "/chat/completions"
 adapter.headers = {}
 
 -- ── 用量归一化（transform_response 与 transform_stream_chunk 共用）──
---
 -- 输出键名对齐 homed 的 agentAPI.TokenUsage（json tag）：
 --   prompt / completion / total / cache_read / cache_miss / cache_reported /
 --   reasoning_tokens
 -- 所以这张表会被 json.Unmarshal 直接吃进 StreamChunk.Usage。
---
 -- ★ 为何必须透传：适配器是**归一化层**，上游给的用量只有它看得见。
---   此前它只搬 prompt/completion/total，缓存命中与推理 token 在归一化时
---   被丢掉 —— 而这两个正是「缓存省了多少、思考花了多少」的唯一来源。
---   丢掉之后内核只剩估算，永远答不出真实成本（用户实测：无法统计缓存命中）。
---
 -- ★ 两种上游形态都认（llmsproxy 会把各家的都归一成第一种）：
 --   · OpenAI v2：usage.prompt_tokens_details.cached_tokens
 --   · DeepSeek 遗留：usage.prompt_cache_hit_tokens / prompt_cache_miss_tokens
@@ -166,16 +160,13 @@ function adapter.transform_stream_chunk(raw_chunk)
                 name = name,
                 raw_arguments = raw_args,
                 -- ★ 必须透传上游 index（键名是 stream_index，不是 index）。
-                --
                 -- 内核按 stream_index 分桶累积同一轮多个 tool_call 的分片
                 -- （process.go:347 `idx := tc.StreamIndex`）。缺了这一项，
                 -- 所有分片的 StreamIndex 都是缺省 0 ⇒ 全部并进同一个桶 ⇒
                 -- argsRaw 混拼 ⇒ 每个工具都报"参数不是合法 JSON"，
                 -- 而工具一次都没真跑过。
-                --
                 -- 单工具调用时上游 index 恒为 0，缺省也是 0，所以这个问题
                 -- 在生产上长期不显形 —— 直到模型一轮发多个工具才炸。
-                --
                 -- 续传分片（只有 arguments、没有 name）尤其依赖它：
                 -- 那种分片除了 index 没有任何可归位的依据。
                 stream_index = tc.index or 0

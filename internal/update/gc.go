@@ -1,21 +1,14 @@
 package update
 
 // 备份目录的垃圾回收。
-//
 // ## 为什么必须有 GC
-//
 // 每次 Apply 都在 dataDir 下留一个 homed-upgrade-backup-<ts>（homed +depgraph.bin，通常几十 MB），每次启动时回滚坏二进制还会多一个homed-broken-<ts>。
-//
 // 不删的后果不是"占点磁盘"这么温和：dataDir 和 pending 标记在同一个
 // 文件系统上，磁盘被备份吃满之后 pending 标记就写不进去 ⇒ Apply 拒绝
 // 升级。
-//
 // ## 保留策略：upgrade 备 3 个，broken 备 1 个
-//
 // 为什么不对称：
-//
 // · homed-upgrade-backup-* 是**回滚源**，可能被任意一次"上次升级的pending 标记"引用。
-//
 // 排序用目录名而不是 mtime：名字里的 ts 是 NowStamp() 的
 // "20060102-150405"（定长、字典序 == 时间序），不依赖文件系统时间戳的
 // 精度和时区，也不会被一次 cp -a 打乱。
@@ -41,7 +34,6 @@ const (
 )
 
 // BrokenDirPath 返回某个时间戳的坏二进制留档目录（位于 dataDir 下）。
-//
 // ★ 为什么不放在二进制目录旁：二进制目录通常是 /usr/local/bin，
 // 在 ProtectSystem=strict 下只读，写不进去就等于**丢掉现场**。
 func BrokenDirPath(dataDir, ts string) string {
@@ -49,10 +41,8 @@ func BrokenDirPath(dataDir, ts string) string {
 }
 
 // PruneOldBackups 清理 dataDir 下过量的备份目录。
-//
 // 保留最近 keepUpgradeBackups 个 homed-upgrade-backup-* 与最近
 // keepBrokenDirs 个 homed-broken-*，其余 RemoveAll。
-//
 // 设计上的克制：
 //
 //	· dataDir 为空 ⇒ 直接返回。空值曾被当作"当前目录"，在这类函数里
@@ -72,7 +62,6 @@ func PruneOldBackups(dataDir string) {
 }
 
 // isBackupStamp 判断 s 是否是 NowStamp() 的形状（20060102-150405）。
-//
 // 只认定长数字+一个分隔短横：定长保证字典序 == 时间序，数字保证
 // 不会被任意名字混进来。
 func isBackupStamp(s string) bool {
@@ -125,6 +114,6 @@ func pruneByPrefix(dir, prefix string, keep int) {
 			log.Printf("[update] prune %s failed: %v", p, err)
 			continue
 		}
-		log.Printf("[update] pruned old backup %s（保留最近 %d 个）", p, keep)
+		log.Printf("[update] pruned old backup %s (keeping latest %d)", p, keep)
 	}
 }

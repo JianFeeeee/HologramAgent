@@ -1,26 +1,19 @@
 // ## 为什么它必须住 mainagent
-//
 // 这个文件里没有一件东西是"多个类型共用的标准实现"：
-//
 //	overflowRatio = 1.25          主 agent 的水位（它自己的上下文哲学）
 //	overflowRecoverBudget = 2     主 agent 的恢复预算（它的重试纪律）
 //	HasOversizedFrame             "frame / 水页" 是 TaskFrame 的抽象，只主 agent 有
 //	SingleEventFitsBudget         同样是它的裁剪无解判定
 //	OverflowLedger                记的是"我的策略做了什么"
 //	handleContextOverflow         剔页 → 裁剪 → 终止 的具体顺序
-//
 // 驻留子是整窗不裁、撞窗口上报父；rt 子是滑动窗口、滑无可滑上报父。
 // 它们**一条都用不上**这里的任何东西 —— 所以它从来就不是"standard"。
-//
 // ## 与基座的分工（唯一判定标准）
-//
 //	基座    5 个纯读数字（ContextLen / TokenOf / AccumulatedTokens /
 //	        ContextWindowTokens / OverflowRatioNow）+ 两个上下文原语
 //	        （PruneContext / EvictOversizedPages）
 //	本文件  阈值、预算、判定、处置顺序、记账 —— 全部是**策略**
-//
 // ## 与内核的分工
-//
 // 内核在两处触发（把请求交给 provider 之前 / 收到 ErrContextFull 之后）；
 // 主 agent 另外**自主巡检**（拼消息后、工具回灌后、恢复重建后），因为它要在
 // "付代价之前"处置。一个 handler，两种来源。
@@ -37,30 +30,25 @@ import (
 
 // overflowRatio is the local pre-judgement water line: prune when accumulated
 // context exceeds this fraction of the window.
-//
 // Why 1.25 rather than 1.0: the request body is already trimmed by buildMessages to
 // targetUsage = 0.8×window, so "the request does not fit" never manifests locally;
 // what we can observe is **accumulated context**. 1.25 leaves slack so we do not
 // retrigger repeatedly right at the water line.
-//
 // ★ The threshold is a **policy** value, so it lives in the type library, not the
 // base. The base only exposes `OverflowRatioNow()` (an observable fact).
 const overflowRatio = 1.25
 
 // overflowRecoverBudget is the cap on "overflow recoveries within one TaskFrame".
-//
 // Why a cap is needed: pruning usually brings the accumulated size back under the
 // window in one shot; but if topK and the window are decoupled (max_context_size is
 // a **count**, not tokens), one prune may still not be enough. Without a cap this
 // becomes "prune → resume → overflow again → prune", paying a full scheduling round
 // each time.
-//
 // When exhausted we **do not silently retry**: we save the scene and terminate with
 // a clear message, exposing the problem to the user and the status surface.
 var overflowRecoverBudget = 2
 
 // PruneByQuery prunes by relevance (strategic-pruning type).
-//
 // ★ It calls the base **primitive** `PruneContext` (which executes the prune),
 // not the entry `PruneByQuery` (which dispatches to the hook and would recurse).
 func PruneByQuery(a *agent.Agent, query string, protected int) int {
@@ -68,17 +56,14 @@ func PruneByQuery(a *agent.Agent, query string, protected int) int {
 }
 
 // ContextBudgetRelevance 是**策略裁剪型**的预算 —— 只有主 agent 用它。
-//
 // 与整窗型的区别：整窗型直接返回 `b.MaxContext`（只受模型硬上限约束），
 // 由驻留子 / rt 各自注册。所以它不能住"共用实现库"。
 func ContextBudgetRelevance(_ *agent.Agent, b kit.TokenBudget) int { return b.ContextTokens }
 
 // HasOversizedFrame 报告是否存在「单条事件自己就超过上下文预算」的帧（主 agent 的策略概念）。
-//
 // SingleEventFitsBudget 用的是**平均值**（全局视角：平均每条是否装得下），
 // HasOversizedFrame 看的是**任意一条**是否越过预算。前者判断"裁剪是否无解"，
 // 后者是"有没有该走页级剔除的帧"。
-//
 // ★ 两者住这里而不是基座："frame"、"水页"是主 agent 的**处理抽象**（TaskFrame
 // 是 agentloop 的概念），不是基座事实。基座只给 ContextLen 与 TokenOf。
 func HasOversizedFrame(a *agent.Agent) bool {
@@ -102,7 +87,6 @@ func HasOversizedFrame(a *agent.Agent) bool {
 }
 
 // SingleEventFitsBudget 报告「单条事件是否就装不进预算」。
-//
 // 此时正确做法不是继续收紧（收紧也没用），而是让调用方知道「裁剪帮不上忙」，
 // 由超页处理走终止路径并报出真实原因，而不是反复裁剪直到预算耗尽。
 func SingleEventFitsBudget(a *agent.Agent) bool {
@@ -122,9 +106,7 @@ func SingleEventFitsBudget(a *agent.Agent) bool {
 
 // EnforceOverflowStandard is the **standard overflow strategy** for the
 // strategic-pruning type (main agent; resident children compose it too).
-//
 // ## Why this lives in `standard` rather than in the base
-//
 // So the base now only exposes **facts and primitives**:
 //
 //	Agent.OverflowRatioNow()      how full it is
@@ -146,7 +128,6 @@ func enforceOverflowMain(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 }
 
 // EnforceOverflowWith 是带**策略账本**的版本（类型模块注入自己的 `OverflowLedger`）。
-//
 // ★ 账本属于策略：`Checked/Triggered/Aborted/Upstream` 每一项都在回答
 // "我的策略做了什么"，基座连水位阈值都不知道，无从记这些。
 func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest, led *OverflowLedger) (bool, int) {
@@ -183,16 +164,13 @@ func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 
 	// Decision point: local water line OR upstream explicitly reported OR
 	// **a single frame itself busts the budget**.
-	//
 	// Single-frame bust is "this frame has a water page"; global overflow is
 	// "what should have been forgotten was not". Two diseases; if either holds we
 	// must enter this function — page eviction only treats the former, the latter
 	// still goes through Prune/L4. They do not interfere.
-	//
 	// ★ 恢复入口（OverflowResume）**先裁一次**、且保护本帧自己的现场：
 	//   f.Msgs[PrefixLen:] 是"这个任务刚做完的事"（工具轮产物），按全局末尾
 	//   N 条保护会把它们归档掉 ⇒ 恢复出一个自相矛盾的任务。
-	//
 	//   这与常规入口的差别正是**同一个钩子在不同时机下的不同处置**，
 	//   所以它必须在钩子里（策略），而不是基座里写两条分支。
 	if req.Kind == agent.OverflowResume {
@@ -237,7 +215,6 @@ func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 }
 
 // handleContextOverflow executes "remedy + L4 interrupt" for the strategic-pruning type.
-//
 // Key trade-off: page eviction is done **here, synchronously**; L4 only preempts and
 // notifies. Reasons:
 //   - EvictOversizedPages runs entirely inside the context object (scoring → sorting →
@@ -251,13 +228,11 @@ func EnforceOverflowWith(a *agent.Agent, f *TaskFrame, req agent.OverflowRequest
 // trigger an interrupt again.
 func handleContextOverflow(a *agent.Agent, query string, ratio float64, led *OverflowLedger) int {
 	// ★ Page-based: try the **lightest tier** first — page-level eviction .
-	//
 	// Eviction is a mark (InactivePages), not a delete and not a cross-layer migration:
 	//   · the data stays in place and can be restored at any time (clearing InactivePages
 	//     restores rendering)
 	//   · the frame does not move, the layer does not move; only a few tool round-trips
 	//     are no longer rendered
-	//
 	// Why it goes before "whole-frame archiving" (L4 air interrupt): archiving is an
 	// irreversible inter-layer migration whose cost far exceeds "render one page less".
 	// When eviction suffices we must not touch layers — this is exactly the gain of
@@ -284,7 +259,6 @@ func handleContextOverflow(a *agent.Agent, query string, ratio float64, led *Ove
 	// semantic relevance pruning can happen at the task boundary. Previously this
 	// pruned by query first and then raised, turning the interrupt into a receipt for
 	// "pruning already done" — the order was inverted.
-	//
 	// Returning 0 here is truthful: this round **has not** pruned yet; pruning happens
 	// when the air-interrupt task is scheduled (见基座 prepareInputTask 的 self_kind=="air").
 	// Callers judging "did we free space" must look at the next round's water line,
@@ -297,7 +271,6 @@ func handleContextOverflow(a *agent.Agent, query string, ratio float64, led *Ove
 }
 
 // frameTailLen 返回本帧**自己的现场**条数（f.Msgs[PrefixLen:]）。
-//
 // 0 表示"这不是恢复场景"或没有尾部消息 —— 此时保护一个不存在的尾部没有意义。
 func frameTailLen(f *TaskFrame) int {
 	if f == nil || f.PrefixLen <= 0 || f.PrefixLen > len(f.Msgs) {

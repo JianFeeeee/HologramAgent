@@ -1,7 +1,5 @@
 // Package kernelbus 是 **kernel-bus 模块**：只做裸事件总线。
-//
 // # 从 iobus 拆出来的
-//
 // 拆分理由见 `kernelio` 的包注释。这里只说本模块的边界：
 //
 //	本模块 = **创建者**（new 一条裸总线并挂到 FacEventBusRaw）

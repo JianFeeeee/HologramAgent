@@ -109,7 +109,6 @@ type LLMSource struct {
 	ThinkingEnabled bool   `json:"thinking_enabled,omitempty"`
 
 	// Vision/Audio 声明该源能否真正处理多模态内容块。
-	//
 	// 为何必须显式声明而不是探测：网关（如 llmsproxy）会把 image_url 块静默剥离后转发给纯文本上游，请求依然 200,​​带图与不带图的 prompt_tokens 完全相同。
 	Vision bool `json:"vision,omitempty"`
 	Audio  bool `json:"audio,omitempty"`

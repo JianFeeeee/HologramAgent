@@ -1,26 +1,18 @@
 package mainagent
 
 // extslot_graph.go —— 主 agent 交给内核的**图记忆工具**（docs §6.4）。
-//
 // ## 设计
-//
 // 主 agent 在 Initialize 里注册**两个普通工具**：
-//
 // graph_recall  {keywords, depth}  → map
-//
 // 它们是**给 agent 调的 tool**，与 `output_send__*`、`stablemem_*` 完全同类：
 // 出现在工具表里、模型自己决定调用、走同一条执行链（`RunToolBatch` →
 // `toolexec` → `DispatchTool` → 本文件的闭包）。
-//
 // ## 权限与隔离**在闭包里实现**，不是开个口子透出去
-//
 // 收到调用时把**调用方身份**（`ToolCtx.Host`）取出来，由闭包自己决定：
-//
 //	读（graph_recall）  所有 agent 都可以（只读，不改变任何数据）
 //	写  落进主库，但**按调用方打归属标记**（sessionID）
 //	                    —— 于是谁能写什么可审计、可过滤，而子 agent
 //	                    不需要、也不可能拿到库句柄
-//
 // ★ 所以**没有** handle 参数、没有 graph_open / graph_close / graph_export：
 //   生命周命与数据全在主 agent 这边，暴露生命周期函数毫无意义。
 //   子 agent 也不需要 GraphDB / LightMemory / OpenLight / ExportTriples ——
@@ -37,7 +29,6 @@ import (
 )
 
 // graphSlotTools 返回主 agent 要交给内核的图记忆工具。
-//
 // 只在**主 agent 的 Initialize** 里调用（docs §6.2 规则 1：只有被选中为
 // 主 agent 的类型才注册）。
 func (m *Module) graphSlotTools() []registry.Tool {
@@ -49,7 +40,6 @@ func (m *Module) graphSlotTools() []registry.Tool {
 			//   主 agent 自己读图库走它的私有族（`stablemem_*`），不需要
 			//   绕一圈调自己交出去的钩子 —— 那会让同一能力在它的工具表里
 			//   有两套名字（stablemem_recall 与 graph_recall），模型会选错。
-			//
 			// "哪些子 agent 能看"由父在 create 时划定（docs §6.2 规则 3），
 			// 那一步是**实例声明事实**，不是这里的静态 Side。
 			Side: registry.SideChild,
@@ -88,7 +78,6 @@ func (m *Module) graphSlotTools() []registry.Tool {
 }
 
 // callerID 取**调用方身份**（权限判定的唯一依据）。
-//
 // ★ 由闭包自己判，而不是让子 agent 自报：`ToolCtx.Host` 是执行链传下来的
 //
 //	真实宿主，调用方改不了它。

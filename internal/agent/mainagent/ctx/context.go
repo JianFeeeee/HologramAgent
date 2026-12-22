@@ -25,9 +25,7 @@ import (
 // ToolResultItem 是一条工具调用结果。
 
 // ToolCallItem 是一次工具调用的**完整记录**（含参数）。
-//
 // ★ 为什么必须记录参数
-//
 // 参数本身是模型给出的，正常是别名（sec_xxx），但仍可能被直接传明文
 // （插件工具），所以落盘前必须过 scrubEventSecrets（与 Input/Response 同一条闸）。
 // ToolCallItem 见 aliases.go（本包别名）。
@@ -41,7 +39,6 @@ type RelevanceContext struct {
 	denseSpace vector.MultimodalEmbedder
 	savePath   string
 	// pendingToolResults 存放"已落盘但事件还没进 L1"的超长工具结果记录。
-	//
 	// 为什么需要：同一帧可能先落盘、后 append 事件（task.go 的顺序）。
 	// 没有它，句柄会在事件进入前悬空，模型读到的就是"未找到"。
 	// 事件 append 后由 claimPendingToolResults 认领并清空。
@@ -51,34 +48,28 @@ type RelevanceContext struct {
 	toolDefLookup      func(name string) *sdk.ToolDef
 
 	// secretStore 是**变量库**（凭据别名），用于事件落进 L1 前的脱敏。
-	//
 	// ★ 为什么是注入字段而不是读 security.Global()：包级单例绕开了统一挂载点 —— 本 Context 属于哪个 agent 就该用哪个agent 的变量库。
-	//
 	// nil 合法：未启用安全模块时脱敏零成本跳过。
 	secretStore      kernelapi.SecretStore
 	channelDefLookup func(name string) (sdk.ChannelDef, bool)
 
 	// protectedCount 是裁剪时**无条件保留**的最近事件条数。
-	//
 	// 为何要可调：它决定「近处信息」与「向量检索」的权重 ——
 	// 条数大则不容易丢近处，小则更依赖检索准确度。不同窗口/不同用法
 	// （如长期助手 vs 短任务）适合的值不同，所以从 core.agent.context.* 传入。
 	// 零值 ⇒ kit.DefaultProtectedCount（与历史硬编码 10 一致）。
-	//
 	// ★ 它现在是**上限**而非固定值：实际保护条数由 effectiveProtectedCount
 	// 按预算收紧（见该函数）。原因见那里。
 	protectedCount int
 }
 
 // effectiveProtectedCount 返回本次裁剪**实际**保护多少条。
-//
 // 现在的规则：**保护上限仍由配置给，但不得超过预算能容纳的条数**。
 // budgetCap = (ContextTokens 预算) / (单条平均 token)。取min(配置值, budgetCap)。
 // 于是：
 //   - 小窗口 / 大事件 ⇒ 自动收紧（宁可有取舍，也不让裁剪无解）；
 //   - 大窗口（如 1M）或小事件 ⇒ 仍用满配置值 —— 这正是「1M 下这套调度器
 //     能更好」的实现方式：预算越大，可保护的近处越多。
-//
 // 下限保1：protected=0 会让「最近 N 条一定在候选里」这条保证消失，
 // 而 Prune 的 protected 切片是 `events[len-protected:]` —— 0 值会切出空切片
 // 后仍走 keep 逻辑，虽不panic，但等于放弃了近处保护的意义。
@@ -87,7 +78,6 @@ type RelevanceContext struct {
 // （文件路径、命令、代码），而 result 侧是回显 —— 只看一侧会漏。
 func (c *RelevanceContext) PageSimilarity(e *ContextEvent, page int,
 	queryDense []float64, queryFP string, queryVec map[string]float64) float64 {
-
 	callText, resText := c.PageTexts(e, page)
 	best := math.Inf(-1)
 
@@ -117,7 +107,6 @@ func (c *RelevanceContext) PageSimilarity(e *ContextEvent, page int,
 }
 
 // vectorForText 尝试为任意文本取稠密向量（缓存优先）。
-//
 // 页内文本（工具参数/结果）不是一等块，没有预存向量；
 // 这里按需算，失败就返回 false 让调用方退回稀疏余弦。
 func (c *RelevanceContext) VectorForText(text string) ([]float64, bool) {
@@ -177,7 +166,6 @@ func (c *RelevanceContext) PageCount(e *ContextEvent) int {
 }
 
 // evictPagesLocked 在单帧超预算时，按相似度剔除页（标注 inactive，不删数据）。
-//
 // ⚠️ 调用方**必须已持 c.mu**（它内部会 save/computeVector）。
 //
 //	召回时对段内每个页计算相似度，单条段超限时，
@@ -185,7 +173,6 @@ func (c *RelevanceContext) PageCount(e *ContextEvent) int {
 //	实际标注为 inactive，不渲染为消息
 //
 // ## 三条不能违反的约束
-//
 //  1. **最小单位是页**：call 与 result 同进同出。只剔一侧会让渲染破配对，
 //     上游立刻 400（这不是洁癖，是硬协议要求）。
 //  2. **llm_round 永不剔除**：第 1 页是"用户说了什么 + 模型答了什么"。
@@ -249,7 +236,6 @@ func (c *RelevanceContext) EvictPagesLocked(e *ContextEvent, budgetTokens int, q
 // 召回期的「先估算、再剔除」
 
 // estimateColdEventTokens 估算一条 coldcontext（L2）记录回灌成事件后占多少 token。
-//
 // ★ 为什么按"渲染后"算而不是按 JSON 体积：
 // 回灌进 L1 的是**渲染出来的消息**（用户行 + 助手字 + 展开的工具行），
 // 而 L2 的存储形态（块、字段）与它并不等长。
@@ -293,7 +279,6 @@ func EstimateColdEventTokens(d *model.ColdDoc) int {
 //	直到不超预算
 //
 // ## 三个要害
-//
 //  1. **先估算再动手**：装得下就一个字都不剔。剔除是有代价的
 //     （模型看到的是残缺上下文），不该在有余量时发生。
 //  2. **跨帧剔除，全局取舍**：不是"每篇自己管自己装不装得下"，
@@ -375,11 +360,9 @@ func (c *RelevanceContext) PlanColdRecall(docs []*model.ColdDoc, query string, b
 }
 
 // recallBudget 返回本次召回可用的 token 预算。
-//
 // 取 ContextTokens 减去**当前时间线已占用**：
 // 召回内容与已有事件要一起渲染进同一个窗口，
 // 只看整窗会在"加上原有内容"之后才发现爆了。
-//
 // 下限保护：至少给 1/4 的 ContextTokens。
 // 否则时间线已接近满窗时，预算变成 0 或负数 ——
 // 那样**任何**召回都会被判超预算而全部剔空，等于召不回来。
@@ -434,11 +417,9 @@ func ColdToolResult(ev *model.ColdEvent, tc *model.ToolCallItem) (string, bool) 
 }
 
 // coldPageSimilarity 算 coldcontext 某一页与查询的相似度（页内两侧取最大值）。
-//
 // ★ 页由 (eventIdx, pageSeq) 唯一确定，**不能只用 pageSeq**。
 func ColdPageSimilarity(c *RelevanceContext, d *model.ColdDoc, eventIdx, page int,
 	queryDense []float64, queryFP string, queryVec map[string]float64) float64 {
-
 	if d == nil || eventIdx < 0 || eventIdx >= len(d.Events) {
 		return 0
 	}
@@ -530,13 +511,11 @@ func NewRelevanceContext(savePath string, embedder Embedder) *RelevanceContext {
 
 // SetDenseSpace 注入稠密多模态向量空间。配置后 L0 相关性裁剪可用稠密向量
 // 余弦（与媒体检索、文档检索共享同一空间），未配置时退化到稀疏词向量。
-//
 // 注入时**回填已有事件**的稠密向量。为什么必须回填：NewRelevanceContext 先
 // load()、再 SetDenseSpace，载入时 c.denseSpace 还是 nil，旧事件只算了稀疏
 // 向量；若这里只赋值不回填，Prune 里旧事件因 DenseFP 为空、长度不符而全部
 // 走稀疏余弦，新事件走稠密余弦 —— 同一次排序里两种尺度混排，谁留下谁归档
 // 取决于事件新旧而非相关性。对齐 DocStore.BuildDenseIndex 的做法。
-//
 // 注意 DenseVec/DenseFP 刻意不持久化（json:"-"）：这是每次启动一次性重算的
 // 缓存，不落盘，因此这里也不需要 Save。
 func (c *RelevanceContext) SetDenseSpace(ds vector.MultimodalEmbedder) {
@@ -593,7 +572,6 @@ func (c *RelevanceContext) load() {
 
 func TextForVector(evt *ContextEvent, toolDefLookup func(name string) *sdk.ToolDef, channelDefLookup func(name string) (sdk.ChannelDef, bool)) string {
 	// 事件自带 NoMemory（coldcontext_query 回填的历史事件）：不进计算层。
-	//
 	// 为什么回填事件不参与计算：它们的内容刚刚在 L2 里被向量化过一次，
 	// 再算一次只会让"同一内容"在向量空间里被重复加权。但它们**照常归档**。
 	if evt.NoMemory {
@@ -610,20 +588,14 @@ func TextForVector(evt *ContextEvent, toolDefLookup func(name string) *sdk.ToolD
 	}
 
 	// ★ 思维链参与 L1 相关性打分。
-	//
 	// 为何应当包含：L1 裁剪是拿**当前输入**给每条历史事件打分，决定哪些
 	// 留在窗口里。而关键线索常只在思考里：
-	//
 	//	用户其实要的是 A 不是 B ⇒ 所以先查 C ⇒ （回复里只说"已查到")。
-	//
 	// 只看 Response 会把这轮判成"与当前输入无关"而剔掉，下一轮就得重查。
 	// 思考内容正是“为什么这条历史相关”的真实依据。
-	//
 	// ★ 边界（为何这与“思维链不进长期记忆”不矛盾）：
-	//
 	// 所以思维链可以参与前者，但**不**进后者。冷化时它随事件一起
 	// 离开 L1，不会被制成文本块、不被蒸馏成三元组。
-	//
 	// 放长在 Cleaner **之前**：与 Response 同路也过清理（同是模型产出，
 	// 没有理由一个洗一个不洗）。
 	if evt.ReasoningContent != "" {
@@ -656,7 +628,6 @@ func TextForVector(evt *ContextEvent, toolDefLookup func(name string) *sdk.ToolD
 				}
 			}
 			// ② 内置工具（core 自己的 switch 分派）：走包级声明表。
-			//
 			// ★ coldcontext_query 属于这一类 —— 它的返回值含被召回事件的正文片段，
 			//   而那些正文已在记忆体系里（来自 L2/L3）。若返回值再参与向量化
 			//   与蒸馏，就是把同一内容重新注入记忆，与「回填事件不再归档」
@@ -686,7 +657,6 @@ func TextForVector(evt *ContextEvent, toolDefLookup func(name string) *sdk.ToolD
 }
 
 // cleanVectorText 是向量化前的文本清洗（去首尾标点与空白）。
-//
 // 与 `internal/memory.CleanText` 的规则**逐字一致**（那边也转调本函数 —— 见下）。
 func cleanVectorText(text string) string {
 	text = strings.TrimSpace(text)
@@ -789,7 +759,6 @@ func (c *RelevanceContext) Save() error {
 }
 
 // Append 追加一条事件。
-//
 // ★ 这里是**持久化记忆的唯一咽喉**：全部 5 处写 context 的调用都经过它（另一处 InsertByTimestamp 同样处理）。
 func (c *RelevanceContext) SnapshotEvents() []*ContextEvent {
 	c.mu.Lock()
@@ -808,7 +777,6 @@ func (c *RelevanceContext) Append(evt ContextEvent) {
 	c.events = append(c.events, &evt)
 
 	// 认领"先落盘、后进 L1"的超长工具结果记录（已在锁内，直接操作）。
-	//
 	// 为什么挂在 Append 而不是各调用点：Append 是事件进入 L1 的唯一咽喉
 	// （task.go 有三处调用），散点调用必然漏一条路径——那一条上的句柄
 	// 就永久悬空（模型拿到 event_id 去读得到"未找到"）。
@@ -881,7 +849,6 @@ func (c *RelevanceContext) Flush() {
 }
 
 // scoredEvent 是 Prune 里按相关度排序的事件。
-//
 // 提为包级类型：Prune 需要把待归档列表传给后续处理。
 type scoredEvent struct {
 	event *ContextEvent
@@ -896,7 +863,6 @@ func (c *RelevanceContext) Prune(currentInput string, topK int, coldcontextStore
 }
 
 // resetInactivePagesLocked 清空所有事件的剔除标记（调用方须持锁）。
-//
 // 剔除是渲染期的临时决定，不是记忆属性 —— 见 ContextEvent.InactivePages 的注释。
 func (c *RelevanceContext) ResetInactivePagesLocked() {
 	for _, e := range c.events {
@@ -912,7 +878,6 @@ func (c *RelevanceContext) PruneWithProtected(currentInput string, topK int, col
 	defer c.mu.Unlock()
 
 	// ★ 每次 Prune 都重置剔除标记。
-	//
 	// 放在函数最前面（包括提前返回的那条路径之前）：只要 Prune 被调用，
 	// 就说明窗口被重新规划过，旧标记一律失效。
 	c.ResetInactivePagesLocked()
@@ -986,7 +951,6 @@ func (c *RelevanceContext) PruneWithProtected(currentInput string, topK int, col
 
 	archived := 0
 	// ★ 回填事件（NoMemory）**照常归档** —— 这是数据不丢的关键。
-	//
 	// 自激的入口不在"归档"这一侧，而在"重新计算向量"那一侧 ——
 	// 那已经由 textForVector 里 `if evt.NoMemory { return "" }` 挡住。
 	if coldcontextStore != nil && len(archive) > 0 {
@@ -1021,7 +985,6 @@ func (c *RelevanceContext) PruneWithProtected(currentInput string, topK int, col
 				}
 			}
 			// 超长工具结果全文同样**跟随事件**离开 L1，不单独过期。
-			//
 			// 与 Blocks 一致：块迁移到 L2（块本身进 doc），而全文是纯现场物料、不进 doc，所以这里直接删目录。
 			for _, s := range archive {
 				if s.event != nil && s.event.ID != "" && len(s.event.ToolResultStores) > 0 {
@@ -1111,7 +1074,6 @@ func (c *RelevanceContext) Len() int {
 }
 
 // tokenAt 返回第 i 条事件的 token 成本（O(1)：只算那一条，不复制整窗）。
-//
 // ★ 对外只经 Agent.TokenOf 暴露：类型侧策略要逐条成本，但不该拿上下文句柄。
 func (c *RelevanceContext) TokenAt(i int) (int, bool) {
 	c.mu.Lock()
@@ -1125,11 +1087,9 @@ func (c *RelevanceContext) TokenAt(i int) (int, bool) {
 }
 
 // toolCallItemsToDoc 把 L1 的工具调用记录转成 L2 类型。
-//
 // ★ 名字刻意不与 process.go 的 convertToolCalls 冲突：那个是
 // api.ToolCall → sdk.ToolCall（跨进程边界），本函数是 L1 → L2（跨记忆层）。
 // 两者语义不同，共用名字会让调用点看错。
-//
 // 必须逐字段搬运（而不是忽略）：L2 缺参数的话，回灌后「这一页的 call 侧
 // 是空的」，段页式的配对校验与页化都失效。
 func toolCallItemsToDoc(in []ToolCallItem) []model.ToolCallItem {
@@ -1149,9 +1109,7 @@ func toolCallItemsToDoc(in []ToolCallItem) []model.ToolCallItem {
 }
 
 // convertToolResults 把 L1 的工具结果转成 L2 类型。
-//
 // ★ CallID 必须搬。
-//
 // 这类错误的共同点是「加字段时只改结构、不改搬运函数」——
 // 结构体里字段看起来都在，真跑一遍才发现在某一段路上被丢了。
 func convertToolResults(items []ToolResultItem) []model.ToolResultItem {
@@ -1170,7 +1128,6 @@ func convertToolResults(items []ToolResultItem) []model.ToolResultItem {
 }
 
 // ── 超长工具结果全文的持久化（记忆面 IO 的合法落点）──────────────────
-//
 // 放这里而不是 toolresult_store.go：本包有架构守卫
 // 相关行为，内核除「记忆面持久化」（本文件）外不得
 // 做本地文件读。工具结果全文落盘本质是"记住一份东西"，属同一职责。
@@ -1210,7 +1167,6 @@ func (c *RelevanceContext) PersistToolResult(evtID, tool, text string) (*ToolRes
 }
 
 // nextToolResultSeq 数出事件目录里已有的 tool_*.txt，返回下一个序号。
-//
 // 不用内存计数器：进程重启后计数器归零会覆盖旧文件。数目录是幂等的。
 func nextToolResultSeq(dir string) int {
 	entries, err := os.ReadDir(dir)
@@ -1228,7 +1184,6 @@ func nextToolResultSeq(dir string) int {
 }
 
 // readToolResultBody 按字节区间读取正文。
-//
 // offset 从 0 开始；limit<=0 表示读到结尾。返回内容与「是否已到末尾」。
 func (c *RelevanceContext) ReadToolResultBody(evtID string, st *ToolResultStore, offset, limit int) (string, bool, error) {
 	if c == nil || st == nil {
@@ -1269,7 +1224,6 @@ func (c *RelevanceContext) ReadToolResultBody(evtID string, st *ToolResultStore,
 }
 
 // purgeToolResultDir 删除某事件的全文目录。
-//
 // 由 Prune 在事件离开 L1 时调用：全文跟随事件生命周期，不单独过期。
 func (c *RelevanceContext) purgeToolResultDir(evtID string) {
 	if c == nil || c.savePath == "" || evtID == "" {
@@ -1284,7 +1238,6 @@ func (c *RelevanceContext) purgeToolResultDir(evtID string) {
 // ── 压缩支持（resident 的「压缩」= 摘要替换，不是截断丢弃） ──
 
 // PlanCompaction 生成压缩计划：保留最近 keepRecent 条，其余进 Old。
-//
 // 注意它**不改动任何状态**——调用方拿到计划后可以安全地去做慢操作（调 LLM），
 // 失败了就当没发生过。
 func (c *RelevanceContext) PlanCompaction(keepRecent int) CompactPlan {
@@ -1303,7 +1256,6 @@ func (c *RelevanceContext) PlanCompaction(keepRecent int) CompactPlan {
 }
 
 // ApplyCompaction 用一条**摘要事件**替换 Old 那一段。
-//
 // 语义（design §9「压成摘要 → 清处理表 → 子续用」）：
 //   - 被压掉的 N 条不再存在于上下文（它们的**语义**留在摘要里）
 //   - 摘要作为一条 system 事件排在保留段的**前面**，子下一轮就能看到
@@ -1382,7 +1334,6 @@ func newCompactionEvent(plan CompactPlan, summary string) *ContextEvent {
 }
 
 // renderEventsForSummary 把一批事件渲染成供 LLM 摘要的纯文本。
-//
 // 口径：**尽量保留事实**（谁说了什么、调用了什么工具得到什么结论），
 // 但工具结果只留摘要（它们是体积大头，且摘要不需要原始 HTML/JSON）。
 func renderEventsForSummary(evts []*ContextEvent) string {
@@ -1416,7 +1367,6 @@ func renderEventsForSummary(evts []*ContextEvent) string {
 const compactionToolResultMaxRunes = 400
 
 // vectorize / vectorizeClean 是**空安全的**词向量入口。
-//
 // ★ 为什么需要它们：共享词嵌入是可选装配（未注入时 `c.embedder == nil`）。
 func (c *RelevanceContext) Vectorize(text string) map[string]float64 {
 	return c.VectorizeBatch([]string{text})[0]
@@ -1428,7 +1378,6 @@ func (c *RelevanceContext) VectorizeClean(text string) map[string]float64 {
 }
 
 // VectorizeBatch 一次算多句的稀疏向量（docs §3.4：批量是形状不是优化）。
-//
 // ★ 这是本包**唯一**与语义计算打交道的入口：
 // 上层把候选文本收集起来、一次 call 拿到全部向量，再在自己这边做打分与
 // 排序。逐条 in-loop 调用会把"计算"混进"业务循环"里，批量接口就被浪费了。
@@ -1441,7 +1390,6 @@ func (c *RelevanceContext) VectorizeBatch(texts []string) []map[string]float64 {
 
 // EvictOversizedPages 是**页级剔除原语**：把「单条事件自己就超预算」的那些帧
 // 按页标注剔除，返回剔除的页数与是否有缩减。
-//
 // ★ 为什么它是本包的方法而不是基座的函数：它要对 `events` 逐个持锁改
 //
 //	`InactivePages`，那是**实现的内部状态**。基座经本方法调用，
@@ -1497,7 +1445,6 @@ func (c *RelevanceContext) SavePath() string {
 }
 
 // DenseSimilarity 计算两个稠密向量的余弦相似度。
-//
 // ★ 这个判定标准必须走**注入的适配器**，而不是包级函数：
 // 度量口径属于"字在算"，而算的人是基座（`semantic.DenseCosine` 是它的
 // 实现细节）。将来换度量（去中心化 / 归一化方式变化）时，类型不该跟着改。

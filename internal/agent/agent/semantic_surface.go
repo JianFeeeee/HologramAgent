@@ -1,9 +1,7 @@
 package agent
 
 // semantic_surface.go —— 基座对类型的**语义计算 syscall**（docs §3.4）。
-//
 // ## 边界
-//
 //	归基座（纯计算）              归类型（语义与持久化）
 //	句 → 稀疏向量                  何时给一条事件算向量
 //	句 → 稠密向量                  向量存在哪（context.json / ColdDoc / 块表）
@@ -11,12 +9,10 @@ package agent
 //	两个稀疏向量 → 余弦            空间隔离判定标准（DenseFP == queryFP）
 //	两个稠密向量 → 余弦            阈值（0.20 / >0.01）、融合权重、FuseVectors
 //	空间身份（provider/失败原因）   文本⊕块向量怎么合
-//
 // ★ 为什么是**批量**而不是单发：「输入一个句子输出
 // 一个向量、输入两个向量返回相似度，支持一次输入若干个句子」。内核侧
 // 退化成无状态 call-reply 之后，N 个句子的向量化是 N 个独立计算，一次
 // call 拿全部结果。单发写 `EmbedTexts([]string{x})[0]`，语义完全一致。
-//
 // ★ 为什么类型不能自己 import 实现包：fastText 模型 50k 词 × 300 维
 // ，每个类型各建一份就是同一模型被加载 N 次。
 // 状态只在**内核设施**里有一份。
@@ -32,11 +28,9 @@ import (
 )
 
 // MountSemantic 挂载本实例的**语义计算设施**（装配期调用，幂等）。
-//
 // ★ 为什么是挂载而不是 AgentConfig 字段（docs §2 结论 4）：`AgentConfig` 是
 // 配置项透传，不许出现设施句柄；设施由装配点交给基座字段。形状与
 // `MountDevice` / `SetBuiltinTools` 一致。
-//
 // ★ 为什么子实例也挂同一份：设施在内核里是**一份**（fastText 模型数百 MB），
 // 各 agent 只是消费者。这与 LLM 设施"只继承句柄、不继承源表"同口径。
 func (a *Agent) MountSemantic(embedder Embedder, multimodal kernelapi.MultimodalSpace) {
@@ -54,11 +48,9 @@ func (a *Agent) MountSemantic(embedder Embedder, multimodal kernelapi.Multimodal
 }
 
 // MountSemanticOps 挂载**归一化判定**与**三元组提取器**（装配期调用，幂等）。
-//
 // ★ 与 MountSemantic 分开：那两个是"句→向量"的计算，这两个是"名字能不能
 // 落库 / 文本→三元组"的判定面。它们的实现分别在记忆包与 nlp 包，都不是
 // `FacEmbedder` 的产物，来源不同就不该塞进同一个挂载点。
-//
 // 契约在 `internal/artifacts`（叶子包），基座只认识接口 —— 它不知道
 // nlp 的依存句法、也不知道实体名的长度上限。
 func (a *Agent) MountSemanticOps(extractor artifacts.Extractor, norm artifacts.Norm) {
@@ -78,7 +70,6 @@ func (a *Agent) MountSemanticOps(extractor artifacts.Extractor, norm artifacts.N
 }
 
 // EmbedTexts 批量把句子转成**稀疏**向量（fastText 词向量合成）。
-//
 // 返回切片与入参一一对应；空串 ⇒ 该位置为空向量（长度仍相等，调用方
 // 可以按下标配对，不必额外判空切片）。未装配 ⇒ 返回等长的空向量切片。
 func (a *Agent) EmbedTexts(texts []string) []map[string]float64 {
@@ -117,7 +108,6 @@ func (a *Agent) EmbedderLoaded() bool {
 }
 
 // Similarity 计算两个稀疏向量的余弦相似度（任一为零向量 ⇒ 0）。
-//
 // ★ 阈值不在这里：**"够不够相似"是类型的判定**（场景路用 0.20，
 // 块召回用 >0.01，实体合并另有阈值）。基座只回答"余弦是多少"。
 func (a *Agent) Similarity(x, y map[string]float64) float64 {
@@ -125,7 +115,6 @@ func (a *Agent) Similarity(x, y map[string]float64) float64 {
 }
 
 // EmbedTextsDense 批量把句子转成**稠密**向量（多模态空间的文本编码器）。
-//
 // 返回 (向量组, ok)：ok=false 表示空间未装配/未加载 ⇒ 调用方必须显式
 // 降级到稀疏路，而不是拿一堆零向量去算（那会静默得到"全都不相关"）。
 func (a *Agent) EmbedTextsDense(texts []string) ([][]float64, bool) {
@@ -145,7 +134,6 @@ func (a *Agent) EmbedTextsDense(texts []string) ([][]float64, bool) {
 }
 
 // DenseSimilarity 计算两个稠密向量的余弦（长度不等 ⇒ 0）。
-//
 // ★ 长度不等意味着**两个不同的向量空间**，比值没有意义。静默给 0 是
 // 唯一正确的行为 —— 拿新空间的查询向量比旧空间的块向量，结果"看起来还行
 // 但全是错的"，而且不会报错。
@@ -154,7 +142,6 @@ func (a *Agent) DenseSimilarity(x, y []float64) float64 {
 }
 
 // ImageDense 把一张图片转成稠密向量（多模态空间的图像编码器）。
-//
 // ok=false ⇒ 空间未装配/未加载/该 provider 不支持图像。稀疏词嵌入
 // **不提供**图像能力（fastText 是纯文本模型），所以走这条路前先看
 // MultimodalStatus。
@@ -173,7 +160,6 @@ func (a *Agent) ImageDense(img []byte, mime string) ([]float64, bool) {
 }
 
 // DenseFingerprint 返回当前稠密空间的指纹（"" ⇒ 未装配/未加载）。
-//
 // ★ 类型用它做**空间隔离**：库里同时可能存在两个空间的块（迁移期），拿新空间的查询向量比旧空间的块向量，余弦值没有任何意义。
 func (a *Agent) DenseFingerprint() string {
 	if a == nil || a.multimodal == nil || !a.multimodal.Loaded() {
@@ -191,7 +177,6 @@ func (a *Agent) DenseDim() int {
 }
 
 // MultimodalStatus 报告稠密空间的身份（状态面用）。
-//
 // ok 为 false 时 reason 说清**为什么**（未配置 provider / 打开失败 / 模型缺失），
 // 不能只说 "false" —— 运维否则无法区分"没配"与"配了但坏了"。
 func (a *Agent) MultimodalStatus() (ok bool, provider, reason string) {
@@ -226,16 +211,13 @@ func (a *Agent) MultimodalStatus() (ok bool, provider, reason string) {
 }
 
 // MountSurface 挂载本实例的**面**（装配点调用，幂等）。
-//
 // ★ 这批字段的共同点（docs §0.1 结论 4/5）：它们全是**设施句柄**
 // （IO 面 / 阶段管道 / 安全闸 / 记录表 / 插件表 / LLM 设施），
 // 不是配置项、也不是身份声明 ⇒ 不进 `AgentConfig`，由装配点在构造后交给基座。
-//
 // ★ 子实例的差别（docs §9.6 硬边界 2）：子只继承 `LLM` 设施句柄，
 // **不继承** `Provider` / `ProviderManager` —— 源表是内核的东西，
 // 各 agent 靠自己的 ID 分开记账与选源。
 // # 为什么不再接收 stageHost / toolReg
-//
 // 所以：**父子之间不再传递任何全量句柄**。基座需要兜底时自己去设施取
 // （`StageHostOf()` / `ToolRegistryOf()`），而那条兜底只在无面时生效。
 func (a *Agent) MountSurface(io *agentIO.IOManager,
@@ -268,7 +250,6 @@ func (a *Agent) MountSurface(io *agentIO.IOManager,
 
 	// ★ 授权事实落表（幂等）：子实例的表是**此刻**才到手的。
 	//   见 `recordFacts` 的注释（只在 New 里写 ⇒ 子一条记录都没有）。
-	//
 	// ⚠️ 必须**先解锁再调用**：本函数整段持 `semanticMu`，
 	//   而 `agentsRegistry()` 会读 `a.agents`（同一把锁）⇒ 自死锁。
 	//   所以这里复制所需字段后解锁，再落表。
@@ -277,15 +258,12 @@ func (a *Agent) MountSurface(io *agentIO.IOManager,
 	a.semanticMu.Lock()
 
 	// ★ 设备面也在这里挂（**同一处装配点**）。
-	//
 	// 为什么收进 MountSurface 而不是让每个装配点各调一次
 	// `MountDeviceFace`：那条路漏了三处（root / resident / rtchild /
 	// worker / 插件类型全都没调）⇒ 面恒 nil ⇒
-	//
 	//	① 渲染侧退回全局工具表（deny 不生效）
 	//	② 执行侧 `PluginVisible` 恒 nil ⇒ 门禁恒放行
 	//	③ `RunStage` 退回全量（禁插件的勾子照样跑）
-	//
 	// 而所有装配点都会调 MountSurface（它是"把这个实例接进内核"的唯一步骤）
 	// ⇒ 挂在这里，**结构上**不可能漏。失败留痕但不阻断（无内核 = 独立使用）。
 	if err := a.MountDeviceFaceFromKernel(); err != nil {
@@ -298,7 +276,6 @@ func (a *Agent) MountSurface(io *agentIO.IOManager,
 }
 
 // subscribeDeviceFaceFromKernel 订阅"我的面需要重建"的通知（装配期一次）。
-//
 // ★ 总线来自内核设施（`FacEventBus`），不经装配点传 —— 与 `MountDeviceFaceFromKernel`
 //
 //	同一形态：基座是内核模块，取设施是本职；类型包仍然只调 `MountSurface`。
@@ -336,7 +313,6 @@ func (a *Agent) subscribeDeviceFaceFromKernel() {
 }
 
 // MountProviders 挂载**模型源**（只有主 agent 与需要独立选源的根实例用）。
-//
 // ★ 子实例**不许**调它（docs §9.6 硬边界 2）：子看不见"有几条源"这件事，它只用 `MountSurface` 给的 `LLM` 设施句柄。
 func (a *Agent) MountProviders(p agentAPI.Provider, pm *agentProvider.ProviderManager) {
 	if a == nil {
@@ -353,7 +329,6 @@ func (a *Agent) MountProviders(p agentAPI.Provider, pm *agentProvider.ProviderMa
 }
 
 // MountTypeFaces 挂载**类型自己的面**（渲染面 / 上下文统计 / 记忆整理能力）。
-//
 // ★ 为什么它们也在基座上而不是 AgentConfig（docs §0.2 三问）：
 //
 //	基座要用它们（渲染工具清单、状态面读上下文统计），但基座不认识实现

@@ -1,7 +1,6 @@
 package agent
 
 // registrytooldefs.go —— 把 registry 里登记的工具**渲染成 schema**。
-//
 // ★ 为什么在基座：工具表是**内核统一入口**（谁注册谁拥有，基座按侧别取表渲染）。
 //   类型只调用它，不重复实现 —— 否则"模型看得到什么"会有第二份事实来源。
 
@@ -10,9 +9,7 @@ import (
 )
 
 // RegistryToolDefs 渲染本实例可见的工具 schema（**经虚拟设备面取**）。
-//
 // # 为什么必须经面
-//
 // 现在：
 //
 //	pluginTools  ← 面向工具表（`PluginTools`，已按插件归属 ∩ 实例插件表裁）

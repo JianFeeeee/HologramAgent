@@ -19,23 +19,18 @@ import (
 )
 
 // continuationPlaceholder 是工具轮之后补的 user 占位内容。
-//
 // zen 兼容网关要求请求最后一条必须是 user（thinking 续写模式校验），工具轮
 // 产出 assistant/tool 结尾会被 400 拒绝；首轮 system 结尾不补，否则会覆盖
 // 真实用户输入。
-//
 // 用独立常量 + 精确等值判定，是因为这条消息是**核心自己插入的**、不是用户输入，
 // 所以可以安全地按内容识别并在补位前移除上一条，保证至多一条。
 const continuationPlaceholder = "请根据以上工具结果继续。"
 
 // replyDeliveredPlaceholder 是「本批工具调用全部是输出通道发送」之后补的占位。
-//
 // 为何不能继续用通用的「请继续」：异步通道（qq/wechat）的回复**只能**经output_send__* 交付（纯文本不送达，见 buildSystemPrompt 的输出规则）。
 // 于是模型「已经回复完了」的表达形式就是一个工具调用，而紧随其后的「请根据以上工具结果继续。
 // 」会被读成「还要再做一步」——能做的「一步」恰好还是再发一条消息。
-//
 // 所以这里必须保留「终止许可」，否则发送风暴回来。
-//
 // 现在把两件事分开说：
 //
 //	· 有没做完的操作 → 现在继续做完（继续指**非发送类**工具）
@@ -66,13 +61,11 @@ func isContinuationPlaceholder(m agentAPI.Message) bool {
 }
 
 // toolOutputForQuery 返回用于相关性计算的工具输出**有效内容**。
-//
 // 为什么要过 Cleaner 而不是直接用原始 result：ContextPolicy=prune 的入参是
 // **相关性查询向量**——它决定保留/归档哪些上下文事件。原始工具输出里混着
 // ANSI 转义、base64、JSON 包装等噪声，直接拿去向量化会让打分失真。
 // 而 ToolDef.Cleaner 的契约本就写着“仅在向量化/jieba/蒸馏时调用”，裁剪正是
 // 在向量化，所以这里必须过它。
-//
 // Cleaner 未注册或 RPC 失败时回退原文（清洗是计算层优化，不能因此丢内容）；
 // 返回空串时也回退——空串会让查询向量退化成零向量，裁剪就失去判定标准。
 func (m *M) toolOutputForQuery(toolName, raw string) string {
@@ -103,7 +96,6 @@ func (m *M) toolOutputForQuery(toolName, raw string) string {
 const recallMsgMarker = "【记忆召回】"
 
 // appendOrReplaceRecall 把一段召回文本作为 system 消息挂到消息末尾。
-//
 // 同一任务内多次触发（如模型多次调用 qq_get_message）时**替换**上一条召回，
 // 而不是累加：否则召回会线性叠进 prompt，把上下文与 token 预算越挤越紧。
 // 替换位置固定在末尾，不影响 tool/assistant 消息的配对。
@@ -136,15 +128,12 @@ func dropContinuationPlaceholders(msgs []agentAPI.Message) []agentAPI.Message {
 }
 
 // chatStreamWithFallback 走**基座的流式设施**（`Agent.StreamLLM` → `LLMClient.Stream`）。
-//
 // 流式路径：ChatStream 拿到 chunk channel，逐块累积 content/reasoning_content，
 // 并发布 EventReasoningDelta / EventContentDelta 增量事件（新订阅者可选订，
 // 旧订阅者不认识自然忽略）。流结束后拼出与 Chat() 等价的 CompletionResponse
 // 返回——process() 的后续逻辑（stageCtx/聚合事件/工具循环）完全不变。
-//
 // 回退条件：ChatStream 返回错误（连接失败、provider 不支持流式）。
 // 已收到部分 chunk 后出错则不回退（避免重复生成），直接返回已累积内容。
-//
 // 超时收益：首包 ~1-3s 到达即建立活性，后续只要 token 在流动就不会触发
 // 空闲超时；总生成时长不再受限於 180s 整体超时。
 func chatStreamWithFallback(ctx context.Context, a *agent.Agent, req *agentAPI.CompletionRequest) (*agentAPI.CompletionResponse, error) {
@@ -154,10 +143,8 @@ func chatStreamWithFallback(ctx context.Context, a *agent.Agent, req *agentAPI.C
 	ch, err := a.StreamLLM(ctx, req)
 	if err != nil {
 		// 上下文已取消/超时：**绝不能**回退到非流式 Chat。
-		//
 		// 回退意味着再发一次完整请求，而这时用户已经按了停止（或请求已超时），
 		// 结果是“按了停止又跑了一遍”——停止按钮看起来毫无反应的一个真实成因。
-		//
 		// 判定取 **ctx.Err()** 而不是“错误是不是 context.Canceled”：很多 provider
 		// 不支持流式时也回 Canceled 表示“请走非流式”（仓里大量假 provider 即如此），
 		// 那种情况必须继续回退，否则会把“不支持流式”误当成“已被取消”。
@@ -211,9 +198,7 @@ type toolCallAcc struct {
 }
 
 // truncatedArgsError 把「参数被 MaxTokens 截断」变成模型能看懂的一句话。
-//
 // 背景：core.llm.max_tokens=4096 会在长参数（整段脚本/大 JSON）写到一半时从中间切断，上游回 finish_reason="length"。
-//
 // 这里改成**显式报错 + 可执行指引**：告诉模型参数不完整、要拆小或改分批写。
 // 调用方（executeToolCallInner）据此短路，不再拿空参数去调工具。
 func truncatedArgsError(name string, rawLen, maxTokens int) string {
@@ -288,9 +273,7 @@ func accumulateStream(ctx context.Context, ch <-chan agentAPI.StreamChunk, a *ag
 	}
 
 	// flushAll 按 index 升序 flush 所有累积中的 tool call。
-	//
 	// ❗必须排序，不能直接 `for idx := range accs`：Go 的 map 迭代顺序是**随机化**的，同一批并行 tool_call 因此会以任意顺序进入 resp.ToolCalls。
-	//
 	// 排序也让行为可观测：stream_flush_order_test 断言输出严格按 index 升序。
 	flushAll := func() {
 		idxs := make([]int, 0, len(accs))
@@ -358,7 +341,6 @@ func accumulateStream(ctx context.Context, ch <-chan agentAPI.StreamChunk, a *ag
 			}
 			if ck.Usage != nil {
 				// ★ 合并而非覆盖。
-				//
 				// 合并规则：新帧非零的字段赢，零值视为「本帧没携带」而不当“真的为 0”。
 				// CacheReported 用或——它一旦为真就不该被后续帧抹掉。
 				u := *ck.Usage
@@ -408,15 +390,12 @@ func parseToolArgsJSON(s string) (map[string]interface{}, bool) {
 }
 
 // unitNumberRe 匹配**未加引号的带单位数字**，如 20s / 1m / 500ms。
-//
 // 这是模型最常见的写法（工具 schema 里 timeout 的示例就是“10s, 1m, 30s”，
 // 于是它把值原样写进 JSON，忘了声明里写的是 string 类型）。
 var unitNumberRe = regexp.MustCompile(`:\s*(-?\d+(?:\.\d+)?(?:ms|s|m|h|d))\s*([,}])`)
 
 // repairToolArgsJSON 试着修复**单字段值格式错**导致的 JSON 非法。
-//
 // 为什么值得修而不是直接报错：11/11 个真 invalid JSON 都是`{"command": "…完好的长命令…", "timeout": 20s}` —— command 一字节没错，只因 timeout 少了引号。
-//
 // 修复只做一件很窄的事：给未加引号的带单位数字补上引号。宁可保守也不能猜错：
 //   - 只动“值位置”上的 `数字+单位`，且后面紧跟着 `,` 或 `}`
 //   - 修完必须真的能解析成功才接受（否则返回 ok=false，行为同旧）
@@ -465,7 +444,6 @@ func (m *M) coldcontextStoreSize() int {
 }
 
 // timelineUserText 取这一轮**用户真正说的话**。
-//
 // 两个来源：
 //  1. 普通轮 → e.Input；
 //  2. 中断轮（NoMemory=true，Input 是"来自「X」…先用 qq_get_message 取正文"样板）
@@ -475,14 +453,11 @@ func (m *M) coldcontextStoreSize() int {
 // 这一条决定了指代消解能否成立：模型必须看到上一句**原话**，
 // 而不是"我调用过 qq_get_message"。
 // toolResultPageIndex 返回每个 ToolResults 项所属的**页序号**。
-//
 // 页序约定：第 1 页是 llm_round（用户输入 ↔ 模型输出），
 // 第 i 个 ToolCalls 占第 i+1 页。ToolResults 与 ToolCalls 按 CallID 配对
 // （退化到工具名），因此并行调用时位置未必一一对应，必须按配对键判定。
-//
 // 长度与 e.ToolResults 对齐；无法配对的项记 0（永不命中 InactivePages，
 // 即"配不上页就不剔除"—— 宁可多渲染，不可猜错）。
-//
 // ★ 统计侧（overflow.go 的 eventTokens）与渲染侧（renderL1Messages）
 // 必须用**同一个**页索引函数：配对规则只能有一份，否则"渲染少了、
 // 统计没少"会让裁剪永远裁不动。
@@ -569,16 +544,13 @@ func (m *M) BuildMessages(sysPrompt, input string, ctxTokens int) []agentAPI.Mes
 }
 
 // renderL1Messages 把 L1 事件渲染成传统的 provider 消息序列。
-//
 // 一个事件按协议展开为：
 //
 //	user(input) → assistant(response/tool_calls) → tool(result...)
 //
 // tool_call 与 tool_result 按 CallID 配对；InactivePages 只隐藏完整的
 // tool page，不会留下半个 assistant/tool 对，避免上游 400。
-//
 // 现在的顺序：
-//
 // 组内完整性由 buildEventGroup 保证（要么全有要么全无），因此任何顺序
 // 都不会产生「有 tool_calls 无配对结果」的非法序列。
 func (m *M) renderL1Messages(maxTokens int) []agentAPI.Message {
@@ -644,7 +616,6 @@ func (m *M) renderL1Messages(maxTokens int) []agentAPI.Message {
 }
 
 // buildEventGroup 把一个 L1 事件展开成一条或多条 provider 消息。
-//
 // 返回 ok=false 表示该事件没有任何可渲染内容。
 // **组内完整性在这里保证**：tool_call 与其 tool 结果按 CallID 配对，
 // InactivePages 只整体隐藏一页，因此调用方无论怎么取舍都不会造出
@@ -672,11 +643,9 @@ func (m *M) buildEventGroup(e *rctx.ContextEvent) ([]agentAPI.Message, bool) {
 	}
 	if e.Response != "" || len(calls) > 0 {
 		// ★ ReasoningContent 必须跟着 assistant 消息一起回传。
-		//
 		// DeepSeek thinking 模式：请求**带 tools** 时，所有历史轮的
 		// reasoning_content 都必须传回，否则 400（官方指南 thinking_mode）。
 		// 内核每轮都带工具定义，所以这里漏一个字段就会让会话永久不可用。
-		//
 		// omitempty 在 agentAPI.Message 上：空串不发该字段 ——
 		// 存量事件（本次修复前写入的 context.json）自然无该字段，
 		// 那种情况交给适配器兜底（见 deepseek.lua 的 transform_request）。

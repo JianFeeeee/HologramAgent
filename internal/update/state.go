@@ -6,10 +6,8 @@ import (
 )
 
 // State 是更新子系统的公共数据（挂在 KernelState.Update 上，由 update 模块填充）。
-//
 // 只放**别人要读**的东西：版本、是否回滚过、二进制路径。
 // 更新实现（Check/Upgrade/DoUpgrade）是函数，不需要常驻状态。
-//
 // ★ 定义在 internal/update 而不是 kernelmod：三端（CLI/WebAPI/agent 工具）
 // 都要用，而 KernelState 只有内核启动一条路径。模块通过
 // kstate.UpdateStateProvider 接口把它暴露给内核，避免 import 循环。
@@ -49,7 +47,6 @@ func (s *State) Summary() map[string]interface{} {
 }
 
 // KernelBinaryPath 返回本进程的内核二进制路径。
-//
 // 用 os.Executable 而不是硬编码 /usr/local/bin/homed：部署路径可变
 // （install.sh 支持 PREFIX），而"我自己是谁"永远可靠。
 func KernelBinaryPath() string {

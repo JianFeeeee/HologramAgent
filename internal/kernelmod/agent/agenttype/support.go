@@ -32,7 +32,6 @@ func splitComma(s string) []string {
 }
 
 // childIOOf 造子 agent 的 io：自己的输入入口 + 共享通道登记表 + 父视图回退。
-//
 // ★ 与内置驻留子/rt **完全同一做法**（`SpawnResident` / `SpawnRTChild` 都这么写）：
 //
 //	不接共享登记表 ⇒ 子看不到任何通道；不接父视图 ⇒ output_send__* 与设备工具全废。

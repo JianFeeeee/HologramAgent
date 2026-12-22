@@ -1,20 +1,15 @@
 package proc
 
 // 安全策略**声明面**的宿主侧实现（插件子进程 → 内核）。
-//
 // ## 为什么在 proc 包而不是让插件直连 security
-//
 // 插件是**子进程**，它唯一的通道就是本桥（stdio JSON-RPC + 共享内存）。
 // 它拿不到 security.Runtime，也不该拿到 —— 那会让插件能直接改策略表。
-//
 // 而判定点必须在这里还有第二个原因：**Owner 要由内核填**。
 // 插件自报的 owner 可以伪造（任何插件都能声明 `qq.owner` 并给
 // AllowTools=["*"]，等于把 QQ 的 owner 档位改成全放行），
 // 所以本包用 `h.sdk.PluginName()`（内核侧真实标识）作为 owner，
 // 而不是采信参数里的值。
-//
 // ## 与 internal/sdk/security_impl.go 的关系
-//
 // 那里的 `securityImpl` 才是真正的实现（含 owner 校验与 Runtime 转发）。
 // 本文件只做 JSON 解码 → 调它 → 把错误带回去，保持与其他
 // corehandler_* 分部函数同构。

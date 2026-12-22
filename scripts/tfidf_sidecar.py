@@ -125,7 +125,7 @@ class TFIDFHandler(BaseHTTPRequestHandler):
         else:
             self._respond(404, {"error": "not found"})
 
-    def do_POST(self:
+    def do_POST(self):
         path = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length", 0))

@@ -28,7 +28,6 @@ type ONNXParser struct {
 }
 
 // ModelPath 返回**实际**加载的 ONNX 模型路径。
-//
 // 为什么需要它：配置里的 core.agent.onnx_model_path 允许留空，此时用二进制内嵌
 // 的 dep_parser.onnx（解到 DataDir/nlp 后加载）。只看配置就会把「内嵌模型已启用」
 // 误报成「未配置 → 走规则引擎」—— 启动日志一度这样误导。
@@ -297,10 +296,8 @@ func extractEmbeddedModel(dataDir string) (string, error) {
 	os.MkdirAll(dataDir, 0755)
 
 	// ★ 外置模型优先（第 4 项：数据外置）。
-	//
 	// 模型 47MB 是**数据**不是代码，却 #go:embed 进了 88MB 的二进制：
 	// 改一行代码要重下 47MB，而 patch 版本之间它从未变过。
-	//
 	// ★ 不做哈希校验：模型是数据，装错版本最多依存分析变差，
 	// 不阻断启动。哈希会让“用户手工换模型”直接不可用，那是不必要的刚性。
 	for _, cand := range []string{

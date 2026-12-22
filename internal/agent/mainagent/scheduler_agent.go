@@ -1,7 +1,6 @@
 package mainagent
 
 // scheduler_agent.go —— 调度器**基座侧**的那几个方法（实现实体在 standard）。
-//
 // 它们是"要 agent 做事"的部分：跑一轮任务、pump 输入、panic 上报。
 // 选择与排队在 standard。
 
@@ -70,7 +69,6 @@ func (m *Module) SchedulerStatus() sdk.SchedulerStatus {
 
 // DumpScheduler 返回调度器的原子快照（供状态页/测试断言）。
 // roundsExecuted 返回本 agent 已执行的轮次数（供驻留子状态面展示）。
-//
 // 一轮 = 一次被执行的输入（排队与中断都算）。为什么不用 inputch 处理表的条数：
 // 那张表记的是"当前上下文窗口内"的轮次，压缩会清空（设计 §8.3）——
 // 拿它当轮次会让父看到轮次倒退。
@@ -90,7 +88,6 @@ func (m *Module) DumpScheduler() sched.SchedulerSnapshot {
 }
 
 // SchedulerLoop 是"取任务 → 跑任务"的驱动（类型自己的 agentloop 起它）。
-//
 // ★ **调度器实例从 agent 上取**（`a.Scheduler()`，由类型用 `SetScheduler`
 //
 //	交出来），不是从本 Module 的字段取 —— 这样驻留子用同一份驱动代码、
@@ -106,7 +103,6 @@ func (m *Module) SchedulerLoop() {
 
 	for {
 		// ★★ 退出检查必须在**取任务之前**。
-		//
 		// 于是只要队列里有任务，循环就**永远不会看 ctx.Done** ——
 		// 一直取、一直执行，直到队列被取空才可能退出。
 		select {
@@ -145,7 +141,6 @@ func (m *Module) SchedulerLoop() {
 
 // 为什么不直接边收边执行：先把已到达的输入收进队列，选择函数才有意义——
 // M3 起抢占必然要看"队列里还压着什么"，而 channel 不是可枚举的结构。
-//
 // 队列满即停止泵入（背压落回 channel，语义与设计文档 §4.4 一致）。
 func (m *Module) pumpInbox() {
 	for m.sched.HasRoom() {
@@ -177,10 +172,8 @@ func (m *Module) pumpInbox() {
 
 // executeTask 执行一个任务（测试与旧调用方的入口）；见 executeNewTask。
 // raiseKernelInterrupt 是 **L4 的唯一入口**：panic 中断与内核事件中断（selfip）。
-//
 // 它不经 io.InputChan（那是外部/插件输入），而是直接向调度器登记一条内核中断：
 // 级别固定 L4、不夹取、不受插件声明影响。这正是“L4 只有内核持有”的落点。
-//
 // 能否抢占由调度器按统一判定标准决定；若会抢占，则顺手取消可取消的 LLM 流式步骤
 // （与 interceptLoop 对插件中断的处理完全一致）。
 func (m *Module) raiseKernelInterrupt(source, channel, text string) {
@@ -188,7 +181,6 @@ func (m *Module) raiseKernelInterrupt(source, channel, text string) {
 }
 
 // reportTaskPanic 把一个任务 panic 报告成内核 L4 中断。
-//
 // 递归保护是**结构性**的：若 panic 的任务本身就是 L4 内核中断，则不再产生新的
 // L4——否则同一个 panic 会自我放大成中断风暴，与“内核事件”应有的语义相反。
 func (m *Module) reportTaskPanic(t *sched.Task, r interface{}) {
@@ -228,10 +220,8 @@ func (m *Module) executeNewTask(t *sched.Task) {
 }
 
 // resumeTask 从保存的现场继续一个被抢占的任务。
-//
 // 关键：不重建帧、不重跑 prepare 段——否则会重复提交上下文与事件。
 // resumeTask 从保存的现场继续一个被抢占的任务。
-//
 // 关键：不重跑 prepare 段（否则会重复提交上下文与事件），而是先把基础前缀
 // 重建到「中断任务之上」，再把本任务自己的现场接回去（见 rebaseFramePrefix）。
 func (m *Module) resumeTask(t *sched.Task, f *TaskFrame) {
@@ -258,7 +248,6 @@ func (m *Module) resumeTask(t *sched.Task, f *TaskFrame) {
 }
 
 // DrainPendingTerminal 停机时给**从未运行**的待办任务补终态。
-//
 // ★ 为什么必须做：带 ResponseCh 的同步注入方（cli / a2a 无超时）在停机时
 //
 //	如果不收到终态就永久挂起。队列归类型，所以这件事只能由类型做

@@ -58,7 +58,6 @@ TOOLS = 8
 ROUNDS = 12
 SLEEP_MS = 200
 
-
 def arg_int(pos, default, name):
     """解析位置参数为正整数；非法时给出可执行报错而不是裸 ValueError。"""
     if pos >= len(sys.argv):
@@ -72,7 +71,6 @@ def arg_int(pos, default, name):
         sys.exit(f"参数 {name} 必须 > 0，收到 {v}")
     return v
 
-
 def connect(sock, key, timeout=180):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
@@ -84,10 +82,8 @@ def connect(sock, key, timeout=180):
         raise RuntimeError(f"auth failed: {line}")
     return s, buf
 
-
 _NAME_RE = re.compile(r'"name"\s*:\s*"([a-z_]+)"')
 _CMD_RE = re.compile(r"done-(\d+)")
-
 
 def one_round(sock, key, marker, tools, out, idx):
     """跑一轮：发 !slowbatchN，等最终回复。返回 (延迟, 工具顺序, 错误)。"""
@@ -96,11 +92,7 @@ def one_round(sock, key, marker, tools, out, idx):
         s, buf = connect(sock, key)
         try:
             t0 = time.time()
-            # ★ 必须每轮唯一：内核 task.go:353 有输入去重
-            #   （`isDuplicateInput`，为 webui 断线重连重放而设），
-            #   相同文本会被直接丢弃并回空响应。
-            #   我第一版每轮发同一个 marker ⇒ 只有第 1 轮有效，
-            #   后面全是 0 秒 0 工具，加速比算出来是噪声。
+            # ★ 必须每轮唯一：内核 task.go:353 有输入去重（`isDuplicateInput`，为 webui 断线重连重放而设），相同文本会被直接丢弃并回空响应。
             s.sendall(f"{marker}-{idx}-{time.time_ns()}\n".encode())
             lines = []
             while True:
@@ -113,8 +105,6 @@ def one_round(sock, key, marker, tools, out, idx):
                     break
             dt = time.time() - t0
             err = next((x for x in lines if x.startswith("error")), "")
-            # 从全部行里抽工具顺序与"工具真跑"的证据。
-            #
             # ★ 关键：只看耗时是不够的。前面几轮出现过"内核 274ms 就回复、
             #   工具一个没跑"的情况 —— 那种情况下并发与串行都是 0.2s，
             #   加速比毫无意义。所以必须确认 done-N 标记真的出现在响应里：
@@ -135,7 +125,6 @@ def one_round(sock, key, marker, tools, out, idx):
     except Exception as e:  # noqa: BLE001
         out[idx] = {"dt": 0.0, "order": [], "names": [], "ran": 0,
                     "err": repr(e), "ok": False}
-
 
 def measure(sock, key, label, tools, rounds, warmup=2):
     out = [None] * rounds
@@ -160,7 +149,6 @@ def measure(sock, key, label, tools, rounds, warmup=2):
         "ran": [r.get("ran", 0) for r in out if r],
         "tools": tools,
     }
-
 
 def main():
     if len(sys.argv) < 6:
@@ -227,7 +215,6 @@ def main():
         tag = "✗ 错乱" if bad else "✓ 声明序"
         print(f"  {x['label']:22s} {tag}  {len(x['orders'])} 轮"
               + (f"，例：{bad[0][:8]}" if bad else ""))
-
 
 if __name__ == "__main__":
     main()

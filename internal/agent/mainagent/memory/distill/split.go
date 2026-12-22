@@ -1,8 +1,6 @@
 // Package distill implements triple extraction from raw conversation records
 // using a small generation model.
-//
 // 设计依据
-//
 // 为什么必须用 JSON Schema 约束（这是小模型能用的唯一机制）：
 //
 //	format: schema 对象   6/6 记录零幻觉，30 对字段
@@ -46,7 +44,6 @@ const fieldsSchema = `{
 }`
 
 // promptTemplate 零样本 + **三示例**（每个示例代表一种记录形态）。
-//
 // 单示例不管换成哪种形态都会**压掉另一半**：模型把示例的输出形态当成范本，
 // 不像示例的句子直接交白卷 `{"fields":[]}`。三示例把三种形态都摆出来，
 // 才不会锚定到某一类。这是 1.7b 的能力边界，不是提示词没调好 ——
@@ -90,7 +87,6 @@ type Extractor struct {
 }
 
 // deriveSubjects 解析本条记录的主语列表。
-//
 // 优先级：注入的 subjectsFrom → 内置规则 DeriveSubjects → 老的 subjectFrom。
 // 保留 subjectFrom 是为了兼容既有调用方（NewExtractor 的第二个参数）。
 func (e *Extractor) deriveSubjects(record string) []Subject {
@@ -124,7 +120,6 @@ func NewExtractor(gen generation.Provider, subjectFrom func(string) string) *Ext
 // defaultSubject 从记录里取批次号作主语（如「第183批」）。
 func defaultSubject(record string) string {
 	// 取最靠前的「第N批」或「第N/M批」形态。
-	//
 	// 按 rune 迭代：中文是 3 字节，按 byte 比较会因溢出得到错误的结论。
 	runes := []rune(record)
 	for i := 0; i < len(runes); i++ {
@@ -146,7 +141,6 @@ func defaultSubject(record string) string {
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
 
 // Split 把一条记录拆成三元组。
-//
 // 返回的 triples 已过三道闸门：值原样校验、维度名归一、字段名长度限制。
 // 全部字段被闸门拦下时返回空切片而非错误 —— 「这条记录没有可拆的字段」
 // 是正常结果（例如「第129~143批均仅评审通过」这类纯叙述句），
@@ -178,9 +172,7 @@ func (e *Extractor) Split(ctx context.Context, record string) ([]memory.Triple, 
 	fields, err := parseFields(resp.Text)
 	if err != nil {
 		// ★ 错误里必须带上原始响应。
-		//
 		// 这种「字段名=字段类型、值=整句」的垃圾，被三道闸门全拦掉。
-		//
 		// ★ **判定标准能显示 0，是因为它只看得到 0。**
 		//   观测面不够 ⇒ 只能看到失败，看不到原因。
 		raw := resp.Text
@@ -230,7 +222,6 @@ func (e *Extractor) Split(ctx context.Context, record string) ([]memory.Triple, 
 			}
 		}
 		// 自环过滤：主语已在三元组的位置，字段名等于主语则这条没有新信息。
-		//
 		// 提示词里写「批次号是主语，不要单独列成字段」会让 1.7b 把**所有**
 		// 字段都当成批次号相关而丢弃，所以那条
 		// 负向指令已从提示词移除；代价就是它会把批次号也拆成字段。
@@ -300,19 +291,14 @@ func NormalizeDimension(name string) string {
 		return canonical
 	}
 	// 包含式匹配：模型有时输出「停机时长(分钟)」这类带后缀的写法。
-	//
 	// 挑**最长**匹配别名而不是最短：「停机时长」比「停机」长但更具体，
 	// 先命中它才不会退化成更泛的「停机时长」（虽然此处二者同 canonical，
 	// 但「排期」vs「排期月」这类一对多映射下，最长匹配才是对的规则）。
-	//
 	// ★ 但「最长匹配」本身有个反例，必须加防误伤：
-	//
 	//	NormalizeDimension("连接池容量") → "容量预警"   ← 错，两个不同维度
-	//
 	// 原因：「容量」是 2 字符泛词，命中了「连接池**容量**」的后半截。
 	// 泛词跨词边界吞掉更具体的名字，会把两个真维度静默合并 —— 而维度名
 	// 是建边的依据，合并后边就建错了。
-	//
 	// 判定标准：泛别名若只是**尾部子串**（name 的前缀是别的词），且前缀本身
 	// 不在词表里，就认为是误伤，保持原名不归一。宁可留一个未归一的维度名
 	// （还能被漂移发现机制报出来），也不要把两个维度错并成一个。
@@ -336,10 +322,8 @@ func NormalizeDimension(name string) string {
 }
 
 // isCrossWordTailMatch 判断这次包含匹配是否是「跨词边界吞掉泛词」。
-//
 // 命中位置 > 0 且前缀不含任何词表条目 ⇒ 前缀是另一个独立词，
 // 于是整个 name 是「<独立词><泛词>」结构，属于被误伤，不该归一。
-//
 // 例：
 //
 //	"连接池容量" + "容量" → 前缀「连接池」不在维度词表 → 误伤

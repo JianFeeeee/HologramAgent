@@ -1,5 +1,4 @@
 // Package seq 的插件层：把序列能力暴露为模型可调用的 seq_* 工具。
-//
 // 本文件只做「接线」：工具定义、参数校验、调用 Store/执行引擎。
 // 语义全在 parse.go / exec.go / store.go，三者各自有判定标准。
 package seq
@@ -17,9 +16,7 @@ import (
 type toolDefInfo = sdk.ToolDef
 
 // blacklisted 判断某工具名是否**禁止**被序列调用。
-//
 // 与子 agent 的黑名单同源（core/spawn.go:117）：防递归与绕过。
-//
 // ⚠️ seq_call / seq_when_call **不在**黑名单里：按名调用 group/序列正是
 // 本包的核心能力，禁掉它序列就退化成单层脚本。它们作为**模型直接调用**的
 // 入口是正常的；序列内部若写 seq_call，走 runGroup 的专门分支并受
@@ -39,7 +36,6 @@ func blacklisted(name string) bool {
 }
 
 // seqRunner 是执行引擎对内核工具的依赖。
-//
 // 刻意**不**直接依赖 sdk.ToolAPI，而是收窄成两个方法——这样判定标准能用
 // 假实现驱动，而不必构造整个内核。
 type seqRunner interface {
@@ -130,7 +126,6 @@ func (k *kernelRunner) parallelSafe(name string) bool {
 }
 
 // renderResult 渲染工具返回值。
-//
 // ⚠️ 绝不用 fmt.Sprintf("%v")：对象会变成 `map[k:v]` 这种模型读不懂的
 // Go 语法（与 core.renderToolResult 同一约定）。非字符串用紧凑 JSON。
 func renderResult(v interface{}) string {
@@ -153,7 +148,6 @@ func (p *Plugin) toolDefs() map[string]toolDefInfo {
 }
 
 // registerTools 把六个工具注册到内核。
-//
 // ⚠️ 六个工具都**不声明** ParallelSafe：seq_run / seq_call 会执行一串
 // 工具，其中可能含写操作；标成并发安全会让内核把两条 seq_run 并发跑，
 // 两个序列的执行顺序交错、变量表互相污染。

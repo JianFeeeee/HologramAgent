@@ -126,7 +126,7 @@ export struct MarkdownView {
   }
 
   build() {
-    // 布局说明（已由 uitest dumpLayout 实测确认）：
+    // 布局说明：
     // 父气泡 BubbleBody 为内容自适应宽度（constraintSize maxWidth 78%）且带 12vp 左右 padding。
     // 在这种"内容自适应 + padding"的父节点下，后代节点的 width('100%') 会被解析成父气泡的
     // 外框宽度而不是内容框宽度，于是 markdown 内容整体右溢出 12vp 并被气泡 clip 裁掉。

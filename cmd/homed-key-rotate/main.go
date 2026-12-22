@@ -1,11 +1,8 @@
 // homed-key-rotate：主密钥轮换（E-1）。
-//
 // ## 为何必须有这个命令
-//
 // `security` 包里的 `RotateKey` / `RotateKeyFile` / `RekeySecrets` 只是**零件**。
 // 没有一条可执行的路径把它们串起来，E-1 就只是库里的能力，而不是
 // 运维真能做的事 —— 而轮换的价值恰恰在于「出事时能执行」。
-//
 // ## 做三件事，顺序不可换
 //
 //	① 重加密变量库（security/variables.json）→ 新钥
@@ -15,7 +12,6 @@
 // ★ 为什么必须「先重加密、后写 keyring」：
 // 反过来的话，进程在中间崩溃会留下「keyring 说当前是新钥，但数据还是旧钥密文」
 // 的状态 —— 而旧钥已不在环里可自动恢复，等于数据全丢。
-//
 // ## 用法
 //
 //	homed-key-rotate -data /var/lib/homeagent -new-key <64位hex>
@@ -125,13 +121,13 @@ func main() {
 	}
 	fmt.Printf("③ config.db 已重加密 %d 条（失败 %d 条）\n", rekeyed, failed)
 	if failed > 0 {
-		fmt.Fprintf(os.Stderr, "⚠ 有 %d 条密文用新旧钥都解不开 —— 那说明它们来自更早的密钥，\n"+
+		fmt.Fprintf(os.Stderr, "⚠ %d ciphertext(s) cannot be decrypted with either key — they come from an earlier key;\n"+
 			"  请检查 security.keyring 的 history 是否完整（不要在此状态下删除旧钥）\n", failed)
 	}
 	fmt.Println("\n完成。请重启 homed 以使新密钥生效：systemctl restart homeagent.service")
 }
 
 func fail(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, "错误: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "error: "+format+"\n", args...)
 	os.Exit(1)
 }

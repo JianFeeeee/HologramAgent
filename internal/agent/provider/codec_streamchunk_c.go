@@ -3,17 +3,12 @@
 package provider
 
 // codec_streamchunk_c.go —— SSE 分块解析的 C 化「结构导航」层（Go 侧绑定）
-//
 // 而这两条**只在取值阶段**才需要。故本层只做**结构导航**：
-//
 //	C：把 JSON 定位到「哪个值在哪里」——零分配、零解码，并直接给出两个热分支的结果
 //	Go：把「已定位的原始字节」按既有类型 unmarshal，成串逻辑完全不变
-//
 // ⇒ 类型检查的等价性靠「用**相同的 Go 类型** unmarshal **相同形状的子树**」保证，
 // 而不靠 C 重新实现一遍类型规则。这是本设计同时拿到速度与正确性的关键。
-//
 // ★ 键匹配**大小写敏感**（与 ha_json_scan.h 的 ha_json_key_eq 相反，两者用途不同）`content` 是 map[string]interface{}，取 `m["text"]` 走 map key 语义⇒ 大小写敏感。
-//
 // ★ C 实现放在 csrc/ha_sse.c 而**不是**本文件的 cgo 前言里：
 //   前言里的 C 代码会逃出全部 C 门禁（告警 / ASan+UBSan / arm64 交叉 / 模糊测试），
 //   而这里恰恰是本刀最容易出错的位置。这是结构性决定，不是形式主义。
@@ -120,7 +115,6 @@ type strSpan struct {
 func (s strSpan) valid() bool { return s.p != nil && s.n > 0 }
 
 // bytes 把 span 变成 Go 字节切片（此处才产生一次拷贝）。
-//
 // ★ 用途：把「已定位的原始子树」交给 json.Unmarshal —— 用同一 Go 类型
 func (s strSpan) bytes() []byte {
 	if s.p == nil || s.n == 0 {
@@ -150,9 +144,7 @@ func (s strSpan) firstByte() byte {
 // 取值（C 可判定的热分支）
 
 // decBuf 是解码/反转义用的可写缓冲。
-//
 // ★ 尺寸必须按输入长度定：C 侧要求 cap >= len*3+4（最坏每字节一个 U+FFFD），
-//
 // 不足时它会返回 0 让调用方回退 Go（宁可慢也不截断）。
 func decBuf(n int) []byte { return make([]byte, n*3+8) }
 

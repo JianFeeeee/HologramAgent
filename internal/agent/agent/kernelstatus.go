@@ -1,12 +1,9 @@
 package agent
 
 // kernelstatus.go —— **状态快照的合成**（基座组装，类型/插件只注册段）。
-//
 // ## 为什么在基座
-//
 // 状态面是**注册表合成**（`RegisterStatusSection`）：每个持有数据的实体
 // （类型、插件、内核模块）注册自己那段，基座只按 key 收集并拼成一份快照。
-//
 // ★ 基座**不认识任何段的内容**：它不知道 "llm" 段有什么字段；
 //   消费方按 key 取、自己解码（`ks.Sections["llm"]`）。
 
@@ -37,10 +34,8 @@ func (a *Agent) GetKernelStatus() *KernelStatus {
 	ks.Usage = a.usageStatusSnapshot()
 
 	// ★ 这里**只读**，不注册任何段。
-	//
 	// 而 `GetKernelStatus` 是**高频读路径**（cli /status 15s 轮询、webui 面板、
 	// healthcheck）。后果：
-	//
 	// 段的注册是**装配期动作**，归 `Start()`（与 "security" 段同一处）。
 	// 值的来源（providerName / sourceCount）在读取时现取 —— 所以段里存的是
 	// **求值函数**，不是快照值。
@@ -56,7 +51,6 @@ func (a *Agent) GetKernelStatus() *KernelStatus {
 }
 
 // pluginRegForStatus 取插件注册表读面（状态面用；未装配 ⇒ nil）。
-//
 // ★ 与 PluginHost 同一来源：状态面也应当只报**本实例可见**的插件。
 //
 //	否则"我禁掉的插件还在状态页里"会让操作者以为禁用没生效。

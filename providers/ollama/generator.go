@@ -1,11 +1,9 @@
 // Package ollamagen implements the generation.Provider SPI over a local Ollama
 // HTTP endpoint.
-//
 // It lives outside the HologramAgent core: the core depends only on pkg/generation
 // and selects this provider by name through configuration. Prompt rendering,
 // JSON-schema constraint, sampling, and the Ollama wire format are all owned
 // here.
-//
 // Why Ollama rather than an in-process ONNX runtime for generation: the
 // distillation path runs on a 30-minute timer, not the request hot path, so a
 // local HTTP round-trip is acceptable; and the structured-output constraint
@@ -107,7 +105,6 @@ type genResponse struct {
 }
 
 // Generate runs one non-streaming completion.
-//
 // When req.JSONSchema is set it is passed through as Ollama's `format` field,
 // which constrains decoding to that schema. This is the mechanism that makes a
 // small model reliable for structured extraction; without it the model emits

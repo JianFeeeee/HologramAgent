@@ -45,7 +45,6 @@ var (
 	jiebaInst *gojieba.Jieba
 
 	// jiebaDataDir 是内核数据目录（供外置词库查找，第 4 项）。
-	//
 	// 为何用包级变量而不是给 GetJieba() 加参数：它是**全局单例**
 	// （jiebaOnce），调用方散布在 memory/indexer/knowledge 多处，
 	// 加参数会让每个调用点都要传一遍 dataDir，而那些地方未必拿得到。
@@ -54,7 +53,6 @@ var (
 )
 
 // SetJiebaDataDir 由内核启动时注入数据目录（供外置词库覆盖）。
-//
 // **必须在 GetJieba() 首次调用之前调**：首次调用会初始化单例并
 // 固定词库目录，之后再改不会生效。
 func SetJiebaDataDir(dir string) {
@@ -100,7 +98,6 @@ func jiebaDictDir() string {
 	log.Printf("[jieba] writing embedded dictionary failed, falling back to module cache lookup (embedded failure usually means cache dir is not writable)")
 
 	// 回退：开发机上存在的模块缓存（仅作为兵底，不应依赖它）。
-	//
 	// GOMODCACHE is typically $GOPATH/pkg/mod. When set, Go writes modules
 	// under <GOMODCACHE>/github.com/... . Look first at GOMODCACHE, then
 	// derive from GOPATH, then try common locations.
@@ -253,7 +250,6 @@ var stopWords = map[string]bool{
 }
 
 // IsStopWord 报告一个词是否在停用词表里。
-//
 // ★ 导出是为了让**噪声判定**（memory 的 IsNoiseEntity）用同一张表：
 // 分词阶段过滤掉的词与"能不能当实体名"判掉的词必须是同一批，
 // 否则会出现"分词时算停用词、落库时算实体"的矛盾。

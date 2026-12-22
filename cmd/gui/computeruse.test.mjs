@@ -1,26 +1,12 @@
 // computeruse 能力面 + GUI 启动期误判的判据。
-//
-// 覆盖三组回归：
-//
 // 1) computeruse 高级操作（两端：GUI 本机桥 / waiter 设备侧）。
-//    此前两端都只有 9 个基础 action，缺拖拽、悬停、按下/释放、三击、
-//    显式等待、显示器信息 —— 与业界 computer-use 的基本盘差距明显。
-//
 // 2) HiDPI 与 koffi 调用约定。
-//    · 坐标：截图给模型的是**物理像素**，而 SetCursorPos/xdotool 期望
-//      **逻辑点(DIP)**；原先只加了 bounds 原点偏移，没换算 scaleFactor
-//      ⇒ 150% 缩放屏上点击系统性偏移。
-//    · 类型名：koffi 不认 Win32 的 `byte`，曾让 keybd_event 整体
-//      拿不到 ⇒ 组合键全废，而单键 click 不受影响、极易漏掉。
-//
 // 3) 启动期误判「服务端未启动」。
 //    isServerRunning 硬编码 localhost:8080，在「服务端跑在 WSL/远端」
 //    的部署下必然探不通 → 误判服务没起 → 去拉起 GUI 旁并不存在的
 //    homed.exe → 干等 8s 超时 → 每次启动刷一条
 //    "homed failed to start within timeout"。
-//
-// 另含 PiDeck 借鉴声明（用户明确要求显式记录设计与实现的出处）。
-//
+// 另含 PiDeck 借鉴声明。
 // 运行：node computeruse.test.mjs
 
 import { readFileSync, existsSync } from "node:fs";
@@ -86,18 +72,13 @@ for (const [act, desc] of advanced) {
 
 // ── 2) HiDPI 与 koffi 约定 ─────────────────────────────────────────
 // ★ 坐标空间：Win32 = 物理像素 = 截图像素，**不应再除以 scaleFactor**。
-//
 // 实测（Electron 主进程内）：
 //   screen API (DIP) : 1260 x 840  scaleFactor=2
 //   GetSystemMetrics : 2520 x 1680
 //   SetCursorPos(200,200) -> GetCursorPos 读回 (200,200)   ← 恒等，不缩放
-//
 // 因为 Electron 主进程是 per-monitor DPI-aware，Win32 坐标不虚拟化。
 // （对照：普通 node 进程里同一函数读到 1260x840，那是 DPI-*unaware*
 //   的虚拟化行为，不能拿来推断 Electron 内的行为。）
-//
-// 本仓曾按「SetCursorPos 期望 DIP」加过 `/ scaleFactor`，那个前提是错的，
-// 会把原本正确的点击改坏（150% 屏上点 (600,400) 被送到 (400,267)）。
 const kx = main.match(/const absX = Math\.round\([^;]*?physical \? ([^:]+):/);
 check(
   "★ Win32 坐标按物理像素直接用（不除 scaleFactor）",
@@ -213,15 +194,13 @@ check(
 check(
   "★ 用户活动感知排除自身注入（ownTick/ownCursor）",
   // GetLastInputInfo 是全局的，agent 自己的 SendInput 也会被算作「用户输入」。
-  // 不排除则永远判定「用户正在操作」，所有命令被暂缓（实测踩到）。
+  // 不排除则永远判定「用户正在操作」，所有命令被暂缓。
   /ownTick/.test(injectSrc) && /ownCursor/.test(injectSrc),
   "未排除自身注入 ⇒ 永远处于「用户正在操作」状态",
 );
 check(
   "★ send() 成功后必须记录自身注入（否则 idleMs 归零）",
-  // 这个断言必须盯**调用点**而不是函数名：只检查 /markOwnInput/ 时，
-  // 把 send() 里的调用删掉仍会误报绿（已用品变异验证）。
-  //   function send(...) { ...; markOwnInput(); return true; }
+  // function send(...) { ...; markOwnInput(); return true; }
   /function send\(events\)[\s\S]{0,600}?markOwnInput\(\);[\s\S]{0,60}?return true;/.test(
     injectSrc,
   ),

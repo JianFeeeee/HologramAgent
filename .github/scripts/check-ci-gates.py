@@ -23,11 +23,9 @@ import yaml
 PATH = ".github/workflows/ci.yml"
 fails = []
 
-
 def check(cond, msg):
     if not cond:
         fails.append(msg)
-
 
 with open(PATH, encoding="utf-8") as f:
     doc = yaml.safe_load(f)
@@ -36,7 +34,6 @@ jobs = (doc or {}).get("jobs") or {}
 check(bool(jobs), "YAML 解析后没有 jobs —— 文件结构坏了")
 
 LEGACY_RACE_PKGS = "./internal/agent/core/ ./cmd/waiter/"
-
 
 def code_lines(run):
     """只保留**可执行**行：剥掉 shell 注释。
@@ -55,7 +52,6 @@ def code_lines(run):
         out.append(line)
     return "\n".join(out)
 
-
 def jobs_section():
     """返回整份 ci.yml 里所有 job 的 run 脚本合集（用于"某东西不许回来"的反向断言）。"""
     out = []
@@ -63,7 +59,6 @@ def jobs_section():
         for _n, r in step_runs(jn):
             out.append(r)
     return "\n".join(out)
-
 
 def step_runs(job):
     out = []
@@ -73,11 +68,8 @@ def step_runs(job):
             out.append((st.get("name") or "", run))
     return out
 
-
-# ── 1. race job / go test 相关门禁：**已删除**（2026-12-04 用户裁定）──
-#
 # 本仓零进程内判据（白盒与灰盒都不该存在），验证只走 mock LLM 黑箱 e2e。
-# 于是 race job、skip 排除表、包级排除这一整块（原先第 1~3 节 + 第 6 节）
+# 于是 race job、skip 排除表、包级排除这一整块
 # 全部失去对象。这里反过来断言**它们不许回来**：
 check("race" not in jobs_section(),
       "ci.yml 又出现了 race job —— 本仓零进程内判据，-race 无对象可跑")
@@ -85,16 +77,10 @@ check("go test ./... -count=1" not in jobs_section(),
       "ci.yml 又跑主仓 go test ./... —— 本仓零进程内判据")
 
 # ── 4. go job：测试归拢门 + 包依赖门必须都在 ──
-#
-# 2026-11-05：整机启动图判据（bootgraph_test.go）等白盒测试已全部删除，
-# 原先「必须单列一步跑 kernelmod/all」的断言随之作废 —— 盯着一个不再
-# 存在的步骤就是永远红的空转。改为盯两道新的构建期静态门。
 gojob = step_runs("go")
 allgo = "\n".join(r for _n, r in gojob)
 check("本仓不允许进程内判据" in allgo or "判据门" in allgo,
       "go job 缺少「判据门」（本仓零 _test.go —— 验证只走 mock LLM e2e）")
-# ★ 包依赖门已删（2026-12-04，用户裁定）：依赖图的权威是 Module.Requires/Provides
-#   + 编译期 depgraph.bin 制品（层号编译期定死 + 双重 hash），不再用手写 go-list 表。
 check("go list -deps" not in allgo,
       "go job 又出现手写的 go list -deps 依赖门（依赖图已由 depgraph.bin 制品承担）")
 
@@ -109,11 +95,6 @@ for _n, r in builds:
           "交叉构建必须吃枚举结果 steps.pure.outputs.cmds，不许写死 cmd 列表")
 
 # ── 4.5 SDK 判据步骤：go test 的包参数必须**真的含测试** ──
-#
-# 真实事故（2026-11-16）：ci.yml 走 `go test ./sdk/ ./meta/`，而 SDK 仓在
-# 3a38ef5 把测试搬到 `sdk/test/`。于是该步骤打印 "[no test files]" 却
-# **退出码 0** —— CI 每轮报「SDK 判据通过」，33 个 RUN 一个都没跑。
-#
 # 判法：抽出 SDK 判据步骤里所有 `./xxx` 形式的包参数，逐个检查该目录下
 # 真有 *_test.go。写了个空目录就红。
 import glob
@@ -141,22 +122,16 @@ for run in sdk_runs:
               "SDK 判据指向 %s，但那里没有 *_test.go —— 步骤会打印 "
               "[no test files] 而退出码 0（判据静默不跑）" % t)
 
-# ── 4.6 protocol method 常量 vs 能力登记表：跨文件对账（2026-11-16 新增）──
-#
+# ── 4.6 protocol method 常量 vs 能力登记表：跨文件对账──
 # ## 为什么必须在 CI 里对（不能只靠 Go 判据）
-#
 # `allows()` 对**未登记**的 method 返回 `(true, CapCore)` —— 按基础能力放行。
 # 于是「新增一个 method 常量却忘了在 methodCapability 里登记」的结果不是报错，
 # 而是**权限梯度静默少一格**：那个 method 变成谁都能调。
-#
 # Go 侧判据做不到这件事：它只能比对自己那份**手抄的 method 列表**，
-# 新增常量不会自动进去（实测：加一个 MethodNewForgotten，判据全绿）。
-#
+# 新增常量不会自动进去。
 # 所以对账放在 CI：两侧都是源码文本，扫一遍就能看见漂移。
 # 与 endpoint-align 同型 —— 运行时探测反而看不到「源码已加、登记还没加」那个窗口。
-#
 # ## 排除项（内核→插件方向，不经过 allows，因此不需要登记）
-#
 # 它们由内核主动调用插件（`p.proc.Call(...)`），从不进 corehandler.Handle。
 # 这不是遗漏，是方向不同 —— 列在这里让决策可见。
 _KERNEL_TO_PLUGIN = {
@@ -187,16 +162,12 @@ _stale = sorted(_cap_registered - _proto_methods)
 check(not _stale,
       "capability.go 登记了 protocol.go 里不存在的 method：%s" % ", ".join(_stale))
 
-# ── 4.7 SDK 与主仓的双份副本：必须逐字节一致（2026-11-16 新增）──
-#
+# ── 4.7 SDK 与主仓的双份副本：必须逐字节一致──
 # SDK 仓独立发布，但主仓有一份**镜像副本**供 Lua 插件在内核内使用：
-#
 #   internal/lua/sdk/sdk.lua                    （内核侧，Lua 插件 require 它）
 #   third_party/hologramagentsdk/sdk/lua/sdk.lua （SDK 仓，对外发布）
-#
 # 此刻 md5 相同（2be4cb73…），但**没有任何东西守着它们继续相同**。
 # 改一边忘另一边 ⇒ Lua 插件跑一套 API、文档说另一套，且两边都"能跑"。
-#
 # 这类漂移没法用 Go 判据抓（两份都在各自 module 之外），只能在 CI 对账。
 import hashlib
 import os
@@ -215,22 +186,16 @@ for a, b in _DUALS:
           "改一边忘另一边会让 Lua 插件与文档跑两套 API" %
           (a, b, ha[:12], hb[:12]))
 
-# ── 4.8 设施名：内核 vs 公开 SDK 必须逐字一致（2026-11-16 新增）──
-#
+# ── 4.8 设施名：内核 vs 公开 SDK 必须逐字一致──
 # `internal/kernelmod/facilities.go` 的注释写着「★ 判据
 # TestFacilityNamesMatchPublicSDK 守这个一致性」，而**那个判据不存在**
 # （全仓 grep = 0）。SDK 侧同样写着。两边都靠人眼比对。
-#
 # 而设施名是 plugin.json 的 `requires_facilities` 契约：拼错就是
 #'  "插件永远等不到就绪"（运行期静默挂起，极难排查）。
-#
 # 两侧都是 Go 常量字符串，扫一遍对账即可。
 import re as _re2
 
-# ★ 设施名的**唯一声明点**已搬到 internal/kernelapi（纯接口叶子包）：
-# 常量与能力接口必须同居一个叶子，消费方才可能"只 import 接口"。
-# internal/kernelmod/facilities.go 保留同名常量但改为转发（对外 SDK 契约不变）。
-# ⇒ 对账必须扫**声明点**，否则会抽到 0 个（本门禁 2026-11-17 由此红过一次）。
+# ⇒ 对账必须扫**声明点**，否则会抽到 0 个。
 _kfac = open("internal/kernelapi/kernelapi.go", encoding="utf-8").read()
 _sfac = open("third_party/hologramagentsdk/sdk/facilities.go", encoding="utf-8").read()
 
@@ -253,17 +218,12 @@ check(not _missing_in_kernel,
       "公开 SDK 声明了内核不存在的设施：%s —— 插件照它声明就会永远等不到就绪"
       % ", ".join(_missing_in_kernel))
 
-# ── 4.9 README 事实漂移：Go 版本 / 内置插件数（2026-11-16 新增）──
-#
+# ── 4.9 README 事实漂移：Go 版本 / 内置插件数──
 # `README.md` 曾写「28 个内置插件、89 个模型可调工具」与「Go 1.25+」。
-# 实测：`internal/plugins/all.go` 的 import 是 **12** 个，`go.mod` 是 **1.27.1**。
-#
 # 这类数字没人守着就会持续漂 —— 而 README 是外部读者的第一入口，
 # 写错等于对外承诺了不存在的东西。
-#
 # ## 只钉"能机械核算的两项"
-#
-# 工具数**故意不钉**：它随用户装了哪些外部插件而变（生产实测 209，空装是 0），
+# 工具数**故意不钉**：它随用户装了哪些外部插件而变，
 # 钉死必然很快过期。README 现在改成了「不钉具体工具数」的写法。
 import re as _re3
 
@@ -273,14 +233,10 @@ check(_m is not None, "go.mod 里找不到 go 指令")
 _gover = "%s.%s" % (_m.group(1), _m.group(2))
 
 _allgo = open("internal/plugins/all.go", encoding="utf-8").read()
-# ★ 内置插件有两处注册点（2026-11-26 修正）：
-#
+# ★ 内置插件有两处注册点：
 #	internal/plugins/<name>           插件实现本身（11 个）
 #	internal/plugin/builtin/<name>    装配侧注册适配器（knowledge 走这条：
 #	                                  它不能 import sdk/plugin，会成环）
-#
-# 原先只数前一处 ⇒ README 写 12（事实）而门禁坚持 11（少数了一个），
-# 于是门禁本身成了假红来源。两处都数。
 _builtin_imports = _re3.findall(
     r'^\t_ "github\.com/JianFeeeee/HologramAgent/internal/plugins/([a-z0-9_]+)"',
     _allgo, _re3.M)
@@ -308,16 +264,8 @@ for _n in _nums:
           "README.md 写「%s 个内置插件」，而 internal/plugins/all.go 的 import 是 **%d** 个"
           "（%s）" % (_n, _nbuiltin, ", ".join(sorted(_builtin_imports))))
 
-# ── 4.10 注释不得引用被 gitignore 的文件（2026-11-16 新增）──
-#
-# 实测发现 35 处 Go 注释写着「见 plan.md 十一」「plan.md §D4」「plan.md 十一.三 B」，
-# 而：
-#   · `.gitignore:101` 有 `/plan.md` ⇒ 文件不在仓库里，读者打不开
-#   · 现存 plan.md（本机）是「rtchild 标准化实施计划」，grep '十一' = **0**
-#   · `git log --all -- plan.md` 的历史版本同样是 0 ⇒ 那些章节**从未入库过**
-#
+# ── 4.10 注释不得引用被 gitignore 的文件──
 # 于是这 35 处指向的是"不存在、也从未存在过的章节"。本次已全部改写为自足说明。
-#
 # 这条门禁守的是同一个坑不再出现：注释里引用一个 gitignore 掉的文件，
 # 等于把读者引到死路，而 CI 不会因此变红。
 import os as _os4
@@ -329,7 +277,6 @@ for _line in _gi.splitlines():
     _line = _line.strip()
     if not _line or _line.startswith("#"):
         continue
-    # 形如 "/plan.md" 或 "plan.md" —— 只收根目录下的 .md
     _m = _re4.match(r'^/?(\S+\.md)$', _line)
     if _m:
         _ignored_root_files.add(_os4.path.basename(_m.group(1)))
@@ -366,18 +313,14 @@ check(not _bad,
       "\n    ".join(sorted(set(_bad))[:10]))
 
 # ── 4.11 测试归拢的**另一半**：测试目录必须在 <module>/test/ 且是外部包 ──
-#
 # ci.yml 的「测试归拢」步骤只查了「源码目录不得有 _test.go」。它守的是
 # 反方向的一半 —— 文件搬出去了就算过，而**搬到哪儿、用哪个包名**没守。
-#
 # 于是这两种退化都能过门禁：
-#
 #	internal/foo/bar_test.go       → 被第一条挡住（对）
 #	internal/foo/test_test/x_test.go → 第一条放过（它在 /test/ 路径下），
 #	                                  但那个包名不是 test，也不是 foo 的直接子目录
 #	internal/foo/test/x_test.go 写 package foo → 第一条放过，
 #	                                  但它成了**白盒**测试（能读私有符号）
-#
 # 「白盒测试必须整目录一起搬」这条纪律的判据只有 import 关系**看不出来**，
 # 只有包名能看出来。所以在这里机械地核一遍。
 import os as _os5
@@ -401,24 +344,17 @@ for _root in ("internal", "cmd", "pkg", "providers"):
                 _bad_pkg.append("%s -> %s" % (_path, _first or "(空)"))
 
 # 测试目录必须**恰好是某个模块的直接子目录 `test/`**，且不能再往下嵌套。
-#
 # 判据（两条都机械可核）：
-#   ① `<module>/test/` 里必须有 `_test.go`（空目录是搬走时漏了收尾）
-#   ② 一个模块的测试不得散进 `test/` 的子目录（那样 `go test ./<module>/test/`
-#      覆盖不到，而 CI 的 `go test ./...` 会跑到、看起来一切正常）
-#
-# ⚠️ 第二版才修对：第一版只查了「目录名是 test 且父目录名也是 test」，
-# 而 `internal/log/test/sub/` 的父目录名是 `test`、它自己是 `sub`
-# ⇒ 两个条件都不命中，变异实测**放过了**。现在改成扫 test/ 的**全部子孙**。
+# ① `<module>/test/` 里必须有 `_test.go`
+# ② 一个模块的测试不得散进 `test/` 的子目录（那样 `go test ./<module>/test/`
+# 覆盖不到，而 CI 的 `go test ./...` 会跑到、看起来一切正常）
+# 现在改成扫 test/ 的**全部子孙**。
 for _root in ("internal", "cmd", "pkg", "providers"):
     for _dir, _dirs, _files in _os5.walk(_root):
         _dirs[:] = [d for d in _dirs if d != "node_modules"]
         if _os5.path.basename(_dir) != "test":
             continue
-        # ⚠️ 不查"空 test 目录"：git 不跟踪空目录，CI checkout 里根本不存在，
-        # 那种形态**测不到**（本地造出来是假红）。真要守住搬走后留空壳，
-        # 得在本地 `go vet ./...` 或独立脚本里做，不属于 CI 门禁。
-        # 扫这个 test/ 下面的每条子路径
+        # ⚠️ 不查"空 test 目录"：git 不跟踪空目录，CI checkout 里根本不存在，那种形态**测不到**。
         for _sub, _subdirs, _subfiles in _os5.walk(_dir):
             if _sub == _dir:
                 continue
@@ -436,28 +372,12 @@ check(not _bad_dir,
       "测试目录结构不合规（必须恰好是 <module>/test/）:\n    " +
       "\n    ".join(_bad_dir[:10]))
 
-# ── 4.12 死代码：导出的**包级函数**零引用（2026-11-16 新增）──
-#
+# ── 4.12 死代码：导出的**包级函数**零引用──
 # ## 为什么只查「导出的包级函数」
-#
-# 全仓扫「零引用」的尝试有两个高误报来源，都实测过：
-#
-#   ① 导出的**方法**：接口方法通过接口值调用时，文本搜索看不到具体接收者
-#      （`s.bus.AllReady` 是 `kstate.SyncState.AllReady`，grep 命中不了）。
-#   ② cgo / build tag 文件：`deadcode` 工具扫全仓报了 **297 条**，其中
-#      `codec_cgo.go` 里 20 多条 C 侧回调在 Go 侧「不可达」是**正常的**。
-#      直接拿它当硬门禁会一上来就 297 条假红。
-#
+# ① 导出的**方法**：接口方法通过接口值调用时，文本搜索看不到具体接收者（`s.bus.AllReady` 是 `kstate.SyncState.AllReady`，grep 命中不了）。
+# ② cgo / build tag 文件：`deadcode` 工具扫全仓报了 **297 条**，其中`codec_cgo.go` 里 20 多条 C 侧回调在 Go 侧「不可达」是**正常的**。
 # 所以门禁只查**最高置信度的子集**：
-#
-#   · 顶层 `func Name(...)`（不是方法 —— 避开接口实现）
-#   · 去掉注释后，全仓（含测试）零引用
-#   · build tag 文件**不作为候选定义**，但**算进引用语料**
-#     （实测第一版把这类文件整份跳过 ⇒ 报了 12 条假红：cmd/homed/guard.go
-#      是 `//go:build linux`，它对 recovery.LoadResult 有真调用）
-#
 # ## 白名单每项必须写理由
-#
 # 否则这条门禁会退化成"谁嫌它烦就把谁拉白"。
 import os as _os7
 import re as _re7
@@ -536,25 +456,16 @@ check(not _dead,
       "而不是留着一个无人调用的导出面。若确需保留（平台专用/公开 API/判据输入），"
       "把理由写进 check-ci-gates.py 的 _DEAD_WHITELIST：\n    " + "\n    ".join(sorted(_dead)[:12]))
 
-# ── 4.13 插件不得直接 import 内核策略包（2026-11-16 新增）──
-#
+# ── 4.13 插件不得直接 import 内核策略包──
 # ## 这条守的是一条**架构边界**，不是风格
-#
 # 插件的职责是"提供事实 + 调 SDK"，策略判定必须在内核（security 模块）。
 # 一旦某插件自己 import 内核策略包，它就能：
-#
 #	· 自己判沙箱（被约束者决定约束）—— 本仓实测栽过：QQ 的 beforeToolcall
 #	  自己判身份/白名单/硬私有，结果拒绝语义散落、插件崩了策略就没了
 #	· 绕过 SDK 的声明面直接读写策略对象
-#
 # 而且**外部插件根本 import 不到**（独立 module / 独立进程）—— 所以这类
 # import 只在内置插件里出现，会造成"内置版能做到、外部版做不到"的语义分裂，
 # 正是 `files` 插件上一代 `archiveBeforeWrite` 的形态。
-#
-# 2026-11-16 实测发现：`internal/plugins/files` 直接 import `internal/system`
-# 调 `ArchiveBeforeWrite` —— 而生产跑的是外部 plugin.bin，仓里那份是
-# 「已迁出但源码未删」的残留。处置：留档收归内核（ToolDef.PathArgs +
-# agent/core/toolguard.go），插件改为只声明参数名。
 _policy_pkgs = ("internal/security", "internal/system")
 _bad_plugin_imports = []
 for _root in ("internal/plugins",):
@@ -577,14 +488,6 @@ check(not _bad_plugin_imports,
       "\n    ".join(sorted(_bad_plugin_imports)[:10]))
 
 # ── 5.5 code_lines 自测：这是「注释顶包」的唯一防线，必须自己也被验 ──
-#
-# ★ 为什么需要这段自测（M7 的教训）：
-#   原先把「code_lines 不再剥注释」当成一条变异，但它**单独注入时不会红** ——
-#   因为 ci.yml 完好时，`grep -v cmd/gui` 真实存在，剥不剥注释都能匹配上。
-#   那是**空变异**（行为没变，不可能红），拿它当判据缺口是误判。
-#   正确做法不是造更狠的变异，而是让 code_lines 的行为**自己可被验证**：
-#   喂一个"cmd/gui 只出现在注释里"的样本，要求剥离后断言为假。
-#   这样把 code_lines 改成不剥注释，本条立刻失败 —— 单文件、真行为变化。
 _probe = "#!/bin/bash\n# cmd/gui 只是注释里的说明\necho hi\n"
 if "cmd/gui" in code_lines(_probe):
     fails.append("code_lines 没剥掉 shell 注释 —— cmd/gui 断言会被注释顶包（假绿）")
@@ -593,7 +496,6 @@ if "cmd/gui" not in code_lines(_keep):
     fails.append("code_lines 把可执行行也删了 —— 断言会假红")
 
 # ── 6. pkg 级排除（整包不进 -race）—— 随 race job 一并删除 ──
-#
 # 排除表本身已不存在（本仓零进程内判据）。反向断言在第 1 节。
 
 # ── 7. 每个 job 的每个 run 步骤：bash 语法必须过 ──

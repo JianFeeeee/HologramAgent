@@ -35,7 +35,6 @@ attention mask 增量构造）会让导出脚本复杂度翻倍，而收益只�
 
 import torch
 
-
 class LMHead(torch.nn.Module):
     """全序列 hidden → logits（tied head，不含 lm_head 权重拷贝）。
 
@@ -52,7 +51,6 @@ class LMHead(torch.nn.Module):
     def forward(self, hidden):
         # [1, seq, dim] @ [vocab, dim].T → [1, seq, vocab]
         return torch.matmul(hidden, self.weight.t())
-
 
 class HiddenOnly(torch.nn.Module):
     """Transformer 全序列版：只跑层与 final norm，**不池化**。
@@ -83,7 +81,6 @@ class HiddenOnly(torch.nn.Module):
             if i < 3:
                 hidden = hidden + deep[i]
         return self.norm(hidden)
-
 
 class SequenceWithHead(torch.nn.Module):
     """全序列 hidden + tied head → logits（生成侧的单张图）。

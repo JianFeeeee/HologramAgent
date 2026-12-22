@@ -6,13 +6,11 @@ import (
 )
 
 // 图记忆的**共同面**（设计 docs/zh/resident-subagent-design.md §16.0）。
-//
 // 其余 40 处全是**主 agent 整理记忆**与**记忆整理流水线**：
 //   - 记忆整理流水线：distill.go 的 archive/review/merge 循环
 //   - 记忆块 + 媒体桥：graphmedia.go / medialoop.go
 //   - 记忆整理工具：memory_merge / memory_delete_entity / memory_block_merge /
 //     memory_purge / memory_edit / memory_introspect
-//
 // 所以驻留子的轻量内核**不该有那些代码路径**：它用 `*memory.LightMemory` 接上 `graph`，
 // 而 `a.GraphDB()`（整理面）保持 nil —— 既有的 22 处 `if a.GraphDB() != nil` 关卡
 // 会自动把整理面全部禁掉，不需要写"每个方法都返回错误"的受限包装。
@@ -34,13 +32,11 @@ func (a *Agent) ContextTokenBudget(b kit.TokenBudget) int {
 }
 
 // GraphMemory 是任意 agent 都能用的图记忆面。
-//
 // 实现者只有**主 agent**（`*memory.GraphDB`）。
 type GraphMemory interface {
 	// Recall 按关键词/种子实体召回（子的实现是两空间并集）。
 	Recall(keywords []string, seedEntities []string, depth int, sessionFilter string) (*model.RecallResult, error)
 	// RecallSorted 是可指定呈现顺序的召回（相关性 / 时间倒序）。
-	//
 	// 刻意与 Recall 并存而不是改签名：Recall 有 6 个调用方（webui / cli /healthcheck / sdk / 记忆通道注入），全部依赖默认相关性语义。
 	// ★ fingerprint 是**向量空间隔离键**。
 	RecallSorted(keywords []string, seedEntities []string, depth int, sessionFilter, fingerprint string, mode model.SortMode) (*model.RecallResult, error)

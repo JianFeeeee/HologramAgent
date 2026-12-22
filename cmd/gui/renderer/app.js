@@ -342,15 +342,12 @@ function toggleAppearance() {
 
 // ===== Utility =====
 // 安全渲染 markdown：marked 转 HTML 后由 DOMPurify 剥离脚本/事件/危险标签。
-//
 // ★ 净化器不可用时**不降级**，直接退到纯文本。
-//
 // 旧写法是在净化器缺失时掉到手写正则（剥 <script>/on*=/javascript:）再返回。
 // 那不是完备的 HTML sanitizer：它漏掉的东西包括 <iframe srcdoc>、
 // SVG 内联事件、data: URI、CSS url()/expression 等一整类。
 // 而 renderMd 渲染的是**模型输出与记忆文本**——两者都是不可信输入。
 // 让不可信输入绕过净化，比不显示 markdown 危险得多。
-//
 // 库已本地化（renderer/vendor/purify.min.js），正常走不到这个分支；
 // 万一打包漏了文件，看到纯文本 + 控制台一条 error，远好过静默开一个 XSS 口子。
 function renderMd(text) {
@@ -470,14 +467,11 @@ function confirmDialog(action, isDanger) {
 
 // ===== API =====
 // ===== 系统通知 =====
-//
 // 何时通知：agent **完成一轮输出**时。
 // 不在流式过程中逐 token 通知 —— 那是噪音（一轮可能几十个 delta），
 // 用户要的是"有结果了"，不是"正在打字"。
-//
 // 去重：同一轮（signature 相同）只通知一次。SSE 有 tool_call / stage /
 // agent_output 多个事件都可能判定"一轮结束"，不去重会连弹好几次。
-//
 // 前台可见且聚焦时不通知：用户正看着界面，弹窗只会烦人。
 // 静默启动（窗口 hidden）正好走"要通知"这条 —— 这也是静默后
 // 唯一能让用户知道"agent 回了"的途径。
@@ -563,16 +557,8 @@ function ApiError(message, status, statusText, body) {
 ApiError.prototype = Object.create(Error.prototype);
 
 // deviceTokenPaths 列出走**设备接入令牌**鉴权的端点。
-//
-// 为什么要单独判：服务端 /api/v1/device/ 命名空间下并存**两套鉴权**——
-//   · /device/gateway   注册在 webui 插件，走 requireAPI，认 session cookie
-//   · /device/online、/device/、/device/push
-//                        注册在 remotedevice 插件，走 requireToken，
-//                        **只认 X-API-Key 头或 ?token=，完全不认 cookie**
-// 所以只带 cookie 调后三者 ⇒ 401（实测：cookie 与错 token 的响应体
-// 都是纯文本 "unauthorized"，而 webui 鉴权是 JSON {"error":...}，
-// 可据此判定命中的是 requireToken）。
-//
+// 为什么要单独判：服务端 /api/v1/device/ 命名空间下并存**两套鉴权**——· /device/gateway   注册在 webui 插件，走 requireAPI，认 session cookie
+// · /device/online、/device/、/device/push
 // 三种能工作的客户端做法一致：
 //   · WebUI 浏览器：cookie 进内核，reverseToUpstream 里注入
 //     deviceGatewayToken（handler_device.go:118）
@@ -588,7 +574,6 @@ function isDeviceTokenPath(p) {
 }
 
 // deviceApiKey 取设备接入令牌。
-//
 // 优先用连接自身的 apiKey（为该连接显式配的管理员凭据）；
 // 退回本机设备桥的 token（state.deviceBridgeToken，来自
 // device-bridge:get，桥与 waiter 同源）——那才是 requireToken 要的那份。
@@ -601,9 +586,6 @@ function deviceApiKey() {
 }
 
 // deviceAuthHint 在设备接口 401 时拼一句可读原因。
-//
-// 为什么不能静默：此前 401 被 catch 吞掉并置空数组，界面上与
-// 「确实没有设备」长得一模一样，用户无从判断是配置问题还是真没设备。
 function deviceAuthHint() {
   if (state.currentConn && state.currentConn.apiKey) return "";
   if (state.deviceBridgeToken) return "";
@@ -650,21 +632,10 @@ async function api(p, o) {
     window._haReloginLock = true;
     try {
       await syncConnAuth();
-      // ★ 原来固定 setTimeout(…, 800)：认证过期时**每个**请求都白等 0.8s，
-      //   并发几个请求就叠加成明显的「卡」。syncConnAuth 本身是 await 的，
-      //   它返回即代表凭据已就绪，无需再额外空等。
-      //   留 30ms 让 setAuth 的 cookie 落盘，避免极端情况下仍用旧凭据。
       await new Promise((res2) => setTimeout(res2, 30));
     } catch (e2) {}
     // ★★ 锁必须在**递归返回之后**才释放。
-    //
-    // 原写法在递归前 `window._haReloginLock = false` ⇒ 每层递归进来看到的
-    // 都是「没人在重登」⇒ 无限自我递归。真机实测（Electron + CDP）：
-    // fetch 被调 13 次、重登 12 次才被上限截断。
-    //
-    // 而且这与「800ms → 30ms」那次优化直接相关：原来只是每 800ms 慢速空转，
-    // 改完变成每 30ms 快速烧 CPU 并反复打服务端 —— **优化放大了这个 bug**。
-    //
+    // 原写法在递归前 `window._haReloginLock = false` ⇒ 每层递归进来看到的都是「没人在重登」⇒ 无限自我递归。
     // try/finally 保证：递归正常返回后锁才释放（下次真实 401 仍可重登），
     // 递归抛错时也一定释放（不会把后续所有请求都锁死成直接 401）。
     try {
@@ -699,10 +670,6 @@ async function api(p, o) {
     window._haReloginLock = true;
     try {
       await syncConnAuth();
-      // ★ 原来固定 setTimeout(…, 800)：认证过期时**每个**请求都白等 0.8s，
-      //   并发几个请求就叠加成明显的「卡」。syncConnAuth 本身是 await 的，
-      //   它返回即代表凭据已就绪，无需再额外空等。
-      //   留 30ms 让 setAuth 的 cookie 落盘，避免极端情况下仍用旧凭据。
       await new Promise((res2) => setTimeout(res2, 30));
     } catch (e2) {}
     // ★★ 同上：锁在递归返回后才释放（递归前清锁 = 无限重试）
@@ -739,13 +706,9 @@ async function api(p, o) {
 }
 
 // 从服务端发现设备网关地址（自动链接的权威来源）。
-//
 // 失败不报错：老版本 HologramAgent 没有这个端点，回退到本地推导即可
 // （见 renderDeviceChannel 里的 state.discoveredGateway || 旧口径）。
-//
-// 优先 url_portal（门户同源形态）：GUI 主进程连 WS 走系统解析器，
-// devices.localhost 这类子域在系统解析器下通常解析不到 —— *.localhost
-// 是浏览器内置特例（RFC 6761），不适用于普通进程。实测确认。
+// 优先 url_portal（门户同源形态）：GUI 主进程连 WS 走系统解析器，devices.localhost 这类子域在系统解析器下通常解析不到 —— *.localhost是浏览器内置特例（RFC 6761），不适用于普通进程。
 async function loadDiscoveredGateway() {
   if (!state.currentConn || state.currentConn.type !== "webui") {
     state.discoveredGateway = "";
@@ -761,12 +724,6 @@ async function loadDiscoveredGateway() {
     if (state.discoveredGateway) {
       console.log("[device-bridge] discovered gateway: " + state.discoveredGateway);
       // ★ 回写到主进程，让设备桥**真的**用上发现结果。
-      //
-      // 此前发现只停在state.discoveredGateway（UI 展示用），而主进程的
-      // startDeviceBridge 读的是 gui-prefs.deviceBridge.gateway ——
-      // 两者从不联通。症状：GUI 面板里能看到设备通道地址，但设备桥连不上，
-      // 而日志只有一行 ws cookie len=0，没有任何“地址来自发现”的痕迹。
-      //
       // 仅当本地未配置 gateway 时才写：手填的值优先（用户可能故意指向
       // 内网直连或灰度实例），发现只做**缺省补全**。
       if (window.homeagent && window.homeagent.deviceBridge) {
@@ -885,10 +842,8 @@ function renderAll() {
 }
 
 // ensureDeviceToken 拉取设备桥配置并缓存设备令牌。
-//
 // ★ 必须在任何 /device/* 请求**之前**调用：那些端点走服务端
 // requireToken，只认 X-API-Key；令牌不在手上就必然 401。
-// （此前令牌加载排在 /device/online 之后，顺序正好反了。）
 async function ensureDeviceToken() {
   try {
     if (!window.homeagent || !window.homeagent.deviceBridge) return "";
@@ -1150,13 +1105,9 @@ async function refreshAll() {
   } catch (e) {
     console.error("renderDevices", e);
   }
-  // ★ 协议对齐补齐的 6 个端点（2026-09-28）。
-  //
-  //   GUI 原来只用 22 个端点，服务端有 47 个。缺的这些**都是只读诊断类**，
-  //   接上它们的价值是"不用切到别的工具就能看到"。
-  //
+  // ★ 协议对齐补齐的 6 个端点。
   // ★ 只加进 refreshAll，**不加** refreshDataOnly：后者每 15 秒一轮，
-  //   6 个端点虽只 +3ms（实测），但没必要为诊断数据高频轮询。
+  // 6 个端点虽只 +3ms，但没必要为诊断数据高频轮询。
   await refreshDiagData();
   try {
     renderOverview();
@@ -1170,7 +1121,6 @@ async function refreshAll() {
 }
 
 // refreshDiagData 拉取协议对齐补齐的诊断类端点。
-//
 // 刻意每个都独立 try/catch：某个端点挂了（如老版本内核没有该路由），
 // 不该拖垮整轮刷新 —— 与既有 6 个 loader 的写法一致。
 async function refreshDiagData() {
@@ -1290,10 +1240,7 @@ function statCard(l, v) {
 }
 
 // ===== 运行态面板：阶段管道 + 中断队列 =====
-//
-// 与 WebUI 总览**同一套设计语言：等大表框**。此前桌面版总览只有四个数字卡，
-// 既看不到「这一轮走到哪一步」，也看不到四级中断队列的积压。
-// 数据来自 /api/v1/runtime（KernelStatus 的运行态子集）。
+// 与 WebUI 总览**同一套设计语言：等大表框**。
 var RT_LEVELS = [
   { lv: 4, name: "L4", zh: "内核独占", en: "kernel only", cls: "rt-lv-4" },
   { lv: 3, name: "L3", zh: "交互", en: "interactive", cls: "rt-lv-3" },
@@ -1547,9 +1494,7 @@ function renderOverview() {
     statCard(
       __("版本", "Version"),
       (() => {
-        // 构建身份取自 /kernel 的 build（-ldflags 注入的真实版本/commit）。
-        // 旧实现用的是 /status 的 version 加一个凭空写死的 "0.1.0" 兑底 ——
-        // 拿不到数据时会向用户展示一个不存在的版本号。
+        // 构建身份取自 /kernel 的 build。
         var b = (k && k.build) || {};
         var v = b.version || s.version || "";
         if (!v) return "-";
@@ -1645,7 +1590,6 @@ function renderOverview() {
 }
 
 // renderDiagPanel 协议对齐补齐的诊断卡片（agents / network / tracker / config）。
-//
 // 全部走 `(x && x.y)` 的安全取值：任一端点没取到（老内核无该路由、
 // 连接断开）都只显示 "-"，不抛错 —— 与既有卡片一致。
 function renderDiagPanel() {
@@ -1708,7 +1652,6 @@ function renderDiagPanel() {
 }
 
 // renderPersona 人设面板：展示 /persona 返回的人格设定。
-//
 // 只读展示。当前先不做编辑 —— 编辑要处理保存、失败回滚、并发覆盖，
 // 与"协议对齐"是两件事，混在一起容易做半。
 function renderPersona() {
@@ -1716,8 +1659,6 @@ function renderPersona() {
   if (!el) return;
   var p = state.persona || {};
   var prompt = p.current_prompt || "";
-  // ★ 实测结构是 {current_prompt, file_override, initialized}，
-  //   不是键值对 —— 我第一版按 map 遍历，结果只会显示三个字段名。
   el.innerHTML =
     '<div class="card"><h2>' +
     __("人设", "Persona") +
@@ -1887,11 +1828,7 @@ function renderToolCard(tc, drip) {
 }
 
 // renderToolGroupOrSingle 按数量决定形态：1 个走单卡，多个折成组卡。
-//
-// ★ 分组策略参考 PiDeck 的 tool-group-card。原来一轮里每个调用各占一张卡，
-// 调 5 个工具就是 5 张卡竖排，把真正的回复挤到很下面；而这些卡形态高度
-// 相似（图标 + 工具名 + 状态），信息密度极低。折成组卡后「agent 干了什么」
-// 一眼可见，而不被细节淹没。
+// ★ 分组策略参考 PiDeck 的 tool-group-card。
 function renderToolGroupOrSingle(tcs, newlyDone) {
   var cards = tcs.map(function (tc) {
     return renderToolCard(
@@ -2020,8 +1957,7 @@ function renderChat() {
   var prevPending = msgsEl._lastPending || [];
   var newPending = (state.pendingTools || []).slice();
   var lastM = msgs.length ? msgs[msgs.length - 1] : null;
-  // 同上：不依赖 chatLoading。旁观其它渠道的工具调用时，
-  // 「运行中工具」列表此前恒为空，用户看不到 agent 正在做什么。
+  // 同上：不依赖 chatLoading。
   if (
     (state.chatLoading ||
       (lastM && lastM._streaming && !lastM._final)) &&
@@ -2039,16 +1975,10 @@ function renderChat() {
   msgsEl._lastPending = newPending;
   // ★ 同 rerenderChatIfActive 的判据：看消息自身的 _streaming，
   // 不依赖 state.chatLoading。
-  //
   // chatLoading 只在「用户从 GUI 自己发消息」（sendChat）时为 true。agent
   // 响应 memo/QQ/email 等其他渠道时，GUI 是通过 SSE 旁观流式帧，
   // chatLoading 恒 false ⇒ streamingLast 恒假 ⇒ 每个增量帧都走**全量**
   // innerHTML 重建。
-  //
-  // 实测（2026-10-01，本机 192.168.2.60）：旁观一次 tool_call + 回复，
-  // 1.7 秒内 13 次全量重渲（消息数 45）；另一段流式更密的样本 2 秒 26 次。
-  // 200 条消息时单次全量重建实测 235ms，这是「聊天卡顿」的直接来源。
-  //
   // 所有 SSE 流式帧创建的 assistant 消息都带 _streaming:true，
   // 收尾时才置 _final —— 所以正确判据是「最后一条是尚未收尾的流式 assistant」。
   var streamingLast = !!(
@@ -2278,13 +2208,6 @@ function renderChat() {
   applyIncrementalChatRender(msgsEl, html);
   if (state.chatStick !== false) {
     // ★ 必须用 scrollTop 立即到位，**不能**用 scrollTo({behavior:"smooth"})。
-    //
-    // 真机实测（Xvfb + Electron + CDP，200 条消息 / 3500 DOM 节点）：
-    //   smooth：立即 scrollTop=0，300ms 后只到 6894，而上限是 22838
-    //           ⇒ 既慢又**没到位**，用户看到的就是「打开不在最新消息、
-    //             还要反复滑动」
-    //   scrollTop=scrollHeight：立即 22838，一次到位
-    //
     // 原因：上面刚做完 DOM 变更，smooth 动画的起点算的是**旧**布局；
     // 动画启动前布局又变了，于是滚到错误位置。重建后本就不该有动画
     // ——用户要的是「立刻看到最新消息」。
@@ -2344,11 +2267,6 @@ function updateChatBadge() {
 }
 
 // applyIncrementalChatRender 按 data-msgkey 复用可用的 DOM 节点。
-//
-// 为什么需要：旧实现无条件整棵 innerHTML 重建 —— 200 条消息 = 3500 个 DOM
-// 节点全部销毁重建，真机实测单次 235ms；流式追加时每个放行的 chunk 都走这条路
-// （200 条时每 chunk 6.6ms）⇒ 聊得越久越卡，用户「卡得没有用的欲望」。
-//
 // 策略（从便宜到贵）：
 //   1) 尾部追加 —— 新 key 序列是旧序列的前缀 + 新增（最常见：发消息/工具轮）
 //   2) 头部前插 —— loadOlderChat 往上翻：新序列 = 新前缀 + 旧序列
@@ -2422,7 +2340,6 @@ function applyIncrementalChatRender(msgsEl, html) {
 }
 
 // parseChatNode 从整段 html 里切出 key 对应的那一个顶层消息节点。
-//
 // 用一个容器承载并逐个子节点比对 data-msgkey —— 不引 DOMParser 重新解析整棵
 // html（那会抵消掉增量渲染省下的开销）。
 function parseChatNode(html, key) {
@@ -2540,13 +2457,7 @@ function renderChatStarmap() {
     return;
   }
   if (state.starmapLoading) return;
-  // ★★ 2026-10-13：星图面板不可见时不建图。
-  //
-  // 为何必须在这里拦：GUI 的**默认视图就是 chat**（state.currentView = "chat"），
-  // 而 renderAll 在 chat 视图会调 renderChatStarmap()。此前该函数无可见性守卫 ⇒
-  // 每次启动都为**看不见的**星图面板付全价：实测 943ms 建图 + 首帧 433ms
-  // 纹理上传（1294 张）≈ 1.4 秒的白耗——用户第一眼看到的却是聊天页。
-  //
+  // 为何必须在这里拦：GUI 的**默认视图就是 chat**（state.currentView = "chat"），而 renderAll 在 chat 视图会调 renderChatStarmap()。
   // 判据用 offsetParent：面板 display:none 或未挂载时为 null。
   // 等用户真点到「星图」子面板，switchChatPanel 会再调本函数。
   var visCheck = document.getElementById("sm-container-chat");
@@ -2561,7 +2472,6 @@ function renderChatStarmap() {
 
 // starmapDirty 置位后需要重拉全量图，但 renderChatStarmap() 在已有 canvas
 // 时会早退（只做 setSize），标志会一直没人消费。
-//
 // 所以这里直接驱动重建：拉新数据 → 就地重画（initChatStarmap 在 starmapRen
 // 已存在时只重建 graph，不重建 renderer/camera/控制器）。
 // 轻忘“清标志”而不是“清 canvas”：initChatStarmap 开头对已存在的
@@ -2614,10 +2524,8 @@ async function loadChatStarmapData() {
 }
 
 // starmapStartActivity 启动两路活动轮询（幂等）。
-//
 // 两个 setInterval 的 id **必须分开记**：写进同一个字段会被后者覆盖，
 // 于是 stopStarmapActivity 只能清掉一个，留下一个永远跑的僵尸定时器。
-// （这是 WebUI dashboard.js 里踩过并注释下来的坑，这里跟着分开。）
 function starmapStartActivity() {
   if (state.starmapPulseTimer) return;
   starmapPullActivity();
@@ -2639,7 +2547,6 @@ function starmapStopActivity() {
 }
 
 // starmapPullActivity 拉 /runtime 快照，把调度器状态映射成图的整体节奏。
-//
 // ★ 关键：**只读已有的 state.runtime，不自己再发一轮请求**。
 // refreshDataOnly() 已经每 15s 取过 /runtime；这里如果再拉，就是把
 // 「秒级刷新的活动源」变成「凭空多出来的高频轮询」。
@@ -2696,7 +2603,6 @@ function starmapPullPulse() {
       });
       // 有新实体却一个都没匹配上 ⇒ 全量图已经过期，标脏让下一拍重拉。
       // 阈值取 2：单双节点抖动（同一实体反复 mention）不该触发全量重拉。
-      //
       // ★ 惰性重拉：**不能**在脉冲回调里直接重拉。pulse 是 10s 一次的，
       // 而 refreshDataOnly / SSE 也会调 renderChatStarmap；若在这里直接拉，
       // 就把「几 KB 的轻量活动源」变成「每 10s 拉一次 408KB 全量」——
@@ -2739,11 +2645,9 @@ function starmapPulse(kind, hint) {
 }
 
 // starmapPickPulseTargets 选出该被点亮的节点。
-//
 // ★ 匹配必须用「词」而不是子串包含：hint="knowledge" 与实体名 "k"/"e"
 // 互为子串，会让半个图谱（含「时」「会」这类单字实体）全部命中 ⇒
 // 脉冲退化成「全图齐亮」，既看不出关联，又把队列瞬间打满。
-// （WebUI 实测：旧写法一次 pulse 选中 250 个节点、队列顶到 260 上限。）
 function starmapPickPulseTargets(hint) {
   var out = [];
   if (!starmapNodeMeshes.length) return out;
@@ -2798,7 +2702,6 @@ function starmapHintTokens(hint) {
 }
 
 // starmapTickActivity 在渲染循环里推进所有脉冲与余晖。
-//
 // 挂在已有的 starmapAnimate（~12fps）里，不额外起定时器 ——
 // 12fps 对「发光冲高 + 缩放」这类动画足够，多起一个 rAF 只会和它抢帧。
 function starmapTickActivity() {
@@ -2907,21 +2810,15 @@ function initChatStarmap() {
   starmapRen.domElement.addEventListener("click", onStarmapClick);
   window.addEventListener("resize", onStarmapResize);
   // 活动数据源：/runtime 3s + /memory/graph/pulse 10s。
-  //
   // 为什么要接：服务端**专门**为星图造了 /memory/graph/pulse 这个轻量活动
   // 端点（handler_memory.go 的注释写了动机：生产实例全量图谱 408KB /
   // 1151 节点 / 866 边，为了「知道哪些节点是新的」而每 N 秒拉一次全量，
   // 是把带宽和 JSON.parse 全花在重复数据上；pulse 只回 id+name+type+
   // mention_count+updated_at，几百字节 ~ 几 KB，差两个数量级）。
-  //
-  // 而 GUI 此前**只在初始化时拉一次**全量 /memory/graph 且完全没有轮询
-  // ⇒ 星图停在打开那一刻的快照，agent 后面学的东西它永远看不到。
-  // WebUI dashboard 接了这个端点，GUI 没接 —— 这是两端的一次真实漂移。
-  //
   // 幂等：重复 initChatStarmap（切连接/重建）不会起第二轮定时器。
   starmapStartActivity();
   if (starmapRaf) cancelAnimationFrame(starmapRaf);
-  // 首次加载强制渲染一帧（即使星图面板未激活，切换过去也有内容）
+  // 首次加载强制渲染一帧
   try {
     if (starmapRen && starmapScene && starmapCam)
       starmapRen.render(starmapScene, starmapCam);
@@ -2930,46 +2827,25 @@ function initChatStarmap() {
 }
 // ===== BEGIN shared:starmap/layout =====
 // 星图力导向布局 —— WebUI 与 GUI 的**唯一事实源**。
-//
-// ===================================================================
 // 这个文件为什么存在（别把它当成“又一份副本”）
-// ===================================================================
-//
-// 下面这三个函数原本在 `internal/plugins/webui/dashboard.js` 与
-// `cmd/gui/renderer/app.js` 里各有一份手抄。分叉的代价已经兑现过两次：
-//
 //   1. WebUI 把 O(n²) 布局换成网格近邻（生产库 3754 块：3.52 亿次配对 →
 //      n·k 次），GUI 那份没跟着改 ⇒ 换客户端卡顿原样存在。
 //   2. 把空闲帧跳过从 WebUI 抄进 GUI 时抄了 `starmapMorphSet`（WebUI 独有），
 //      GUI 实际用 `state.starmapGrown` ⇒ 渲染循环每帧 ReferenceError、星图 0 帧。
-//
 // 所以这里放**唯一一份**实现，由 `tools/starmap-sync.mjs` 写进两个客户端文件
 // 的 `BEGIN/END shared:starmap/layout` 标记块内，并由判据钉住“三处逐字节相同”。
-//
-// ===================================================================
 // 算法
-// ===================================================================
-//
-// 被替换掉的旧实现是 50 轮 `for i / for j=i+1` 全对全斥力：
-// 生产库 3754 块 ⇒ 每轮 704 万次配对、50 轮 3.52 亿次。实测（CDP Profiler
-// + Electron）单次建图阻塞主线程 1.8–10.9 秒。
-//
 // 关键观察：原斥力体里本来就有 `if (d < 25)` —— **只对近邻施力**。既然只关心
 // 近邻，就没必要算全对全：把空间切成边长 == 斥力半径的格子，每个节点只与
 // 「自身格 + 相邻 26 格」（3×3×3）内的点比较即可。
-//
 // ★ 为何格边长必须恰等于斥力半径：这样「距离 < 25 的点」必然落在相邻 26 格内，
 //   **绝不遗漏** —— 这是敢跳过远处配对的唯一依据。格边长一旦小于斥力半径，
 //   就会漏掉真实邻居，图会塌成一团。
-//
 // 复杂度 O(n·k)：均匀分布下每格约 1 点 ⇒ 每轮约 27n 次比较。
 // 配合迭代数自适应与收敛早停，3754 节点实测 8365ms → 438ms。
 
 // 自适应迭代数：小图跑满 50 轮（值得精细），大图退到 14 轮。
-//
-// n=3754 时约 15 轮。旧实现固定 50 轮，且每轮是 O(n²)。
-// 下限 14 是观感值：网格法下每轮很便宜（n·k 而非 n²），轮数多一些布局更舒展；
-// 再少会让叶节点分布明显不均（母节点周围挤堆）。
+// n=3754 时约 15 轮。
 function starmapLayoutIterationsFor(n) {
 	if (n <= 400) return 50;
 	var it = Math.floor(60000 / n);
@@ -2989,7 +2865,6 @@ function starmapLayoutMaxMoveThreshold(n, maxR) {
 }
 
 // starmapLayoutRelax 就地松弛坐标。
-//
 // 入参/出参见调用方：flat 是扁平 Float64Array（长度 3n），
 // nodes 提供 id 与 mention_count（权重），edges 提供 source_id/target_id。
 // 用扁平数组而非对象数组，是为了让可行时能直接走结构化克隆交给 Worker。
@@ -3042,8 +2917,6 @@ function starmapLayoutRelax(flat, nodes, edges, maxR) {
 	shadow.set(flat);
 	for (var it = 0; it < iters; it++) {
 		rebuildGrid();
-		// 斥力：只算 3×3×3 邻格内的近邻；每对只处理一次（j > i），
-		// 与旧实现 `for j = i+1` 的语义一致，避免重复施力。
 		for (var i1 = 0; i1 < n; i1++) {
 			var cxi = Math.floor(flat[i1 * 3] / CUTOFF);
 			var cyi = Math.floor(flat[i1 * 3 + 1] / CUTOFF);
@@ -3141,21 +3014,15 @@ function starmapLayoutRelax(flat, nodes, edges, maxR) {
 // 本块由 tools/starmap-sync.mjs 从 shared/starmap/layout.js 生成 —— 请改共享源，不要直接改这里。
 // ===== END shared:starmap/layout =====
 
-
 var starmapUnitSphere = null;
 // starmapGlowMesh：全部节点的光晕合并成的一个 InstancedMesh，以及它的构建参数。
-//
-// 为何合并（2026-10-13）：原每节点一个光晕子 mesh（1294 个），使 draw call
+// 为何合并：原每节点一个光晕子 mesh（1294 个），使 draw call
 // 达 3477/帧。光晕是纯静态装饰（glowSphere 全仓只有写入、从无读取）。
 var starmapGlowMesh = null;
 var starmapGlowItems = [];
 
 // starmapBuildGlowInstances 把全部节点的光晕球合并成一个 InstancedMesh。
-//
-// ★ 半径换算：主球 mesh 是按 baseScale(=rad/0.5) 缩放的，而光晕现在脱离了
-//   该缩放链，所以必须用**世界半径**直接调 scale：共享单位球半径 0.5 ⇒
-//   scale = worldRadius / 0.5。原先子 mesh 的相对换算 (gr/parentScale)*2
-//   在这里不适用（那是为挂在缩放过的父节点上算的）。
+// ★ 半径换算：主球 mesh 是按 baseScale(=rad/0.5) 缩放的，而光晕现在脱离了该缩放链，所以必须用**世界半径**直接调 scale：共享单位球半径 0.5 ⇒scale = worldRadius / 0.5。
 function starmapBuildGlowInstances(items, pos) {
   if (!items.length) return;
   var unit = starmapSphereGeometry();
@@ -3197,10 +3064,8 @@ function starmapSphereGeometry() {
 }
 
 // 释放一个 three.js 子树占用的 GPU 资源（geometry / material / texture）。
-//
 // 递归处理子树：节点 mesh 下挂着 glow sphere（子 mesh）与 label sprite，
 // 只 dispose 顶层会漏掉子节点的资源。
-//
 // 共享资源要防误 dispose：starmapUnitSphere 被全场景共用，
 // dispose 掉它会让仍在渲染的 mesh 变黑/报错 —— 用 seen 集合兜底。
 function disposeStarmapObject(root) {
@@ -3220,10 +3085,6 @@ function disposeStarmapObject(root) {
 }
 
 function buildChatStarmapGraph() {
-  // ★ 先释放上一轮的 GPU 资源，再重建（2026-10-05 修内存暴涨）。
-  //
-  // 原实现只 remove 不 dispose。remove 只改场景树，geometry/material/texture
-  // 仍占着 WebGL 资源；节点数还会随记忆增长，于是泄漏只增不减。
   starmapNodeMeshes.forEach(function (m) {
     disposeStarmapObject(m);
   });
@@ -3307,15 +3168,6 @@ function buildChatStarmapGraph() {
     };
   });
   // Force-directed simulation
-  //
-  // ★★ 2026-10-13：O(n²) → O(n·k) 网格法（与 WebUI dashboard.js 同一算法）。
-  //
-  // 旧实现在此内联跑 50 轮 `for i / for j=i+1` 全对全斥力。实测（Electron
-  // + 真生产库 3754 块）：**单次建图阻塞主线程 1.8–9 秒**。而斥力体里本来
-  // 就有 `if (d < 25)` —— 只对近邻施力。既然只关心近邻，全对全就是白算：
-  // 把空间切成边长 == 斥力半径的格子，每点只比自身格 + 相邻 26 格。
-  // 距离 < 25 的点必然落在相邻格内，**不遗漏**（这是跳过远处配对的唯一依据）。
-  //
   // ★ 为何这里不像 WebUI 那样走 Worker：GUI 用 file:// 加载页面（main.js 的
   //   loadFile），外部 Worker 脚本与 Blob Worker 的可靠性都需要在打包环境
   //   里单独验证，不能在“性能修复”里顺带赌上星图能否初始化。网格法本身
@@ -3365,12 +3217,6 @@ function buildChatStarmapGraph() {
     // mesh 已按 rad/baseScale 缩放过（baseScale = rad/0.5），故 glow 用
     // 相对比例：世界半径 gr = mesh 缩放 × 本地 scale。
     var parentScale = mesh.scale.x || 1;
-    // ★★ 2026-10-13：光晕不再每节点一个子 mesh（与 WebUI 同改）。
-    //
-    // GUI 原先 1294 节点 = 1294 球 + 1294 光晕 + 1294 标签 + 966 条边
-    // ⇒ renderer.info.render.calls 达 **3477/帧**，实测 render() 19–40ms
-    // 且 1.8–2.5s 的建图里有 433ms 花在「第一次提交时上传 1294 张纹理」。
-    //
     // 光晕是**纯静态装饰**（全仓 grep：glowSphere 只有写入、从无读取，
     // 任何动画都不碰它），故合并成单个 InstancedMesh：1294 → 1 draw call。
     glowItems.push({ id: n.id, worldRadius: gr, color: col });
@@ -3405,11 +3251,6 @@ function buildChatStarmapGraph() {
     starmapNodeMeshes.push(mesh);
   });
   // Create edges
-  //
-  // ★ 合并成按颜色分组的 LineSegments（与 WebUI 同改）：
-  //   原来 966 条边 = 966 个独立 Line + 966 个 BufferGeometry，
-  //   实测隐藏这 966 条就省下 ~8ms/帧（~40% 的 render 成本）。
-  //   代价：单条边不再能单独点选 —— GUI 此前也没有点选边的交互。
   var edgeByColor = {};
   starmapEdges.forEach((e) => {
     var a = pos[e.source_id],
@@ -4779,8 +4620,7 @@ function resetStarmapCamera() {
 }
 
 var starmapLastFrame = 0;
-// 空闲帧跳过与星空时间驱动的状态（2026-10-13，与 WebUI 同改）。
-//
+// 空闲帧跳过与星空时间驱动的状态。
 // ★ 为何需要：GUI 每帧要提交 1809 draw call（1294 标签精灵 + 节点球），
 //   图形静止时按 12fps 重绘是纯浪费。配合“星空按 dt 推进”，空闲时可降频
 //   而不让星空跳变。
@@ -4808,10 +4648,6 @@ function starmapAnimate() {
   starmapLastFrame = now;
   if (starmapCtrl) starmapCtrl.update();
   // 星空按**真实流逝时间**旋转（而非每帧固定 0.0001）。
-  //
-  // ★ 为何改成时间驱动：以前每帧加固定角度，所以为了“让星空动”就必须
-  //   按帧重绘；而每次重绘（1809 draw call + 1294 精灵）成本显著。
-  //   改成按 dt 推进后，星空角度与重绘频率解耦，于是空闲时可以降频。
   var dtSec = starmapLastFrameTs ? (now - starmapLastFrameTs) / 1000 : 0;
   starmapLastFrameTs = now;
   // 0.0001 弧度/帧 @12fps ≈ 0.0012 弧度/秒（等值换算，保持原观感速度）
@@ -4824,22 +4660,13 @@ function starmapAnimate() {
   // **不**在这里整段跳过 —— 那样会在 hover 期间冻结全部脉冲，
   // hover 一放开就看到一堆积压的脉冲同时弹。
   starmapTickActivity();
-  // ★★ 2026-10-13：空闲帧跳过绘制（与 WebUI 同改）。
-  //
   // 为何要做：GUI 的 draw call 已从 3477 降到 1809，但**每帧仍是实成本**
   // （1294 个标签精灵 + 节点球）。图形完全静止时按 12fps 重绘是纯浪费。
-  //
   // 判据：相机姿态 + 活动集。任何交互（拖动/悬停/点击）或脉冲都会改变
   // camKey ⇒ 立即重绘，不受此间隔限制，手感不受影响。
-  //
-  // ★ 必须先判 starmapCam/starmapCtrl：switchChatPanel 里 renderChatStarmap()
-  //   是**异步**拉数据建图的（loadChatStarmapData），但它紧接着就同步调了
-  //   starmapAnimate()。那一瞬间相机还没建出来（starmapCam === null），
-  //   直接读 .position 会抛 TypeError —— 实测报在 switchChatPanel 调用栈上。
+  // ★ 必须先判 starmapCam/starmapCtrl：switchChatPanel 里 renderChatStarmap()是**异步**拉数据建图的（loadChatStarmapData），但它紧接着就同步调了starmapAnimate()。
   if (!starmapRen || !starmapCam || !starmapCtrl) return;
-  // ★ 活跃集概念两仓不同，不能相抄：GUI 用 state.starmapGrown（nodeId → 截止时间戳），
-  //   WebUI 用 starmapMorphSet。此前直接从 WebUI 抄了 starmapMorphSet，
-  //   而 GUI 没有这个变量 ⇒ 每帧 ReferenceError、星图 0 帧。
+  // ★ 活跃集概念两仓不同，不能相抄：GUI 用 state.starmapGrown（nodeId → 截止时间戳），WebUI 用 starmapMorphSet。
   var grownCount = 0;
   for (var _gk in state.starmapGrown) grownCount++;
   var camKey =
@@ -6440,7 +6267,6 @@ document.addEventListener("keydown", (e) => {
 // ===== SSE (fetch-based) =====
 // 用 fetch + ReadableStream 而不是 EventSource：需要自定义请求头
 // （X-API-Key / Last-Event-ID），EventSource 不支持。
-//
 // ★ 必须用 function 声明而不是 `connectSSE = () => {}`：
 // 后者是隐式全局赋值，依赖非严格模式。一旦给 app.js 加 "use strict"
 // （或改成 ES module），就在这一行 ReferenceError，而它位于文件靠后
@@ -6472,12 +6298,10 @@ async function connectFetchSSE(url) {
       return;
     }
     // ★ 建连成功 ⇒ 退避计数清零。
-    //
     // 为什么要在这里清：_sseRetryAttempts 只在下面 catch（**建立**连接失败）
     // 里自增，而 pump() 中途断流后的重连**只读它算延迟**。不清零的话，
     // 只要历史上累计过 5 次，之后每次断连都固定等 32s —— 哪怕这次刚成功
     // 连上、说明服务端和网络都好好的。
-    //
     // 这正是「消息流不稳 / 看着卡」的一个共因：滞后、卡顿、闪断不是四个
     // 独立问题，而是同一条退避链在空等。
     state._sseRetryAttempts = 0;
@@ -6776,11 +6600,9 @@ async function connectFetchSSE(url) {
           syncChatFromHistory();
         } else if (type === "system") {
           // 内核级状态事件（目前唯一发布者是 plugin_crashed）。
-          //
-          // ★ 为何必须补上（2026-10-13 协议审计）：该事件一直在发
-          //   （internal/plugin/dynamic_proc.go:175），而 GUI 的事件分发里
-          //   没有任何分支接它 —— 插件崩溃对桌面端用户完全不可见。
-          //
+          // ★ 为何必须补上：该事件一直在发
+          // （internal/plugin/dynamic_proc.go:175），而 GUI 的事件分发里
+          // 没有任何分支接它 —— 插件崩溃对桌面端用户完全不可见。
           // toast(m, isError, warn)：GUI 是三参数形态，warn 走黄色样式。
           if (p.event === "plugin_crashed") {
             var nm = p.plugin || "?";
@@ -6830,16 +6652,6 @@ function rerenderChatIfActive() {
   var msgs = state.messages;
   var last = msgs.length ? msgs[msgs.length - 1] : null;
   // ★ 判据必须看**消息自身的 _streaming**，不能依赖 state.chatLoading。
-  //
-  // 真实事故（2026-10-01 实测，本机 192.168.2.60）：agent 响应非 GUI 渠道
-  // （memo / QQ / email）时，GUI 只是通过 SSE 旁观流式帧。而 chatLoading
-  // 只在**用户从 GUI 自己发消息**时置 true（sendChat），旁观路径下它恒为
-  // false ⇒ streamingLast 恒假 ⇒ 每个 content_delta 帧都掉进「非流式」
-  // 分支走**全量** renderChat()。
-  //
-  // 实测代价：2 秒内 26 次全量重渲（content C=1→C=66，每个增量帧一次），
-  // 间隔 10~30ms；消息越多越慢（200 条时单次全量重建实测 235ms）。
-  //
   // 而所有 SSE 流式帧创建的 assistant 消息都带 _streaming:true
   // （content_delta / reasoning_delta / tool_call / agent_output 五个 push 点），
   // 收尾时才置 _final。所以正确判据是「最后一条是尚未收尾的流式 assistant」。
@@ -6920,11 +6732,7 @@ function renderDevices() {
   var conn = state.currentConn;
   var devs = state.devices || [];
   // 设备列表鉴权失败的显式提示。
-  //
-  // 为什么必须显式：/device/online 走服务端 requireToken（只认
-  // X-API-Key），而普通面板用管理员 cookie。没配令牌时服务端返回 401，
-  // 旧实现把它 catch 掉置空数组 ⇒ 界面与「确实没有设备」完全一样，
-  // 用户只能看到空列表，无法判断是配置问题还是真没设备。
+  // 为什么必须显式：/device/online 走服务端 requireToken（只认X-API-Key），而普通面板用管理员 cookie。
   var authErrHtml = state.deviceAuthError
     ? '<div class="card" style="border-left:3px solid #d1383d">' +
       '<h2>' +
@@ -6994,7 +6802,6 @@ function renderDevices() {
   var dbc = state.dbConfig || {};
   // 网关地址优先用**服务端发现的权威值**（state.discoveredGateway），
   // 其次才是用户手填 / 本地推导。
-  //
   // 为什么不能继续用「门户 URL 同 host 拼 /api/v1/device/ws」：
   // 网关改造为子域反代后位于 devices.<基域名>，而**基域名与子域标签都是
   // 服务端配置**，客户端无从得知。硬拼的结果是连到门户自己的路由上。

@@ -1,24 +1,18 @@
 package ctx
 
 // 持久化侧路的明文拦截（「记忆防火墙」）。
-//
 // ## 为什么必须单独拦（而不是只靠 provider 装饰器）
-//
 // 出向拦截（`api/provider.go` 的装饰器）只改 `f.Msgs` —— 那是**要发出去的
 // 那一份**。但内核把同一批内容**另存副本**送往持久化存储，那些副本
 // 不经过 provider：
-//
 //	ContextEvent.Input        ← f.CleanInput      （用户输入原文）
 //	ContextEvent.Response     ← f.Response        （模型回复）
 //	ContextEvent.ToolResults  ← f.ToolResults     （工具输出）
 //	emitMemoryCandidate.payload.tool_results      ← 同上，走 EmitOutput 不经 context
-//
 // ## 为什么放在 Append/InsertByTimestamp 而不是各调用点
-//
 // 写 context 的地方有 5 处（task.go 3 处、toolcall.go 1 处，以及插入变体）。
 // 逐个补必然漏 —— 本文件的前身就是这么漏掉 `f.CleanInput` 的。
 // `Append` / `InsertByTimestamp` 是全部写入的唯一咽喉，拦这里一处即全覆盖。
-//
 // `emitMemoryCandidate` 不经 context（走 `EmitOutput`），所以单独处理。
 
 import (
@@ -28,7 +22,6 @@ import (
 )
 
 // scrubEventSecrets 就地清洗一条待持久化事件里的明文。
-//
 // 失败策略：Store 未装配（未启用安全模块）时**原样返回**，零成本。
 func (c *RelevanceContext) scrubEventSecrets(evt *ContextEvent) {
 	if evt == nil {
@@ -99,20 +92,15 @@ func logEvtHits(where string, evts []model.Evt) {
 }
 
 // ---------------- 两处拦截的关系（重要，别删任一处） ----------------
-//
 // 于是 `emitMemoryCandidate` 收到时往往已是别名 ⇒ 单独去掉
 // `scrubMemoryCandidate` 的变异实验**不会报红**（已验证）。
-//
 // ## 那为什么还要保留 scrubMemoryCandidate
-//
 // 因为「隐式依赖别名」是**脆弱**的：只要有人
 //   · 把 `turnEvt.ToolResults` 改成深拷贝（很自然的"防御性拷贝"改动），
 //   · 或调整 Append 与 emitMemoryCandidate 的先后顺序，
 //   · 或新增一条不经过 Append 的写入路径，
 // 记忆侧就会静默恢复泄漏，而没有任何自动守卫会报红。
-//
 // `scrubMemoryCandidate` 是**显式契约**：无论上游怎么排版，记忆候选本身
 // 必须自己清洗。幂等（已是别名的不会再命中），代价只是一次正则扫描。
-//
 // 同理 `Append` 与 `InsertByTimestamp` 两处都要调 `scrubEventSecrets`：
 // 它们是两个独立入口，不能只保一处。

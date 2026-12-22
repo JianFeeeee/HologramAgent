@@ -1,21 +1,15 @@
 package mainagent
 
 // overflowstat.go —— 超页处置的**观测账本**（策略自己的记账）。
-//
 // ## 为什么它跟着策略走，而不是留在基座
-//
 // 计数的每一项都在回答"**我的策略做了什么**"：
-//
 //	Checked    我判了几次
 //	Triggered  我裁了几次
 //	Aborted    我裁不动、终止了几次
 //	Upstream   我收到几次上游的明确报告
-//
 // 这是策略的账，不是基座的事实。
 // 基座连"水位多少算超"都不知道，自然也无从记"我判了几次"。
-//
 // ## 并发
-//
 // 判定可能从两个 goroutine 进来（内核触发 / 类型的自主巡检），所以账本自带锁。
 // 读侧（状态面）拿的是快照，不与写侧互相阻塞。
 
@@ -53,7 +47,6 @@ func (l *OverflowLedger) Snapshot() OverflowStat {
 }
 
 // Check 记一次"做了超页判定"（无论结论），返回累计判定次数。
-//
 // 返回值被日志用作"每 N 次打一行"的分母 —— 因此它是累计值而非增量。
 func (l *OverflowLedger) Check() int {
 	if l == nil {
@@ -89,7 +82,6 @@ func (l *OverflowLedger) Aborted(ratio float64, events int) {
 }
 
 // PruneRequested 记一次"发出了空中断、裁剪将在任务边界发生"。
-//
 // ★ 与 Pruned 的区别：Pruned 是"已经裁掉 N 条"，这里是"已请求、还没裁"。
 // 分开记是因为两者回答不同问题：前者看效果，后者看触发。
 func (l *OverflowLedger) PruneRequested() {
@@ -112,7 +104,6 @@ func (l *OverflowLedger) Upstream() {
 }
 
 // mainLedger 是主 agent 的类型账本（handler 记账与状态面读的是同一份）。
-//
 // ★ "同一份"很重要：状态面显示"触发了几次/裁了几条"，必须就是策略实际
 // 发生的次数；两份额外账本会让两个数字各自漂移。
 var mainLedger = &OverflowLedger{}

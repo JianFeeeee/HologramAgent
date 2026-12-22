@@ -1,5 +1,4 @@
 // homed-centroid 重建中心向量。
-//
 // 用法：
 //
 //	homed-centroid -db <graph.db>                      # 自动取库内指纹
@@ -20,12 +19,12 @@ func main() {
 	flag.Parse()
 
 	if *dbPath == "" {
-		fmt.Fprintln(os.Stderr, "错误：需要 -db")
+		fmt.Fprintln(os.Stderr, "error: -db is required")
 		os.Exit(1)
 	}
 	db, err := memory.NewGraphDB(*dbPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：打开 %s 失败: %v\n", *dbPath, err)
+		fmt.Fprintf(os.Stderr, "error: failed to open %s: %v\n", *dbPath, err)
 		os.Exit(1)
 	}
 	defer func() { _ = db.Close() }()
@@ -34,7 +33,7 @@ func main() {
 	if fp == "" {
 		fp, err = db.DominantBlockFingerprint()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "错误：读取库内指纹失败: %v\n", err)
+			fmt.Fprintf(os.Stderr, "error: failed to read stored fingerprint: %v\n", err)
 			os.Exit(1)
 		}
 		if fp == "" {
@@ -47,7 +46,7 @@ func main() {
 
 	c, anomalous, err := db.RebuildCentroid(fp)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：重建中心失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: centroid rebuild failed: %v\n", err)
 		os.Exit(1)
 	}
 	st := c.Stats()

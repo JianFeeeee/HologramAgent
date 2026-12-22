@@ -1,9 +1,7 @@
 package webui
 
 // ops_diag.go —— 运维页诊断端点：Go 堆栈 + 日志目录只读读取。
-//
 // ## 只读纪律
-//
 // 两个端点都**只读**：堆栈用 runtime.Stack 抓当前进程，日志只按行读文件尾部。
 // 不写、不删、不 tail -f（前端自己轮询增量）。
 
@@ -20,7 +18,6 @@ import (
 )
 
 // goroutineDump 抓当前进程的 goroutine 堆栈。
-//
 // maxBytes 限制返回体积：全量堆栈在大进程里可达数百 KB，前端只用来「看一眼谁在跑」，
 // 默认 256KB 足够；需要全量时前端显式传大值。
 func goroutineDump(maxBytes int) (string, int) {
@@ -63,7 +60,6 @@ func logDirPath(dataDir string) string {
 }
 
 // latestLogFile 找日志目录里**最新的**一个 homed_*.log。
-//
 // 按修改时间而不是文件名：文件名带启动时间戳，但一次运行可能长时间不新建文件，
 // 而运维要看的是「当前这一轮」——那一定是 mtime 最新的那个。
 func latestLogFile(dir string) (path string, mod time.Time, ok bool) {
@@ -89,7 +85,6 @@ func latestLogFile(dir string) (path string, mod time.Time, ok bool) {
 }
 
 // tailLines 从文件尾部读最近 n 行（不把整个文件读进内存）。
-//
 // 日志文件会一直长，所以先 seek 到末尾附近再往回扫，
 // 只读够 n 行就停。
 func tailLines(path string, n int, maxBytes int64) ([]string, error) {
@@ -130,7 +125,6 @@ func tailLines(path string, n int, maxBytes int64) ([]string, error) {
 }
 
 // handleOpsLogs 返回最新日志文件的尾部行（只读，前端轮询增量）。
-//
 // 参数：
 //
 //	lines     返回最近多少行（默认 400，上限 5000）
@@ -193,7 +187,6 @@ func (h *Handler) handleOpsLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 // ===== 结构化 goroutine 解析（人类可读）=====
-//
 // runtime.Stack 的原始输出是给机器看的：一行 "goroutine 42 [chan receive, 3 minutes]:"，
 // 后面跟一串 "函数名+偏移 / 文件:行"。运维要的是「谁在跑、卡在哪、等了多久」，
 // 所以这里把它拆成结构化列表，前端按卡片渲染，原始文本只作为「展开」兜底。
@@ -231,13 +224,11 @@ func shortFunc(full string) string {
 }
 
 // parseGoroutines 把 runtime.Stack(all=true) 的输出拆成结构化列表。
-//
 // 格式（Go 标准库）：
 //
 //	goroutine 1 [running]:
 //	main.main()
 //		/path/to/main.go:42 +0x1d
-//
 //	goroutine 18 [chan receive, 3 minutes]:
 func parseGoroutines(dump string) []GoroutineInfo {
 	var out []GoroutineInfo
@@ -318,7 +309,6 @@ type goroutineSummary struct {
 }
 
 // handleOpsGoroutinesV2 返回**结构化** goroutine 列表 + 状态聚合。
-//
 // 原始 dump 仍然带上（前端「查看原始」折叠区），但默认展示的是解析后的卡片。
 func (h *Handler) handleOpsGoroutinesV2(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {

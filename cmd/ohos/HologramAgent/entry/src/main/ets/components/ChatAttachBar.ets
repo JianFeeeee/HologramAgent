@@ -23,8 +23,6 @@ export struct ChatAttachMenu {
 
   @Builder
   AttachOption(icon: Resource, label: string, tap: () => void) {
-    // 按压反馈交给 MotionBase：每个实例自带独立按压态，
-    // 修掉了原先两枚胶囊共用一个 @State、按一枚两枚同时缩放的问题。
     MotionBase({ pressEnabled: true, fillWidth: false }) {
       Row({ space: 6 }) {
         Image(icon)

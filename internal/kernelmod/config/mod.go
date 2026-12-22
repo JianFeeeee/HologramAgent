@@ -1,5 +1,4 @@
 // Package config 是 config 模块：**打开配置库**并把它的产物提供成设施。
-//
 // 现在它们进模块：
 //
 //	bootstrap-args（第 0 层）→ config（第 1 层，本模块）
@@ -10,7 +9,6 @@
 //	  （FacCfg / FacConfig 快照由 config-snapshot 模块 Provide）
 //
 // ## ★ 它不再 Provide "配置快照"（FacCfg）
-//
 // 配置快照（`cfgReg.ToConfig()`）读 core.llm.* 的**密文**，必须在 security
 // 装好密钥**之后** —— 那是 config-snapshot 模块的职责（Requires FacSecurity）。
 // 本模块只到"库打开了、权威目录定了"这一层，不碰解密。
@@ -60,7 +58,7 @@ func (Module) Init(ks *kstate.State) error {
 	dataDir := cliDataDir
 	if dbDir := strings.TrimSpace(cfgReg.GetString("core.daemon.data_dir", "")); dbDir != "" {
 		if clean := filepath.Clean(dbDir); clean != filepath.Clean(cliDataDir) {
-			log.Printf("[homed] data dir: 以数据库 core.daemon.data_dir 为准 → %s（原 -data %s）", clean, cliDataDir)
+			log.Printf("[homed] data dir: using core.daemon.data_dir from database → %s (was -data %s)", clean, cliDataDir)
 		}
 		dataDir = filepath.Clean(dbDir)
 	}

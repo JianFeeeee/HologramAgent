@@ -1,26 +1,19 @@
 // kernel_update 工具的 agent 侧实现。
-//
 // ## 三个入口共享一个底层（架构约束）
-//
 //	agent 工具 kernel_update  ┐
 //	WebAPI /kernel/update     ├─ internal/update（CheckRelease / DoUpgrade）
 //	CLI homed-upgrade         ┘
-//
 // 三份实现必然漂移（"agent 说没有新版、WebUI 却升了"），所以入口层只做
 // 参数解析与结果呈现。
-//
 // ## 为什么实现放在 pluginmgr 而不是 agent/core
-//
 // 1. 与 plugin_update 对称（都在 pluginmgr，用户认知一致）
 // 2. agent/core 拿不到 SDK 句柄，而升级完成后要 RequestKernelRestart
 //    （那是 sdk.KernelControlAPI）
 // 3. 与内核工具分派（toolcall.go）不同：这里走插件的 RegisterTool，
 //    不需要改核心包
-//
 //	apply=false（默认）→ 只查 GitHub Release 与本地版本比较，不改动任何东西
 //	apply=true          → 解包 → 校验 → 备份 → 原子替换（**不重启**）
 //	                     → 请求 guard 重拉 → 新内核启动时由 update 模块确认或回滚
-//
 // ★ 重启为什么不在 internal/update 里做：worker 是被守护方，只有 guard 知道
 // 这次退出该不该重拉（exit 42 → 重拉且不计失败轮次）。详见
 // cmd/homed/kernel_control.go。
@@ -54,16 +47,13 @@ func (p *Plugin) kernelUpdateCheck() (interface{}, error) {
 }
 
 // kernelUpdateApply 是 kernel_update 的执行半边（apply=true）。
-//
 // 来源二选一（update.ParseSource）：
 //
 //	· pkg 非空        → 用本机已有的安装包
 //	· release=true    → 从仓库最新 GitHub Release 自动下载
 //
 // ★ 顺序：
-//
 // 先 Apply（备份→pending→替换），**再**请求重启。
-//
 // ★ 重启走既有的 p.sdk.KernelControl()（restartCh → exit 42 → guard 重拉）。
 func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, error) {
 	src, err := update.ParseSource(pkgPath, release)
@@ -72,7 +62,6 @@ func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, e
 	}
 
 	// ★ 安装形态闸门：先判断“能不能自己升”，再决定要不要下载 880MB。
-	//
 	// deb/rpm 形态下文件归包管理器所有，直接替换会破坏数据库一致性；
 	// 容器内替换毫无意义（重启即还原）。这几种都要**明确告知走哪条通道**，
 	// 而不是先下载再在 Apply 里报一个难懂的错误。
@@ -115,7 +104,6 @@ func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, e
 
 	// 产物已就位 ⇒ 走**既有**重启通道（KernelControlAPI → restartCh → exit 42
 	// → guard 用新二进制重拉）。不自己 systemctl，也不另开通道。
-	//
 	// ★ 顺序关键：Apply 完成**之后**才请求重启。反过来会在新二进制还没
 	// 就位时重拉，或重启恰好落在替换中途。
 	if kc := p.sdk.KernelControl(); kc != nil {
@@ -151,7 +139,6 @@ func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, e
 }
 
 // kernelDataDir 返回内核**真实**的数据目录（ks.DataDir，来自 `-data`）。
-//
 // ★ 取注入值，不做任何推导。
 //
 //	① 从 pluginDir 反推（Dir(Dir(...))）→ 把 /x/plugins 算成 /，
@@ -160,7 +147,6 @@ func (p *Plugin) kernelUpdateApply(pkgPath string, release bool) (interface{}, e
 //	③ 写死生产路径 → 目录/用户迁移后指向不存在的目录
 //
 // 三者后果相同：标记落到内核读不到的位置 ⇒ **升级失败静默不回滚**。
-//
 // 而“猜一个看起来合理的路径”比返回空更危险 —— 它让 Apply 的 dataDir
 // 空值守卫变成死代码。所以：拿不到就返回空串，由 Apply 拒绝升级并报错。
 func kernelDataDir(p *Plugin) string {
@@ -177,7 +163,6 @@ func currentKernelVersion(p *Plugin) *update.BinVersion {
 }
 
 // kernelBinPath 是本机 homed 的路径。
-//
 // 由 pluginDir 推导（<data>/../homed 不总是成立），优先按**本进程**
 // 的可执行路径：homed 与内核同二进制，这是最可靠的来源。
 func kernelBinPath(p *Plugin) string {
@@ -191,7 +176,6 @@ func kernelBinPath(p *Plugin) string {
 }
 
 // onUpdateRequest 处理来自其他插件的更新请求（EventBus）。
-//
 // 请求方不必知道"怎么更新"，只需发一个事件：
 //
 //	scope:   "kernel" | "plugin"
@@ -214,14 +198,12 @@ func (p *Plugin) onUpdateRequest(evt *events.Event) {
 		switch scope {
 		case "kernel":
 			// ★ scope=kernel **不归插件管**（第 3 项：执行权归内核）。
-			//
 			// 内核侧有专用执行器（internal/update.AttachExecutor），它：
 			//   · 不会被 disable / auto_start:false 影响
 			//   · 不依赖插件进程活着（插件崩了请求就丢）
 			//   · 手里有 ks.DataDir 这个权威值
-			//
 			// 所以直接让位，并留下可诊断的日志。
-			log.Printf("[pluginmgr] update_request scope=kernel 已交给内核执行器处理（来源 %s）", evt.Source)
+			log.Printf("[pluginmgr] update_request scope=kernel handed to kernel executor (source %s)", evt.Source)
 			return
 		case "plugin":
 			if name == "" {

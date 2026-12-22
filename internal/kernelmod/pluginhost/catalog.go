@@ -1,5 +1,4 @@
 // Package pluginhost 是 plugin-host 模块：**插件宿主**。
-//
 // 本模块做四件事：
 //
 //	① **扫一次**插件目录 → 元数据**缓存**（PluginCatalog）
@@ -8,7 +7,6 @@
 //	④ 执行拉起（用 plugin-host 产出的 Registry）
 //
 // ## ★ 为什么它是**内核模块**而不是插件（架构决定）
-//
 // 用户选定的方案 A。理由（自举问题）：
 //
 //	· `pluginmgr` 是**插件** ⇒ 它自己要被拉起 ⇒ 若调度逻辑在它内部，
@@ -17,14 +15,12 @@
 //
 // ⇒ 调度放内核模块（本包），`pluginmgr` 插件只保留**人机界面**职责
 // （列列表/启停/装卸的工具与 HTTP）。
-//
 // ## ★ 依赖（关键：**不依赖 agent**）
 //
 //	Requires（当前实现）：config, config-snapshot, cfg-reg, data-dir, llm, lua,
 //	                       supervisor, tracker（无 agent / 无 device）
 //
 // 插件**加载**需要的是 plghost（Registry + StageHost + ToolRegistry）与几个底层设施，**不需要** agent。
-//
 // ⇒ 拆成"底层 7 项在这里注入、agent 相关的 2 项由 agent 模块**后补注入**"。
 package pluginhost
 
@@ -38,7 +34,6 @@ import (
 )
 
 // PluginMeta 是单个插件的**元数据**（缓存项）。
-//
 // ★ 为何不直接用 plugin.PluginManifest：缓存只保留"调度与展示"需要的字段，
 // 且加一层让"元数据来源"可替换（将来若从 DB 而非文件读，上层不用改）。
 type PluginMeta struct {
@@ -62,13 +57,9 @@ type PluginMeta struct {
 }
 
 // PluginCatalog 是插件**元数据缓存**。
-//
 // ## 为什么要有它
-//
 // ⇒ 扫一次、缓存下来，供调度器 / pluginmgr / 显式启用路径共用。
-//
 // ## ★ 并发
-//
 // 调度在装配期（单线程语义），但 pluginmgr 的 HTTP 工具可能在运行期读它。
 // 用 RWMutex 保护；读多写少（只在扫描时写）。
 type PluginCatalog struct {
@@ -136,9 +127,7 @@ func (c *PluginCatalog) set(m *PluginMeta) {
 }
 
 // scanCatalog 扫插件目录，把元数据写进缓存。
-//
 // ## 容错策略
-//
 // 无 manifest / 解析失败 ⇒ **跳过该目录**（不是错误）：插件目录里可能有
 // 非插件内容（README、临时备份、install 中途的半成品）。返回跳过列表
 // 供日志说明"为什么某个目录没被识别成插件"。

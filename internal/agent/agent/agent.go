@@ -23,14 +23,12 @@ import (
 // ContextEvent 和 RelevanceContext 定义在 context.go
 
 // Agent — 单 agent，不区分会话/实例
-//
 // 并发现状（M3a 起）：所有任务状态只由 **schedulerLoop goroutine** 独占读写，
 // 因此不再有保护整轮执行的互斥量——挂起不能持锁（见 docs/zh/input-scheduler-design.md §8.1 I3）。
 // 仍需跨 goroutine 保护的是：childMu/llmMu/lastInputMu/noMergeMu 与各子系统自己的锁；
 // interceptLoop 只允许触碰 preemptionRequest 与 cancelLLM（经 llmMu）。
 type Agent struct {
 	// logIdentity 提供日志身份标签（`[main]` / `[resident:<id>]` / `[rt:<id>]`）。
-	//
 	// ★ 主 agent 没有 child.Child（它是根），但工具执行日志是**共用代码路径**
 	// （toolcall.go 的 executeToolCallOutcome 三条路都经过它）。标签推导收在
 	// child.LogIdentity 里，这里嵌入一份，让主 agent 与子 agent 用同一个入口。
@@ -55,37 +53,29 @@ type Agent struct {
 	taskPrompt        string
 	dataDir           string
 	// workDir 是**内核分配给本实例的工作数据目录**（`<data>/agents/<type>/<id>/`）。
-	//
 	// ★ 由内核派生（见 InstanceManager.WorkDirOf），类型只读不拼。
 	workDir string
 
 	// ★ 能力面在这里（`agentCap`）—— 一个位掩码，不是"是不是 rt"的布尔。
 	// 基座不认识任何具体能力名，只做位与比较。
-	//
 	// 与通道侧的 `OutputCapability` 是**同一个位类型**（两侧对称比较）：
 
 	// children 是**全部类型**的子 agent 的唯一登记表（重构 R1 起）。
-	//
 	// ## 为什么只有一张表
-	//
 	// 现在类型差异下沉到 child.Entry / 各类型的 Dispose，骨架
 	// （单数/复数停止、撤销策略、注销入站）只写一遍。
 	children child.Registry
 
 	// rt 的实例登记已并入 children（统一登记表）。
-	//
 	// 这里只剩**已回收实例的上下文留档**：它不是登记表的一部分
 	// （实例已经不在了），而是"推信号 + 拉状态"交接协议的拉侧数据源。
-	//
 	// ★ 键是调用方（模型）给的 id，所以同名复用会撞键。
 	// 串线的真因在**读侧**（RTTranscript 曾"先查留档、命中即返回"），现在按"在跑实例优先"。
-	//
 	// 基座只存 any，不认识它是谁 —— 于是主 agent 的全部实现（记忆整理/媒体/
 	// 插件/工具族）都可以搬出基座包，基座也就不再 import 那 16 个实现包。
 	impl any
 
 	// callParent 是**父为子安装**的上行投递函数（子 → 父的唯一通路）。
-	//
 	// ★ 由父在创建子时装入（InstallCallParent），因为只有父知道自己的IOManager 与那条入站 inputch 名。
 	callParent CallParentFunc
 
@@ -96,12 +86,9 @@ type Agent struct {
 	// （例如归档间隔 ≤0 时继承蒸馏间隔 —— 归一化只该有一处）。
 	cfg AgentConfig
 	// stageHooks 是**基座持有**的阶段钩子槽位（类型注册自己的行为）。
-	//
 	// ★ 与 `stageHost` 的分工：
-	//
 	//	stageHost   插件声明的阶段处理器（外部能力：cli/webui/qq 这些）
 	//	stageHooks  类型注册的阶段行为（主 agent 的记忆/渲染，驻留子的整窗策略）
-	//
 	//   RunStage 会**先跑类型钩子、再转插件面**：类型的上下文哲学优先，
 	//   插件看到的是已处理过的现场。
 	stageHooks stageHookTable
@@ -109,7 +96,6 @@ type Agent struct {
 	// stageHost 是**基座持有**的阶段管道与插件工具表（装配期由内核注入）。
 
 	// rtOut 是 rt 输出通道状态（基座持有，类型只交文本）。
-	//
 	// ★ 通道由**内核 device 抽象**管理：类型调 EmitRTText 交文本，
 	//   不知道通道是谁。
 	rtOut rtOutputState
@@ -141,7 +127,6 @@ type Agent struct {
 	agentCap agentIO.OutputCapability
 
 	// toolAllow / toolDeny 是**父为本 agent 声明的工具白/黑名单**。
-	//
 	// 语义（与安全模块的闸门一致）：deny 优先；allow 非空 ⇒ 只允许命中项；
 	// 两者都空 ⇒ 不额外限制（沿用全局策略）。
 	toolAllow []string
@@ -159,7 +144,6 @@ type Agent struct {
 	// 上下文裁剪：活跃上下文最大条数，超出按相关性裁剪
 
 	// ctxTuning 是上下文预算的可调参数（零值 = 历史默认）。
-	//
 	// 从配置读入（core.agent.context.*），使不同窗口的实例可以各自调优，
 	// 而不是所有实例共用一套写死的 0.8 / 600000 / 1:3。
 
@@ -176,7 +160,6 @@ type Agent struct {
 	// 输入调度器：就绪队列、任务抽象与快照（见 scheduler.go）。
 	// M2 起取代 eventLoop 的隐式 channel 排队。
 	// sched 是**类型交给内核的调度器句柄**（实例仍归类型持有）。
-	//
 	// ★ 基座不驱动它、不决策 —— 只用它做三件内核必须能到达的事：
 	//   投内核级中断（L4）、停机时为排队任务补终态、暴露统计。
 	//   `schedMu` 保护的是"类型交出/替换实例"与"并发读"这一对。
@@ -208,16 +191,13 @@ type Agent struct {
 	llmMu     sync.Mutex
 
 	// 进行中的**工具调用**取消函数集合。
-	//
 	// ❗为何需要它：`cancelCurrentLLM` 只能停 LLM 流。而工具可能是长阻塞的
 	// 那种情况下用户按「停止」什么都不发生 —— 日志里只有
 	// `stop requested ... (queued=1 will be short-circuited at pre-action)`，
 	// 而当前轮仍卡在工具里直到自己超时。
-	//
 	// ❗为何是**集合**而不是单个槽：同一轮可并发执行多个工具
 	// （批内全部声明 ParallelSafe 时），单槽会互相覆盖，且先完成的那个
 	// 会把别人的取消函数清掉。
-	//
 	// ❗为何只给「停止」用、不给中断抢占用：工具执行期间不取消是用户
 	// 裁定（R5）—— 副作用不可回滚，中途掤断会把「决定执行但未执行」
 	// 变成尴尬状态。所以 `cancelRunningTools` 只在 stop 分支调，
@@ -257,10 +237,8 @@ type Agent struct {
 	//（挂起不能持锁，见 input-scheduler-design §8.1 I3）。
 
 	// deviceFace 是本实例的**虚拟设备管理器**（每实例一份，装配期挂一次）。
-	//
 	// 基座只持这一个字段、只读；派生口由装配侧给（`MountDeviceFace`），
 	// 基座内部只做窄契约断言 —— 它不认识 device 包。
-	//
 	// ★ 为什么要字段而不是每次现取：面是**算定快照**（确定性要求），
 	//   底层变了由 `EventDevicesChanged` 通知重挂。现取会每次重算三张表。
 	deviceFace kernelapi.DeviceFace
@@ -274,7 +252,6 @@ type Agent struct {
 
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**
 	// （由 gate 按 agentID 持有，见 security_profile.go 的 securityScope）。
-	//
 	// ★ 为什么是 per-agent 而不是全局：轮次档位（sessionProfile）是该 agent独有的状态。
 	agents kernelapi.AgentRegistry
 
@@ -282,21 +259,18 @@ type Agent struct {
 	securityScopeOnce sync.Once
 
 	// kit.Ledger 累计**跨调用**的 token 用量与缓存命中。
-	//
 	// 为何是 Agent 级而不是 TaskFrame 级：「这个会话花了多少、缓存省了多少」
 	// 不是单次调用的属性，必须跨轮次、跨任务累积才有意义。
 	// 单次用量一直在 StageCtx 与 LLM chain 事件里，缺的正是这个落点。
 	usageLedger kit.Ledger
 
 	// statusSecMu / statusSections 是**类型注册的状态段**（见 statussection.go）。
-	//
 	// ★ 为什么不是字段：`KernelStatus` 那 20 个字段里 9 个生产下恒空、
 	//   3 个装的是类型专属结构。谁持有数据谁注册，基座只按 key 收集。
 	statusSecMu    sync.RWMutex
 	statusSections map[string]StatusSection
 
 	// startOnce 保证 `Start()` 只生效一次。
-	//
 	// ★ 为什么基座自己需这个守卫：
 	//   有两个装配点曾各自调一次 `Start`——`kernelmod/agent` 的 `buildAgent`
 	//   （装配层）与 `cmd/homed/runtime.go`（运行期起点）。后果是
@@ -305,7 +279,6 @@ type Agent struct {
 	startOnce sync.Once
 
 	// hooks 是**类型行为注册表**。
-	//
 	// ★ 基座**不认识自己是哪一类 agent**：它只调这些钩子。
 	//   装配期由类型模块（main / resident / rtchild）通过 SetHooks 挂上；
 	//   未挂必填槽位是装配错误（见 Hooks.Validate）。
@@ -320,39 +293,29 @@ type AgentConfig struct {
 	ID types.AgentID
 	// ProviderManager 是内核的源表句柄。**类型不许读它** —— 一律走
 	// `CompleteLLM` / `StreamLLM` / `LLMSources` / `ActiveLLMSource`。
-	//
 	// 保留字段的用途是装配侧（变量库注入、子实例继承同一张表）。
 	// LLM 是**内核提供的 LLM 设施**（§3.2.1）：重试 / fallback / 可用性标记 /
 	// 活动源 / 分类错误全在它内部完成。
-	//
 	// ## 为什么基座只拿一个句柄
-	//
 	// ★ 为什么经配置注入而不是让基座 import nlp：那是带 ONNX 的实现包
 	//   （判定标准 §8 第 3 条）。基座只调 `Extract(text) []Triple` 一件。
-	//
 	// nil ⇒ 归档时跳过通用提取（只写文档元数据三元组）。
 	// Norm 是**归一化判定**（实体名能否落库 / 是否噪声，实现在 memory）。
-	//
 	// 零值语义是"放行"：未装配时多写几条噪声（可清理），而不是让归档
 	// 一条关系都建不起来（静默失效）。
 	// DepParser 返回依存句法分析器的**只读事实**（状态面用）。
-	//
 	// ★ 与 Extractor 同理：实现是 `internal/nlp`（带 ONNX），基座只读事实。
 	// nil ⇒ 状态面报"未启用"。
 	// MemoryOps 是记忆侧的**纯函数能力面**（契约在 kernelapi，实现在 memory）。
-	//
 	// ★ 为什么它必须存在：基座要用 CleanText / ExtractKeywords / MediaBlockID /
 	//   SortMode / Situation，而那些函数今天住在 `internal/memory`
 	//   —— 一个带 SQLite 的实现包（判定标准 §8 第 3 条）。
-	//
 	// nil ⇒ 各调用点按零值安全处理（见 memoryops_face.go）。
-	//
 	// 设计 §6.1：某个 agent 的 L4 只属于它的**内核** —— 根 agent 的内核是内核自身与
 	// 内核级插件；驻留子的内核是**父 agent**。因此子的 KernelSource = 父 ⇒ 只有父
 	// 能在子的阶梯上产生 L4（父的"发送消息"）。
 	KernelSource string
 	// TypeName 是本实例的**类型名**（类型表里那一项）。
-	//
 	// ★ 它由内核在造实例时填（`NewInstance`），基座只读它 —— 不再用
 	//   `ParentID != ""` 去**猜**自己是什么类型（那是硬编码
 	//   三种类型；插件注册的新类型永远猜不出来）。
@@ -360,16 +323,13 @@ type AgentConfig struct {
 	// ParentID 是父 agent 的 id（空 = 根 agent）。
 	ParentID string
 	// DataDir 是**内核**的数据根目录（`cfg.Daemon.DataDir`）。
-	//
 	// ★ 它是内核的，不是本 agent 的：本 agent 自己的可写目录是 WorkDir。
 	// 留它是因为部分类型要访问内核级设施（图库锚点、知识库），但**任何类型
 	// 都不得从它拼自己的子目录**（那是 `WorkDir` 的职责）。
 	DataDir string
 	// WorkDir 是本实例的**工作数据目录**（内核派生并管理）。
-	//
 	// 目录布局 = `<DataDir>/agents/<Type>/<ID>/`，由 `InstanceManager` 在
 	// 登记实例时分配并落进 `AgentRecord.WorkDir`（于是重启能算回同一位置）。
-	//
 	// ★ 类型把**所有**运行数据写在这里（上下文、图库、临时文件），
 	// 永远不自己 `filepath.Join(dataDir, "residents", id, ...)` ——
 	// 那会让"加一种类型"变成"再发明一套目录规则"。
@@ -378,27 +338,21 @@ type AgentConfig struct {
 	TaskPrompt string
 
 	// ## 为什么它必须进 AgentConfig
-	//
 	// 记录表承载父为子声明的全部事实（输出授权 / 工具策略 / 长期档位）与
 	// 重建所需参数。它由内核装配（`kernelmod/agentreg`）并在这里传入 ——
 	// 于是"登记"与"判定"（安全模块读同一张表）看到的是同一份数据。
-	//
 	// nil = 独立使用（单测 / 裁剪版内核）：实例管理器会自建一张私有表，
 	// 行为与"内核提供一张表"完全一致（同一个实现，不是第二套代码）。
 	Agents kernelapi.AgentRegistry
 
 	// Security 是安全防火墙的**数据面闸门**（`kernelapi.SecurityGate`）。
-	//
 	// 强制 ⇒ 装配点必须给（给不出来就别构造 agent）；透明 ⇒ 它的类型不进
 	// agent 的结构体，只经接口调用。
-	//
 	// ## 子 agent 必须继承
-	//
 	// 驻留子 / rtchild 各自 `New(AgentConfig{...})`，不继承就等于子 agent
 	// 完全没有闸门（而它们恰是"能指挥设备、能写记忆"的高风险执行体）。
 
 	// AgentCap 是本实例**能承接的通道能力位**（能力面，docs §8.1.1）。
-	//
 	// ★ 它是**数据声明**，不是行为位：基座与内核只做位掩码比较，
 	//   不认识 "rt" 这个词（具体能力名由 io 包定义）。加第三种能力
 	//   （音频 / 图像 / 结构化）时，本字段与基座代码都不用改。
@@ -415,28 +369,21 @@ type AgentConfig struct {
 	Cfg kernelapi.ConfigStore
 
 	// ToolExecutor 是**内核的工具执行设施**（路由 / 授权闸 / 并发 / 清洗）。
-	//
 	// ★ 基座只转发：类型提交批请求，拿回同序结果。它不认识"哪个工具该调"。
 
 	// ToolDefs 是**类型注册的工具清单渲染面**（只读闭包）。
-	//
 	// ## 为什么是闭包而不是基座自己渲染
-	//
 	// 渲染归类型：模型看到的那份清单包含人格段、
 	// 插件段、工具族的并行/串行位、output_send__ 的通道枚举……基座不认识
 	// 其中任何一项，也不该认识。
-	//
 	// 基座只经 `ToolDefinitions`（类型注册的只读面）转一次，
 	// 供内核设施读"当前可见工具"。
-	//
 	// nil ⇒ 本类型不对外暴露工具清单（返回空，不伪造）。
 	// ToolExec 是**内核工具执行设施**（`kernelmod/toolexec` 的实例）。
-	//
 	// ★ 由**装配侧**注入（`kernelmod/agent`），不是基座自己构造：
 	//   设施需要基座的能力（io/stageHost/安全闸），基座若反过来 import 设施
 	//   会成环。注入点只有一处，缺它由 `RunToolBatch` 响亮报错。
 	// ContextStats 是**类型的上下文**的只读统计面（条数 / 水位）。
-
 }
 
 func New(cfg AgentConfig) *Agent {
@@ -471,12 +418,10 @@ func New(cfg AgentConfig) *Agent {
 
 	// ★ 授权事实声明给**安全模块**。
 	//   agent 只提供事实（谁被委派了什么），判定由安全模块做。
-	//
 	// 所以这里先登记记录：一条记录同时承载输出授权、工具策略、长期档位 —— 清理点只剩 Remove。
 	a.recordFacts()
 
 	// 变量库注入 ProviderManager（**全进程共享**的一份：主/子/驻留子同源）。
-	//
 	// ★ 上下文侧的注入由**类型**自己接（它持有上下文与变量库槽位）——
 	//   基座没有上下文句柄，也不该有。
 	if gate := a.Gate(); gate != nil {
@@ -493,7 +438,6 @@ func New(cfg AgentConfig) *Agent {
 	//   这里把每一处 typed-nil 显式折成真 nil。
 
 	// ★ 实例管理器：**内核空间**的东西，基座自己在构造时装上。
-	//
 	// 它不是某个类型的能力：主 agent 只是"恰好是被选中的那个"，
 	// 换一个类型当主 agent，它照样要能管子 agent。
 	// 装在这里而不是类型的 Initialize 里 —— 类型够不到内核表。
@@ -509,12 +453,10 @@ func New(cfg AgentConfig) *Agent {
 }
 
 // wireIO 把本 agent 的**输入路由**与**优先级夹取**接到 IO 面上。
-//
 // ★ 为什么单独一个方法：IO 现在经 `MountSurface` 挂载，
 // 而不是 `AgentConfig.IO`。挂载点必须自己完成这段接线 —— 否则
 // "通道归属路由"与"L4 夹取"两件事在装配后静默失效（判定标准当场抓到：
 // 悬空通道的输入没有进 stash，直接落给父了）。
-//
 // 幂等：重复挂载只覆盖（装配期可能重挂）。
 func (a *Agent) wireIO() {
 	if a == nil || a.io == nil {
@@ -522,7 +464,6 @@ func (a *Agent) wireIO() {
 	}
 	a.io.SetInputRouter(a.RouteInputByOwner)
 	// ★ 注入侧的**授权夹取**（L4→L3）：判定标准在安全模块，接线在这里。
-	//
 	// 这是"任何 agent 收到的 L4 都可信"的实现点：所有注入必经 io，
 	// 而夹取发生在事件进内核之前。未装配闸门 ⇒ 不夹（与"安全未加载
 	// ⇒ 恒放行"同口径）。
@@ -542,13 +483,10 @@ func (a *Agent) startOnceBody() {
 	// ★ 安全运行态**响亮**显现（未装配即 unguarded，不能沉默）。
 	a.logPosture()
 	// ★ 基座注册的三个段（纯内核事实，与任何 agent 类型无关）：
-	//
 	//	"security"  安全运行态（guarded / unguarded）
 	//	"runtime"   Go runtime 统计 —— 主 agent 挂了它照样存在
 	//	"llm"       Provider* 是 AgentConfig 公有字段 —— 每个类型都有
-	//
 	// ★★ 注册是**装配期动作**，只能在这里做。
-	//
 	// 载荷是**求值函数**：读取时现取当下事实（provider 名与源数量会变）。
 	a.RegisterStatusSection(StatusSection{Key: "security", Payload: func() any {
 		return a.securitySectionValue()
@@ -567,7 +505,6 @@ func (a *Agent) startOnceBody() {
 		return NewLLMSection(name, n)
 	}})
 	// "agents"：内核内**全部 agent 实例的身份**（根 + 全部子）。
-	//
 	// ★ 类型是**基座持有的事实**：根是 `a.cfg.TypeName`，子实例是
 	//   `a.children` 里每个 `Entry.Kind()/State()`。基座在注册面（与
 	//   security/runtime/llm 同一处）统一注册它，经 SDK 状态面暴露——
@@ -604,13 +541,10 @@ func (a *Agent) Stop() {
 		l.UnregisterInputSink(string(a.id))
 	}
 	// ★ 内核侧的三件事**不在这里**：
-	//
 	//	① 注销输入投递口     InstanceManager / Children().StopOne 的销毁链做
 	//	② 释放安全策略视图   同上
 	//	③ 从记录表删事实     同上（记录表是内核数据，类型/基座都不该各自清）
-	//
 	// 基座 `Stop` 只做本实例的事：停自己的运行期、补自己的队列终态、取消 context。
-	//
 	// ★ 停机补终态：基座**不持有**队列（docs §0.3），所以由类型交出的
 	//   一个钩子完成。没交（rt/worker 没有队列）⇒ 跳过。
 	if a.hooks.Runtime.DrainTerminal != nil {
@@ -620,13 +554,9 @@ func (a *Agent) Stop() {
 }
 
 // graphMemoryOf 决定本 agent 的图记忆共同面实现。
-//
 // ★ 只有**主 agent** 有图库（`AgentConfig.Memory`）。子 agent 不再持有任何
-//
 // agentLogIdentity 由 `AgentConfig.TypeName` 得出日志身份。
-//
 // ★ 这里**不再猜类型**。
-//
 // 那是把**三种内置类型**写死进基座：
 //
 //	· 插件经 SDK 注册的新类型永远猜不出来（一律落到"其余"）
@@ -645,7 +575,6 @@ func agentLogIdentity(cfg AgentConfig) child.LogIdentity {
 }
 
 // Logf 写一行带身份标签的日志。
-//
 // ★ 身份由基类（child.LogIdentity）自动补，**调用方不需要手动带标签**：
 //
 //	a.Logf("tool %s result: %s", name, res)
@@ -667,7 +596,6 @@ func (a *Agent) Logf(format string, args ...any) {
 func (a *Agent) ID() types.AgentID { return a.id }
 
 // isChildAgent 报告本 agent 是不是某个父下的子（**层级数据事实**）。
-//
 // ★ 它不是槽位、不是类型结论：就是"有没有父"这个构造期事实
 // IsChildAgent 报告本 agent 是否是子 agent（层级事实）。
 func (a *Agent) IsChildAgent() bool {
@@ -675,7 +603,6 @@ func (a *Agent) IsChildAgent() bool {
 }
 
 // IsOutputAllowed 是**渲染判定标准**：决定某个输出通道要不要出现在工具表里。
-//
 // ## 它只用于渲染
 //
 //	范围（父声明的白名单） → **渲染**：进不进工具表 → 基座（数据在 agent）
@@ -701,7 +628,6 @@ func (a *Agent) IsOutputAllowed(channel string) bool {
 }
 
 // ResolveOutputTarget 解析输出通道的投递目标（agent + inputch）。
-//
 // ok=false 表示该输出通道由传输层（device 通道，如 qq/webui）自行处理。
 func (a *Agent) ResolveOutputTarget(channel string) (agentIO.OutputTarget, bool) {
 	// 登记表是内核事实 ⇒ 走 channelReg()（它优先内核那份），不是 a.io。
@@ -761,7 +687,6 @@ func (a *Agent) InjectSelfChannel(msg SelfInputMsg) {
 }
 
 // SetHooks 挂上本类型的**行为回调**。
-//
 // 用法（类型模块自己的构造点）：
 //
 //	base := agent.NewBase(cfg)
@@ -773,7 +698,6 @@ func (a *Agent) InjectSelfChannel(msg SelfInputMsg) {
 //	if err := base.Validate(); err != nil { … }   // 缺槽位 ⇒ 装配期失败
 //
 // ★ 它是**覆盖**（不是合并）：类型工厂一次挂齐自己的整套回调。
-//
 // 正确用法只有一个：**类型工厂里**挂齐，装配点不再碰它。
 func (a *Agent) SetHooks(h Hooks) {
 	if a == nil {
@@ -794,7 +718,6 @@ func (a *Agent) Validate() error {
 func (a *Agent) LogIdentityTag() string { return a.logIdentity.LogTag() }
 
 // AgentCapabilities 返回本 agent 声明的能力面（通道划入的 agent 侧判定标准）。
-//
 // ★ 它是**装配期声明的数据事实**（`AgentConfig.AgentCap`），不是类型分支：
 //
 //	基座不按它分支，只有通道划拨校验与状态面读它。
@@ -806,7 +729,6 @@ func (a *Agent) AgentCapabilities() agentIO.OutputCapability {
 }
 
 // ── AgentHandle：执行链需要的**实例句柄**（见 kernelmod/device 的同名接口） ──
-//
 // 只有执行链替代不了的三样：身份、取消登记、交回基座工具。
 // 安全闸 / io / 插件工具表 / 工具声明全部由 device 从设施自取。
 
@@ -822,7 +744,6 @@ func (a *Agent) AgentID() string {
 func (a *Agent) IsChild() bool { return a.IsChildAgent() }
 
 // DialTool 实现 device.AgentHandle：调**基座登记的工具**。
-//
 // 这些工具的执行体就是基座自己的方法（`admin_child` 族 / 内核族
 // `llm_*` / `secret_*` / `output_*` / `plgreload` / `get_plugin_tools` /
 // `input_channels`），要读写本实例字段 —— 设施替代不了。
@@ -836,9 +757,7 @@ func (a *Agent) DialTool(ctx context.Context, call ToolCall) (string, bool) {
 }
 
 // recordFacts 把本实例的授权事实写进记录表（**幂等**）。
-//
 // # 为什么要在两处调（New 与 MountSurface）
-//
 // 记录表可能晚于 `New` 到手：
 //
 //	根实例   装配点 `kernelmod/agent` 把表放进 AgentConfig ⇒ New 时就有
@@ -848,10 +767,8 @@ func (a *Agent) DialTool(ctx context.Context, call ToolCall) (string, bool) {
 // 只在 New 里写 ⇒ 子实例**一条记录都没有** ⇒ 安全判定与 plghost 的
 // `GrantOf = Facts ∪ 运行期` 全部读到空档 ⇒ 父声明的七档完全无效，
 // 而创建返回成功。
-//
 // 只在 MountSurface 里写 ⇒ 根实例在"New 之后、MountSurface 之前"有一段
 // 没有事实的窗口（判定标准与独立工具就在那个窗口里跑）。
-//
 // 幂等性：`Register` 是 upsert（按 ID），重复调用只会覆盖同一条记录。
 func (a *Agent) recordFacts() {
 	if a == nil {

@@ -1,10 +1,8 @@
 package agent
 
 // toolhost.go —— 基座对**工具执行设施**暴露的三个窄能力。
-//
 // 它们不是"接口的形状"，而是基座**实现**的具体方法（`AgentHandle` 契约
 // 里的成员就在 `toolexec.go`/`toolstages.go`/`archive.go`）。
-//
 //	toolParallelSafe   工具能否并发（读声明，不猜）
 //	CheckPath          路径闸（受保护目录的读写判定标准）
 //	CheckNetwork       网络闸
@@ -15,11 +13,9 @@ import (
 )
 
 // 现在执行链收的是 `agentAPI.AgentHandle`（叶子契约，显式方法集），而 device 从不问宿主"你的阶段管道/IO 是什么"—— 那些它自己持有。
-//
 // 留着一个零消费者的接口，只会让人以为"某处还按它调用"。
 
 // ToolParallelSafe 报告工具是否可并发执行。
-//
 // 判定标准只读**声明**（`ParallelSafe && !Serial`），三处按序问：
 //
 //	toolReg    插件工具（ConcurrencySafeOf，不拷贝结构体）

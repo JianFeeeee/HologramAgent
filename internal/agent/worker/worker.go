@@ -11,12 +11,10 @@ import (
 )
 
 // ── 工作式子的工具禁令（**单一事实来源**） ──
-//
 // 现在只有下面这张表。
 // 定义侧走 workerToolAllowed，执行侧走 workerToolReject，两者都从同一份 runnerForbidden 派生。
 
 // spawnFromAdmin 落地 `admin_child(type="worker", action="create")`。
-//
 // ★ 旧 `spawn_child` 的替代品。
 //
 //	（自己起 goroutine、不进实例表），这条走 `Descriptor.Construct`
@@ -44,7 +42,6 @@ func (m *M) spawnFromAdmin(arg map[string]interface{}) (string, error) {
 	}
 
 	// ★★ 造**自己的**实例并登记进骨架。
-	//
 	// 现在与 resident 同构：`agent.New` 造实例 + `Children().Add` 登记。
 	ent, err := m.newInstance(taskID, task, parentChannel, maxTurns)
 	if err != nil {
@@ -81,17 +78,13 @@ func (m *M) adminWorker(action string, arg map[string]interface{}) (string, erro
 const defaultChildMaxTurns = 5
 
 // childSystemPromptTemplate 是非驻留子 Agent 的系统提示词（%s = 任务描述）。
-//
 // ★ 为什么必须显式写「执行纪律」与「工具执行顺序」两节：
-//
 // 根因是退出判定标准只看「模型有没有返回 tool_calls」（spawn.go 的 `len(resp.ToolCalls) == 0`）：
 // 模型一输出「I'll start by...」就再无 tool_calls，循环立即判定完成。**该判定标准未改动**
 // （它是对的：模型确实不再要求工具了），所以要靠提示词让模型**不要**在拿到结果前
 // 停止调用工具。
-//
 // 父的提示词里早有同类先例（buildSystemPrompt 的【记忆清理指令】：「必须实际调用
 // memory_ 工具执行操作，不能只回复文本」「不要只描述计划而不执行」），子这里缺的正是它。
-//
 // 第二缺失是【工具执行顺序】：同轮多个 tool_call **默认并行**，而子不知道
 // 「依赖前一步结果的调用必须分轮」。多步复杂任务（搜索 → 按结果抓页 → 解析）
 // 因此被塞进同一轮，并行跑出无意义的组合。
@@ -155,7 +148,6 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 	}
 
 	// 循环因何结束，供收尾文案如实描述（不要把「跑满预算」说成别的数字）。
-	//
 	// completed 与会空内容分开记：模型返回了空文本也是一次「回答过了」，
 	// 不能与「循环中途 break」归为同一类。
 	var finalResult string
@@ -235,7 +227,6 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 }
 
 // executeChildResultTool 取回子任务结果。
-//
 // **幂等**：结果不会被“读到即删”，重复查询返回同一结果或一条明确提示。
 // 这一点至关重要——完成通知会长期留在持久上下文里（formatMergedTimeline
 // 每轮重新注入），如果重复查询返回“不存在”这种失败信号，模型会认定任务
@@ -257,7 +248,6 @@ func (m *M) childResultOf(taskID string) string {
 }
 
 // childSalvagePrompt 是跑满预算后的收尾指令。
-//
 // 强调「不得再请求调用工具」而不是仅靠不带 Tools 参数：provider 形态各异，
 // 有的对“无工具但正文写了工具调用”仍会编造出 tool_calls，而此处已经不再执行
 // 任何工具，会直接落成空结果。
@@ -267,7 +257,6 @@ const childSalvagePrompt = `你已用完工具调用轮次预算，不能再调�
 
 // salvageChildSummary 在子 Agent 跑满轮预算后，用一次**不带工具**的调用把
 // 已取得的中间成果落成文本。
-//
 // 失败不抛错（外层只在失败路径上调用它）：返回空串即回退到诚实的事实陈述。
 func (m *M) salvageSummary(ca *agent.Agent, msgs []agentAPI.Message, maxTurns int) string {
 	if ca == nil || (ca.LLM() == nil && ca.LLMSources() == nil) {
@@ -295,17 +284,14 @@ func (m *M) salvageSummary(ca *agent.Agent, msgs []agentAPI.Message, maxTurns in
 }
 
 // ExecuteLLMTool 是 `llm_*` 族在**工作式子**里的执行体。
-//
 // ★ 整段委托给基座：源表、活动源、切源都是内核的事实，工作式子只是另一个调用者。
 func (m *M) ExecuteLLMTool(tc agentAPI.ToolCall) string {
 	return m.A.ExecuteLLMTool(tc)
 }
 
 // chatWithInstance 用**实例自己的** provider 链跑一次**非流式**请求。
-//
 // 与主 agent 的 `callLLMWithFallback` 的区别是这里不重试、不切 active provider：
 // 子任务是短生命周期，重试只会把一个已经抖动的时间窗拉长。
-//
 // ★ 用 `ca.CompleteLLMNoRetry`（实例自己的），不是父的 —— 这是"每个 agent
 //
 //	持有自己的全部内容"的落点：`core.agent.llm.child_provider` 对它生效、
@@ -315,7 +301,6 @@ func (m *M) chatWithInstance(ca *agent.Agent, req *agentAPI.CompletionRequest) (
 }
 
 // truncateStr 按字符截断（保留前 n 个 rune + "..."）。
-//
 // ★ 内联而不用基座的导出版：本包 import 基座，但那是"类型依赖基座"的
 //
 //	合法方向；这个三行纯函数没必要为它加一个导出面。

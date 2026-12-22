@@ -1,7 +1,6 @@
 package resident
 
 // ctxmgr.go —— 驻留子的**上下文管理面**（本类型自己的实现句柄）。
-//
 // ★ 基座不持有 `*RelevanceContext`：上下文是 agentloop 的资产。
 //   驻留子用整窗策略（不裁），但它**确实**持有自己那份上下文实现。
 
@@ -11,7 +10,6 @@ import (
 )
 
 // ContextMgr 是驻留子的上下文最小面。
-//
 // ★ 这里**没有** Messages：渲染归类型，
 //
 //	而"事件序列 → []Message"这一步由本类型的 agentloop 用 `mainagent`

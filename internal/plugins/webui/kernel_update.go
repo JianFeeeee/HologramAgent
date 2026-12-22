@@ -1,29 +1,21 @@
 package webui
 
 // 内核更新的 HTTP 端点（GET 检查 / POST 升级）。
-//
 // ## 三端共享同一底层（架构约束）
-//
 // agent 的 kernel_update 工具、本端点、CLI（homed-upgrade）三者共享
 // internal/update 的 CheckRelease / Apply —— 三份实现必然漂移，会出现
 // "WebUI 说有新版、agent 说没有"的分裂状态。
 // 本文件只做 HTTP 形状转换，不含业务逻辑。
-//
 // ## 包来源二选一
-//
 //	{"release": true}                  → 从仓库最新 GitHub Release 自动下载
 //	{"pkg": "/path/to/pkg.tar.gz"}     → 用本机已有的安装包（优先）
-//
 // ## 升级 = 换产物 + 重启，两件事**分开做**
-//
 //	Apply（本进程内，同步）  ：校验 → 备份 → pending → 原子替换
 //	重启（交给内核控制通道）  ：kernelCtl.RequestKernelRestart → exit 42
 //	                           → guard 用新二进制重拉（不计失败轮次）
-//
 // ★ 为什么 Apply 必须同步返回：替换是**可失败**的动作（空间不足、权限、
 // 包损坏）。异步的话这些错误全被吞掉，用户只看到"已受理"然后毫无变化。
 // 而重启可以异步 —— 它让本进程消失，本来就没法回给它结果。
-//
 // ★ 为什么不用 systemctl restart：见 cmd/homed/kernel_control.go ——
 // worker 是被守护方，只有 guard 知道这次退出该不该重拉。
 
@@ -72,11 +64,9 @@ func (h *Handler) handleKernelUpdateApply(w http.ResponseWriter, r *http.Request
 	dataDir := dataDirOf(binPath)
 
 	// ★ 安装形态闸门：先判断“本机能不能自己升”，再决定要不要下载 880MB。
-	//
 	// deb/rpm 形态下文件归包管理器所有，直接替换会让 dpkg/rpm 数据库与
 	// 实际内容不一致。
 	// 此时必须明确告知走包管理器，**而不是**先下载再在 Apply 里失败。
-	//
 	// 容器同理：文件系统随销毁还原，自替换毫无意义。
 	capab := update.Detect(binPath, dataDir)
 	plan := update.PlanUpgrade(capab, body.Pkg)
@@ -138,11 +128,11 @@ func (h *Handler) handleKernelUpdateApply(w http.ResponseWriter, r *http.Request
 	// 重启走**既有**内核控制通道（restartCh → exit 42 → guard 用新二进制重拉）。
 	// 不自己 systemctl，也不另开通道。
 	if h.kernelCtl == nil {
-		log.Printf("[webui] 新内核已就位，但内核控制通道不可用（kernelControlAllowed 未授予 webui），无法请求重启")
+		log.Printf("[webui] new kernel in place, but kernel control channel unavailable (kernelControlAllowed not granted to webui); cannot request restart")
 		return
 	}
 	if err := h.kernelCtl.RequestKernelRestart("kernel_update apply"); err != nil {
-		log.Printf("[webui] kernel restart request failed (新内核已就位，需手动重启): %v", err)
+		log.Printf("[webui] kernel restart request failed (new kernel in place; manual restart required): %v", err)
 	}
 }
 
@@ -160,9 +150,7 @@ func currentKernelVersion() *update.BinVersion {
 }
 
 // dataDirOf 返回内核**真实**的数据目录（ks.DataDir，来自 `-data`）。
-//
 // ★ 取注入值，不做任何推导：pending 标记落在哪，update 模块就从哪读；两边一漂移，升级失败时就**静默不回滚**。
-//
 // 拿不到就返回空串，由 Apply 拒绝升级并报错。
 func dataDirOf(binPath string) string {
 	return update.KernelDataDir()

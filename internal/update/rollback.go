@@ -1,25 +1,18 @@
 package update
 
 // 升级确认与回滚（内核启动时的自愈逻辑）。
-//
 // ## 问题：升级后内核起不来，机器进崩溃循环
-//
 // 升级 = 换二进制 + 重启。
-//
 // ## 解法：两段式确认
-//
 //	升级成功 ──→ 写 pending 标记（"这个版本尚未被确认能启动"）
 //	        重启 → 内核启动 → update 模块（紧跟 config）读标记
 //   标记还在                     标记已不在
 //   （上次升级后没能活到清除）      （上次升级已确认成功）
 //   回滚到备份版本                  正常继续
 //   并清除标记
-//
 // 清除时机：update 模块跑完自检后立刻清。它只依赖"内核进程活着且能执行到
 // update 模块"，不依赖其他重模块 ⇒ 只要内核基本可用就能清除，不会误判。
-//
 // ## 为什么不用 TTL / 重启次数
-//
 // 那些是 guard 已有的机制（failback），但判定标准是"崩了几次"，不是"这次升级
 // 该不该撤销"。用重启次数会在"新版本偶发崩溃"时误回滚 —— 而那种情况该修的
 // 是崩溃，不是回退版本。这里只认一个事实：**上次升级留下的版本没能启动成功**。
@@ -52,7 +45,6 @@ type PendingRecord struct {
 	HadDepGraph bool `json:"had_depgraph"`
 
 	// Digests 是升级前各目标文件的 sha256（key 为**绝对路径**）。
-	//
 	// ★ 为什么不能用 `--version` 当回滚判定标准：旧内核**没有 --version flag**，而旧内核恰恰是最常见的回滚目标。
 	Digests map[string]string `json:"digests,omitempty"`
 
@@ -66,13 +58,10 @@ func pendingPath(dataDir string) string {
 }
 
 // MarkPendingUpgrade 写入待确认标记（升级成功后立刻调用）。
-//
 // 由 DoUpgrade 在替换二进制**之前**写：若替换后重启失败，标记一定在。
 // 反过来（替换后才写）会在"替换成功但没来得及写标记就崩了"时丢标记，
 // 于是下次启动不知道该回滚。
-//
 // ## ★ 为什么必须临时文件 + fsync + rename
-//
 // 所以要：
 //
 //	写 <path>.tmp → fsync(文件) → rename(原子替换) → fsync(目录)
@@ -119,7 +108,7 @@ func MarkPendingUpgrade(dataDir string, rec PendingRecord) error {
 	// 目录 fsync：让 rename 自身落盘。失败仅告警（见函数头注释）。
 	if d, derr := os.Open(dataDir); derr == nil {
 		if serr := d.Sync(); serr != nil {
-			log.Printf("[update] fsync dir %s: %v（rename 已完成，内容正确）", dataDir, serr)
+			log.Printf("[update] fsync dir %s: %v (rename completed, content is correct)", dataDir, serr)
 		}
 		d.Close()
 	}
@@ -139,7 +128,6 @@ func ClearPendingUpgrade(dataDir string) error {
 }
 
 // ReadPendingUpgrade 读标记；不存在返回 (nil, nil)。
-//
 // 返回 error 的两种情况：
 //
 //	· 文件存在但**解析不了**（掉电截断、被外部写坏）
@@ -166,7 +154,6 @@ func ReadPendingUpgrade(dataDir string) (*PendingRecord, error) {
 }
 
 // RollbackIfUnconfirmed 在发现未确认升级时回滚二进制。
-//
 // 返回 (rolled, from, to, err)：
 //
 //	rolled=false, err=nil  —— 没有待确认标记，正常继续
@@ -175,7 +162,6 @@ func ReadPendingUpgrade(dataDir string) (*PendingRecord, error) {
 //	                          （继续装配等于用一个已知起不来的版本）
 //
 // ## ★ 回滚的可信性靠"回读校验"，不靠"拷贝没报错"
-//
 // 所以现在改成：替换后必须 readBinVersionStrict(binPath) 回读，并且版本 ==
 // rec.FromVer。任何一环不过都算回滚失败：不清 marker、返回 error、
 // 让调用方停在下边（不用坏二进制继续跑）。
@@ -183,11 +169,9 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	rec, err := ReadPendingUpgrade(dataDir)
 	if err != nil {
 		// ★ 解析不了 ≠ 中止启动。
-		//
 		// marker 被截断（掉电）或写坏时说"不知道上次升了什么"。把内核
 		// 卡在启动阶段是最差的选择：能执行到这里已经证明**当前二进制是
 		// 可执行的**，而拒绝启动会让机器彻底不可用、且还得人工上机器。
-		//
 		// 保守做法：告警 + 把坏掉的 marker 改名留存（不删，保留现场供
 		// 人工判断），然后当作"无待确认升级"继续启动。代价只是可能少
 		// 回滚一次；而不是把一台本来能用的机器搞成起不来。
@@ -197,7 +181,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 		} else {
 			log.Printf("[update] pending marker unreadable, quarantined to %s: %v", quarantined, err)
 		}
-		log.Printf("[update] 继续启动（不因标记损坏而拒绝启动）；本次不做自动回滚")
+		log.Printf("[update] continuing startup (corrupt marker does not block startup); skipping auto-rollback this run")
 		return false, "", "", nil
 	}
 	if rec == nil {
@@ -205,20 +189,15 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	}
 
 	// ★★★ 先判"这次启动跑的是不是升级后的那个版本"。
-	//
 	// 这一步是必须的，而且顺序不能反：
 	// 标记是在**替换之前**写的，所以升级后的**第一次启动**必然看到它。
 	// 若不比对版本就直接回滚，那么每次升级都会在第一次启动时被立刻撤销。
-	//
 	// 语义区分（这才是两段式确认的本意）：
-	//
 	//	当前版本 == 标记里的 To  ⇒ 新版本**已经跑起来了** ⇒ 确认，清标记，继续启动
 	//	当前版本 != To（或读不到）⇒ 新版本没能成为运行版本（exec 失败、被 guard 回退等）
 	//	                          ⇒ 回滚到备份
 	// ★★★ 确认分支**必须**用严格版本（不可用带推断回退的 ReadBinVersion）。
-	//
 	// 所以不能靠"本机恰好有没有"来验。
-	//
 	// 判定标准只有一条：这个文件自己能不能报出版本。报不出 ⇒ confirmed=false
 	// ⇒ 走回滚。绝不用推断值去证明"新版已跑起来"。
 	confirmed := false
@@ -229,14 +208,14 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	}
 	if confirmed {
 		if cerr := ClearPendingUpgrade(dataDir); cerr != nil {
-			log.Printf("[update] %s 已生效，但清除标记失败: %v", rec.ToVer, cerr)
+			log.Printf("[update] %s activated but failed to clear marker: %v", rec.ToVer, cerr)
 		} else {
 			log.Printf("[update] upgrade to %s confirmed (running binary matches), marker cleared", rec.ToVer)
 		}
 		return false, "", "", nil
 	}
 
-	log.Printf("[update] found unconfirmed upgrade: %s → %s（上次升级后内核未能启动成功）",
+	log.Printf("[update] found unconfirmed upgrade: %s → %s (previous upgrade did not start successfully)",
 		ShortCommit(rec.FromCommit), ShortCommit(rec.ToCommit))
 
 	// 回滚源：升级前备份的 homed
@@ -270,9 +249,7 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 	}
 
 	// ★★★ 回滚的可信性判定标准：**digest**，不是 `--version`。
-	//
 	// ## digest 为什么是更强的判定标准
-	//
 	// 要证明的不是“它能报版本”，而是“恢复的就是升级前那一份”。
 	// marker 里记了升级前每个文件的 sha256，回滚后逐一校对 ——
 	// 比 `CopyFile 没报错` 强（字节搬完 ≠ 内容一致），也比 `--version`
@@ -299,12 +276,11 @@ func RollbackIfUnconfirmed(dataDir, binPath string) (bool, string, string, error
 		log.Printf("[update] clear pending after rollback: %v", err)
 	}
 
-	log.Printf("[update] rolled back to %s（备份 %s，已校验）", rb, rec.BackupDir)
+	log.Printf("[update] rolled back to %s (backup %s verified)", rb, rec.BackupDir)
 	return true, rec.FromVer, rec.ToVer, nil
 }
 
 // verifyRestored 校验回滚后的状态，返回它现在报的版本（仅作日志用）。
-//
 // 判定标准优先级（新 marker 走 digest，旧 marker 降级）：
 //
 //	① marker 里有 Digests[binPath] ⇒ 逐字节 sha256 比对（最可靠）
@@ -349,7 +325,6 @@ func verifyRestored(rec *PendingRecord, binPath string) (string, error) {
 			ShortSum(wantSum), ShortSum(gotSum))
 	}
 	// ★ 内容一致还不够：零字节的备份"内容也一致"。
-	//
 	// 因此补一道**最低可用性**检查：非空且带可执行位。
 	if fi, serr := os.Stat(binPath); serr != nil {
 		return "", fmt.Errorf("读取还原后的 %s: %w", binPath, serr)
@@ -372,7 +347,6 @@ func verifyRestored(rec *PendingRecord, binPath string) (string, error) {
 }
 
 // restoreDepGraph 把 depgraph.bin 恢复到升级前的状态。
-//
 // 这个函数的存在理由是一个真实的崩溃循环：新包带了 depgraph、而原机器
 // 没有时，回滚只换 homed 不删 depgraph ⇒ 「旧 homed + 新 depgraph」。
 // 生产构建的 homed 会校验编译期内嵌的图 digest，不匹配则**拒绝启动**，
@@ -381,12 +355,9 @@ func restoreDepGraph(rec *PendingRecord, binPath string) error {
 	dgPath := filepath.Join(filepath.Dir(binPath), "depgraph.bin")
 
 	// ★ 先看备份里到底有没有 depgraph，再看 marker 怎么说。
-	//
 	// 为什么不能只看 rec.HadDepGraph：这个字段是本次新增的，**存量 marker里都是零值 false**。
-	//
 	// 反向也成立：字段说 true 但备份里没有，说明备份不完整 —— 那时不能
 	// 把依图留着不管（会与旧 homed 不批），必须报错。
-	//
 	// 所以：**备份里有就是事实**，它优先级高于 marker 字段。
 	backupDG := filepath.Join(rec.BackupDir, "depgraph.bin")
 	haveBackup := FileExists(backupDG)
@@ -396,7 +367,7 @@ func restoreDepGraph(rec *PendingRecord, binPath string) error {
 		if err := os.Remove(dgPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("移除升级时新增的 %s: %w（marker 保留）", dgPath, err)
 		}
-		log.Printf("[update] removed %s（升级前不存在）", dgPath)
+		log.Printf("[update] removed %s (did not exist before upgrade)", dgPath)
 		return nil
 	}
 
@@ -419,7 +390,6 @@ func restoreDepGraph(rec *PendingRecord, binPath string) error {
 }
 
 // quarantineMarker 把读不懂的 marker 改名留存（不删）。
-//
 // 为什么改名而不是删除：那个文件里可能有部分可用信息（比如完整的
 // from_version 但 to_ 被截断），是排查"上次升级到底发生了什么"的唯一线索。
 // 删了就永久没了。改名能让下一次启动干净地当作"无标记"，同时保留现场。

@@ -1,30 +1,21 @@
 package sdk
 
 // SecurityAPI 的内核实现：把插件声明的安全档位登记到进程级 security.Runtime。
-//
 // ## 分工
-//
 //	插件：DeclareProfile / DeclareProfiles      （只声明，不判定）
 //	内核：Runtime.CheckTool / ActivateProfile   （只执行，不信任插件）
-//
 // 本文件是**声明面的转发层**，只做三件事：
-//
 //	① 用**内核侧真实插件名**填 Owner（插件无法伪造自己的身份）
 //	② 校验名字前缀是 `<插件名>.`（防插件 A 声明 `qq.owner` 抢插件 B 的语义）
 //	③ 转发到 security.Runtime.DeclareProfile
-//
 // ## 为什么 Owner 必须由内核填，而不是信任插件传的值
-//
 // 档位名是**全局唯一**的（`qq.owner` / `qq.guest`），而 Runtime 拒绝跨 owner
 // 覆盖。若允许插件自报 owner，那么任何拿到声明面的插件都能声明
 // `qq.owner` 并给它 `AllowTools: ["*"]` —— 直接把 QQ 的 owner 档位改成全放行。
-//
 // 所以 `SecurityProfile.Owner` 字段在**内核侧一律被覆盖**为真实插件名，
 // 插件传什么都无效（包括传空、传错）。这不是"校验后拒绝"，而是
 // **根本不采信** —— 后者没有可绕过的边界。
-//
 // ## 未启用时的行为
-//
 // security 未注入 Runtime 时返回明确错误，而不是静默成功。
 // 理由：插件会以为自己的档位生效了，而实际什么都没登记 ——
 // 等到注入时带 `SecurityProfile: "qq.guest"` 才会响亮报"未声明档位"，
@@ -47,7 +38,6 @@ type securityImpl struct {
 }
 
 // NewSecurityAPI 构造策略声明面（内核装配时注入给每个插件）。
-//
 // pluginName 必须是内核侧的插件标识（Registry 里的 name），
 // **不能**取自插件自己的 Name() 返回值。
 func NewSecurityAPI(pluginName string, rt *internalSecurity.Runtime) pubsdk.SecurityAPI {

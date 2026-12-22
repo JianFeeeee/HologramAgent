@@ -34,7 +34,6 @@ const (
 )
 
 // fitCanvas 把任意图片解码并转成固定 768×768 画布。
-//
 // 保持宽高比缩放并在中心补中性灰（归一化后约为 0）；直接强拉成正方形会破坏物体形状。
 func fitCanvas(raw []byte) (*image.NRGBA, error) {
 	src, _, err := image.Decode(bytes.NewReader(raw))
@@ -72,10 +71,8 @@ func fitCanvas(raw []byte) (*image.NRGBA, error) {
 }
 
 // appendPatches 按 Qwen2VLImageProcessor 的排列把一个时间组的两个画布写入 out。
-//
 // 排列：[grid_h/merge, grid_w/merge, merge_h, merge_w, channel,
 // temporal_patch, patch_h, patch_w]，然后 flatten。
-//
 // 图像与视频共用本函数：图像的两个时间槽传同一张画布，视频传相邻两帧。
 // 共用是刻意的——两处各写一份排列，迟早会在某次修改后漂移，
 // 而排列错了只会得到一个语义偏移的向量，不会报错。
@@ -119,7 +116,6 @@ func preprocessImage(raw []byte) ([]float32, error) {
 
 // preprocessVideoFrames 把已按时间排序的帧转成 G 个时间组的视觉塔输入，
 // 返回 patch 张量与时间组数 G。
-//
 // 帧数为奇数时不补帧：只用得上的帧参与编码，多余的一帧被丢弃，
 // 以免用重复帧伪造时序——那会改变跨帧注意力看到的运动。
 func preprocessVideoFrames(frames [][]byte) ([]float32, int, error) {

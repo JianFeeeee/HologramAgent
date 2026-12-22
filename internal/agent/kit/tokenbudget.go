@@ -15,7 +15,6 @@ type TokenBudget struct {
 }
 
 // EstimateTokens / TruncateByTokens 转发到编解码层统一出口。
-//
 // 本包内调用点很多（context.go / process.go / resident.go / tooldefs.go…），
 // 而实现只有一份（api 包，C 化后可选走 C）。保留这两个同名转发，
 // 是为了不把调用点全部改写成 agentProvider.EstimateTokens —— 那场改动对行为零收益，
@@ -30,7 +29,6 @@ func TruncateByTokens(s string, maxTokens int) string {
 }
 
 // ContextTuning 是上下文预算的**可调参数**（零值 = 历史默认）。
-//
 // ★ 两个常量叠加会合成一个**没人看得见的分段函数**：
 //
 //	窗口 ≤ 750000  → 工作面 = 窗口 × 0.8      （80%）
@@ -39,7 +37,6 @@ func TruncateByTokens(s string, maxTokens int) string {
 // 拐点位置由 0.8 与 600000 **共同**决定，改任一个都会挪动它。
 // 现在拐点由 MaxTargetTokens 显式表达，而 MaxTargetTokens < 0 表示不封顶
 // （利用率对所有窗口都真的等于 UtilizationPercent）。
-//
 // 零值语义（升级安全）：全部字段为 0 时，结果与硬编码时代**逐值相同**。
 // 零值语义须与硬编码时代逐值相同（无自动守护，靠 review）。
 type ContextTuning struct {
@@ -47,21 +44,17 @@ type ContextTuning struct {
 	// 0 ⇒ 用历史默认 80。
 	UtilizationPercent int
 	// MaxTargetTokens 是**工作区间**的绝对上限（不是模型窗口）。
-	//
 	//	0   ⇒ 用历史默认 600000
 	//	< 0 ⇒ 不封顶（工作面纯由 UtilizationPercent 跟随窗口）
 	//	> 0 ⇒ 该值作为上限
-	//
 	// 为何不是模型窗口本身：标称窗口 ≠ 有效窗口。
 	// 接近满窗口时注意力涣散，成本与延迟也随 prompt 线性上升。
 	MaxTargetTokens int
 	// MemoryRatioPercent 是记忆上下文占「可用预算」的百分比（1-99）。
-	//
 	//	0      ⇒ 用历史默认：available / 3（整数除法，逐值不变）
 	//	1-99   ⇒ available × pct / 100
 	MemoryRatioPercent int
 	// ProtectedCount 是裁剪时**无条件保留**的最近事件条数。
-	//
 	// 它决定「近处记忆」与「向量检索」的权：条数越大越不容易丢近处信息，
 	// 越小越依赖检索准确度。0 ⇒ 用历史默认 10。
 	ProtectedCount int
@@ -77,14 +70,12 @@ const (
 )
 
 // computeTokenBudget 用本 agent 的配置调参计算上下文预算。
-//
 // 存在理由：ComputeTokenBudget 是包级函数、拿不到 agent 的配置；
 // 若调用点各自传参很容易漏（本仓刚发现 core.agent.max_context_size
 // 被注册进面板却从未被读取 —— 一个不报错的死配置）。
 // 收成方法后，调用点只需 a.computeTokenBudget()。
 
 // ComputeTokenBudgetTuned 按配置计算各部分的 token 预算。
-//
 // 固定部分（system prompt + tools + rules）优先保障，剩余按 MemoryRatioPercent
 // 切给 memory context 与 context events。
 func ComputeTokenBudget(maxCtx int, systemPromptBase string, t ContextTuning) TokenBudget {

@@ -26,7 +26,6 @@ import (
 )
 
 // FacPlugins 是本模块提供的设施名。
-//
 // 意义：**"谁是最后一批被拉起的插件"** —— 声明 `plugins` 的插件要等所有
 // 自动启动的插件都起完才起（如"插件总览"类插件）。
 const FacPlugins = "plugins"
@@ -37,7 +36,6 @@ type Module struct{}
 func (Module) Name() string { return "plugin-host" }
 
 // Requires：插件**加载**所需的全部前置 —— **刻意不含 agent**。
-//
 // 而插件真正需要的只是 plghost（Registry + StageHost + ToolRegistry）与几个底层设施。
 // agent 相关的 StatusProvider 改为**后补注入**（见
 // agent 模块），插件在 Start 阶段不用它们（唯一的 healthcheck 是 nil-guarded）。
@@ -75,13 +73,11 @@ func (Module) Init(ks *kstate.State) error {
 	dataDir := kernelmod.MustValue[string](ks, kernelmod.FacDataDir)
 
 	// ── plghost 由**本模块创建**──
-	//
 	// 现在：本模块是 plghost 的**唯一创建者**；依赖它的模块（device / agent）
 	// 只从设施取，不创建。
 	pluginReg := plugin.NewRegistry()
 
 	// ★ 内核级启动配置注入（§7.6）。
-	//
 	// 代价：stagehost（内核模块）必须 import 两个具体插件 ⇒ 分层倒挂；
 	// 且多实例下包级全局必然串味。现在由**专管插件的本模块**注入，
 	// 插件从自己的 factory cfg 读（见 plugin.Registry.readConfig 的合并）。
@@ -126,7 +122,6 @@ func (Module) Init(ks *kstate.State) error {
 	// 那些目录大多是**内置插件**（编译期工厂，本就没有 plugin.json，
 	// 由下面的 LoadSkipping 从工厂表加载）。只有既无 manifest
 	// 又无工厂的才是真的非插件目录。
-	//
 	// 这条日志的价值在于：新增外部插件若忘写 plugin.json，会出现在这里
 	// （那时"无 manifest ⇒ 只能走工厂 ⇒ 找不到 ⇒ 不加载"，可据此发现）。
 	if len(noManifest) > 0 {
@@ -144,13 +139,9 @@ func (Module) Init(ks *kstate.State) error {
 		len(groups.manual), len(groups.disabled))
 
 	// ── ④ 拉起：**全部自动启动的插件都交给 Scheduler** ──
-	//
 	// 但**未声明依赖**的插件，`RequiresFacilities` 是空 ⇒ "本模块依赖覆盖空集"恒真 ⇒ 它们被归入 launchNow ⇒ **在内核装配完成前就被加载**。
-	//
 	// 而 §2.6.5 的硬约束是：
-	//
 	//     未声明 ⇒ 启动时机**逐字不变**（内核**完全**初始化完成后）
-	//
 	// 这样声明的插件仍在依赖就绪时尽早启动（本步的核心收益不变），
 	// 而未声明的**恢复原行为**（等内核完全初始化）。
 	var bus kstate.SyncState
@@ -165,7 +156,7 @@ func (Module) Init(ks *kstate.State) error {
 		// ⇒ i **非 nil** ⇒ 方法里解引用空指针 panic。
 		// 所以这里必须显式判 `!= nil` 再赋给接口变量。
 		log.Printf("[pluginhost] warning: SyncBus is nil -- non-production assembly path, " +
-			"退化为立即加载（依赖未就绪的插件在 Start 时自行处理）")
+			"falling back to immediate load (plugins with unmet deps handle it in Start)")
 		fallback := kstate.NewSyncBus()
 		fallback.MarkKernelComplete()
 		bus = fallback
@@ -191,23 +182,18 @@ func (Module) Init(ks *kstate.State) error {
 	}
 
 	// ── ⑤ 加载**内置插件**（编译期工厂，**没有 plugin.json**）──
-	//
 	// 原因：上面的 catalog 是**扫目录读 plugin.json** 得来的，
 	// 而内置插件是**编译期注册的工厂**（`plugin.RegisterFactory` 在 init() 里），
 	// 目录里可能连 plugin.json 都没有 ⇒ 表里根本没有它们。
-	//
 	// 走 `LoadSkipping(dir, skip)`：它内部既扫目录（外部插件）
 	// 也遍历工厂（内置插件），是**唯一完整**的加载入口。
 	// skip 集合 = 已由本模块调度处理的那些（按三形态分流的），
 	// 避免重复加载。
 	// ── ⑤ 其余插件（未声明的 + 内置）→ **等内核完全初始化**后加载 ──
-	//
 	// ★ 为什么不能在这里直接 LoadSkipping：
 	// plugin-host 在装配中途（当前第 6 层），而 agent 在其后（第 8 层）
 	// ⇒ 此刻内核**尚未**完全初始化。直接加载同样违反 §2.6.5。
-	//
 	// ⇒ 挂到 syncbus 的 `KernelComplete` 上（内核**推**状态，不轮询）。
-	//
 	// skip = 已由 Scheduler 接管的（declared ∪ manual ∪ disabled）。
 	// 不在 skip 里的：未声明的外部插件 + **内置插件**（编译期工厂，
 	// 不在 catalog 里，只有 LoadSkipping 的工厂分支能加载它们）。
@@ -226,11 +212,8 @@ func (Module) Init(ks *kstate.State) error {
 				len(noManifest))
 
 			// ★ 内置插件清单对账：缺失**拒绝启动**。
-			//
 			// `internal/plugins/all.go` 的空白 import 漏一行 ⇒ 该插件整体能力静默消失：go build 通过、日志只少一行 "loaded: xxx"。
-			//
 			// ★ 为什么用 panic 而不是返回 error：loadRest 是 syncbus.OnUpdate的回调（返回 void），又是 `loadOnce.Do` 闭包，结构上无法把 error传回 Init。
-			//
 			// ★ 覆盖范围：failback 按设计只装载子集，**不在这里对账** ——
 			//   failback 漏插件不会被这道守卫发现（它有自己的 allowlist）。
 			if ks.BootMode != "failback" {
@@ -251,11 +234,9 @@ func (Module) Init(ks *kstate.State) error {
 			}
 
 			// ★ 发布 tools_ready —— "工具已全部注册完毕"的唯一信号。
-			//
 			// 语义只到"工具可调"，**不涉及 agent 是否在跑**：
 			// 依赖完整内核做事的订阅者（seq 开机序列）此刻即可开始，
 			// 返回值进队列、等 agent 起来后处理即可。
-			//
 			// 位置即语义：放在 PluginsReady=true 之后、与内置插件加载同一次
 			// once 里 —— 早了（如内核装配完成处）还有内置插件未加载，
 			// 那时工具不全；晚了则订阅者错过这次进程唯一的就绪时刻。
@@ -280,9 +261,7 @@ func (Module) Init(ks *kstate.State) error {
 func init() { kernelmod.Register(Module{}) }
 
 // buildSpecs 把"自动启动"的插件元数据转成调度器声明。
-//
 // ## ★ 为什么**未声明**的插件也要进来
-//
 // ⇒ 全部自动启动的插件都交给调度器；调度器对空声明返回
 // `KernelComplete()`（§2.6.5），正是原行为。
 func buildSpecs(c *PluginCatalog, g formGroups) []kernelboot.PluginSpec {
@@ -305,17 +284,13 @@ func buildSpecs(c *PluginCatalog, g formGroups) []kernelboot.PluginSpec {
 func buildSkipSet(c *PluginCatalog, g formGroups) map[string]bool {
 	skip := map[string]bool{}
 	// ★★ 原则：**catalog 里登记过的插件，一律不交给 LoadSkipping**。
-	//
 	// ## 为什么不是"只跳过 declared/manual/disabled"
-	//
 	// 那会让**未声明的外部插件**同时被两条路加载：
 	//   · 调度器（它管未声明的，等 KernelComplete 后拉起）
 	//   · LoadSkipping（未声明的**不在** skip 里 ⇒ 也加载）
-	//
 	// ⇒ 改成**按构造**消除：catalog 里的全部（三形态之一）都由本模块/调度器
 	// 负责；LoadSkipping 只处理 catalog **之外**的，也就是那些
 	// **没有 plugin.json 的内置插件**（编译期工厂，只有它能加载）。
-	//
 	// 这样两条路**按定义**不相交。
 	for _, n := range c.Names() {
 		skip[n] = true
@@ -334,7 +309,6 @@ func buildSkipSet(c *PluginCatalog, g formGroups) map[string]bool {
 }
 
 // injectBaseDeps 注入插件 SDK 的底层依赖（原 wirePluginSDK 的 7 项）。
-//
 // ★ 这里**刻意不做** SetStatusProvider —— 它依赖 agent，
 // 由 agent 模块**后补注入**（见其注释）。这不是遗漏，是有意的分层：
 // 让插件加载不必等 agent 那 35 秒。
@@ -381,7 +355,6 @@ func injectBaseDeps(ks *kstate.State) {
 }
 
 // formGroups 是三形态分流结果。
-//
 // 外加 `declared`：自动启动**且声明了依赖**的子集（决定"何时"拉）。
 type formGroups struct {
 	autoStart []string // ① 自动启动的全部（含 declared）
@@ -430,7 +403,6 @@ func planCatalog(ks *kstate.State) *PluginCatalog {
 }
 
 // publishToolsReady 广播 tools_ready（全部插件加载完成、工具已注册）。
-//
 // 失败只记日志、不阻断：系统本身仍可正常接受输入，只是依赖本事件的
 // 订阅者（如 seq 的开机序列）不会自动执行。**必须可见** ——
 // 静默失败会让"为什么开机序列没跑"完全无从查起。
@@ -457,7 +429,6 @@ func publishToolsReady(ks *kstate.State) {
 }
 
 // agentTypeAssembler 是装配侧对"类型组装器"的最小要求。
-//
 // ★ 为什么用接口而不是 import `kernelmod/agenttype`：pluginhost 与 agenttype
 //
 //	是两个并列的内核模块，互相 import 会让依赖图出现横向边（本仓禁止：
@@ -510,10 +481,8 @@ func wirePluginRegistry(ks *kstate.State, reg *plugin.Registry) error {
 }
 
 // resolveWebUIOverride 解析 webui 监听地址的覆盖值，空串表示不覆盖。
-//
 // 优先级：CLI --webui > 核心配置 webui.listen_addr（仅当被改成非内置默认值）。
 // 两者都不给时由 webui 插件自己的 settings["addr"] 决定。
-//
 // 为什么不写成"内核在插件加载前 Set 插件 settings['addr']"：那时
 // config_webui 表还没建（表只在插件注册 def 时创建），PluginSettings.Set 的
 // INSERT 会失败而错误被忽略，随后插件 Start 里 RegisterDef 才建表并写入默认

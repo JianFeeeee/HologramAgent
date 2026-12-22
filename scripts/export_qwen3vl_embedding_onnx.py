@@ -70,7 +70,6 @@ DEFAULT_VIDEO_GROUPS = (2, 3, 4)
 # 三个输入构造函数共用它。
 MAX_LENGTH = 1024
 
-
 def max_length_for(video_groups) -> int:
     """足够容纳最大视频档的序列长度。
 
@@ -81,10 +80,8 @@ def max_length_for(video_groups) -> int:
     """
     return max(1024, max(video_groups) * VISUAL_TOKENS_PER_GROUP + 256)
 
-
 def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
-
 
 # ─────────────────────────── 模型获取 ───────────────────────────
 
@@ -130,7 +127,6 @@ def pull_model(model_id: str, store: str) -> str:
 
     raise SystemExit("模型拉取失败：\n  - " + "\n  - ".join(errors))
 
-
 # ─────────────────────────── 模型分段 ───────────────────────────
 
 class TokenEmbedding(torch.nn.Module):
@@ -140,7 +136,6 @@ class TokenEmbedding(torch.nn.Module):
 
     def forward(self, input_ids):
         return self.embed_tokens(input_ids)
-
 
 class Transformer(torch.nn.Module):
     """28 层语言模型 + 前置 3 层 DeepStack 相加 + final norm + last-token 池化。
@@ -169,7 +164,6 @@ class Transformer(torch.nn.Module):
                 hidden = hidden + deep[i]
         return self.norm(hidden)[:, -1]
 
-
 class VisionTower(torch.nn.Module):
     """视觉塔：固定 grid 的 patch 张量 -> 主视觉特征 + 3 层 DeepStack。
 
@@ -187,7 +181,6 @@ class VisionTower(torch.nn.Module):
         d = out.deepstack_features
         return d[0], d[1], d[2], out.pooler_output
 
-
 # ─────────────────────────── 输入构造 ───────────────────────────
 
 def render_text(instruction: str, text: str) -> str:
@@ -199,12 +192,10 @@ def render_text(instruction: str, text: str) -> str:
     return (f"<|im_start|>system\n{instruction}<|im_end|>\n"
             f"<|im_start|>user\n{text}<|im_end|>\n<|im_start|>assistant\n")
 
-
 def text_position_ids(attention_mask):
     """无 padding 的单批语义下，三个 RoPE 轴都等于累计可见位置。"""
     pos = attention_mask.long().cumsum(-1) - 1
     return pos.clamp(min=0).unsqueeze(0).expand(3, -1, -1)
-
 
 def text_inputs(processor, lm, text):
     rendered = render_text(INSTRUCTION, text)
@@ -215,7 +206,6 @@ def text_inputs(processor, lm, text):
     cos, sin = lm.rotary_emb(hidden, pos)
     zero = torch.zeros_like(hidden)
     return x, hidden, (zero, zero, zero), cos, sin, causal_mask(hidden.shape[1]), pos
-
 
 def image_inputs(processor, model, image, groups=1):
     """构造视觉输入。
@@ -277,7 +267,6 @@ def image_inputs(processor, model, image, groups=1):
     cos, sin = lm.rotary_emb(hidden, pos)
     return x, hidden, tuple(deep), cos, sin, causal_mask(hidden.shape[1]), pos
 
-
 def video_frames(groups: int):
     from PIL import Image
 
@@ -286,16 +275,13 @@ def video_frames(groups: int):
         fps.append(fps[len(fps) % len(REFERENCE_VIDEO_RGB)])
     return [Image.new("RGB", (IMAGE_SIZE, IMAGE_SIZE), c) for c in fps[: 2 * groups]]
 
-
 def causal_mask(seq: int) -> torch.Tensor:
     m = torch.full((1, 1, seq, seq), torch.finfo(torch.float32).min)
     return torch.triu(m, diagonal=1)
 
-
 def pool_last(hidden, mask):
     last = mask.shape[1] - mask.flip(1).argmax(1) - 1
     return hidden[torch.arange(hidden.shape[0], device=hidden.device), last]
-
 
 # ─────────────────────────── 校验 ───────────────────────────
 
@@ -308,7 +294,6 @@ def compare(name: str, a, b, floor: float = 0.999999) -> float:
     if cos < floor:
         raise SystemExit(f"导出校验失败：{name} 与完整模型不等价 (cos={cos:.9f})")
     return cos
-
 
 def verify_split_torch(model, processor, transformer) -> None:
     log("校验①：分段 PyTorch vs 完整模型")
@@ -330,7 +315,6 @@ def verify_split_torch(model, processor, transformer) -> None:
     compare("image/split-torch", got, ref)
     log(f"  形状: seq={h.shape[1]} visual={(x['mm_token_type_ids'] == 1).sum().item()}")
 
-
 def unit(vec):
     """L2 归一化。
 
@@ -342,15 +326,12 @@ def unit(vec):
     n = float(np.linalg.norm(v))
     return v / n if n > 0 else v
 
-
 RESULT_PREFIX = "@@VERIFY_RESULT@@"
-
 
 def onnx_session(path: str):
     import onnxruntime as ort
 
     return ort.InferenceSession(path, providers=["CPUExecutionProvider"])
-
 
 def load_model(model_dir: str):
     """加载 FP32 CPU 全模型与处理器（导出与校验共用同一套加载参数）。"""
@@ -361,7 +342,6 @@ def load_model(model_dir: str):
     model = Qwen3VLForConditionalGeneration.from_pretrained(
         model_dir, dtype=torch.float32, low_cpu_mem_usage=True).eval()
     return model, processor
-
 
 def verify_case(case: str, out_dir: str, model, processor) -> dict:
     """在**单个进程内**只校验一个用例，返回该用例的参考片段。
@@ -505,14 +485,11 @@ def verify_onnx(out_dir: str, video_groups, require_video: bool = True, model_di
     verified: list = []
     for case in cases:
         # 先把子进程跑完，再决定要不要采它的参考值。
-        # 历史教训：曾经把「参考只取第一档」写成在调用前 continue，
-        # 结果 video_g3/g4 根本没被校验，而脚本仍然 exit 0 ——
-        # 一个「通过」的假象比报错危险得多。
         res = run_verify_child(case, out_dir, model_dir)
         verified.append(case)
         log(f"  {case}: cos={res['cos']:.9f}")
         if case.startswith("video_g") and "video_groups" in reference:
-            # 参考只取第一档（Go 侧回归用一档就够），但这一档本身已经真的校验过。
+            # 参考只取第一档，但这一档本身已经真的校验过。
             continue
         reference.update(res["reference"])
     # 覆盖度必须与计划一致：少跑一个用例就不算校验完成。
@@ -522,7 +499,6 @@ def verify_onnx(out_dir: str, video_groups, require_video: bool = True, model_di
     if "dim" not in reference:
         raise SystemExit("校验没有产出 dim")
     return reference
-
 
 def case_list(out_dir: str, video_groups, require_video: bool) -> list:
     """要校验的用例列表。视频档缺图时：刚导出完必须报错，校验旧目录则跳过。"""
@@ -545,7 +521,6 @@ def case_list(out_dir: str, video_groups, require_video: bool) -> list:
             log(f"跳过视频档 G={groups}：目录里没有 {os.path.basename(path)}")
     return cases
 
-
 def run_verify_child(case: str, out_dir: str, model_dir: str) -> dict:
     """在子进程里校验一个用例并取回它的参考片段。"""
     cmd = [sys.executable, os.path.abspath(__file__), "--out", out_dir, "--verify-case", case]
@@ -561,7 +536,6 @@ def run_verify_child(case: str, out_dir: str, model_dir: str) -> dict:
             return json.loads(line[len(RESULT_PREFIX):])
     raise SystemExit(
         f"校验 {case} 的子进程没有输出结果行；stdout 末尾: {(proc.stdout or '')[-300:]!r}")
-
 
 def video_groups_from_config(out_dir: str):
     """读取产物自带的 video_groups，读不到则返回 None。
@@ -580,12 +554,10 @@ def video_groups_from_config(out_dir: str):
         return sorted(groups)
     return None
 
-
 def reference_image():
     from PIL import Image
 
     return Image.new("RGB", (IMAGE_SIZE, IMAGE_SIZE), REFERENCE_IMAGE_RGB)
-
 
 # ─────────────────────────── 导出 ───────────────────────────
 
@@ -627,24 +599,18 @@ def export_graphs(out_dir: str, model, processor, model_dir: str, transformer, v
         )
 
     # ── 生成侧：全序列 hidden + tied head → logits ──
-    #
     # 为什么单独一张图而不是改 Transformer.onnx：那张图的输出是池化后的
     # [dim]，生成要的是每一步的全序列 hidden。两种形状塞一张图只能靠
     # dynamic_axes 变通，而本脚本已经因「签名写着 dynamic 却只能用导出长度跑」
     # 吃过亏（见文件头）。权重语义完全一致，最后一个位置的向量相同。
-    #
     # tied lm_head 零新增权重：tie_word_embeddings=True ⇒ lm_head 就是
     # embed_tokens 转置（实测 625 个张量里没有独立 lm_head）。
     # ★ 必须放进**独立子目录**，否则与 Transformer.onnx 的 external data 撞名。
-    #
     # onnx exporter 对 >2GB 的张量自动外置，文件名是 onnx__MatMul_<编号>，
     # 编号从 0 起算**每张图各自独立**。同目录导出两张图 ⇒ 同名文件被后写的
     # 覆盖 ⇒ 加载时报
     #   "size to read: 50331648 given file_length: 16777216 are out of bounds"
     # 而且不报错在导出阶段、只在**加载**时才炸，很难往导出逻辑上想。
-    #
-    # 症状实测：校验② 的 text 用例加载失败，而校验⓪（纯 PyTorch）完全通过 ——
-    # 因为校验⓪根本不碰 ONNX 图。
     gen_dir = os.path.join(out_dir, "gen")
     os.makedirs(gen_dir, exist_ok=True)
     log("导出 SequenceWithHead.onnx（生成侧：全序列 hidden + tied head）→ gen/")
@@ -706,7 +672,6 @@ def export_graphs(out_dir: str, model, processor, model_dir: str, transformer, v
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(out_dir, name))
 
-
 def write_config(out_dir: str, model, processor, video_groups, model_dir: str = "") -> None:
     cfg = model.config
     text_cfg = getattr(cfg, "text_config", cfg)
@@ -761,7 +726,6 @@ def write_config(out_dir: str, model, processor, video_groups, model_dir: str = 
         json.dump(meta, f, ensure_ascii=False, indent=2)
     log(f"写出 embed_config.json dim={meta['dim']} rope_theta={meta['rope_theta']} "
         f"mrope={meta['mrope_section']} video_groups={meta['video_groups']}")
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -840,7 +804,6 @@ def main() -> int:
     verify_split_torch(model, processor, transformer)
 
     # ── 校验⓪：生成侧图 vs 完整模型（argmax 一致才算对）──
-    #
     # 判据与向量侧不同：logits 不能按 cos 比 —— 不同 token 的 logits 分布
     # 本来就不同，cos 高只说明「形状对」。真正要证明的是**下一步选同一个
     # token**，所以比对 argmax，并额外检查 max|diff| 有界。
@@ -872,8 +835,6 @@ def main() -> int:
     gc.collect()
 
     reference = None if args.skip_verify else verify_onnx(args.out, video_groups, model_dir=model_dir)
-    # 参考写进产物目录本身：这样任何一个 ONNX 目录都自带「它应当给出什么输出」，
-    # Go 测试无需额外配置就能找到，也不会出现「模型换了、参考还是旧的」的错配。
     if reference is not None and not args.no_reference:
         path = os.path.join(args.out, "qwen_reference.json")
         with open(path, "w") as f:
@@ -886,7 +847,6 @@ def main() -> int:
     log("Go 侧用法: core.memory.multimodal_space.type=onnx + "
         f"core.memory.multimodal_space.onnx.model_dir={args.out}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

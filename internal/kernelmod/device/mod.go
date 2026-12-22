@@ -1,21 +1,16 @@
 // Package device 是 device 模块：**工具数据面的统一入口**。
-//
 // ## 定位
-//
 // 第一阶段（本文件）先建立**正式模块 + 数据面对象 + KernelState 挂载点**，
 // 工具执行仍委托 agent —— 行为零变化，但边界成立、安全检查有唯一落点。
 // 第二阶段再把 tooldefs/toolcall 的实现迁进来（阶段划分见
 // docs/zh/kernel-modularization-design.md）。
-//
 // 为什么不一锅端：搬 2000+ 行工具实现的同时还有 1000+ 判定标准在跑，
 // 任何一处不一致都无从定位。先把**边界与闸门**立起来，再搬实现。
-//
 // ## 分层位置
 //
 //	config → security → memory/knowledge → stagehost → agent → device → pluginhost
 //
 // ## 安全纪律
-//
 // device 不实现安全逻辑，也不持有 raw security.Store：
 // 只通过 ks.Security 的 Runtime 过境。任何"顺手直接调 store"的写法都是
 // 绕过闸门（（无自动守护，靠 review）。
@@ -41,9 +36,7 @@ type Module struct{}
 func (Module) Name() string { return "device" }
 
 // Requires 声明能开工的前置。
-//
 // ★ **不再依赖 `FacAgent`**。
-//
 // 现在方向是**拉**：agent 从 `FacDevice` 取自己的虚拟设备管理器。
 func (Module) Requires() []string {
 	return []string{
@@ -60,13 +53,11 @@ func (Module) Requires() []string {
 }
 
 // Provides 声明本模块产出的设施。
-//
 // ★ 执行链**没有独立设施名**：
 //
 //	执行链是 device 的**能力**，不是并立的第二个设施。它的入口是
 //	`DeviceFace.Execute`（每实例一份视图）—— 消费方本来就持有面，
 //	不需要另一个设施名去拿同一个东西。
-//
 //	「device 就应该是那个执行工具的模块」
 func (Module) Provides() []string {
 	return []string{
@@ -117,7 +108,6 @@ func (Module) Init(ks *kstate.State) error {
 	ks.Provide(kernelapi.FacDevice, dev)
 
 	// 结果：面是**死快照**，底层变了永不更新（判定标准只能手动重挂掩盖它）。
-	//
 	//   三件事都在这里一次接好（device 是这些事实的主人）：
 	//   ① 注入事件总线（发 EventDevicesChanged 用）
 	//   ② 订阅 plghost 的 EventPluginsChanged（授权/插件变化 → 按 agentID 分组通知）
@@ -164,12 +154,9 @@ func (Module) Init(ks *kstate.State) error {
 func init() { kernelmod.Register(Module{}) }
 
 // 它们是"内核把数据面推给 agent"那个方向的产物：
-//
 //	Runtime.host api.ToolHost   ← device 反过来问基座"你的工具定义是什么"
 //	Runtime.Execute             ← 再转回基座执行
-//
 // 那条路与现在的形态正好相反：device 持有真实表（工具/通道/插件/阶段），
 // 基座从它**拉**虚拟视图。"推"的方向留着就是第二条执行路径 ——
 // 而它绕过了实例裁剪（`ToolHost.ToolDefinitions()` 是全量）。
-//
 // 生产零调用、判定标准零调用。留着只会让人以为还有一条入口。

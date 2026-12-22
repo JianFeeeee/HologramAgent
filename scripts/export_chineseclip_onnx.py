@@ -62,13 +62,11 @@ FIXTURE_IMAGES = [
     ("gray", (128, 128, 128)),
 ]
 
-
 def solid(color: tuple[int, int, int]) -> np.ndarray:
     from PIL import Image
 
     img = Image.new("RGB", (320, 320), color)
     return np.asarray(img, dtype=np.uint8)
-
 
 def gradient() -> np.ndarray:
     """确定性的横向渐变，避免只有纯色导致区分度不足。"""
@@ -79,7 +77,6 @@ def gradient() -> np.ndarray:
     img[:, :, 2] = 64
     return img
 
-
 def norm_cos(a: np.ndarray, b: np.ndarray) -> float:
     a = a.reshape(-1).astype(np.float64)
     b = b.reshape(-1).astype(np.float64)
@@ -88,14 +85,12 @@ def norm_cos(a: np.ndarray, b: np.ndarray) -> float:
         return 0.0
     return float(np.dot(a, b) / (na * nb))
 
-
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
 
 def load_model(model_dir: str | None, model_id: str, local_only: bool):
     import torch
@@ -110,7 +105,6 @@ def load_model(model_dir: str | None, model_id: str, local_only: bool):
     print(f"[load] 用时 {time.time() - t0:.1f}s")
     return model, processor
 
-
 def tower_forward_text(model, input_ids, attention_mask):
     import torch
 
@@ -120,7 +114,6 @@ def tower_forward_text(model, input_ids, attention_mask):
         if pooled is None:
             pooled = out.last_hidden_state[:, 0]
         return model.text_projection(pooled)
-
 
 def tower_forward_vision(model, pixel_values):
     import torch
@@ -132,10 +125,8 @@ def tower_forward_vision(model, pixel_values):
             pooled = out.last_hidden_state[:, 0]
         return model.visual_projection(pooled)
 
-
 class TextTowerWrapper:
     """torch.onnx.export 需要 nn.Module，这里在函数内构造以避免顶层 import torch。"""
-
 
 def make_wrappers(model):
     import torch
@@ -165,7 +156,6 @@ def make_wrappers(model):
             return self.m.visual_projection(pooled)
 
     return TextTower(model).eval(), VisionTower(model).eval()
-
 
 def export_onnx(model, processor, out_dir: str) -> None:
     import torch
@@ -203,7 +193,6 @@ def export_onnx(model, processor, out_dir: str) -> None:
         dynamo=False,
     )
 
-
 def preprocess_images(processor, images: list[np.ndarray]):
     """用官方 processor 做图像预处理，得到与 PyTorch 完全一致的像素张量。"""
     from PIL import Image
@@ -211,7 +200,6 @@ def preprocess_images(processor, images: list[np.ndarray]):
     pil = [Image.fromarray(a) for a in images]
     enc = processor(images=pil, return_tensors="pt")
     return enc["pixel_values"]
-
 
 def run_verification(model, processor, out_dir: str, plan: list[str]) -> dict:
     """逐个用例真跑 ONNX 并与 PyTorch 比对；返回参考数据。"""
@@ -273,7 +261,6 @@ def run_verification(model, processor, out_dir: str, plan: list[str]) -> dict:
         raise SystemExit(f"用例覆盖不一致: 缺 {missing} 多 {extra}")
     print(f"\n[verify] 覆盖度 OK（{len(executed)} 个用例，计划 {len(plan)}）")
     return reference
-
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -365,7 +352,6 @@ def main() -> int:
         if os.path.isfile(p):
             print(f"  {n:<20} {os.path.getsize(p) / 1e6:9.1f} MB")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

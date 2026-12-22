@@ -19,7 +19,6 @@ const (
 )
 
 // PageKind 是「页」的类型：一页 = 一次完整往返。
-//
 // 这两类是**渲染正确性的最小单位**：整页留下或整页剔除，
 // 永远不会产生"有 call 没 result"的破帧。
 
@@ -31,7 +30,6 @@ const (
 )
 
 // BlockRole 是块在**页内**的角色。
-//
 // 每页拆成 request / response 两块（而不是合成一块）的理由：
 // 用户的提问与模型的回答语义常常不同，合成一块后只能有一个向量，
 // 检索时无法单独命中"用户问的"或"模型答的"。
@@ -42,34 +40,25 @@ const (
 	// RoleResponse 是页的响应端：llm 的 output，或 tool 的 result。
 	RoleResponse BlockRole = "response"
 	// RoleReasoning 是 llm_round 页里的**思考内容**（thinking 模式的思维链）。
-	//
 	// ## 为何它必须是独立一块，而不是拼进 RoleResponse
-	//
 	// 两者在协议层是**不同的字段**：
-	//
 	//	assistant.content            ← 模型交付的回复
 	//	assistant.reasoning_content  ← 模型的思考过程
-	//
 	// 拼在一起会有两个硬伤：
 	//	· 回灌时无法区分 —— 思维链会被当成正式回复发给模型（模型会把自己的
 	//	  内心独白读成"我说过这话"）
 	//	· 各自语义不同，合成一块只能有一个向量，检索时无法单独命中"为什么"
-	//
 	// ## 为何 L2/L3 也要它
-	//
 	// 与 L1 的取舍同理：思考是上下文的一部分，不是噪声。
 	RoleReasoning BlockRole = "reasoning"
 )
 
 // MemoryBlock 是 Context、Document、Graph 三层共同使用的记忆块值。
-//
 // 它不携带 Layer、Owner 或 RefCount：块当前由哪个层的容器持有，哪个层就是
 // 唯一事实源。Context→Document→Graph 迁移的是这个值本身，不建立平行保活账本。
-//
 // ★★ 负载是 **union**：一个块要么是文本块（负载在 Text），要么是媒体块
 // （负载在 Data，配 MIME/Width/Height）。两者是同一个 MemoryBlock 的两种取值，
 // 不是「块 + 外挂字节层」。
-//
 // 为何不存在独立的字节存储：块已经是内容的载体（文本块自己带正文），媒体块
 // 自当同理。把媒体内容拆到块外、只留一个 digest 指向外部 CAS，会凭空多出
 // 一层需单独维护生命周期的东西（第二套向量、第二套召回路、引用账本、自己的
@@ -198,12 +187,9 @@ func (g *GraphDB) PutDocumentNode(id, summary string) error {
 
 // MemoryBlocks 查询 Graph 层实际持有的一等记忆节点。
 // BlocksChangedSince 返回自 since 之后**创建或更新过**的块（供星图轻量轮询）。
-//
 // ★ 为何需要专方法，而不是复用 GraphData() 再过滤：
-//
 // 这里直接用 SQL 在库侧过滤，响应体只含窗口内变动的块（几百字节～几 KB，
 // 与全量差两个数量级）。
-//
 // limit 上限保护：窗口内也可能有大量块（如一次批量迁移），
 // 而星图轮询只需知道“有新东西”，不需要全部。0 表示用默认上限。
 func (g *GraphDB) BlocksChangedSince(since time.Time, limit int) ([]MemoryBlock, error) {
@@ -254,13 +240,10 @@ func (g *GraphDB) MemoryBlocks() ([]MemoryBlock, error) {
 }
 
 // scanBlockRow 读一行 memory_blocks。
-//
 // ★★ 列顺序与个数必须与**每个**调用它的 SELECT 完全一致
 // 共用扫描的代价是：SELECT 少列就整体读不出（不是某字段零值，而是
 // 整行 Scan 失败 ⇒ 该路径静默返回空）。
-//
 // ⇒ 改任何 memory_blocks 的 SELECT 时，**数一遍列**。
-//
 // ★ 提取成共用函数的原因
 // BFSBlocks（edge_entity.go）也要读块。若它自己写一份 Scan，
 // 将来加列时**两处都要改** —— 而我只加了 schema 列忘了扩读取端
@@ -268,9 +251,7 @@ func (g *GraphDB) MemoryBlocks() ([]MemoryBlock, error) {
 // 共用扫描让「加列漏改」不再可能。
 // blockColumns 是 memory_blocks 的完整列清单，**必须与 scanBlockRow 的
 // Scan 顺序逐列一致**。
-//
 // ★★★ 加列时的必读
-//
 // 加 semantic_type 那一次，**四处 SELECT 是手写列清单**（不是常量），
 // 两处 Scan 也是手写 —— 于是：
 //
@@ -287,7 +268,6 @@ func (g *GraphDB) MemoryBlocks() ([]MemoryBlock, error) {
 //  2. `grep -rn '&b.Scene,\|&scene,' --include='*.go'` 确认所有 Scan 已同步
 //
 // blockColumns 是 memory_blocks 的**元数据**列清单，供所有常规读取复用。
-//
 // ★ 为何**不含 data**：媒体负载动辄数 MB，而 RecallBlocks 要全表扫描有向量的块。
 // 若把 data 列进来，每次召回都会把几十 MB 字节读进内存。
 const blockColumns = `id, modality, text_content, mime, size, width, height,
@@ -381,12 +361,10 @@ func (g *GraphDB) AddMemoryBlockEdge(sourceKind, sourceID, targetKind, targetID,
 		}
 	}
 	// ★★ 结构边必须**显式查重** —— 不能再依赖 INSERT OR IGNORE
-	//
 	// 边表升格去掉了 UNIQUE(source_kind,source_id,target_kind,target_id,
 	// edge_type)（因为它让「同一对节点并存多条同类关系边」不可能）。
 	// 而 OR IGNORE 的去重**正是靠那个 UNIQUE 实现的** ——
 	// 约束一去，重复调用就会插出两条一样的 contains 边。
-	//
 	// ⇒ 结构边（contains 等）在这里显式查；关系边走
 	//   AddRelationBlockEdge，它**刻意**不查重（可并存多条）。
 	var existing int
@@ -481,7 +459,6 @@ func (g *GraphDB) BlocksForNode(nodeKind, nodeID string) ([]MemoryBlock, error) 
 }
 
 // addContainsEdgeTx 在事务内建一条**结构边**（原句块 → 关系边）。
-//
 // ★ 为什么不能用 AddRelationBlockEdge：它刻意不查重（同对节点可并存多条
 //
 //	同类型关系边，这是 52e4596 的设计）。结构边语义相反 —— 同一句与同一条
@@ -520,22 +497,17 @@ func addContainsEdgeTx(tx *sql.Tx, sentenceBlockID string, edgeID int64, weight 
 }
 
 //  读方切换用的薄包装
-//
 //  这三个函数存在的唯一理由：让 indexer / social / distill / Purge
 //  能从旧表（entities/relations/sentences）迁到块体系。
-//
 //  ★ 它们**刻意不做语义加工** —— 只做「按名找块」「枚举块名」
 //  「取某块的邻居边」这三件最朴素的事。
 //    任何排序、过滤、仲裁、召回打分都该在调用方做，
 //    否则同一个语义会散落在两处，然后各自漂移。
-//
 //  ★ 全部走 g.mu，所以调用方**不得**已持锁。
 
 // BlockByText 按文本取块（精确匹配）。
-//
 // 用途对应旧表的 `WHERE name = ?` —— 旧表的 name 是实体名，
 // 块侧的等价物是 text_content。
-//
 // ★ 为什么用 = 而不是 LIKE：旧表 name 是**规范化过的实体名**
 //
 //	（Commit 走 TripleBlockID(t.Subject) 这样的内容派生 ID），
@@ -588,7 +560,6 @@ func (g *GraphDB) blocksByTextTx(text string) ([]MemoryBlock, error) {
 }
 
 // BlockTextsLike 返回文本匹配 LIKE 的块（大小写不敏感，%value% 包裹）。
-//
 // 用途对应旧表的 `WHERE LOWER(name) LIKE ?`。
 // ★ 调用方自己拼 LIKE 还是传裸子串？**传裸子串** ——
 //
@@ -626,7 +597,6 @@ func (g *GraphDB) BlockTextsLike(fragment string) ([]MemoryBlock, error) {
 }
 
 // escapeLike 转义 LIKE 的元字符（% _ 与 ESCAPE 自身）。
-//
 // ★ 不转义的话，「50%」这类文本会变成通配符，
 //
 //	在 Purge 的删除路径上就是**误删**。
@@ -636,10 +606,8 @@ func escapeLike(s string) string {
 }
 
 // AllBlockTexts 返回全部块的文本（去重，按出现顺序）。
-//
 // 用途对应旧表的「全量实体名」—— 建向量索引（indexer）与
 // 记忆整理（distill）都需要这个。
-//
 // ★ 去重：同名实体在旧表是**多行**（mention_count 不同），
 //
 //	而块侧的 TripleBlockID 是内容派生 ⇒ 同文本本应只有一个块。
@@ -695,13 +663,10 @@ func (g *GraphDB) AllBlockTexts(batchSize int) ([]string, error) {
 }
 
 // NeighbourEdgesOfBlock 返回以该块为端点的全部 active 关系边及其对端块。
-//
 // 用途对应旧表的「按实体名找它的所有关系」—— social 层按人/物聚合
 // 社交关系时用它。
-//
 // ★ 双向：块作为 source 或 target 都算。
 // ★ 只取非 deleted 的边（与全部读路径的 status 口径一致）。
-//
 // ★ 返回顺序按创建时间 —— 稳定的输出对测试与展示都重要，
 //
 //	而 SQLite 不保证无 ORDER BY 的行序。
@@ -765,7 +730,6 @@ func (g *GraphDB) NeighbourEdgesOfBlock(blockID string) ([]BlockNeighbour, []Mem
 }
 
 // blockSemanticType 返回块对外呈现的语义类型。
-//
 // ★ 为什么要这个函数而不是直接用 b.SemanticType：
 //
 //	语义类型是**可选标注**，绝大多数块没被标注过。
@@ -787,14 +751,11 @@ func blockSemanticType(b MemoryBlock) string {
 }
 
 // MemoryBlockCount 返回当前块总数。
-//
 // ★ 用途：判断「一次写入是否真的落库了」
-//
 // 停旧表双写后，Commit 的两个返回值恒为 0（它们数的是旧表行数），
 // 于是「有没有写进去」失去了信号 ——
 // 而 archiveColdDocs 正需要它来决定文档能否删除
 // （没写进去就删 = 丢数据）。
-//
 // ★ 为什么用块数而不是「本次新增块数」：
 //
 //	新增数需要事务内计数，而 MemoryBlockCount 是事务外的简单计数。
@@ -811,7 +772,6 @@ func (g *GraphDB) MemoryBlockCount() (int, error) {
 }
 
 // MemoryEdgeCount 返回关系边数（不含 contains 结构边）。
-//
 // ★ 为什么需要它
 func (g *GraphDB) MemoryEdgeCount() (int, error) {
 	g.mu.RLock()
@@ -827,7 +787,6 @@ func (g *GraphDB) MemoryEdgeCount() (int, error) {
 }
 
 // frameTSArg 把零值 FrameTS 写成 NULL 而不是 "0001-01-01"。
-//
 // 为什么必须区分：零值表示「旧数据/未分帧」，与真实时间戳不是一回事。
 // 若写成 "0001-01-01"，迁移脚本会把它们当成一个真实的极早帧聚到一起，
 // 于是所有存量块被错误地归入同一页。

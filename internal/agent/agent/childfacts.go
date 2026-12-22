@@ -3,12 +3,9 @@ package agent
 import agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 
 // childfacts.go —— 子 agent 的**命名规则与共享事实**（基座侧）。
-//
 // 这些不是类型策略，是"子怎么被寻址"的事实：
-//
 //	parent/<id>   子往父投递时用的 source
 //	child/<id>    父为子分配的入站 inputch
-//
 // 四类 agent 都用同一条规则（底层复用父的 inputch + InjectInterruptOpts），
 // 所以它是基座的事实，不是任何类型的所有权。
 
@@ -21,7 +18,6 @@ func (a *Agent) ParentSource() string {
 }
 
 // ChildInboundChannel 返回给某个子分配的入站通道名（"child/<id>"）。
-//
 // ★ 只拼名字，不产生副作用：注销路径要用它算出同一个名字，
 //
 //	不能再走登记（那会把刚摘掉的登记又写回去）。
@@ -30,7 +26,6 @@ func ChildInboundChannel(childID string) string {
 }
 
 // RegisterInboundChannel 登记父侧的入站 inputch（Owner = 父自己）。
-//
 // ★ 归属父自己：它是**父的**入站通道 —— 子往父投递时落在这条通道上，
 //
 //	父的 agentloop 从自己的 io 里读到它。

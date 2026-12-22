@@ -2,23 +2,17 @@ package skillmgr
 
 // 内核自带的 skill：把**技术机制**写进 skill，由 skillmgr 注入，而不是塞进
 // 系统提示词。
-//
 // ## 为什么
-//
 //  1. 「系统提示词把机制讲得太深太技术化，导致 agent 说话没人味」——
 //     机制留在提示词里，模型会连**语气**一起模仿：回复变成说明书腔。
 //  2. 「技术相关下沉到 skill，由 skillmgr 自行管理注入」——
 //     提示词只留"必须做什么"，"怎么实现"由 skill 讲。
-//
 // 所以提示词里只剩一两句行为约束，机制在下面这四个 skill 正文里：
-//
 //	kernel-memory      记忆分层与 coldcontext_query 的回填语义
 //	kernel-output      同步/异步通道怎么真正送达用户
 //	kernel-tool-order  一次回复里多工具调用的调度与例外
 //	kernel-plugins     按需插件怎么发现与拉起
-//
 // 它们是**内核行为**的一部分：提示词引用了它们，就必须保证它们一定存在。
-//
 // 只在目标目录**不存在**时写入（与 adapters 的 `.bundled` 语义一致）。
 // 用户改过的同名 skill 一律保留：内核不该覆盖人的修改。
 
@@ -44,13 +38,9 @@ const builtinSkillDir = "builtin"
 const skillFileName = "SKILL.md"
 
 // builtinStampName 记录"上次由内核写入的版本"的摘要。
-//
 // ★ 为什么需要它：
-//
 // 原规则是"目标目录已存在就跳过"，本意是保住用户改动。但它把两件事混成一件：
-//
 // 两者都表现为"目录已存在"，于是 **内核改名/改文档后，内置 skill 永远更新不到已部署机器**。
-//
 // 现在用摘要区分：把写入时的内容 sha256 记进 `.builtin-sha256`。
 //
 //	当前内容 == 记录的 sha256  ⇒ 没人改过 ⇒ 可以安全覆盖成新版
@@ -61,7 +51,6 @@ const skillFileName = "SKILL.md"
 const builtinStampName = ".builtin-sha256"
 
 // materializeBuiltinSkills 把内嵌 skill 落到 skillsDir，返回新写入的数量。
-//
 // 覆盖规则见 builtinStampName 的说明：只有"内核写的且未被改动"才覆盖。
 func materializeBuiltinSkills(skillsDir string) int {
 	if skillsDir == "" {
@@ -88,13 +77,11 @@ func materializeBuiltinSkills(skillsDir string) int {
 		if _, statErr := os.Stat(dstDir); statErr == nil {
 			if !builtinSkillUnmodified(dstDir) {
 				// 没有 stamp / 内容被改过 ⇒ 默认保留（人可能改过措辞）。
-				//
 				// 为什么需要这一条：stamp 机制由 387ae94 引入，
 				// 而生产机上 kernel-plugins 是更早的内核写的，
 				// 没有 .builtin-sha256 ⇒ builtinSkillUnmodified 恒为 false
 				// ⇒ **这份 skill 永不更新**。后果是内核改进了 skill 文档，
 				// 已部署的机器永远拿不到 —— 而这个 skill 正是教模型怎么用工具的。
-				//
 				// 为什么用 version 而不是内容差异：用户手工改措辞时通常不动
 				// version，所以"version 更高"是"内核发布了新版"的可靠信号；
 				// 反过来，人把 version 改高的情况几乎不存在。
@@ -134,7 +121,6 @@ func materializeBuiltinSkills(skillsDir string) int {
 }
 
 // builtinSkillUnmodified 报告 skillsDir 下的 skill 是否"内核写的且未被改动"。
-//
 // 判定依据是 .builtin-sha256 与**当前** SKILL.md 的实际摘要是否一致。
 // 没有 stamp⇒ 返回 false（保守：不覆盖）。
 func builtinSkillUnmodified(dir string) bool {
@@ -150,7 +136,6 @@ func builtinSkillUnmodified(dir string) bool {
 }
 
 // writeBuiltinStamp 记录本次写入内容的摘要，供下次判断"有没有人改过"。
-//
 // 写失败只记日志、不影响 skill 本身可用：没有 stamp 的后果是
 // "下次不会被自动更新"（保守侧），而不是 skill 坏了。
 func writeBuiltinStamp(dir string, data []byte) {
@@ -166,13 +151,9 @@ func sha256Hex(b []byte) string {
 }
 
 // 只在没有 stamp 时才被调用（有 stamp 的走 unmodified 判定）。
-//
 // 判定标准：磁盘文件的 frontmatter `version` 严格低于内嵌版本。
-//
 // ## 为什么这条判定标准是安全的
-//
 // 它只在"两份都能解析出版本号"且"磁盘更低"时返回 true：
-//
 // 也就是说：**误升级的唯一条件是"人把 version 改低了"**，而那种改动
 // 本身就是要放弃内核版本的意思，却反而被升级——接受这个极小的风险，
 // 换取"内核能更新 skill"这个基本能力。
@@ -190,7 +171,6 @@ func builtinSkillOutdated(dir string, embedded []byte) bool {
 }
 
 // skillVersionOf 从 SKILL.md 的 frontmatter 里取 version。
-//
 // 只认 frontmatter 块（首个 --- 到闭合 ---），不扫正文 —— 正文里的
 // `version:` 可能是示例代码，误读会让判定标准做出错误决定。
 func skillVersionOf(content string) string {
@@ -218,7 +198,6 @@ func skillVersionOf(content string) string {
 }
 
 // compareVersion 按点分段数值比较，返回 -1 / 0 / 1。
-//
 // 非数值段按字符串比较（例如 "1.0.0-beta"），空段视为 0。
 // 不做语义化版本的完整解析 —— 这里只需要"新是否旧"，越简单越不会错。
 func compareVersion(a, b string) int {

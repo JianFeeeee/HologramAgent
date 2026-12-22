@@ -73,18 +73,14 @@ type archiveStats struct {
 }
 
 // archiveOneColdDoc 归档**一篇**冷文档。
-//
 // ## 为什么要把「块迁移」与「三元组」拆开
-//
 // 于是「三元组抽不出来」连带「文档自带的块也全部被扣在 L2」。
-//
 // 现在的语义：**正文（块）是主资产，三元组（关系）是派生加工**。
 //
 //	· 块迁移成功 ⇒ 信息已经在 L3，删文档不丢数据
 //	· 三元组一条没落库 ⇒ 关系层没建成，重试；超上限则降级（见函数内注释）
 //
 // toolDeclaresNoMemory 查工具是否声明「输出不参与记忆计算」。
-//
 // 两处来源，与 textForVector 完全一致：
 //  1. 插件工具（含 proc 桥）→ StageHost 的 ToolDef 声明
 //  2. 内置工具（core 自己的 switch 分派）→ 包级声明表
@@ -109,7 +105,6 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 	// ── 第一步：三元组（关系层，派生加工）──
 	triples := coldDocToTriples(coldDoc, m.extractor, m.norm, m.toolDeclaresNoMemory)
 	// ★ 噪音闸门必须在**自动填充的入口**。
-	//
 	// `memory.FilterNoiseTriples` 的注释写明「闸门开在产生噪声的那一端」，
 	// 而这一句以下就是那端 —— 归档是无人在环的批量产出，三元组里
 	// 「结果 --是--> X」这类模板串与代词主语没有任何人在筛。
@@ -143,12 +138,9 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 	}
 
 	// ── 第二步：判定「内容有没有进 L3」──
-	//
 	// 这是**防误删**的唯一判定标准：交付到 L3 的是「三元组（关系）」或
 	// 「文档自带的块（正文）」，任一成功即安全。
-	//
 	// ★ 为什么不能用块数差值：块 ID 由内容派生，幂等命中时块数根本不涨（详见 memory.CommitReady 的注释）。
-	//
 	// ★ 为什么 written>0 就够：那些三元组已经通过 putTripleBlocksTx 落库，
 	//   它的端点块与原句块都在 L3 里了。
 	contentSafe := written > 0 || len(coldDoc.Blocks) > 0
@@ -166,11 +158,9 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 	}
 
 	// ── 第三步：块迁移（正文）──
-	//
 	// 必须排在判定之后：块一旦写进 memory_blocks，文档就不该继续留在 L2
 	// （「一块在任一层只有一个持有者」）。所以先判「将来能不能删」，
 	// 能删才动块 —— 否则会留下「L3 有块、L2 也还留着」的窗口。
-	//
 	// 迁移不完整时会留下一个短暂的窗口（部分块在 memory_blocks、文档仍在 L2）。
 	// 这是可以接受的：PutMemoryBlocks 是 upsert、AddMemoryBlockEdge 显式查重，
 	// 下一轮重试幂等收敛（补上缺的边），不会产生重复块。
@@ -196,11 +186,8 @@ func (m *Module) archiveOneColdDoc(coldDoc *model.ColdDoc, st *archiveStats) {
 }
 
 // noteArchiveFailureWith 记一次失败尝试；超过上限则**放弃重试**。
-//
 // 到上限时的处置只有两种，选错的代价完全不同：
-//
 // 现在块迁移排在判定之后（为了不在 L2/L3 双重持有块），于是「一块都没迁成」变成可达状态 —— 那就**必须保留**。
-//
 // 「静默卡住」与「每小时重试一次、永远失败」都不可观测，两者都不是答案：
 // 前者丢数据，后者把问题推给日志量。所以到上限一律响亮记录，分层处置。
 func (m *Module) noteArchiveFailureWith(coldDoc *model.ColdDoc, st *archiveStats, reason string, contentLanded bool) {
@@ -223,7 +210,6 @@ func (m *Module) noteArchiveFailureWith(coldDoc *model.ColdDoc, st *archiveStats
 		return
 	}
 	// 正文已在 L3 ⇒ L2 这份是重复的，可以丢。
-	//
 	// ★ 为什么不静默删：这批文档的关系层永远建不起来，是可观测的能力缺口。
 	//   「每小时重试一次、永远失败」也一样不可观测 —— 只是把问题推给日志量。
 	m.st.coldcontextStore.Remove(coldDoc.ID)
@@ -251,7 +237,6 @@ func (m *Module) archiveColdDocs() {
 	}
 
 	// 场景记忆的「用进废退」：久未重现的关联按半衰期淡出。
-	//
 	// 不做衰减的后果不是"多记一点"，而是**注入预算被一次性巧合吃光**——
 	// 场景是每轮都要注入的常驻内容，关联只增不减时，越老的库注入越糊。
 	// 半衰期取 30 天：比"这个月没做过这类事"更久，避免把季节性的事误删。
@@ -277,7 +262,6 @@ func (m *Module) archiveColdDocs() {
 			m.archiveOneColdDoc(coldDoc, &st)
 		}
 		// 一轮一条汇总日志：扫了多少、成了多少、多少只迁了块、多少在重试。
-		//
 		// 没有这条日志时，运维只能看到失败逐条打印，
 		// 而「199 个候选里 162 个静默跳过」完全不可见。
 		log.Printf("[agent] coldcontext archival done: scanned=%d archived=%d empty=%d quarantined=%d stuck=%d retried=%d "+
@@ -392,9 +376,7 @@ func (m *Module) detectEntityMerge() {
 }
 
 // dedupeScenes 是图整备的场景侧去重：把「同一个场面的两个键」合成一个。
-//
 // 为什么与 detectEntityMerge 分开而不塞进它的双重循环：- 实体：全库两两 bigram + LLM 裁决。
-//
 // 所以这里只做确定性的同键合并，不做相似度合并：把「chan:qq 与
 // chan:webui 很像」也合并是危险的，那会把不同场面糊成一个。
 func (m *Module) dedupeScenes() {
@@ -526,7 +508,6 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 	isArchivedContext := coldDoc.Meta != nil && coldDoc.Meta["is_archived_context"] == "true"
 
 	// 文档元数据:仅当 summary 合理(非空、非模板化、**能落库**)时才写「主题」
-	//
 	// ★ 阈值必须与落库闸门同口径。
 	if !isArchivedContext && coldDoc.Summary != "" && len([]rune(coldDoc.Summary)) < 80 && !isTemplateSummary(coldDoc.Summary) &&
 		// 再按**落库闸门**判一次：能被 FilterNoiseTriples 留下才值得造。
@@ -549,13 +530,10 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 	// 不经过文本描述与 NLP 提取器。
 
 	// NLP 通用提取。
-	//
 	// ★ 输入必须是**原文**，不能是视图。
-	//
 	// 现在优先用事件里的完整正文；存量文档没有 Events 才退回 Content。
 	// ★ 提取器是**注入**的（契约在 internal/artifacts，实现在 nlp）：
 	//   基座不认识 onnx / 依存句法 / 融合权重，只认识"文本 → 三元组"。
-	//
 	// nil（未装配）⇒ 跳过通用提取：只写文档元数据三元组。
 	// 那不是"静默失效"——装配点没给提取器就是明确的"这个部署不做 NLP 提取"。
 	if extractor != nil {
@@ -588,7 +566,6 @@ func coldDocToTriples(coldDoc *model.ColdDoc, extractor artifacts.Extractor, nor
 	}
 
 	// 噪音闸门：NLP 提取器不认常用词（「结果 / 什么 / 待命」都能当主语），而落库闸门 validEntityName 只管名字像不像名字。
-	//
 	// ★ 判定经 `artifacts.Norm` 注入（基座不 import memory，判定标准 §8 第 3 条）；
 	//   未装配时零值放行（多写几条噪声可清理，而不是让归档一条都建不起来）。
 	return filterNoiseTriples(triples, norm)
@@ -615,7 +592,6 @@ func (m *Module) emitMemoryCandidate(source, input, response, reasoning string, 
 		"timestamp":    time.Now().Unix(),
 	}
 	// ★ 思考内容也要进记忆候选。
-	//
 	// memory_candidate 是**不经 context** 的另一条持久化侧路，所以它不会
 	// 从 ctx.ContextEvent 那里自动带上 reasoning —— 必须显式放进去。
 	// 漏了它，走这条路的消费方拿到的记忆就只有"做了什么"，没有"为何"。
@@ -693,12 +669,9 @@ func (m *Module) processConsolidation(evt *agentIO.InputEvent, input string) {
 }
 
 // coldcontextOriginalText 取文档的**原文**用于抽取/蒸馏。
-//
 // 有 Events 时按事件顺序拼正文（原文来自文本块）；存量文档退回 Content 视图。
 // 这是「视图不是记忆」在蒸馏侧的落地：抽取必须基于原文。
-//
 // ## 工具输出也受 NoMemory 约束
-//
 // 声明查询由调用方注入（toolNoMemory），因为它依赖 agent 的工具表；
 // nil 时按「无声明」处理（与 SDK 零值语义一致，保守参与）。
 func coldcontextOriginalText(coldDoc *model.ColdDoc, toolNoMemory func(name string) bool) string {
@@ -711,25 +684,20 @@ func coldcontextOriginalText(coldDoc *model.ColdDoc, toolNoMemory func(name stri
 	var b strings.Builder
 	for _, ev := range coldDoc.Events {
 		// ★ NoMemory 事件不参与蒸馏。
-		//
 		// 声明（InjectOptions.NoMemory / ChannelDef.NoMemory）说的是「不参与记忆计算（向量化/关键词/**蒸馏**）」。
-		//
 		// 生产后果：归档上下文以终端日志 / ADB 截图回执
 		// 为正文，NLP 抽出「、」「（」「，」当主语（82% 是单字标点），
 		// 被 validEntityName 全数拒掉 ⇒ 一条都没落库 ⇒ 文档被永久扣在 L2，
 		// 每小时重试一次、连跑 3 天 2950 次。
-		//
 		// ★ 正文（块）不受影响：块迁移在 archiveOneColdDoc 的第一步就已完成，
 		//   跳过蒸馏只意味着「这批内容不进关系网」，不丢原始材料。
 		if ev.NoMemory {
 			continue
 		}
 		// ★ 思考内容必须进蒸馏原文。
-		//
 		// 只取 Input/Response 会丢掉决策依据："排除掉了 B，因为 B 的接口
 		// 不返回时间戳"这类判断就只在思考里。丢掉它，蒸馏出的三元组就只剩
 		// "选了 A"，没有"为何不是 B"——而后者往往才是可复用的知识。
-		//
 		// 顺序按**时序**：输入 → 思考 → 回复。思考发生在回复之前。
 		in, resp, reasoning, _ := colddoc.InOutWithReasoning(&ev)
 		if in != "" {
@@ -756,7 +724,6 @@ func coldcontextOriginalText(coldDoc *model.ColdDoc, toolNoMemory func(name stri
 }
 
 // filterNoiseTriples 按注入的归一化判定剔掉噪声三元组。
-//
 // 判定规则本身在 memory 侧（`FilterNoiseTriples`）；本函数只负责**接口形状**
 // （基座拿到的是一组三元组 + 一个判定面）。
 func filterNoiseTriples(triples []model.Triple, norm artifacts.Norm) []model.Triple {

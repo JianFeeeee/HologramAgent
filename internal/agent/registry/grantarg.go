@@ -1,23 +1,16 @@
 package registry
 
 // grantarg.go —— `admin_child` arg 里**授权七档**的**唯一**读写点。
-//
 // # 七个键（两组三档 + 输出白名单）
-//
 //	插件组   allowed_plugins / add_plugins / deny_plugins
 //	工具组   allowed_tools   / add_tools   / deny_tools
 //	输出     allowed_outputs
-//
 // # 为什么必须集中在这里
-//
 // 三种创建路径（驻留子 / rt / 插件类型）各自手抄这几个键，各抄一份就各漏一份。
 // 于是 `add_tools:["cmd_*"]` 在记录表里恒为空，渲染与判定都看不到它。
-//
 // 现在：解析一处（`ParseGrantArg`）、回写一处（`WriteTo`）。新增一档只改本文件，
 // 三种创建路径自动跟上 —— "漏抄一个键"在结构上不再可能。
-//
 // # 为什么值允许逗号串**与**数组两种形态
-//
 // 模型写 `allowed_tools: "cmd_run,read_*"` 与 `allowed_tools: ["cmd_run"]`
 // 都自然；而落盘与 `toAdminArg` 回写用的是逗号串（历史格式）。
 // 两种都认，避免"模型换个写法就静默失效"。
@@ -40,7 +33,6 @@ const (
 )
 
 // GrantArg 是 `admin_child` arg 里的授权声明（规范化后的形态）。
-//
 // 零值合法：七档全空 = 父不给额外限制（存量 fail-open 契约）。
 type GrantArg struct {
 	AllowedPlugins []string
@@ -55,7 +47,6 @@ type GrantArg struct {
 }
 
 // ParseGrantArg 从 arg 读出七档（缺键 = nil，不裁剪）。
-//
 // ★ 这是**唯一**解析点：三种创建路径都调它，不各自手抄键名。
 func ParseGrantArg(arg map[string]interface{}) GrantArg {
 	return GrantArg{
@@ -70,7 +61,6 @@ func ParseGrantArg(arg map[string]interface{}) GrantArg {
 }
 
 // WriteTo 把七档写回 arg（**空档不写**，保持落盘紧凑且"缺键 = 不裁剪"）。
-//
 // ★ 这是**唯一**回写点：持久化与软重启共用同一份创建参数，
 // 三种路径都用它，避免"落盘丢了一档 ⇒ 重启后收窄消失"。
 func (g GrantArg) WriteTo(arg map[string]interface{}) {
@@ -99,7 +89,6 @@ func (g GrantArg) IsZero() bool {
 }
 
 // ValidationError 报告七档里的通配用法问题（如中间 `*`）。
-//
 // ★ 为什么只在声明侧校验：授权规则必须**一眼可判**（与 security.matchTool
 // 同一约定：只支持尾部 `*`）。中间的 `*` 会让规则难以推理，而声明侧是
 // 唯一能给出可执行提示的地方（运行期只说"被拒"查不出是规则写错了）。
@@ -156,7 +145,6 @@ func (g GrantArg) sortedKeys() []string {
 }
 
 // splitArgList 读一个"列表形态或逗号串"的参数。
-//
 // 支持三种输入（模型与落盘各用一种，都必须认）：
 //
 //	[]string            落盘/内部

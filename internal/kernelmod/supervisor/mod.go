@@ -1,7 +1,5 @@
 // Package supervisor 是 supervisor 模块：代理生命周期守护。
-//
 // 依赖 config：`initSupervisor(cfg)` 收 cfg。
-//
 // ★ 全仓唯一有 `log.Fatalf` 的 init*（其余都是记日志不中断）⇒ 它**必须成功**。
 package supervisor
 

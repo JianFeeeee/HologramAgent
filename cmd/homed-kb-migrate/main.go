@@ -1,7 +1,5 @@
 // Command homed-kb-migrate 迁移存量知识库的目录名到规范名。
-//
 // 迁移把它们重命名到规范名，使三者一致。
-//
 // 安全设计：
 //  1. **默认只报告**（-apply 才真改名）。批量 os.Rename 不可逆。
 //  2. 检出目标名冲突则**整批拒绝**，不做部分迁移——半迁移状态比不迁移更难收拾。
@@ -10,7 +8,6 @@
 // 与 homed 启动时的关系：`homed` 启动会调同一个 PlanMigration 并**只报告**
 // （见 cmd/homed/bootstrap.go 的 defaultApply）。本命令是人工确认后真正执行
 // 的那一步。两者共用 internal/knowledge 里的同一份实现，避免口径漂移。
-//
 // 用法：
 //
 //	homed-kb-migrate -root /data/homeagent/knowledge           # 报告
@@ -34,25 +31,25 @@ func main() {
 	flag.Parse()
 
 	if *root == "" {
-		fmt.Fprintln(os.Stderr, "错误：必须指定 -root <知识库根目录>")
+		fmt.Fprintln(os.Stderr, "error: -root <knowledge base root> is required")
 		flag.Usage()
 		os.Exit(2)
 	}
 	if *apply && *dryRun {
-		fmt.Fprintln(os.Stderr, "错误：-apply 与 -dry-run 互斥")
+		fmt.Fprintln(os.Stderr, "error: -apply and -dry-run are mutually exclusive")
 		os.Exit(2)
 	}
 
 	abs, err := filepath.Abs(*root)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：%v\n", err)
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 	abs = filepath.Clean(abs)
 
 	items, err := knowledge.PlanMigration(abs)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "错误：无法读取 %s：%v\n", abs, err)
+		fmt.Fprintf(os.Stderr, "error: cannot read %s: %v\n", abs, err)
 		os.Exit(1)
 	}
 	if len(items) == 0 {
@@ -86,7 +83,7 @@ func main() {
 	applied, failed := knowledge.ApplyMigration(abs, items, *limit)
 	fmt.Printf("\n迁移完成：成功 %d，失败 %d\n", applied, failed)
 	if failed > 0 {
-		fmt.Fprintln(os.Stderr, "存在失败项。若为名称冲突，请先人工处理冲突的目录再重跑。")
+		fmt.Fprintln(os.Stderr, "Some items failed. If it is a name conflict, resolve the conflicting directories and rerun.")
 		os.Exit(1)
 	}
 }

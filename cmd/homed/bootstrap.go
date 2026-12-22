@@ -31,11 +31,9 @@ import (
 )
 
 // logSourceEnv 是「日志带源文件位置」的开关环境变量。
-//
 // 为什么默认关：生产日志要紧凑可读。加了 `file.go:NNN` 之后每行前面多出一截
 // 内部实现信息，而**大多数日志本身已经带了模块前缀**（`[kbtree]`、`[plugin]`、
 // `[agent]`），定位能力并不缺。
-//
 // 而它也不便宜：`log.Lshortfile` 在**每一次** log 调用里做一次 runtime.Caller。
 const logSourceEnv = "HOMED_LOG_SOURCE"
 
@@ -50,9 +48,7 @@ func logFlags() int {
 }
 
 // setupLogging 初始化日志：时间前缀 + 同时输出到控制台与 <data>/log/ 下的本次启动文件。
-//
 // 源文件位置默认不带，见 logSourceEnv。
-//
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
 func setupLogging(dataDir string) string {
@@ -77,7 +73,6 @@ func setupLogging(dataDir string) string {
 }
 
 // ensureDataDirs 建好启动期需要的全部目录，返回 agent 的 overlayfs 工作目录。
-//
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
 func ensureDataDirs(dataDir string) string {
@@ -110,21 +105,17 @@ type memoryStack struct {
 }
 
 // startAgentRuntime 起日志管理、启动 agent，返回逆序关停的 cleanup。
-//
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
-//
 // 那 5 行是「内核能力靠启动代码手工接给根 agent」的典型：skillmgr 实现了
 // agentCore.SkillIndexProvider，main 在插件加载后 type-assert 它、再塞进
 // 根 agent 的字段。于是 rtchild、驻留子各自构造时都得记得再传一遍 ——
 // 漏传不报错、不崩，只是那个 agent 的提示词里一条 skill 都没有。
-//
 // 现在系统提示词段是**插件声明式**的（sdk.SystemPromptAPI）：插件声明进
 // 内核级注册表（KernelState.PromptSections），任何 agent 每轮重建提示词时
 // 读同一份 —— 启动代码不需要知道有哪些插件、也不需要 type-assert 任何东西。
 func startAgentRuntime(cfgReg *internalConfig.ConfigRegistry, pluginReg *plugin.Registry,
 	agent *agentCore.Agent, logDir string, ctx context.Context) func() {
-
 	// 日志管理：层级压缩 + 保留策略（常驻消费者，由内核循环推动）。
 	logManager := logpkg.NewManager(logDir, cfgReg)
 	go logManager.Start(ctx)
@@ -137,7 +128,6 @@ func startAgentRuntime(cfgReg *internalConfig.ConfigRegistry, pluginReg *plugin.
 }
 
 // startIPCServer 起 PING/ACK 心跳服务（含 kernel 状态快照），返回仅在启动成功后生效的 cleanup。
-//
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
 func startIPCServer(dataDir, bootMode string, agent *agentCore.Agent) (*ipc.Server, func()) {
@@ -176,7 +166,6 @@ func startIPCServer(dataDir, bootMode string, agent *agentCore.Agent) (*ipc.Serv
 }
 
 // startSupervisorRuntime 把真实存活源与重启通道接到 supervisor 上，返回重启请求通道。
-//
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
 func startSupervisorRuntime(sup *supervisor.Daemon, trk *tracker.Tracker, agent *agentCore.Agent) chan struct{} {
@@ -208,7 +197,6 @@ func startSupervisorRuntime(sup *supervisor.Daemon, trk *tracker.Tracker, agent 
 }
 
 // startHeartbeat 每 5s 触碰 <data>/heartbeat（guard 据此判定 worker 存活/卡死），返回停止函数。
-//
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
 func startHeartbeat(dataDir string, ctx context.Context) func() {
@@ -216,7 +204,6 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 	hbPath := filepath.Join(dataDir, "heartbeat")
 	writeHB := func() {
 		// ★ 若有待发的控制指令，**整文件重写**（保留 t= 行 + cmd= 行）。
-		//
 		// 为什么不能继续 append：guard 消费指令后会重写文件清除 cmd 行；若这里仍 append，历史 cmd 行会越积越多（每次读到的还是第一条）。
 		if content := nextHeartbeatWrite(hbPath, time.Now().Unix()); content != "" {
 			if err := os.WriteFile(hbPath, []byte(content), 0644); err == nil {
@@ -224,17 +211,14 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 			}
 		}
 		// ★ 心跳文件必须**滚动**，不能无限 append。
-		//
 		// heartbeat 的唯一职责是让 guard 看到 mtime 变新（见下面的注释）。
 		// 历史行**没有任何读者** —— 唯一读内容的是 consumeHeartbeatCmd，
 		// 而它只关心 cmd= 行。所以累加历史行纯属浪费：
 		//   · 每 5s 12 字节 ⇒ 约 70 天长到 14.6MB
 		//   · consumeHeartbeatCmd 要 ReadFile 整个文件 ⇒ 白白读 14.6MB
 		//   · 长期跑下去还会一直涨（磁盘与读取成本都随天数线性增长）
-		//
 		// 改成截断重写：只保留**当前**这一行。mtime 语义完全不变
 		// （文件仍在每次心跳被写），而体积恒定在十几字节。
-		//
 		// 用 O_TRUNC 而不是 O_APPEND：内容不再需要累积。
 		if f, err := os.OpenFile(hbPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644); err == nil {
 			fmt.Fprintf(f, "t=%d\n", time.Now().Unix())
@@ -242,7 +226,6 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 		}
 	}
 	// ★ 首次写入必须**同步**（返回前落盘），不能丢进 goroutine：
-	//
 	// heartbeat 文件在 worker 侧的唯一职责是「让 guard 看到 mtime 变新」。
 	// 停机 >heartbeatTimeout 后重启时，文件 mtime 停在上一代 worker（已过期）；
 	// 若首次写是异步的，它可能与重型初始化（多模态空间/知识库重建，冷启动
@@ -266,23 +249,19 @@ func startHeartbeat(dataDir string, ctx context.Context) func() {
 	}()
 
 	// ★★ 必须幂等。
-	//
 	// 调用点有**两处**：
 	//   · main.go:70  `defer stopHeartbeatEarly()`
 	//   · bootstrap.go waitForShutdown 里的 `stopHeartbeat()`
 	// 直接 `close(hbStop)` ⇒ 第二次关闭**必然 panic**：
-	//
 	//     panic: close of closed channel
 	//     goroutine 1 [running]:
 	//     main.startHeartbeat.func3()  bootstrap.go:259
 	//     main.main()                  main.go:293
-	//
 	// 而且它发生在**退出路径**上：进程已经做完清理工作，却在最后一步崩溃 ⇒ 退出码变成 2（panic），systemd/guard 会把它当成"异常退出"而不是"正常停止"，进而触发不必要的重启/告警。
 	return safeclose.SafeFunc(hbStop)
 }
 
 // waitForShutdown 阻塞至 SIGINT/SIGTERM 或 supervisor 请求重启，然后按原 main 的顺序清理，需要重建时以退出码交回 guard。
-//
 // 本函数体是 main() 里对应启动阶段的整块平移：语句、日志文本、错误语义不变，
 // 只把「*dataDir」变成参数、把 defer 变成由调用点注册的 cleanup。
 func waitForShutdown(ctx context.Context, dataDir string, restartCh chan struct{}, stopHeartbeat func(),
@@ -311,9 +290,7 @@ func waitForShutdown(ctx context.Context, dataDir string, restartCh chan struct{
 	sup.Shutdown()
 
 	// ★★ 必须显式跑一次模块关闭，**不能只靠 defer**。
-	//
 	// 而路径 B 是**每次热更新都走**的。
-	//
 	// ⇒ 显式调用（CloseAll 幂等：第二次执行时 Closers 已空，无副作用）。
 	stopKernelModules()
 	log.Printf("[homed] stopped")
@@ -336,10 +313,8 @@ func resolveBaseAPIKey(cfg *types.Config) string {
 }
 
 // resolveWebUIOverride 解析 webui 监听地址的覆盖值，空串表示不覆盖。
-//
 // 优先级：CLI --webui > 核心配置 webui.listen_addr（仅当它被改成非内置默认值）。
 // 两者都不给时由 webui 插件自己的 settings["addr"] 决定。
-//
 // 为什么不写成“内核在插件加载前 Set 插件 settings['addr']”：那时
 // config_webui 表还没建（表只在插件注册 def 时创建），PluginSettings.Set 的
 // INSERT 会失败而错误被忽略，随后插件 Start 里 RegisterDef 才建表并写入默认
@@ -390,7 +365,6 @@ func parseFlags() options {
 }
 
 // compactConfigDB 在空闲页够多时压缩配置库；失败只告警（不影响启动）。
-//
 // 触发条件（见 internal/config.MaybeCompact）：空闲页 >= 1MB 且占页数 >= 25%。
 // 放在插件加载之后调用——迁移/清理大值发生在插件 Start 里，之前调用没有意义。
 func compactConfigDB(cfgReg *internalConfig.ConfigRegistry) {
@@ -414,7 +388,6 @@ func compactConfigDB(cfgReg *internalConfig.ConfigRegistry) {
 }
 
 // sectionLLMAvailable 从状态面已注册的 "llm" 段读"模型源可用"。
-//
 // ★ 消费方按 key 取、自己解码：KernelStatus 不再有 LLM 字段（那是类型专属面的残留）。
 func sectionLLMAvailable(ks *agentCore.KernelStatus) bool {
 	if ks == nil || ks.Sections == nil {

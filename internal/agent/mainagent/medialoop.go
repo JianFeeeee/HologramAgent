@@ -13,12 +13,10 @@ import (
 )
 
 // 媒体与记忆块的生命周期辅助。
-//
 // 因此那三个函数被整体删除，只保留向量迁移（它仍需要，因为换模型/换维度
 // 会让历史块的向量落在另一个空间里）。
 
 // reembedStaleMedia 在启动时批量把历史媒体块的向量迁移到当前向量空间。
-//
 // 触发场景（任一变化都会导致旧向量无法参与查询）：
 //   - 切换模型（模型 A→模型 B，fp 变了）
 //   - 切换向量维度（ONNX→HTTP dim 512→1024）
@@ -118,7 +116,6 @@ func (m *Module) ReembedStaleMedia() {
 }
 
 // reembedOneBlock 为一个图像块重算向量并写回。负载就在块里，无需外部取字节。
-//
 // 模态不在本空间覆盖范围时返回 ErrModalityUnsupported，调用方据此区分
 // 「永久无向量」与「本次失败重试」。
 func (m *Module) reembedOneBlock(b model.MemoryBlock, fp string) error {

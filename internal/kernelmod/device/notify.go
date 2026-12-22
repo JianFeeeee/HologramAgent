@@ -1,22 +1,16 @@
 package device
 
 // notify.go —— **变更通知**：底层事实变化 → 按 agentID 分组通知基座。
-//
 // # 两层事件，各司其职
-//
 //	plghost 发了 EventPluginsChanged（插件加载/卸载/崩溃/授权变更）
 //	       ↓ device 订阅它
 //	device 算出"哪些实例的表受波及"，**按 agentID 分组**各发一条
 //	       ↓ EventDevicesChanged{agent_id: X}
 //	基座只处理 agent_id == 自己 ⇒ 重建那个实例的面
-//
 // # 为什么必须按 agentID 分组（而不是一条全局广播）
-//
 // 若只发一条空 agentID 的广播，N 个实例会各自重算一次"全量影响面"——
 // 成本 O(N²)，而且每个实例都无法在事件里得到"这件事跟我有关吗"的答案。
-//
 // # 为什么 device 能做这个换算
-//
 // 它持有虚拟插件管理器（`VirtualPlugins(agentID)`），能回答"这个实例的表里
 // 含不含插件 P"。而 plghost **不认识 agent 类型**，做不了这个换算 ——
 // 这正是把换算放在 device 的原因，也是"device 内化复杂逻辑"的一例。
@@ -29,7 +23,6 @@ import (
 )
 
 // subscribers 是已登记的实例（agentID → 是否需要重建）。
-//
 // ★ 为什么 device 要维护它：通知必须**定向**到"需要重算的实例"，
 // 而"这台内核有哪些实例"只有记录表知道（device 不持有实例对象）。
 // 登记发生在 `VirtualDevice` 构造时（每个实例建面时登记一次），
@@ -39,7 +32,6 @@ type subs struct {
 }
 
 // SubscribePluginsChanged 让 device 开始监听底层插件面变化（装配期一次）。
-//
 // 返回 unsubscribe。装配方（device 模块 Init）负责调它，并在 CloseAll 时退订。
 func (d *Device) SubscribePluginsChanged(bus kernelapi.EventBus) func() {
 	if d == nil || bus == nil {
@@ -60,7 +52,6 @@ func (d *Device) onPluginsChanged(evt *events.Event) {
 	reason := "plugins"
 	plugin := ""
 	// payload.agent_id 若已指名（例如 SetGrant 已经知道是谁），**只通知那一个**。
-	//
 	// ★ 这是"受波及面"的另一端：授权变更影响谁，plghost 是知道的（它自己改的
 	//   那条 grant）；插件加载/卸载影响谁，只有 device 能算（要逐个查表）。
 	target := ""
@@ -77,7 +68,6 @@ func (d *Device) onPluginsChanged(evt *events.Event) {
 	}
 
 	// 受波及实例：有 grant 指名 ⇒ 就它；否则逐个查"表里含不含这个插件"。
-	//
 	// ★ 插件名为空（授权变更以外的全局事件）⇒ 通知**全部已登记实例**：
 	//   那种变化（例如插件列表整体重载）没有可判定的"谁都受影响"，
 	//   逐个算表也不比全量便宜。
@@ -203,7 +193,6 @@ func (d *Device) SetEventBus(bus kernelapi.EventBus) {
 }
 
 // publishChannelsChanged 通知"通道归属变了，需要重建面"（先落盘后调本函数）。
-//
 // ★ 通道变化影响谁：所有实例 —— 判定标准是"这条通道可能划给任何实例"。
 //
 //	与插件变化不同，这里没有"表里含不含 P"可算，所以全量定向通知
