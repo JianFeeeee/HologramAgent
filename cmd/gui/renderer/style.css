@@ -3424,10 +3424,23 @@ body:not(:focus-within) .rail .rail-btn::after {
  * margin-top:auto 让它在导航项不满时把底部元素推到最下 ——
  * 但只在**空间富余**时生效，窗口矮时自然跟随（不会挤掉内容）。
  */
-.rail-sep-bottom {
-  /* 现在真的生效了（容器已去掉 overflow）。
-     它把“导航区”与“全局开关”分成两个层级。 */
+/* 次区（设备/人设/反代）贴底排布、从下往上堆。
+ *
+ * margin-top:auto 把这条分隔线与它下面的三个图标一起推到下方，
+ * 于是空档出现在**主区与次区之间**（自然的视觉留白），而不是
+ * 次区与底栏之间（那会像底下空了一大块）。
+ */
+.rail-sep-extra {
   margin-top: auto;
+}
+.rail-sep-bottom {
+  /* ★ 不能再用 margin-top:auto：
+   *
+   *   两个 auto margin 会**平分**剩余空间 —— 于是三个次区图标
+   *   漂在栏子中间、下面又空一大段。
+   *   空间全部给 .rail-sep-extra（它的 margin-top:auto），
+   *   余下的次区图标与底栏就贴在一起，从下往上堆。 */
+  margin-top: 12px;
   margin-bottom: 2px;
   width: 26px;
   background: color-mix(in srgb, var(--text-muted) 34%, transparent);
