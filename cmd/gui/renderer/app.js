@@ -239,10 +239,6 @@ function applyI18n() {
 })();
 
 // ===== Theme =====
-var ICON_SUN_GUI =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg>';
-var ICON_MOON_GUI =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
 function setTheme(name) {
   document.documentElement.setAttribute("data-theme", name);
@@ -250,13 +246,11 @@ function setTheme(name) {
   // 侧栏的主题按钮已移除（对齐 WebUI），主题入口只在设置页外观段。
 }
 
-function toggleTheme() {
-  var cur = document.documentElement.getAttribute("data-theme");
-  setTheme(cur === "light" ? "dark" : "light");
-}
 
 // ===== Appearance: 主题色 / 背景图 =====
 var PALETTES_GUI = {
+  // mono 放第一位：它是现在的默认配色（黑白灰），对齐 WebUI 76e6309f。
+  mono: "#c2c7d0",
   sakura: "#ff7fac",
   cyan: "#2dd4bf",
   violet: "#a78bfa",
@@ -322,8 +316,10 @@ function applyBgBlur(n) {
 (() => {
   var saved = localStorage.getItem("ha-theme");
   setTheme(saved || "light");
-  var savedColor = localStorage.getItem("ha-color");
-  if (savedColor) setColor(savedColor);
+  // ★ 默认配色 = 黑白：必须**主动** setColor 一次。
+  //   只设 data-theme 时 base 主题仍是樱粉（:root 的 --accent 就是粉色），
+  //   不写 data-color 就会默认花。用户选过别的颜色时以 localStorage 为准。
+  setColor(localStorage.getItem("ha-color") || "mono");
   var finalSrc = localStorage.getItem("ha-bg-final");
   var img = localStorage.getItem("ha-bg-img");
   var blur = localStorage.getItem("ha-bg-blur");
@@ -5879,7 +5875,7 @@ function renderSettingsTabs() {
 // 不重写一套（否则侧栏弹层与设置页会各自维护状态、互相覆盖）。
 function appearanceHtml() {
   var theme = document.documentElement.getAttribute("data-theme") || "dark";
-  var color = localStorage.getItem("ha-color") || "sakura";
+  var color = localStorage.getItem("ha-color") || "mono";
   var img = localStorage.getItem("ha-bg-img") || "";
   var blur = localStorage.getItem("ha-bg-blur") || "0";
 
