@@ -26,7 +26,7 @@ func TestProxyAuthDefaultsToHologramAgent(t *testing.T) {
 	}
 }
 
-// 存量 plugin.json 里写的是旧值 "homeagent"（本机实测 huawei_smarthome）。
+// 存量 plugin.json 里写的是旧值 "homeagent"（如 huawei_smarthome）。
 func TestProxyAuthLegacyValueStillAccepted(t *testing.T) {
 	if !sdk.ValidProxyAuth(sdk.ProxyAuthAgentLegacy) {
 		t.Fatalf("旧值 %q 必须仍被接受", sdk.ProxyAuthAgentLegacy)
