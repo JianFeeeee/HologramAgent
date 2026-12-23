@@ -2899,16 +2899,92 @@ async function starmapRefreshFull() {
   }
 }
 
+// smAdaptGraph 把 /memory/graph 的**块视图**归一化成星图的节点/边。
+//
+// ★ 为什么要它（对齐 WebUI 2026-10-08 的同一处修复）：
+//
+// 服务端 /memory/graph 现在返回的是
+//   { entities, relations, memory_blocks, memory_block_edges }
+// 而不再是旧格式的 { nodes, edges }。旧字段 nodes 读的是 entities 表，
+// 自 2026-10-04 停双写后不再增长；真实记忆全在 memory_blocks 里。
+//
+// 旧代码判空看 resp.data.nodes ⇒ 永远为空 ⇒ 星图显示「暂无记忆数据」。
+function smAdaptGraph(d) {
+  var blocks = d.memory_blocks || [];
+  var bEdges = d.memory_block_edges || [];
+  if (!blocks.length) {
+    // 后端仍是旧格式（或块表空）：照旧渲染，不报错。
+    return { nodes: d.nodes || [], edges: d.edges || [] };
+  }
+  // 1) 节点：块 → 星图节点
+  var nodes = blocks.map(function (b) {
+    var text = String(b.text || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    // 媒体块没有正文（只有 digest/描述）—— 用模态拼一个可读名，
+    // 否则它们全叫「」在图上无法区分。
+    var name = text;
+    if (!name) {
+      var mod = b.modality || "block";
+      name =
+        mod === "image"
+          ? __("图像", "image")
+          : mod === "audio"
+            ? __("音频", "audio")
+            : __("记录", "record");
+      if (b.tool) name += " · " + b.tool;
+    }
+    return {
+      id: b.id,
+      name: name,
+      // type 用于配色/图例：媒体块按 modality 归类，文本块按语义类型，
+      // 都没给就用 source。比全填 "Concept" 更能看出图里长什么。
+      type: b.semantic_type || b.modality || b.source || "block",
+      mention_count: 0, // 稍后按度数回填
+      source: b.source || "",
+      modality: b.modality || "",
+      scene: b.scene || "",
+      created_at: b.created_at,
+      updated_at: b.updated_at,
+      _block: true,
+    };
+  });
+  // 2) 边：只保留两端都在节点集里的边（端点缺失的边画不出来）。
+  var byID = {};
+  nodes.forEach(function (n) {
+    byID[n.id] = n;
+  });
+  var edges = [];
+  for (var i = 0; i < bEdges.length; i++) {
+    var e = bEdges[i];
+    if (!byID[e.source_id] || !byID[e.target_id]) continue;
+    // 只画活跃边：deleted/merged 的边留着会让已失效的关系看着还在。
+    if (e.status && e.status !== "active" && e.status !== "") continue;
+    edges.push({
+      source_id: e.source_id,
+      target_id: e.target_id,
+      relation_type: e.type || "",
+    });
+  }
+  // 3) mention_count 回填为**度数**。
+  //
+  // 块体系里没有 mention_count 这一列（那是旧实体表的概念），而星图的
+  // 节点大小/布局/标签优先级都靠它。度数是最好的替代：被引用越多的块
+  // 越大 —— 与「越常被提起的实体越大」是同一个直觉。
+  edges.forEach(function (e) {
+    byID[e.source_id].mention_count++;
+    byID[e.target_id].mention_count++;
+  });
+  return { nodes: nodes, edges: edges };
+}
+
 async function loadChatStarmapData() {
   try {
     var resp = await api("/memory/graph");
-    if (
-      !resp ||
-      !resp.success ||
-      !resp.data ||
-      !resp.data.nodes ||
-      resp.data.nodes.length === 0
-    ) {
+    // 空图判据取 memory_blocks（不是旧字段 nodes）。
+    var blocks = (resp && resp.data && resp.data.memory_blocks) || [];
+    var oldNodes = (resp && resp.data && resp.data.nodes) || [];
+    if (!resp || !resp.success || !resp.data || (blocks.length === 0 && oldNodes.length === 0)) {
       document.getElementById("sm-container-chat").innerHTML =
         '<p class="muted";padding:20px;text-align:center">' +
         __("暂无记忆数据", "No memory data") +
@@ -2917,9 +2993,9 @@ async function loadChatStarmapData() {
       state.starmapLoading = false;
       return;
     }
-    var d = resp.data;
-    starmapNodes = d.nodes || [];
-    starmapEdges = d.edges || [];
+    var norm = smAdaptGraph(resp.data);
+    starmapNodes = norm.nodes;
+    starmapEdges = norm.edges;
     state.starmapInit = true;
     state.starmapLoading = false;
     initChatStarmap();
@@ -3716,6 +3792,9 @@ function buildChatStarmapGraph() {
     var sprite = new THREE.Sprite(spMat);
     sprite.scale.set(8, 2, 1);
     sprite.position.y = rad + 2;
+    // ★ 记下引用：标签由 starmapUpdateLabels 按屏幕碰撞统一显隐。
+    //   原来 800 个节点 = 800 个精灵全显示 ⇒ 糊成一片看不清。见该函数。
+    mesh.userData.labelSprite = sprite;
     mesh.add(sprite);
     starmapScene.add(mesh);
     starmapNodeMeshes.push(mesh);
@@ -5476,6 +5555,110 @@ function starmapPanelActive() {
   var panel = document.getElementById("chat-panel-starmap");
   return panel && panel.classList.contains("active");
 }
+// ===== 星图标签预算（避让）=====
+//
+// ## 为什么需要
+//
+// GUI 给每个节点都建了一个文字 sprite（three.js 的 3D 标签）。节点少时没问题；
+// 图里现在有 800+ 记忆块（WebUI 是同一份数据），全显示就是一片糊 —— 看不清
+// 哪个标签属于哪个节点。
+//
+// ## 做法
+//
+// 按「重要度（mention_count 降序）」依次尝试摆放；每个标签在屏幕上算一个
+// 矩形，与已摆好的矩形重叠就隐藏，不重叠才显示。悬停/选中的节点永远优先。
+//
+// 开销：800 个节点做一次投影 + 矩形相交，4Hz 刷新（250ms）足够，
+// 12fps 的渲染循环里几乎看不到成本。
+var _starmapLabelLastAt = 0;
+
+function starmapUpdateLabels() {
+  if (!starmapCam || !starmapRen || !starmapNodeMeshes.length) return;
+  var now = Date.now();
+  if (now - _starmapLabelLastAt < 250) return;
+  _starmapLabelLastAt = now;
+
+  var cw = starmapRen.domElement.clientWidth || 1;
+  var ch = starmapRen.domElement.clientHeight || 1;
+
+  // 收集候选
+  var cands = [];
+  for (var i = 0; i < starmapNodeMeshes.length; i++) {
+    var m = starmapNodeMeshes[i];
+    var sp = m.userData.labelSprite;
+    if (!sp) continue;
+    cands.push(m);
+  }
+  // 排序：悬停/选中优先，其次 mention_count 降序
+  cands.sort(function (a, b) {
+    var ah = a === starmapHovered || a === starmapSelected ? 1 : 0;
+    var bh = b === starmapHovered || b === starmapSelected ? 1 : 0;
+    if (ah !== bh) return bh - ah;
+    var am = (a.userData.nodeData || {}).mention_count || 0;
+    var bm = (b.userData.nodeData || {}).mention_count || 0;
+    return bm - am;
+  });
+
+  var v = new THREE.Vector3();
+  // 已占用的屏幕矩形（保留 4px 边距）
+  var placed = [];
+  var MAX_LABELS = 42; // 上限：再多也读不过来
+  var placedCount = 0;
+
+  for (var j = 0; j < cands.length; j++) {
+    var mesh = cands[j];
+    var sprite = mesh.userData.labelSprite;
+    // 投影节点（世界坐标）
+    v.copy(mesh.position);
+    v.project(starmapCam);
+    // 相机背后 / 超出视锥 ⇒ 隐藏
+    if (v.z > 1 || v.z < -1) {
+      sprite.visible = false;
+      continue;
+    }
+    var sx = (v.x * 0.5 + 0.5) * cw;
+    var sy = (-v.y * 0.5 + 0.5) * ch;
+    // 估算标签宽度：按字数，最小 34px
+    var txt = (mesh.userData.nodeData || {}).name || "";
+    var wpx = Math.max(34, Math.min(150, txt.length * 7 + 8));
+    var hpx = 16;
+    var rect = {
+      x1: sx - wpx / 2,
+      x2: sx + wpx / 2,
+      y1: sy - hpx / 2 - 10,
+      y2: sy + hpx / 2 - 10,
+    };
+    // 必显：悬停/选中
+    var mustShow = mesh === starmapHovered || mesh === starmapSelected;
+    var overlap = false;
+    for (var k = 0; k < placed.length; k++) {
+      var r = placed[k];
+      if (
+        rect.x1 < r.x2 + 4 &&
+        rect.x2 > r.x1 - 4 &&
+        rect.y1 < r.y2 + 4 &&
+        rect.y2 > r.y1 - 4
+      ) {
+        overlap = true;
+        break;
+      }
+    }
+    if (overlap && !mustShow) {
+      sprite.visible = false;
+      continue;
+    }
+    if (!mustShow && placedCount >= MAX_LABELS) {
+      sprite.visible = false;
+      continue;
+    }
+    sprite.visible = true;
+    if (!mustShow) {
+      placed.push(rect);
+      placedCount++;
+    }
+  }
+}
+
 function starmapAnimate() {
   if (!starmapPanelActive()) {
     starmapRaf = null;
@@ -5487,6 +5670,8 @@ function starmapAnimate() {
   if (now - starmapLastFrame < 83) return;
   starmapLastFrame = now;
   if (starmapCtrl) starmapCtrl.update();
+  // 标签避让（内部 250ms 节流）
+  starmapUpdateLabels();
   // 星空按**真实流逝时间**旋转（而非每帧固定 0.0001）。
   //
   // ★ 为何改成时间驱动：以前每帧加固定角度，所以为了“让星空动”就必须
