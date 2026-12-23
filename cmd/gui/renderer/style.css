@@ -2988,6 +2988,12 @@ td .switch {
   margin: 0;
   padding: 10px;
   overflow: auto;
+  /* ★ 覆盖全局 pre 的 max-height: 400px。
+   *
+   * 那个上限是给正文里的代码块用的（不该把文章撑得太长），
+   * 但运维页的日志/堆栈面板本来就是“多少算多少”的容器 ——
+   * 被压在 400px 后，面板框体有 661px，下面多出一大块空白。 */
+  max-height: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11.5px;
   line-height: 1.5;
