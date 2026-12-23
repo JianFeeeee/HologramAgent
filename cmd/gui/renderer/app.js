@@ -4592,29 +4592,54 @@ function renderPlugins() {
     });
     html += "</div></div>";
   }
+  // ★ 系统操作：一张卡、两行「说明 + 按钮」，健康检查结果直接落在同一张卡下方。
+  //
+  // 原来拆成两张卡：上面「系统操作」两个按钮，下面「健康检查」写着
+  // "点击上方按钮运行" —— 用户得把两处对应起来才明白；而且那句提示还带
+  // 一个语法写错的 style（`<p class="muted";font-size:13px>`，分号跑到属性外）。
+  // 重载插件那句按钮还写了两遍 class 属性（后者无效）。
   html +=
     '<div class="card"><h2>' +
     __("系统操作", "System Operations") +
     "</h2>" +
-    '<button class="btn btn-primary" onclick="reloadPlugins()" class="mr-8">' +
+    '<div class="sysop-list">' +
+    '<div class="sysop-row">' +
+    '<div class="sysop-info">' +
+    '<div class="sysop-title">' +
     __("重载插件", "Reload Plugins") +
+    "</div>" +
+    '<div class="sysop-desc">' +
+    __(
+      "重新加载插件定义与工具。安装 / 卸载插件后需要点一次。",
+      "Reload plugin definitions and tools. Needed after installing or removing a plugin.",
+    ) +
+    "</div></div>" +
+    '<button class="btn" onclick="reloadPlugins()">' +
+    __("重载", "Reload") +
     "</button>" +
-    '<button class="btn btn-ghost" onclick="runHealthcheck()" class="mr-8">' +
+    "</div>" +
+    '<div class="sysop-row">' +
+    '<div class="sysop-info">' +
+    '<div class="sysop-title">' +
     __("健康检查", "Health Check") +
-    "</button></div>";
-  html +=
-    '<div class="card"><h2>' +
-    __("健康检查", "Health Check") +
-    '</h2><div id="health-panel">';
-  if (state.healthResult) {
-    html += renderHealthResult(state.healthResult);
-  } else {
-    html +=
-      '<p class="muted";font-size:13px">' +
-      __("点击上方按钮运行", "Click the button above to run") +
-      "</p>";
-  }
-  html += "</div></div>";
+    "</div>" +
+    '<div class="sysop-desc">' +
+    __(
+      "通过 Agent 运行 healthcheck 工具，逐项体检内核状态。",
+      "Runs the healthcheck tool through the agent to inspect kernel state item by item.",
+    ) +
+    "</div></div>" +
+    '<button class="btn" onclick="runHealthcheck()" id="health-run-btn">' +
+    __("运行", "Run") +
+    "</button>" +
+    "</div>" +
+    "</div>" +
+    '<div id="health-panel" class="health-panel">' +
+    (state.healthResult
+      ? renderHealthResult(state.healthResult)
+      : '<p class="muted small">' + __("尚未运行", "Not run yet") + "</p>") +
+    "</div>" +
+    "</div>";
   document.getElementById("view-plugins").innerHTML = html;
 }
 
@@ -4882,29 +4907,27 @@ async function reloadPlugins() {
 
 async function runHealthcheck() {
   var panel = document.getElementById("health-panel");
+  var btn = document.getElementById("health-run-btn");
   if (!panel) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = __("运行中…", "Running…");
+  }
   panel.innerHTML =
-    '<div class="loading" style="margin:12px auto"></div><p style="text-align:center;color:var(--text-muted)">' +
-    __("运行中...", "Running...") +
-    "</p>";
+    '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
   try {
     var r = await api("/kernel");
-    var tools = r?.tools || [];
-    var healthTool = tools.find((t) => t.name === "healthcheck");
+    var tools = (r && r.tools) || [];
+    var healthTool = tools.find(function (t) {
+      return t.name === "healthcheck";
+    });
     if (!healthTool) {
       panel.innerHTML =
-        '<p style="color:var(--text-secondary)">' +
+        '<p class="muted small">' +
         __("healthcheck 工具未注册", "healthcheck tool not registered") +
         "</p>";
       return;
     }
-    panel.innerHTML =
-      '<p style="color:var(--text-secondary)">' +
-      __(
-        "通过 Agent 对话触发 healthcheck...",
-        "Triggering healthcheck via Agent...",
-      ) +
-      "</p>";
     var chatR = await api("/chat", {
       method: "POST",
       body: JSON.stringify({
@@ -4914,15 +4937,40 @@ async function runHealthcheck() {
         ),
       }),
     });
-    panel.innerHTML =
-      "<pre>" + escHtml(JSON.stringify(chatR, null, 2)) + "</pre>";
+    // ★ 不再把 /chat 的整段 JSON 丢进 <pre>（那对使用者毫无信息价值）。
+    //   优先按结构化 checks 渲染（healthcheck 工具会返回 {checks:[{name,pass,...}]}）；
+    //   不是 JSON 就按 Markdown 渲染文本回复。
+    var text =
+      (chatR && (chatR.response || chatR.content)) ||
+      (typeof chatR === "string" ? chatR : "");
+    var parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {}
+    if (parsed && parsed.checks) {
+      state.healthResult = parsed;
+      panel.innerHTML = renderHealthResult(parsed);
+    } else if (text) {
+      state.healthResult = null;
+      panel.innerHTML = '<div class="health-text">' + renderMd(text) + "</div>";
+    } else {
+      panel.innerHTML =
+        '<p class="muted small">' +
+        __("健康检查未返回内容", "Health check returned no content") +
+        "</p>";
+    }
   } catch (e) {
     panel.innerHTML =
-      '<p style="color:#fca5a5">' +
+      '<p class="danger">' +
       __("错误: ", "Error: ") +
       escHtml(e.message) +
       "</p>";
     toast(__("健康检查失败: ", "Health check failed: ") + e.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = __("运行", "Run");
+    }
   }
 }
 
@@ -4937,7 +4985,7 @@ function renderHealthResult(r) {
   var passed = checks.filter((c) => c.pass).length;
   var failed = checks.filter((c) => !c.pass).length;
   var html =
-    '<div style="margin-bottom:12px;display:flex;gap:16px;align-items:center">' +
+    '<div class="health-sum">' +
     '<span class="badge badge-green">' +
     __("通过: ", "Pass: ") +
     passed +

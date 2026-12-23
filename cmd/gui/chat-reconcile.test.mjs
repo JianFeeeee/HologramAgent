@@ -224,5 +224,69 @@ const check = (name, ok, detail) => {
   check("空批次：列表不变", local.length === 1);
 }
 
+// ── ⑨ SSE 落下的无 seq 消息不能被服务端同一条追加成重复 ──
+//
+// 实测到的重复消息（2026-12-23）：本地 SSE 落下的 assistant(seq=null) 与
+// 随后轮询拿到的服务端同一条(seq=12395)并存，界面出现两个一模一样的气泡。
+// 原判据只看「最后一条」，而轮询时最后一条不一定是它（流式中间态内容还短）。
+{
+  const local = [
+    { role: "user", seq: 12394, content: "你在干嘛" },
+    { role: "assistant", content: "没干嘛，正发呆呢。", _streaming: true },
+  ];
+  const server = [
+    {
+      role: "assistant",
+      seq: 12395,
+      content: "没干嘛，正发呆呢。\n\n对了，你装的那个 channels 插件包……",
+    },
+  ];
+  R.reconcile(local, server);
+  check(
+    "流式本地 + 服务端完整版：不产生重复气泡",
+    local.length === 2,
+    `本地有 ${local.length} 条（期望 2）`,
+  );
+  check(
+    "流式本地：采用服务端完整正文",
+    (local[1].content || "").includes("channels"),
+    local[1].content,
+  );
+  check("流式本地：拿到服务端 seq", local[1].seq === 12395);
+}
+
+// ── ⑩ 完全相同（已是最终内容）也不重复 ──
+{
+  const local = [
+    { role: "user", seq: 1, content: "hi" },
+    { role: "assistant", content: "你好", _final: true },
+  ];
+  const server = [{ role: "assistant", seq: 2, content: "你好" }];
+  R.reconcile(local, server);
+  check(
+    "无 seq 的本地 assistant + 服务端同文：合并为一条",
+    local.length === 2,
+    `本地有 ${local.length} 条`,
+  );
+}
+
+// ── ⑪ 已同步区里两条同文消息不能被误合并 ──
+{
+  const local = [
+    { role: "user", seq: 1, content: "在" },
+    { role: "assistant", seq: 2, content: "在。" },
+    { role: "assistant", seq: 3, content: "在。" },
+  ];
+  const server = [
+    { role: "assistant", seq: 4, content: "在。" },
+  ];
+  R.reconcile(local, server);
+  check(
+    "已同步区的同文消息不参与匹配：新消息照常追加",
+    local.length === 4 && local[3].seq === 4,
+    `长度 ${local.length}`,
+  );
+}
+
 console.log(failures === 0 ? "\n全部通过" : `\n${failures} 项未通过`);
 process.exit(failures === 0 ? 0 : 1);

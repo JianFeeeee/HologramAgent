@@ -3524,3 +3524,63 @@ body:not(:focus-within) .rail .rail-btn::after {
   margin: 0;
   accent-color: var(--accent);
 }
+
+/* ===== 系统操作（插件页底部）：说明 + 按钮 两行 =====
+ *
+ * 原来拆成两张卡：「系统操作」放两个按钮、「健康检查」写"点击上方按钮运行"，
+ * 用户得把两处对应起来；按钮上还写了两遍 class 属性（后者无效）。
+ * 现在一张卡：每行「标题 + 说明」左、按钮右，健康检查结果落在同一张卡下方。
+ */
+.sysop-list {
+  display: flex;
+  flex-direction: column;
+}
+.sysop-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--glass-border) 55%, transparent);
+}
+.sysop-row:last-child {
+  border-bottom: 0;
+}
+.sysop-info {
+  flex: 1;
+  min-width: 0;
+}
+.sysop-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.sysop-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.sysop-row .btn {
+  flex-shrink: 0;
+}
+.health-panel {
+  border-top: 1px solid color-mix(in srgb, var(--glass-border) 55%, transparent);
+  padding-top: 12px;
+  margin-top: 4px;
+}
+.health-panel:empty {
+  display: none;
+}
+.health-sum {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+/* 健康检查的文本结果（当工具没返回结构化 checks 时） */
+.health-text {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}

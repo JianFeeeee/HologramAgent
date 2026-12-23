@@ -98,6 +98,28 @@
     return merged;
   }
 
+  // findUnsyncedMatch 在「未同步尾部」（连续没有 seq 的本地消息）里找
+  // 与服务端这条 sm 对应的那条，返回下标（找不到 -1）。
+  //
+  // 只在还没拿到 seq 的尾部里找 —— 一旦遇到有 seq 的消息就停，
+  // 这样不会把两条**真实相邻的同文消息**（比如连答两次「在。」）误合并：
+  // 已同步区里的消息都带 seq，不参与匹配。
+  function findUnsyncedMatch(local, sm) {
+    var role = sm.role || "";
+    var scontent = sm.content || "";
+    for (var i = local.length - 1; i >= 0; i--) {
+      var m = local[i];
+      if (!m) continue;
+      if (m.seq != null && m.seq !== "") break; // 到达已同步区
+      if ((m.role || "") !== role) continue;
+      var c = m.content || "";
+      // 完全相同，或本地是服务端的前缀（流式中途被轮询撞上）
+      if (c === scontent) return i;
+      if (c && scontent && scontent.indexOf(c) === 0) return i;
+    }
+    return -1;
+  }
+
   // reconcile 把一批服务端消息并进本地列表（**原地修改** local）。
   //
   // @param {Array} local           本地消息列表（会被原地修改）
@@ -149,19 +171,22 @@
         return;
       }
 
-      // 末尾是**没有 seq 的乐观消息**（自己刚发的那条）且 role+content 一致
-      // ⇒ 用它替换掉服务端版本，避免同一条消息出现两次。
-      if (local.length) {
-        var last = local[local.length - 1];
-        if (
-          !last.seq &&
-          (last.role || "") === (sm.role || "") &&
-          (last.content || "") === (sm.content || "")
-        ) {
-          local[local.length - 1] = carry(last, sm);
-          changed = true;
-          return;
-        }
+      // 找「未同步尾部」（没有 seq 的本地消息）里和服务端这条对得上的那一条。
+      //
+      // ★ 为什么不能只看最后一条（原实现）：
+      //
+      //   实测到的重复消息：本地 SSE 落下的 assistant（seq=null，当时内容
+      //   还在流式、较短），3s 轮询拿到服务端已落库的同一条（seq=12395，
+      //   内容完整）—— 两者内容不等 ⇒ 原判据不认 ⇒ 服务端那条被**追加**成
+      //   新消息。随后 SSE final 又把本地那条改成完整内容 ⇒ 两条一模一样。
+      //
+      //   所以要在整个未同步尾部里找（不只最后一条），并且允许
+      //   「本地是服务端的前缀」（流式中间态）。
+      var li = findUnsyncedMatch(local, sm);
+      if (li >= 0) {
+        local[li] = carry(local[li], sm);
+        changed = true;
+        return;
       }
 
       local.push(sm);
