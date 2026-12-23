@@ -27,8 +27,6 @@ func TestProxyAuthDefaultsToHologramAgent(t *testing.T) {
 }
 
 // 存量 plugin.json 里写的是旧值 "homeagent"（本机实测 huawei_smarthome）。
-// 改名后必须**继续接受并归一化**它 —— 否则那些插件在加载时被判为非法声明，
-// 反代直接不生效，症状是"插件好好的但页面打不开"，且没有任何报错指向改名。
 func TestProxyAuthLegacyValueStillAccepted(t *testing.T) {
 	if !sdk.ValidProxyAuth(sdk.ProxyAuthAgentLegacy) {
 		t.Fatalf("旧值 %q 必须仍被接受", sdk.ProxyAuthAgentLegacy)
@@ -136,15 +134,7 @@ func TestValidateProxyDef(t *testing.T) {
 
 // ---- 单一入口原则 ----
 
-// ★ 2026-11-04 删除 TestSingleEntryPrincipleDocumented。
-//
-// 它读 proxy.go 的源码、断言三句中文注释仍在（"单一入口原则"/"相对路径"/
-// "根绝对路径"）。这是**判据的判据**：它不能证明任何行为，只能证明
-// 注释没被删。而注释本身不是契约 —— 把它当契约的结果是：
-//
-//   · 改写措辞（语义不变）⇒ 判据假红
-//   · 注释留着但代码违反 ⇒ 判据照样绿
-//
+// 它读 proxy.go 的源码、断言三句中文注释仍在（"单一入口原则"/"相对路径"/"根绝对路径"）。
 // 真正的约束是 `ValidateProxyDef` 对 strip_path 组合的校验（见下一条），
 // 以及文档里对插件作者的要求 —— 后者属于文档职责，不该由测试守。
 
