@@ -369,7 +369,6 @@
   box-sizing: border-box;
   font-family: var(--font-sans);
 }
-.selectable,
 .msg .text,
 .msg .tc-args,
 .msg .tc-result,
@@ -405,25 +404,18 @@ body {
   z-index: 1;
 }
 
-/* ===== 沉浸式标题栏 ===== */
-/* 系统拖拽区：**透明无边框**。
+/* ===== 窗口按钮层（titlebar）=====
  *
- * 原本它是一条有底色、有底边框的 36px 带子，但里面只有最右边三个窗口按钮 ——
- * 于是左侧图标栏的顶端被这条带子切成两段，顶栏也浮在它下面，整体看着
- * 像"顶部被单独切出来一块"。
+ * 这一层只承载右上角三个窗口按钮（最小化 / 最大化 / 关闭），**不负责拖拽**。
+ * 拖拽由 [data-drag] 区域（顶栏与侧栏 logo）经渲染进程上报
+ * window.homeagent.win.dragStart() 交给主进程实现（见 main.js 的注释）。
  *
- * 现在：不画任何背景/边框，只负责拖拽与承载右侧按钮；
- * 页面内容从它下面开始（由 #app 的 padding-top 一次性让位），
- * 图标栏与顶栏因此共享同一个顶部基线。
- */
-/* 窗口按钮层。
+ * 为什么不用 -webkit-app-region：实测它在本机会吞掉同区域按钮的真实鼠标
+ * 命中（子元素显式 no-drag + pointer-events:auto 也无效）。放弃它之后，
+ * 按钮回到普通事件流，不再需要 pointer-events 之类的把戏。
  *
- * ★ 完全不用 -webkit-app-region。实测它在本机会吞掉按钮的真实鼠标命中
- *   （子元素显式 no-drag + pointer-events:auto 也无效）。拖拽改由渲染进程上报
- *   window.homeagent.win.dragStart() 实现（见 main.js 的注释）。
- *
- *   因此这一层只是普通的 fixed 容器，按钮回到普通事件流。
- *   不用 pointer-events 把戏（那会让子元素也收不到事件）。 */
+ * 位置：fixed 在右上（只占按钮宽度），与 .topbar 的 44px 带子同高，
+ * 使 logo / 面包屑 / 窗口按钮共享同一条顶部基线。 */
 .titlebar {
   position: fixed;
   top: 0;
@@ -435,26 +427,6 @@ body {
   background: transparent;
   border: 0;
   user-select: none;
-}
-.titlebar-controls {
-  /* 按钮区域完全无 drag 属性（它不在任何 drag 区内）。 */
-}
-.titlebar-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-  letter-spacing: 0.02em;
-  padding-left: 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.titlebar-logo {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  object-fit: cover;
-  flex-shrink: 0;
 }
 .titlebar-controls {
   margin-left: auto;
@@ -524,21 +496,15 @@ body.maximized .tb-max svg {
   top: 0;
   height: 100%;
   z-index: 100;
-  /* ★ 必须允许缩放与滚动：
+  /* 三段式：主区（常用页面）／次区（设备·人设·反代）／底栏（连接·EN）。
    *
-   *   logo(35) + 10 个图标(40*10=400) + gap(6*11=66) + 两条分隔(28)
-   *   + 底部两项(约 56) ≈ 585px。
-   *   窗口矮于这个数字时，底部的连接圆点与 EN 会被直接截断
-   *   —— 而它们是**全局开关**，截了就彻底点不到。
+   * 次区与底栏**贴底、从下往上堆**：空档全部由 .rail-sep-extra 的
+   * margin-top:auto 吃掉（两个 auto 会平分剩余空间 —— 那会让次区漂在中间）。
    *
-   *   overflow-y:auto + rail-sep-bottom 的 margin-top:auto 配合：
-   *   空间富余时底部贴底（分隔线把它们分开），空间不够时可滚动。
-   *   滚动条隐藏（56px 宽的栏里滚动条会占一半）。 */
+   * ★ 不能用 overflow-y:auto：flex 滚动容器里 auto margin 不参与剩余空间分配，
+   *   底部区就贴到最后一个图标下面、看起来像第 11、12 项。图标总数固定，
+   *   矮窗口时宁可底部跟随内容也不要滚动。 */
   justify-content: flex-start;
-  /* ★ 不能用 overflow-y:auto：它会让底部区的
-   *   margin-top:auto 失效（flex 容器滚动时 auto margin 不参与剩余空间分配），
-   *   于是连接圆点与 EN 紧贴在最后一个图标下面，看起来像第 11、12 项。
-   *   图标总数固定，矮窗口时宁可底部跟随内容也不要滚动。 */
 }
 /* logo：与顶栏同一条基线，但下方要有留白与第一个图标分开。
  *
@@ -641,9 +607,6 @@ body.maximized .tb-max svg {
   z-index: 200;
   pointer-events: none;
 }
-.rail .rail-spacer {
-  flex: 1;
-}
 .rail .conn-dot {
   width: 10px;
   height: 10px;
@@ -670,7 +633,6 @@ body.maximized .tb-max svg {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  /* 顶部让位已由 #app 统一处理（见 #app 注释）。 */
 }
 /* 顶栏 = 窗口最上面那条 44px 带子。
  *
@@ -685,8 +647,8 @@ body.maximized .tb-max svg {
   gap: 12px;
   height: 44px;
   box-sizing: border-box;
-  /* 不在整条顶栏上声明 drag：右侧三个窗口按钮与它重叠，
-   * 一旦父级是 drag 区，按钮就点不动（实测）。拖拽改由面包屑承载。 */
+  /* 拖拽走 data-drag（index.html 标在 .topbar 上）+ JS 上报，
+   * 不再用 CSS 的 app-region（会吞掉按钮命中）。见 app.js 的 bindWindowDrag。 */
   padding: 0 24px 0 16px;
   background: var(--glass-bg);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
@@ -710,7 +672,7 @@ body.maximized .tb-max svg {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 面包屑区域就是拖拽区（它不与任何按钮重叠）。 */
+  /* 占满剩余宽度：让面包屑与右侧窗口按钮之间不会出现可点击空隙。 */
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -772,21 +734,6 @@ body.maximized .tb-max svg {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
-}
-.theme-btn {
-  background: none;
-  border: 1px solid var(--border-color);
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  line-height: 1;
-  transition: all 0.15s;
-}
-.theme-btn:hover {
-  color: var(--accent);
-  border-color: var(--accent);
 }
 #bg-layer {
   position: fixed;
@@ -1354,12 +1301,6 @@ code {
   border: 0;
   box-shadow: var(--glass-sheen), 0 2px 10px rgba(0, 0, 0, 0.05);
 }
-.msg-source {
-  font-size: 11px;
-  opacity: 0.55;
-  margin-bottom: 4px;
-  color: inherit;
-}
 .msg-user .msg-bubble {
   background: var(--msg-bubble-bg);
   color: var(--msg-bubble-color);
@@ -1914,11 +1855,6 @@ code {
 }
 
 /* 尺寸变体：替换旧的 .loading / .loading-spinner / .live-spinner */
-.ha-dots-sm > i {
-  width: 3px;
-  height: 3px;
-  gap: 2px;
-}
 .ha-dots-lg > i {
   width: 6px;
   height: 6px;
@@ -2000,19 +1936,6 @@ code {
   }
   to {
     opacity: 1;
-  }
-}
-.tool-call.tool-drip-in {
-  animation: toolDripIn 0.3s var(--ease-out) both;
-}
-@keyframes toolDripIn {
-  from {
-    opacity: 0;
-    transform: translateY(-14px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
   }
 }
 /* 输入区：独立悬浮玻璃面板（对齐 WebUI「消息区改独立悬浮玻璃面板」）。
@@ -2524,51 +2447,6 @@ code {
   color: #4488ff;
   z-index: 20;
 }
-.starmap-toggle {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
-  z-index: 10;
-}
-.starmap-toggle button {
-  background: rgba(10, 10, 26, 0.85);
-  border: 1px solid rgba(100, 100, 255, 0.3);
-  color: #aaa;
-  padding: 6px 14px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: 12px;
-  font-family: inherit;
-  backdrop-filter: blur(10px);
-  transition: all 0.2s;
-}
-.starmap-toggle button:hover {
-  background: rgba(68, 136, 255, 0.2);
-  color: #fff;
-  border-color: rgba(68, 136, 255, 0.6);
-}
-.starmap-toggle button.on {
-  background: rgba(68, 136, 255, 0.3);
-  color: #4488ff;
-  border-color: #4488ff;
-}
-.fade-in {
-  animation: fadeIn 0.2s var(--ease-out);
-}
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @media (max-width: 768px) {
   .rail {
     width: 48px;
@@ -3405,9 +3283,6 @@ body:not(:focus-within) .rail .rail-btn::after {
 .sub {
   font-size: 13px;
 }
-.mt-10 {
-  margin-top: 10px;
-}
 .danger {
   color: var(--danger, #d1383d);
 }
@@ -3494,9 +3369,6 @@ body:not(:focus-within) .rail .rail-btn::after {
 }
 .mr-4 {
   margin-right: 4px;
-}
-.mr-8 {
-  margin-right: 8px;
 }
 .mb-8 {
   margin-bottom: 8px;

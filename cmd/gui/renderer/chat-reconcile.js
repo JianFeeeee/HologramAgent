@@ -10,7 +10,7 @@
 //   · seq 相同的消息是原地更新，不能变成两条。
 //
 // 这些都是纯数据变换，直接拿输入打输出就能判，不需要 DOM、不需要网络。
-// 抽成模块后判据调 `reconcile(list, state)` 拿到结果断言（见
+// 抽成模块后判据调 `reconcile(local, list, opts)` 拿到结果断言（见
 // `chat-reconcile.test.mjs`），与 `chat-layout.js` 的处理方式一致。
 //
 // ## 为什么客户端必须做这件事（而不是靠 SSE 拼）
