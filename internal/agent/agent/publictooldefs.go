@@ -14,6 +14,8 @@ package agent
 // 类型之间的差异来自声明，不来自各自拼装）。
 
 import (
+	"sort"
+
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 )
 
@@ -94,19 +96,98 @@ func toolSchemaOf(name, desc string, properties map[string]interface{}) map[stri
 	return llmToolSchema(name, desc, params)
 }
 
-// cleanParamsOf 归一化一份参数表（互斥形态补 type=object）。
-// ★ 与 mainagent 的 `cleanParams` 同一语义：空表要写成
-// `{"type":"object"}`，否则部分上游拒收。
+// cleanParamsOf 归一化一份参数表，保证发给上游的 JSON Schema 合法：
+//
+//   - 顶层缺 type 且带 properties ⇒ 补 type=object
+//   - 顶层 type=object 缺 properties ⇒ 补空对象
+//   - required 必须是字符串数组：空/非数组清掉，map 取键名，过滤非字符串项
+//   - 递归处理 properties / items / anyOf / oneOf / allOf 里的子 schema
+//
+// 插件声明的 Parameters 来自外部进程，任何不合法的 required 都会让上游
+// 拒绝**整轮请求**（一个插件的 schema 错，所有对话都发不出去）。
 func cleanParamsOf(p map[string]interface{}) map[string]interface{} {
 	if p == nil {
 		return map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
 	}
-	if _, ok := p["type"]; !ok {
-		if _, hasProps := p["properties"]; hasProps {
-			p["type"] = "object"
+	out, _ := normalizeSchemaAny(p).(map[string]interface{})
+	if out == nil {
+		return map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
+	}
+	if _, ok := out["type"]; !ok {
+		if _, hasProps := out["properties"]; hasProps {
+			out["type"] = "object"
 		}
 	}
-	return p
+	if t, ok := out["type"].(string); ok && t == "object" {
+		if _, hasProps := out["properties"]; !hasProps {
+			out["properties"] = map[string]interface{}{}
+		}
+	}
+	return out
+}
+
+func normalizeSchemaAny(v interface{}) interface{} {
+	switch x := v.(type) {
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(x))
+		for k, val := range x {
+			if k == "required" {
+				continue
+			}
+			out[k] = normalizeSchemaAny(val)
+		}
+		if req, ok := x["required"]; ok {
+			if names := normalizeRequired(req); len(names) > 0 {
+				out["required"] = names
+			}
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(x))
+		for i, item := range x {
+			out[i] = normalizeSchemaAny(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func normalizeRequired(req interface{}) []string {
+	var names []string
+	switch v := req.(type) {
+	case []string:
+		names = append(names, v...)
+	case []interface{}:
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				names = append(names, s)
+			}
+		}
+	case map[string]interface{}:
+		// 允许插件误把 required 写成对象：取字段名作为必填列表。
+		for k := range v {
+			if k != "" {
+				names = append(names, k)
+			}
+		}
+		sort.Strings(names)
+	default:
+		return nil
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(names))
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
 }
 
 // 供类型判断"是不是我自己的私有工具"时对照 IO 设备来源用。

@@ -73,16 +73,22 @@ func (a *Agent) RegistryToolDefs() []interface{} {
 
 // schemaOf 把一份工具声明渲染成 OpenAI 的 function schema。
 func schemaOf(name, desc string, props map[string]interface{}, required []string) interface{} {
+	if props == nil {
+		props = map[string]interface{}{}
+	}
+	params := map[string]interface{}{
+		"type":       "object",
+		"properties": props,
+	}
+	if len(required) > 0 {
+		params["required"] = required
+	}
 	return map[string]interface{}{
 		"type": "function",
 		"function": map[string]interface{}{
 			"name":        name,
 			"description": desc,
-			"parameters": map[string]interface{}{
-				"type":       "object",
-				"properties": props,
-				"required":   required,
-			},
+			"parameters":  params,
 		},
 	}
 }
