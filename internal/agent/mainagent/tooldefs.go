@@ -158,29 +158,6 @@ func (m *Module) BuildSystemPrompt(memContext string, userInput string) string {
 	return m.renderSystemPrompt(memContext)
 }
 
-func cleanParams(params map[string]interface{}) map[string]interface{} {
-	if params == nil {
-		return nil
-	}
-	cleaned := make(map[string]interface{}, len(params))
-	for k, v := range params {
-		cleaned[k] = v
-	}
-	if req, ok := cleaned["required"]; ok {
-		switch v := req.(type) {
-		case []interface{}:
-			if len(v) == 0 {
-				delete(cleaned, "required")
-			}
-		case []string:
-			if len(v) == 0 {
-				delete(cleaned, "required")
-			}
-		}
-	}
-	return cleaned
-}
-
 func (m *Module) BuildToolCatalog() string {
 	defs := m.BuildToolDefs()
 	if len(defs) == 0 {

@@ -28,12 +28,14 @@ type Daemon struct {
 }
 
 type agentInstance struct {
-	cfg        *types.AgentConfig
-	state      types.AgentState
-	health     types.HealthStatus
-	lastHB     time.Time
-	failCount  int
-	useTracker bool
+	cfg          *types.AgentConfig
+	state        types.AgentState
+	health       types.HealthStatus
+	lastHB       time.Time
+	failCount    int
+	useTracker   bool
+	netDown      bool      // 上次检查时 LLM 探活是否不可达（用于降低日志噪音）
+	lastRecovery time.Time // 上次触发恢复的时刻（冷却期）
 }
 
 func New(cfg *types.Config) *Daemon {
@@ -165,36 +167,52 @@ func (d *Daemon) checkAgent(id types.AgentID, agent *agentInstance) {
 	}
 	netStatus := d.nm.AggregateResult()
 
+	netDown := netStatus.EndpointsConfigured && !netStatus.LLMAPIReachable
+
 	d.mu.Lock()
+	heartbeatLost := false
+	unhealthy := false
 	if hbSrc != nil {
 		if hbErr != nil || hbTime.IsZero() {
+			heartbeatLost = true
 			agent.health = types.HealthDown
+			unhealthy = true
 		} else {
 			agent.lastHB = hbTime
 			agent.health = hbHealth
+			unhealthy = hbHealth == types.HealthDown || hbHealth == types.HealthUnstable
 		}
 	} else {
 		agent.health = types.HealthUnknown
 	}
 
-	// 网络：仅在配置了探活端点时才据此判定降级
-	if netStatus.EndpointsConfigured && !netStatus.LLMAPIReachable {
-		if agent.health != types.HealthDown {
-			agent.health = types.HealthDegraded
-		}
+	// 外部 LLM 探活失败只把健康状态标为 degraded，**不计入 agent 失败次数**，
+	// 更不能触发回滚/重启：上游不可达不是本机 agent 的故障，重启/回滚解决不了，
+	// 反而会制造无限恢复循环。
+	if netDown && agent.health != types.HealthDown {
+		agent.health = types.HealthDegraded
+	}
+
+	if unhealthy {
 		agent.failCount++
-	} else if agent.health == types.HealthHealthy {
+	} else {
 		agent.failCount = 0
 	}
 	failCount := agent.failCount
 	maxRetries := agent.cfg.RollbackPolicy.MaxRetries
+	netDownChanged := netDown != agent.netDown
+	agent.netDown = netDown
 	d.mu.Unlock()
 
-	if hbSrc != nil && (hbErr != nil || hbTime.IsZero()) {
+	if heartbeatLost {
 		log.Printf("[homed] agent %s heartbeat lost: %v", id, hbErr)
 	}
-	if netStatus.EndpointsConfigured && !netStatus.LLMAPIReachable {
-		log.Printf("[homed] agent %s: LLM API unreachable (fail %d)", id, failCount)
+	if netDownChanged {
+		if netDown {
+			log.Printf("[homed] agent %s: LLM API unreachable (network degraded)", id)
+		} else {
+			log.Printf("[homed] agent %s: LLM API reachable again", id)
+		}
 	}
 
 	if failCount >= maxRetries {
@@ -214,14 +232,29 @@ func (d *Daemon) checkAgent(id types.AgentID, agent *agentInstance) {
 }
 
 func (d *Daemon) handleFailure(id types.AgentID, agent *agentInstance) {
+	policy := d.cfg.Defaults.RollbackPolicy
+	cooldown := policy.CooldownPeriod
+	if cooldown <= 0 {
+		cooldown = 30 * time.Second
+	}
+
 	d.mu.RLock()
 	useTracker := agent.useTracker
 	failCount := agent.failCount
+	lastRecovery := agent.lastRecovery
 	d.mu.RUnlock()
+
+	if !lastRecovery.IsZero() && time.Since(lastRecovery) < cooldown {
+		return
+	}
+
+	d.mu.Lock()
+	agent.lastRecovery = time.Now()
+	d.mu.Unlock()
 
 	log.Printf("[homed] agent %s failed %d times, initiating recovery", id, failCount)
 
-	if useTracker && d.trk != nil {
+	if useTracker && d.trk != nil && policy.AutoRollback {
 		log.Printf("[homed] rolling back agent %s via change tracker", id)
 		if err := d.trk.Rollback(); err != nil {
 			log.Printf("[homed] tracker rollback failed: %v — restarting agent", err)
@@ -235,6 +268,9 @@ func (d *Daemon) handleFailure(id types.AgentID, agent *agentInstance) {
 		return
 	}
 
+	if useTracker && d.trk != nil {
+		log.Printf("[homed] agent %s auto_rollback disabled; restarting instead", id)
+	}
 	d.restartAgent(id, agent)
 }
 
