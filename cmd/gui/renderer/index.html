@@ -108,7 +108,7 @@
     <div id="app">
       <!-- 左侧图标栏：主页=对话，其余为二级页面 -->
       <aside class="rail" id="rail">
-        <div class="rail-logo"><img src="icon.svg" alt="HologramAgent" /></div>
+        <div class="rail-logo" data-drag><img src="icon.svg" alt="HologramAgent" /></div>
         <button
           class="rail-btn active"
           id="rail-chat"
@@ -346,7 +346,7 @@
 
           面包屑的「当前页」由 JS 根据 state.currentView 写入（见 navLabel）。
         -->
-        <div class="topbar">
+        <div class="topbar" data-drag>
           <div class="breadcrumb" id="breadcrumb">
             <span class="crumb-home">HologramAgent</span>
             <span class="crumb-sep">›</span>

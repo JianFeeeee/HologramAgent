@@ -248,10 +248,43 @@ console.log("");
     blockOf(".tb-btn").length > 0,
     "CSS 里没有 .tb-btn{…}，判据可能已与写法漂移",
   );
+  // 2026-12-13 二次改：彻底放弃 -webkit-app-region（实测无解：
+  // 子元素显式 no-drag 也被父级 drag 区域吞掉真实鼠标命中），
+  // 改成渲染进程上报 + 主进程轮询光标移动窗口。
   check(
-    "窗口按钮自身带 -webkit-app-region: no-drag",
-    blockOf(".tb-btn").indexOf("-webkit-app-region: no-drag") >= 0,
-    "app-region 不继承 —— 只在父级写 no-drag 时子元素仍是 drag 区，按钮点不动",
+    "CSS 不再声明任何 -webkit-app-region（不再用该机制）",
+    noComment.indexOf("-webkit-app-region") < 0,
+    "还残留 app-region 声明 —— 它会重新吞掉按钮命中",
+  );
+  check(
+    "CSS 用 [data-drag] 标记拖拽区",
+    /\[data-drag\][^,{]*\{/.test(noComment) || noComment.indexOf("[data-drag]") >= 0,
+    "缺少 [data-drag] 规则：无处标记可拖区域",
+  );
+
+  // JS 侧：渲染进程拖拽绑定 + 主进程 IPC + preload 暴露
+  const appSrc = readFileSync(join(here, "renderer", "app.js"), "utf8");
+  check(
+    "渲染进程监听 data-drag 并调 dragStart",
+    appSrc.indexOf("[data-drag]") >= 0 && appSrc.indexOf("dragStart") >= 0,
+    "app.js 缺少拖拽绑定",
+  );
+  check(
+    "拖拽同时监听 pointerdown 与 mousedown",
+    appSrc.indexOf('"pointerdown"') >= 0 && appSrc.indexOf('"mousedown"') >= 0,
+    "只绑一个可能环境不触发（实测 pointerdown 可能不同步产生）",
+  );
+  const mainSrc = readFileSync(join(here, "main.js"), "utf8");
+  check(
+    "主进程有 window:dragStart / dragEnd",
+    mainSrc.indexOf('"window:dragStart"') >= 0 && mainSrc.indexOf('"window:dragEnd"') >= 0,
+    "缺 IPC handler",
+  );
+  const preloadSrc = readFileSync(join(here, "preload.js"), "utf8");
+  check(
+    "preload 暴露 dragStart / dragEnd",
+    preloadSrc.indexOf("dragStart") >= 0 && preloadSrc.indexOf("dragEnd") >= 0,
+    "渲染进程拿不到拖拽 API",
   );
 
   for (const sel of [".titlebar", ".titlebar-controls"]) {

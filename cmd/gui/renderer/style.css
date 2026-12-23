@@ -319,31 +319,28 @@ body {
  * 页面内容从它下面开始（由 #app 的 padding-top 一次性让位），
  * 图标栏与顶栏因此共享同一个顶部基线。
  */
+/* 窗口按钮层。
+ *
+ * ★ 完全不用 -webkit-app-region。实测它在本机会吞掉按钮的真实鼠标命中
+ *   （子元素显式 no-drag + pointer-events:auto 也无效）。拖拽改由渲染进程上报
+ *   window.homeagent.win.dragStart() 实现（见 main.js 的注释）。
+ *
+ *   因此这一层只是普通的 fixed 容器，按钮回到普通事件流。
+ *   不用 pointer-events 把戏（那会让子元素也收不到事件）。 */
 .titlebar {
   position: fixed;
   top: 0;
-  left: 0;
   right: 0;
-  height: 36px;
+  height: 44px;
   z-index: 1100;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   background: transparent;
   border: 0;
-  /* ★ 不能用 pointer-events: none。
-   *
-   *   原来为了让「空白区域”的鼠标事件穿透到下面的顶栏，给整个 titlebar
-   *   加了 pointer-events: none，再给按钮区加 auto。实测：**三个窗口按钮
-   *   全部点不了** —— Electron 的 -webkit-app-region: drag 会抢走
-   *   整个区域的鼠标命中，子元素即使 no-drag + pointer-events:auto 也不保证能收到
-   *   （Chromium 对 drag 区域的事件路由有特殊处理）。
-   *
-   *   正解：titlebar 保持可拖拽（不加 pointer-events），按钮区 no-drag。
-   *   空白区域的事件不需要穿透 —— 顶栏在它下面，但两者重叠区域
-   *   本来就是拖拽区（用户在那里拖窗口是对的）。 */
-  -webkit-app-region: drag;
   user-select: none;
+}
+.titlebar-controls {
+  /* 按钮区域完全无 drag 属性（它不在任何 drag 区内）。 */
 }
 .titlebar-title {
   font-size: 12px;
@@ -365,12 +362,19 @@ body {
 .titlebar-controls {
   margin-left: auto;
   display: flex;
-  height: 36px;
-  -webkit-app-region: no-drag;
+  height: 44px;
+}
+/* ★ SVG 图标不应吞事件。
+ *
+ *   实测：document.elementFromPoint() 在按钮中心命中的是 SVG 内部元素（line/path）。
+ *   SVG 子元素会成为事件 target，而它们并不在亚素级白名单里——
+ *   加上 pointer-events:none 让事件直接落到 <button> 本体。 */
+.tb-btn svg {
+  pointer-events: none;
 }
 .tb-btn {
   width: 46px;
-  height: 36px;
+  height: 44px;
   border: none;
   background: transparent;
   color: var(--text-secondary);
@@ -385,7 +389,6 @@ body {
    *   -webkit-app-region 是 "none"（没有继承）—— 于是按钮仍被
    *   父级的 drag 区域吞掉命中，**三个窗口按钮全部点不了**。
    *   必须在每个可点元素自己身上显式声明。 */
-  -webkit-app-region: no-drag;
 }
 .tb-btn:hover {
   background: var(--glass-hover);
@@ -411,9 +414,12 @@ body.maximized .tb-max svg {
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* logo 34px + 1px 上边距 = 落在顶部 36px 带子内，
+  /* logo 34px + 12px 上边距 = 落在顶部 44px 带子内，
      与面包屑、窗口按钮同一条基线。 */
-  padding: 1px 0 10px;
+  /* 顶部留白：原来 padding-top 1px + logo margin-top 1px = 2px，
+   * logo 几乎贴着窗口边。用与顶栏文字左边距（16px）
+   * 同一量级的值，视觉上才“进得来”。 */
+  padding: 12px 0 10px;
   /* 图标之间留呼吸：4px 太挤，10 个图标连成一片没有分组感。
      6px + 分组间的 .rail-sep 才是"几个区块"。 */
   gap: 5px;
@@ -432,18 +438,24 @@ body.maximized .tb-max svg {
    *   空间富余时底部贴底（分隔线把它们分开），空间不够时可滚动。
    *   滚动条隐藏（56px 宽的栏里滚动条会占一半）。 */
   justify-content: flex-start;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
+  /* ★ 不能用 overflow-y:auto：它会让底部区的
+   *   margin-top:auto 失效（flex 容器滚动时 auto margin 不参与剩余空间分配），
+   *   于是连接圆点与 EN 紧贴在最后一个图标下面，看起来像第 11、12 项。
+   *   图标总数固定，矮窗口时宁可底部跟随内容也不要滚动。 */
 }
-.rail::-webkit-scrollbar {
-  display: none;
-}
+/* logo：与顶栏同一条基线，但下方要有留白与第一个图标分开。
+ *
+ * 原来 margin-bottom 只有 6px，加上 rail 的 gap:5px 也只有 11px ——
+ * logo 几乎贴着第一个图标，看不出“这是标志”与“这是导航”的区别。
+ * 16px 是一个明确的分隔量级。 */
 .rail .rail-logo {
   width: 34px;
   height: 34px;
-  margin-bottom: 6px;
+  margin-top: 0;
+  margin-bottom: 16px;
   overflow: hidden;
+  /* logo 与顶栏一样是拖拽区：它不与任何按钮重叠。 */
+  flex-shrink: 0;
 }
 .rail .rail-logo img {
   width: 100%;
@@ -484,16 +496,21 @@ body.maximized .tb-max svg {
  *
  * 左条原来写的 left:-8px —— 那会跑出 56px 宽的 rail 外面，
  * 被下一层的内容区遮住，看不见。改为贴在 rail 内侧边缘。 */
-/* 分组分隔：主区（常用页面）与次区（桌面专有）之间。
+/* 分组分隔：主区（常用页面）与次区（桌面专有能力）之间。
  *
- * 10 个图标排一列时没有分组，读者得数图标才知道哪些是常用的。
- * 一条极淡的短线就能把它们分成两段。 */
+ * ★ 之前只有 1px 高 + --glass-border 颜色（深色下 rgba(255,255,255,.08)），
+ *   在 56px 宽的栏里几乎不可见 —— 用户反馈“没有区分上下”。
+ *
+ *   改为：明确的上下空隙（组与组之间要比组内间距大得多）
+ *   + 一条更长更亮的短线。分组的本质是“间距差”，不是那条线。 */
 .rail-sep {
-  width: 22px;
+  width: 28px;
   height: 1px;
   flex-shrink: 0;
-  margin: 6px 0;
-  background: var(--glass-border);
+  /* 组内 gap 5px，跳组间距约 19px（线本身 1px + 上下 9px）——
+     差距是分组的本质，线只是加强。 */
+  margin: 9px 0;
+  background: color-mix(in srgb, var(--text-muted) 42%, transparent);
 }
 .rail .rail-btn.active {
   color: var(--accent);
@@ -558,7 +575,7 @@ body.maximized .tb-max svg {
   overflow: hidden;
   /* 顶部让位已由 #app 统一处理（见 #app 注释）。 */
 }
-/* 顶栏 = 窗口最上面那条 36px 带子。
+/* 顶栏 = 窗口最上面那条 44px 带子。
  *
  * 它与系统拖拽区（titlebar）**重合**，不是让出它：
  * 因此 logo、面包屑、右侧窗口按钮在同一水平线上，页面内容从这条带子
@@ -569,9 +586,10 @@ body.maximized .tb-max svg {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 36px;
+  height: 44px;
   box-sizing: border-box;
-  -webkit-app-region: drag;
+  /* 不在整条顶栏上声明 drag：右侧三个窗口按钮与它重叠，
+   * 一旦父级是 drag 区，按钮就点不动（实测）。拖拽改由面包屑承载。 */
   padding: 0 24px 0 16px;
   background: var(--glass-bg);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
@@ -595,6 +613,10 @@ body.maximized .tb-max svg {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* 面包屑区域就是拖拽区（它不与任何按钮重叠）。 */
+  flex: 1;
+  min-width: 0;
+  height: 100%;
   font-size: 12.5px;
   color: var(--text-muted);
   min-width: 0;
@@ -3403,8 +3425,12 @@ body:not(:focus-within) .rail .rail-btn::after {
  * 但只在**空间富余**时生效，窗口矮时自然跟随（不会挤掉内容）。
  */
 .rail-sep-bottom {
+  /* 现在真的生效了（容器已去掉 overflow）。
+     它把“导航区”与“全局开关”分成两个层级。 */
   margin-top: auto;
   margin-bottom: 2px;
+  width: 26px;
+  background: color-mix(in srgb, var(--text-muted) 34%, transparent);
 }
 /* 连接胶囊与 EN 在底栏：比导航图标小一号，明确"不是导航项"。 */
 .rail .conn-indicator {
@@ -3428,4 +3454,54 @@ body:not(:focus-within) .rail .rail-btn::after {
 .rail #lang-btn:hover {
   color: var(--text-primary);
   background: var(--glass-hover);
+}
+
+/* ===== 可拖拽区域 =====
+ *
+ * 标记方式：给元素加 data-drag。
+ * 渲染进程会在这些元素上监听 pointerdown → 调主进程 dragStart。
+ *
+ * 为什么不用 CSS 的 -webkit-app-region：见 .titlebar 的注释 ——
+ * 它会吞掉同一区域里按钮的真实鼠标命中。
+ *
+ * 光标给 move：拖拽区要让人看出来能拖（app-region 自动做到的事，
+ * 现在要自己补）。
+ */
+[data-drag] {
+  cursor: move;
+  user-select: none;
+}
+[data-drag] * {
+  cursor: inherit;
+}
+/* 拖拽区里的按钮仍然是可点的指针。 */
+[data-drag] button,
+[data-drag] .tb-btn {
+  cursor: pointer;
+}
+
+/* ===== 连接表单：认证方式二选一 =====
+ *
+ * 两把钥匙开同一扇门（服务端 requireAPI 是 validAPIKey || validSession），
+ * 所以用单选而不是两个都摊开填。
+ */
+.conn-authmode {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin: 4px 0 10px;
+}
+.conn-authmode label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  margin: 0;
+}
+.conn-authmode input[type="radio"] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
 }

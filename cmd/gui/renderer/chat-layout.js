@@ -165,7 +165,13 @@ function buildChatLayout(p) {
     '<div class="kv-row"><span class="key">' +
     p.t("项目", "Items") +
     '</span><span class="val">' +
-    (k?.knowledge?.item_count || "-") +
+    ((k?.knowledge &&
+      (k.knowledge.item_count != null
+        ? k.knowledge.item_count
+        : k.knowledge.stats && k.knowledge.stats.knowledge_count != null
+          ? k.knowledge.stats.knowledge_count
+          : k.knowledge.stats && k.knowledge.stats.vector_count)) ??
+      "-") +
     "</span></div>" +
     '<div style="margin-top:8px">' +
     '<input id="know-query" placeholder="' +

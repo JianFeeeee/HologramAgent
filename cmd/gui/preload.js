@@ -5,6 +5,9 @@ contextBridge.exposeInMainWorld("homeagent", {
   openExternal: (url) => ipcRenderer.invoke("openExternal", url),
   win: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
+    // 拖拽：自实现（不用 -webkit-app-region，它会吞掉按钮命中）
+    dragStart: () => ipcRenderer.invoke("window:dragStart"),
+    dragEnd: () => ipcRenderer.invoke("window:dragEnd"),
     toggleMaximize: () => ipcRenderer.invoke("window:toggleMaximize"),
     close: () => ipcRenderer.invoke("window:close"),
   },

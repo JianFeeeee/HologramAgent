@@ -173,6 +173,71 @@ function applyI18n() {
   updateBreadcrumb();
 }
 
+// ===== 窗口拖拽（自实现，替代 -webkit-app-region）=====
+//
+// ## 为什么自己做
+//
+// -webkit-app-region: drag 会让该区域吞掉鼠标命中：子元素即使显式
+// no-drag + pointer-events:auto，**真实鼠标**也点不到（CDP 派发能通）。
+// 实测三层 app-region 值都正确仍无效，于是放弃这套机制。
+//
+// ## 做法
+//
+// 给可拖区域标 data-drag，这里监听 pointerdown：
+//   按下 → 上报主进程 dragStart（主进程轮询光标并移动窗口）
+//   抬起/失焦 → dragEnd
+//
+// 按钮等交互元素在按下时**不启动拖拽**（判断 closest("button")），
+// 所以它们走普通点击路径，完全不受影响。
+(function bindWindowDrag() {
+  var dragging = false;
+
+  function isInteractive(el) {
+    // 按钮 / 链接 / 输入控件不参与拖拽
+    return !!(
+      el &&
+      el.closest &&
+      el.closest("button, a, input, select, textarea, [data-no-drag]")
+    );
+  }
+
+  function beginDrag(e) {
+    if (e.button !== 0) return; // 只处理左键
+    var zone = e.target.closest && e.target.closest("[data-drag]");
+    if (!zone) return;
+    if (isInteractive(e.target)) return; // 按钮：交给 click
+    if (!window.homeagent || !window.homeagent.win) return;
+    if (!window.homeagent.win.dragStart) return;
+    if (dragging) return;
+    dragging = true;
+    e.preventDefault();
+    window.homeagent.win.dragStart().catch(() => {});
+  }
+
+  // ★ 同时监听 pointerdown 与 mousedown：
+  //
+  //   某些环境下真实鼠标只产生 mousedown 而不合成 pointerdown
+  //   （实测：只绑 pointerdown 时拖拽完全不响应）。两个都绑，
+  //   dragging 标志保证只启动一次。
+  document.addEventListener("pointerdown", beginDrag, true);
+  document.addEventListener("mousedown", beginDrag, true);
+
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    if (window.homeagent && window.homeagent.win && window.homeagent.win.dragEnd) {
+      window.homeagent.win.dragEnd().catch(() => {});
+    }
+  }
+
+  document.addEventListener("pointerup", endDrag, true);
+  document.addEventListener("pointercancel", endDrag, true);
+  document.addEventListener("mouseup", endDrag, true);
+  // 窗口失焦也要停：否则鼠标在窗外抬起时拖拽永不停。
+  window.addEventListener("blur", endDrag);
+  document.addEventListener("mouseleave", endDrag);
+})();
+
 // ===== Theme =====
 var ICON_SUN_GUI =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg>';
@@ -534,6 +599,45 @@ function deviceAuthHint() {
   );
 }
 
+// flattenKernel 把 /kernel 的 sections 平铺到顶层（兼容层）。
+//
+// ★ 为什么需要它（对齐 WebUI 2026-11-18 的同一处修复）：
+//
+// 内核在「状态面注册表化」重构后，把 runtime / llm / memory / documents /
+// text_memory / knowledge 从 KernelStatus 的**顶层字段**改成了
+// 「持有者注册段」：ks.sections[key]。/kernel 原样返回快照，于是
+// 前端读 k.llm / k.runtime 全是 undefined ⇒ 页面显示「未配置 / 0 / 未初始化」。
+//
+// 这里只做「顶层缺失时用 sections 补」，不改 /kernel 契约、也不必把
+// 几十处读取逐条改写。
+// knowledgeCount 取知识库条目数（兼容两种 section 形状）。
+//
+// 知识库现在是个**内置插件**，section 形状是
+//   {available, stats:{knowledge_count, vector_count, ...}}
+// 不再是内核组件那种顶层 item_count。两种都认。
+function knowledgeCount(kn) {
+  if (!kn) return null;
+  if (kn.item_count != null) return kn.item_count;
+  if (kn.stats) {
+    if (kn.stats.knowledge_count != null) return kn.stats.knowledge_count;
+    if (kn.stats.vector_count != null) return kn.stats.vector_count;
+  }
+  return null;
+}
+
+function flattenKernel(k) {
+  if (!k || !k.sections) return k;
+  for (var key in k.sections) {
+    if (
+      Object.prototype.hasOwnProperty.call(k.sections, key) &&
+      k[key] === undefined
+    ) {
+      k[key] = k.sections[key];
+    }
+  }
+  return k;
+}
+
 async function api(p, o) {
   if (!state.currentConn)
     throw new Error(__("未选择连接", "No connection selected"));
@@ -860,7 +964,7 @@ async function refreshDataOnly() {
     updateConnIndicator();
   } catch (e) {}
   try {
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     // ★ 运行时长口径改成**内核**的启动时刻（/kernel.start_time），
     //   不再用 /status.startedAt（那是 webui 插件进程的存活时间）。见 kernelStartedAt。
     state.startedAt = kernelStartedAt() || null;
@@ -950,7 +1054,7 @@ async function refreshAll() {
     updateConnIndicator();
   } catch (e) {}
   try {
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     // ★ 运行时长口径改成**内核**的启动时刻（/kernel.start_time），
     //   不再用 /status.startedAt（那是 webui 插件进程的存活时间）。见 kernelStartedAt。
     state.startedAt = kernelStartedAt() || null;
@@ -1715,7 +1819,9 @@ function renderOverview() {
       __("知识库", "Knowledge") +
       '</span><span class="val">' +
       (k.knowledge?.available
-        ? k.knowledge.item_count + __(" 项", " items")
+        ? knowledgeCount(k.knowledge) != null
+          ? knowledgeCount(k.knowledge) + __(" 项", " items")
+          : __("0 项", "0 items")
         : __("未初始化", "Uninitialized")) +
       "</span></div>" +
       "</div></div>";
@@ -2356,12 +2462,26 @@ function renderChat() {
       var tcs = "";
       var hasBlocks = !!(m.blocks && m.blocks.length);
       if (hasBlocks) {
+        // 没有 call_id 的旧记录（或服务端未填）时，按**出现顺序**取工具卡。
+        //
+        // 对齐 WebUI：
+        //     var tc = blk.call_id ? tcMap[blk.call_id] : null;
+        //     if (!tc) tc = tcOrder[_toolSeq] || null;
+        //     _toolSeq++;
+        //
+        // 为什么需要这个兜底：tool 块与 tool_calls 数组本应一一对应，
+        // 但旧历史记录里 call_id 可能为空。那时若直接 skip，
+        // 工具卡会**整批消失**（消息里只剩正文）—— 用户以为
+        // agent 没调工具。按顺序取虽然不太精确，但至少不丢。
+        var tcSeq = 0;
         m.blocks.forEach((blk) => {
           if (!blk) return;
           if (blk.kind === "tool") {
             // 单卡渲染：时序块里每个工具是独立的一段，不再折成组卡
             // （折成组就丢失了它与正文之间的先后关系）。
-            var tc = tcMap[blk.call_id];
+            var tc = blk.call_id ? tcMap[blk.call_id] : null;
+            if (!tc) tc = (m.tool_calls || [])[tcSeq] || null;
+            tcSeq++;
             if (tc) {
               tcs += renderToolCard(
                 tc,
@@ -4646,7 +4766,7 @@ async function disablePlugin(name) {
       method: "POST",
     });
     toast(__("已禁用: ", "Disabled: ") + name);
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     var s = await api("/settings");
     state.disabledPlugins = s.disabled_plugins || [];
     renderPlugins();
@@ -4661,7 +4781,7 @@ async function enablePlugin(name) {
       method: "POST",
     });
     toast(__("已启用: ", "Enabled: ") + name);
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     var s = await api("/settings");
     state.disabledPlugins = s.disabled_plugins || [];
     renderPlugins();
@@ -4674,7 +4794,7 @@ async function reloadPlugins() {
   try {
     var r = await api("/plugins/reload", { method: "POST" });
     toast(__("插件已重载", "Plugins reloaded"));
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     renderPlugins();
   } catch (e) {
     toast(__("重载失败: ", "Reload failed: ") + e.message, true);
@@ -4844,7 +4964,9 @@ function renderKernel() {
     __("知识库", "Knowledge") +
     '</span><span class="val">' +
     (k.knowledge?.available
-      ? k.knowledge.item_count + __(" 项", " items")
+      ? knowledgeCount(k.knowledge) != null
+        ? knowledgeCount(k.knowledge) + __(" 项", " items")
+        : __("0 项", "0 items")
       : __("未初始化", "Uninitialized")) +
     "</span></div></div>";
   html +=
@@ -6542,7 +6664,22 @@ function renderConnSection() {
     '<div id="conn-addr-cli" style="display:none"><label>' +
     __("Socket 路径", "Socket Path") +
     '</label><input id="conn-sock" placeholder="C:\\path\\to\\cli.sock"></div>' +
+    // ★ 认证方式二选一（对齐后端 requireAPI 的语义）：
+    //
+    //   服务端 requireAPI 是 validAPIKey(r) || validSession(r) ——
+    //   **两把钥匙开同一扇门**。以前表单把"账号密码"和"API 密钥"都摊开，
+    //   让人以为要同时填。改成单选：选账号密码就只填账号密码，
+    //   选 API 密钥就只填密钥。
     '<div id="conn-auth-webui">' +
+    '<div class="conn-authmode" id="conn-authmode">' +
+    "<label><input type=\"radio\" name=\"conn-authmode\" value=\"password\" checked onchange=\"toggleAuthMode()\"><span>" +
+    __("WebUI 账号密码", "WebUI account / password") +
+    "</span></label>" +
+    "<label><input type=\"radio\" name=\"conn-authmode\" value=\"apikey\" onchange=\"toggleAuthMode()\"><span>" +
+    __("API 密钥", "API key") +
+    "</span></label>" +
+    "</div>" +
+    '<div id="conn-auth-password">' +
     "<label>" +
     __("WebUI 账号", "WebUI Username") +
     ' <span style="color:var(--text-muted);font-weight:400">(' +
@@ -6574,19 +6711,20 @@ function renderConnSection() {
     "</button>" +
     "</div>" +
     "</div>" +
+    "</div>" + // #conn-auth-password
+    "</div>" + // #conn-auth-webui
     "<label>" +
     __("额外请求头 JSON", "Extra Headers JSON") +
     ' <span style="color:var(--text-muted);font-weight:400">(' +
     __("可选", "optional") +
     ")</span></label>" +
     '<input id="conn-headers" placeholder=\'{"X-Api-Key":"..."}\'>' +
-    "</div>" +
+    '<div id="conn-apikey-wrap">' +
     "<label>" +
     __("API 密钥", "API Key") +
-    ' <span style="color:var(--text-muted);font-weight:400">(' +
-    __("可选", "optional") +
-    ")</span></label>" +
+    "</label>" +
     '<input id="conn-key" type="password" placeholder="sk-...">' +
+    "</div>" +
     '<div class="conn-form-actions">' +
     '<button class="btn btn-ghost" onclick="cancelConnForm()">' +
     __("取消", "Cancel") +
@@ -6613,6 +6751,36 @@ function toggleConnType() {
   document.getElementById("conn-auth-webui").style.display =
     t === "cli" ? "none" : "block";
   toggleGwFields();
+  toggleAuthMode();
+}
+
+// toggleAuthMode：账号密码 / API 密钥 二选一。
+//
+// CLI 类型不走这个选择（它只用 API 密钥），所以把单选组藏起来。
+function toggleAuthMode() {
+  var t = (document.getElementById("conn-type") || {}).value || "webui";
+  var mode = "password";
+  var radios = document.querySelectorAll("input[name=conn-authmode]");
+  for (var i = 0; i < radios.length; i++) {
+    if (radios[i].checked) mode = radios[i].value;
+  }
+  var modeBox = document.getElementById("conn-authmode");
+  if (modeBox) modeBox.style.display = t === "cli" ? "none" : "flex";
+  var pwdBox = document.getElementById("conn-auth-password");
+  if (pwdBox)
+    pwdBox.style.display = t === "webui" && mode === "password" ? "block" : "none";
+  var keyWrap = document.getElementById("conn-apikey-wrap");
+  if (keyWrap)
+    keyWrap.style.display = t === "cli" || mode === "apikey" ? "block" : "none";
+}
+
+// setAuthMode 设置单选项（表单初始化/编辑回填用）。
+function setAuthMode(mode) {
+  var radios = document.querySelectorAll("input[name=conn-authmode]");
+  for (var i = 0; i < radios.length; i++) {
+    radios[i].checked = radios[i].value === mode;
+  }
+  toggleAuthMode();
 }
 
 function toggleGwFields() {
@@ -6740,6 +6908,7 @@ function showConnForm() {
   document.getElementById("conn-gw").checked = false;
   toggleGwFields();
   document.getElementById("conn-type").value = "webui";
+  setAuthMode("password");
   toggleConnType();
   document.getElementById("conn-form").style.display = "block";
   document.getElementById("conn-add-btn").style.display = "none";
@@ -6766,6 +6935,8 @@ function editConnection(id, e) {
   toggleGwFields();
   document.getElementById("conn-type").value =
     c.type === "cli" ? "cli" : "webui";
+  // 回填时按已有凭据选模式（两者都有时优先账号密码，因为它能自动登录网关）
+  setAuthMode(c.username || c.password ? "password" : c.apiKey ? "apikey" : "password");
   toggleConnType();
   document.getElementById("conn-form").style.display = "block";
   document.getElementById("conn-add-btn").style.display = "none";
@@ -6887,13 +7058,34 @@ async function saveConnForm() {
     .value.trim()
     .replace(/\/+$/, "");
   var sock = document.getElementById("conn-sock").value.trim();
-  var apiKey = document.getElementById("conn-key").value.trim();
-  var username = document.getElementById("conn-user").value.trim();
-  var password = document.getElementById("conn-pass").value;
-  var gwEnabled = !!(
-    document.getElementById("conn-gw") &&
-    document.getElementById("conn-gw").checked
-  );
+  // ★ 凭证二选一：只读当前选中的那套，另一套置空。
+  //
+  //   不这么做的后果：用户先用账号密码登录一次（存下了 username/password）
+  //   后改用 API 密钥，表单里隐藏的旧密码仍会被一并保存，
+  //   于是下次打开又自动回到“账号密码”模式 —— 选择被静默覆盖。
+  var authMode = "password";
+  if (ctype === "cli") {
+    authMode = "apikey";
+  } else {
+    var amRadios = document.querySelectorAll("input[name=conn-authmode]");
+    for (var am = 0; am < amRadios.length; am++) {
+      if (amRadios[am].checked) authMode = amRadios[am].value;
+    }
+  }
+  var apiKey =
+    authMode === "apikey" ? document.getElementById("conn-key").value.trim() : "";
+  var username =
+    authMode === "password"
+      ? document.getElementById("conn-user").value.trim()
+      : "";
+  var password =
+    authMode === "password" ? document.getElementById("conn-pass").value : "";
+  var gwEnabled =
+    authMode === "password" &&
+    !!(
+      document.getElementById("conn-gw") &&
+      document.getElementById("conn-gw").checked
+    );
   var cookie = gwEnabled
     ? document.getElementById("conn-cookie").value.trim()
     : "";
@@ -6969,6 +7161,11 @@ async function saveConnForm() {
           try {
             tHeaders = JSON.parse(headersRaw);
           } catch (e) {}
+        }
+        // ★ API 密钥模式：把 key 也交给主进程（它的请求不经渲染段的 api()）。
+        // 否则主进程發出的请求（状态探测、设备桥）会缺少凭据。
+        if (authMode === "apikey" && apiKey) {
+          tHeaders["X-API-Key"] = apiKey;
         }
         if (window.homeagent.log)
           window.homeagent.log(

@@ -240,13 +240,23 @@ check(
 );
 
 // ── 关键页面能真渲染出来（不只是函数存在）──
+//
+// 内容门槛要容忍「未连接」状态：没有后端连接时 kernel 页只有一句
+// 「内核未响应」（91 字符），那是**正常内容**而非空页。判据不该依赖
+// 连接状态 —— 否则换个干净的 userData 目录就红。
+const NOT_CONNECTED_HINT = /未响应|未连接|请先在设置|No backend/;
+
 for (const view of ["chat", "overview", "ops", "kernel"]) {
   const r = await send("Runtime.evaluate", {
     expression: `(function(){
       try {
         switchView(${JSON.stringify(view)});
         var el = document.getElementById("view-${view}");
-        return JSON.stringify({ ok: true, len: el ? el.innerHTML.length : 0 });
+        return JSON.stringify({
+          ok: true,
+          len: el ? el.innerHTML.length : 0,
+          text: el ? el.innerText.slice(0, 200) : ""
+        });
       } catch (e) { return JSON.stringify({ ok: false, err: e.message }); }
     })()`,
     returnByValue: true,
@@ -261,10 +271,12 @@ for (const view of ["chat", "overview", "ops", "kernel"]) {
     parsed.ok === true,
     parsed.err || "",
   );
+  const hasContent =
+    (parsed.len || 0) > 100 || NOT_CONNECTED_HINT.test(parsed.text || "");
   check(
     `页面 ${view} 有内容`,
-    (parsed.len || 0) > 100,
-    `innerHTML 只有 ${parsed.len} 字符`,
+    hasContent,
+    `innerHTML 只有 ${parsed.len} 字符，文本「${(parsed.text || "").slice(0, 60)}」`,
   );
 }
 

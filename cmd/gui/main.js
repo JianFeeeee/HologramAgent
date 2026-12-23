@@ -595,6 +595,60 @@ function createWindow(show = true) {
   });
 }
 
+// ===== 窗口拖拽（自实现，不用 -webkit-app-region）=====
+//
+// ## 为什么放弃 -webkit-app-region
+//
+// 它是 Electron 的自绘标题栏方案，但实测在这台机器上**三个窗口按钮
+// 全部点不动**：父级 drag 区域会吞掉鼠标命中，子元素即使显式
+// no-drag + pointer-events:auto 也拿不到真实鼠标事件（CDP 派发能通，
+// 真实鼠标不通）。三层 app-region 值都验证过是 no-drag，仍然无效。
+//
+// 与其继续和这个黑盒搏斗，改成**完全自实现**：
+//
+//   渲染进程在拖拽区按下鼠标 → 上报一次起始坐标
+//   主进程用 screen.getCursorScreenPoint() 轮询光标位置并移动窗口
+//   鼠标抬起 → 停止
+//
+// 代价是拖拽期间有一次 setInterval 轮询（16ms），但窗口本来就是
+// 用户正在拖的东西，这点开销可忽略。收益是**按钮回到普通事件流**，
+// 不再被任何 OS 层机制拦截。
+let _dragTimer = null;
+let _dragStart = null;
+
+ipcMain.handle("window:dragStart", (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win) return false;
+  const { screen } = require("electron");
+  const pt = screen.getCursorScreenPoint();
+  const [wx, wy] = win.getPosition();
+  _dragStart = { mouseX: pt.x, mouseY: pt.y, winX: wx, winY: wy };
+  if (_dragTimer) clearInterval(_dragTimer);
+  _dragTimer = setInterval(() => {
+    if (!_dragStart) return;
+    try {
+      if (win.isDestroyed()) return;
+      const p = screen.getCursorScreenPoint();
+      win.setPosition(
+        _dragStart.winX + (p.x - _dragStart.mouseX),
+        _dragStart.winY + (p.y - _dragStart.mouseY),
+      );
+    } catch (err) {
+      console.log("[drag] tick err: " + err.message);
+    }
+  }, 16);
+  return true;
+});
+
+ipcMain.handle("window:dragEnd", () => {
+  if (_dragTimer) {
+    clearInterval(_dragTimer);
+    _dragTimer = null;
+  }
+  _dragStart = null;
+  return true;
+});
+
 ipcMain.handle("window:minimize", (e) => {
   BrowserWindow.fromWebContents(e.sender)?.minimize();
 });
@@ -875,7 +929,9 @@ ipcMain.handle(
             throw e;
           }
         }
-      } else if (!cookie) {
+      } else if (!cookie && !(headers && Object.keys(headers).length)) {
+        // 既无 cookie 也无账号密码、也没有额外请求头 → 清空认证规则。
+        // （API 密钥模式会把 X-API-Key 放进 headers，必须保留 authRule）
         await applyAuthRule("", "", {});
         return resp;
       }
