@@ -11,19 +11,16 @@ import (
 )
 
 // SDK 公开接口的并发压力测试（1.1.0 媒体接口上线后新增）。
-//
 // 为什么这一层需要压测：SDK 是**被多个 goroutine 同时使用的共享对象**。
 // 一个插件的典型形态是 Start() 里起若干后台 goroutine（轮询、监听、定时器），
 // 它们各自持同一个 *sdk.PluginSDK 往里注入消息；内核侧同时还有 stage 扇出、
 // 工具调用、以及读 AutoRestart() 决定崩溃后是否重启。
 // 单线程单测全绿不代表这些并发路径成立。
-//
 // 关注点不是吞吐数字，而是不变量：
 //   1. 注入调用不丢、不串（媒体块必须与文本配对，不能张冠李戴）
 //   2. 状态字段的读写不产生数据竞争（-race 下必须干净）
 //   3. handler 注册/执行在并发下"恰好一次"
 //   4. 跨进程 JSON 序列化对新媒体类型必须字节级往返一致
-//
 // 媒体接口尤其需要 3 与 4：媒体块要经 JSON 过子进程边界，
 // 而 []byte 在 JSON 里是 base64，往返不一致的后果是图片静默损坏。
 
@@ -149,7 +146,6 @@ func imageBlock(tag string) sdk.ContentBlock {
 // ---------- 1. 媒体注入并发不丢不串 ----------
 
 // 三个媒体注入方法在高并发下必须：调用数精确、且每次调用的 text 与 blocks 配对不错。
-//
 // "不串"是这里的关键断言。注入是插件里最容易被后台 goroutine 并发调用的入口，
 // 若实现里出现任何共享中间状态（比如把 blocks 暂存到 SDK 字段再读出），
 // 高并发下就会出现 A 的文本配上 B 的图——而两者单独看都"成功"了，不报错。
@@ -390,7 +386,6 @@ func TestStress_OnRemoveHandlersExactlyOnce(t *testing.T) {
 // sdk.StageContext 是全部 stage handler 共享的可变状态，字段全导出、靠调用方自觉
 // 持 Lock/RLock。媒体链路让 Extra 成为新热点（media_blocks 挂在这里），
 // 而 map 的并发写在 Go 里是直接 fatal，recover 都接不住。
-//
 // 这条测试锁定的不变量：按约定持锁的并发读改写不丢更新、不 fatal。
 func TestStress_StageContextConcurrentExtraAndFinalText(t *testing.T) {
 	ctx := &sdk.StageContext{Extra: map[string]interface{}{}}
@@ -704,7 +699,6 @@ func isEvenSuffix(name string) bool {
 }
 
 // nil 依赖下所有便捷方法必须静默降级而非 panic。
-//
 // 这是"媒体存储可关闭"在 SDK 层的对应物：内核未注入某个 API 时
 // （精简部署、插件权限不足、子进程握手尚未完成），插件的调用不该崩。
 func TestStress_NilDependenciesDegradeSilently(t *testing.T) {

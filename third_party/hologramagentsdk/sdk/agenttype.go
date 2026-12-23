@@ -1,30 +1,14 @@
 package sdk
 
 // agenttype.go —— **子 agent 类型注册**的中立契约（内置插件用）。
-//
-// ## 用户裁定（2026-11-19）
-//
-// > 「注意 sdk 暴露出去的是抽象接口即插件只是把对应的回调与每个事件对应的
-// >    处理函数注册进去作为一个参数结构体传给 sdk 接口，由 plghost 通过
-// >    eventbus 推到内核，内核再按照契约组装，而不是直接引用 agent 包」
-//
-// > 「内置插件通过 sdk 接口可以注册自己插件对应的特化 agentloop 与相关处理」
-//
-// > 「主 agent 是可被替换的它和子 agent 在界面层上看并无不同，只不过内核
-// >    按照配置选择它作为主 agent 拉起，并将通道默认划分给它」
-//
 // ## 分层
-//
 //	插件          只填 AgentTypeDef（全是中立类型 + 回调）
 //	  ↓  s.AgentTypes().Register(def)
 //	plghost       打包成事件载荷（真 Go 函数值，同进程才能带）
 //	  ↓  EventBus "agent.type.register"
 //	security      事件策略闸门（只有内置插件能发）
-//	  ↓
 //	内核          按 Def.Spec 组装成 registry.Descriptor
-//	  ↓
 //	registry      唯一那张类型表 → admin_child / 实例管理器 / 持久化
-//
 // ★ **插件不认识 `*agent.Agent` / `*agent.TaskFrame`**：那两个类型是内核实现。
 //   插件看到的是本文件的中立接口（AgentRuntime / AgentFrame）。
 //   适配在内核侧做一次（`kernelmod/agenttype`），不在插件里。
@@ -32,7 +16,6 @@ package sdk
 // ───────────────────────── 注册面 ─────────────────────────
 
 // AgentTypeRegistrar 是插件侧的注册口（由内核注入到 PluginSDK）。
-//
 // 返回 error = 拒绝（同名已注册 / 不是内置插件 / 声明不完整）。
 // **不静默成功**：静默成功会让"插件以为注册了、实际没有"变成查不出的谜。
 type AgentTypeRegistrar func(def AgentTypeDef) error
@@ -43,7 +26,6 @@ type AgentTypeUnregistrar func(typeName string) error
 // ───────────────────────── 声明面 ─────────────────────────
 
 // AgentTypeDef 是一个子 agent 类型的**完整声明**。
-//
 // 插件填它、交给 SDK，之后什么都不用管：实例的构造、生命周期、
 // 调度器、消息落库全由内核按 `Spec` 组装。
 type AgentTypeDef struct {
@@ -53,7 +35,6 @@ type AgentTypeDef struct {
 	Description string
 
 	// NeedsInputCh / NeedsOutputCh 声明创建时的通道要求。
-	//
 	//	驻留子  至少一个 inputch（不划通道它收不到任何输入）
 	//	rt      inputch + outputch **成对**
 	//	worker  两个都不要（一次性执行体）
@@ -61,7 +42,6 @@ type AgentTypeDef struct {
 	NeedsOutputCh bool
 
 	// Actions 是类型独有的**管理动作**（`admin_child(type, action)` 用）。
-	//
 	// ★ 通用动作（list/create/inspect/send/destroy/restart/destroy_all）
 	//   由内核统一实现，**不要**在这里声明。
 	Actions []AgentTypeAction
@@ -86,7 +66,6 @@ type AgentTypeAction struct {
 }
 
 // AgentTypeSpec 声明这类 agent 的**零件组合**。
-//
 // ★ 为什么是"声明"而不是"插件自己 new"：造实例要碰 `IO` / `GraphOpener` /
 //
 //	`Security` / `child.Registry` —— 那些是内核实现。插件只声明要什么，
@@ -103,7 +82,6 @@ type AgentTypeSpec struct {
 	// DenyTools 是**额外禁止**的工具（前缀匹配，如 "output_send__"）。
 	DenyTools []string
 	// Capabilities 声明本类型**能承接的通道能力**（如 "text"、"rt"、"audio"）。
-	//
 	// ★ 它是**中立字符串**（插件不依赖内核的位类型），内核按名字映射到位；
 	//   空 = 只要求 "text"（所有类型的基础能力）。
 	//   能力面决定"哪些通道能划进来"—— 与权限面（AllowedOutputs）是两件事。
@@ -147,10 +125,8 @@ const (
 // ───────────────────────── 回调签名（中立，不含内核类型）─────────────────────────
 
 // AgentLoopFunc 驱动**一帧**任务到终态。
-//
 // 内核每帧调一次；返回 `AgentOutcomeContinue` 表示"还要下一帧"，
 // `AgentOutcomeDone` / `AgentOutcomeSuspended` 表示本帧结束。
-//
 // ★ 这是**插件特化 agentloop**的落点：它决定这类 agent 怎么思考
 //
 //	（怎么拼提示词、什么时候停、工具结果怎么处理）。
@@ -158,7 +134,6 @@ const (
 type AgentLoopFunc func(rt AgentRuntime, fr AgentFrame) AgentOutcome
 
 // AgentAdminFunc 处理**类型独有**的管理动作。
-//
 // 通用动作（list/create/inspect/send/destroy/restart）由内核处理，不会到这里。
 type AgentAdminFunc func(rt AgentRuntime, action string, arg map[string]interface{}) (string, error)
 
@@ -168,7 +143,6 @@ type AgentHelpFunc func(rt AgentRuntime) string
 // ───────────────────────── 消息与 LLM 的中立面 ─────────────────────────
 
 // Message 是一条对话消息（openai-compatible 形态）。
-//
 // ★ 与内核的 `agentAPI.Message` 同构但不共享类型：插件不认识内核实现。
 //
 //	适配在内核侧（`kernelmod/agenttype`）做一次字段拷贝。
@@ -203,7 +177,6 @@ type CompletionResponse struct {
 // ───────────────────────── 运行时视图（插件能碰的东西）─────────────────────────
 
 // AgentRuntime 是插件在回调里能碰到的**全部内核能力**。
-//
 // ★ 刻意小：只有 LLM / 工具 / 事件 / 日志四类。插件不该碰 IO 通道、
 //
 //	实例管理器、安全闸的原始策略 —— 那些归内核。
@@ -214,13 +187,11 @@ type AgentRuntime interface {
 	IsChild() bool
 
 	// Complete 跑一次**阻塞**的 LLM 调用（插件等它回来）。
-	//
 	// ★ 不做并发、不做重试、不做 fallback：那些在内核的 LLM 设施里，
 	//   agentloop 是阻塞流水线（target-architecture §5.2）。
 	Complete(req *CompletionRequest) (*CompletionResponse, error)
 
 	// RunTools 提交一批工具调用，拿回**同序**结果。
-	//
 	// 结果是 `ToolResult`（含 Text/Raw/Denied + 工具声明），
 	// 工具声明里的标记（NoMemory 等）由插件的 Loop 自己消费。
 	RunTools(calls []ToolCall) []ToolResult
@@ -232,7 +203,6 @@ type AgentRuntime interface {
 }
 
 // AgentFrame 是一帧任务的**中立视图**。
-//
 // ★ 只暴露线性流程要用的东西：输入、消息、当前工具批、步进。
 //
 //	主 agent 那种 7 阶段可抢占状态机是**它自己的复杂度**，不外包给插件；
@@ -260,7 +230,6 @@ type AgentFrame interface {
 	SetTurn(n int)
 
 	// Marks 返回本帧输入携带的**原始标记**（`priority`/`stop`/`interrupt`/…）。
-	//
 	// ★ 这是**数据透传**，不是语义：内核不解释任何键，插件在自己的 Loop 里
 	//   决定怎么用（例如 `priority=="L4"` 表示"本插件希望立即打断"，
 	//   而"立即打断"具体是丢弃当前轮还是别的，由插件自己的 Loop 定义）。

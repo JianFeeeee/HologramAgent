@@ -25,7 +25,6 @@ type Relation struct {
 }
 
 // Triple represents a subject-relation-object triple for the knowledge graph.
-//
 // SentenceText 是这条三元组的原句，会写进 sentences 表；媒体引用挂在句子上，
 // 所以 MediaDigests 非空时内核会保证句子存在（不给就自动合成一句）。
 type Triple struct {
@@ -46,7 +45,6 @@ type TextMemoryAPI interface {
 
 // TextEvent represents a single text memory event.
 // MediaAttachment 描述一份与记忆关联的媒体。
-//
 // 两个方向共用一个类型：
 //   - 写入（InsertWithMedia）：给 Data + MIME 就是新内容；只给 Digest 则是引用已有内容。
 //   - 读出（Query）：内核只填 Digest/MIME，**不回 Data**——
@@ -84,7 +82,6 @@ type DocMemoryAPI interface {
 }
 
 // Doc represents a document in the document store.
-//
 // MediaDigests / Attachments 在 Query 返回时由内核填充（仅元数据，不带字节）。
 type Doc struct {
 	ID           string            `json:"id"`

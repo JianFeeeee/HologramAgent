@@ -21,20 +21,14 @@ type Plugin interface {
 type ToolHandler func(args map[string]interface{}) (interface{}, error)
 
 // ToolHandlerCtx 是**可选**的带取消语义 handler。
-//
 // ## 插件作者**不需要**改代码
-//
 // 内核超时后要让插件停止执行，这件事由**运行时**接住：proc 模板收到
 // call.cancel 就 cancel 对应调用的 ctx。用旧签名的 handler 照旧跑完，
 // 行为与今天完全一致；只有**主动想配合取消**的长任务工具才需要这个类型。
-//
 // ## 什么时候值得用
-//
 // 执行体里有长阻塞（HTTP、等子进程、轮询设备）时，用 Ctx 版可以让取消
 // 立即生效，而不是白跑完再丢结果。纯内存计算（毫秒级）没有必要。
-//
 // ## 约定
-//
 //   - ctx 只在**本次调用**内有效，不要缓存；
 //   - 把 ctx 传给下游阻塞调用（http.NewRequestWithContext / exec.CommandContext）；
 //   - 返回时用 defer 清理；不要假设调用方还在等结果（它可能已经走了）。
@@ -65,35 +59,26 @@ const (
 	StagePostAction Stage = "post_action"
 	// StageOnToolcall 是**内核执行链**驱动的工具阶段：内核在真正执行每个
 	// 工具**之前**触发，把「正在执行的工具调用 + 它的参数」推给注册方。
-	//
 	// ★ 与 before/after_toolcall 的区别：那两个是**围绕执行**的前后钩子
 	//   （可以改写、可以拦下）；本阶段推的是**执行事实**——它已经进了内核
 	//   执行链（路由/授权/超时/清洗都在跑），注册方看到的是正在发生的事。
-	//
 	// ★ 为什么由内核驱动而不是 agentloop：工具执行链在内核里
 	//   （toolroute → security → device → 清洗）。只有那条链知道自己手里
 	//   正握着哪一个工具，agentloop 只提交批请求、拿回结果。
 	// StageOnLLMCall 是**内核 LLM 设施**驱动的模型调用阶段：
 	// 流式增量与最终响应都推给注册方。
-	//
-	// ★ 为什么由设施驱动而不是 agentloop（用户裁定 2026-11-27）：
-	//
 	//	LLM 调用归基座（`StreamLLM` / `CompleteLLM` 是唯二入口，回退链/
 	//	同源重试/可用性标记/活动源/错误分类都在设施内部）。所以"模型返回了
 	//	什么"这件事，只有那条链在**第一现场**掌握 —— agentloop 拿到的是
 	//	类型处理过的副本（类型会改写 `resp.Content`、把 ToolCalls 转来转去）。
-	//
 	// ★ 为什么必须是**阶段**而不是事件：它要能**拦断**（ctx.Response 非空
 	//	⇒ 不采用这次响应）与**改写**（ctx.LLMText）。push-once 的事件语义
 	//	会把这两件事丢掉。
-	//
 	// ★ 覆盖面：`on_input` / `pre_action` / `before_output` / `after_output`
 	//	都是**类型自己调 `RunStage`** 的 —— rtchild 与 worker 从不调，
 	//	于是它们的阶段事件根本不产生。本阶段挂在设施入口，**所有类型**自动
 	//	覆盖，不需要每个类型记得触发。
-	//
 	// 推送内容（流式时为增量帧，结束时为完整帧）：
-	//
 	//	ctx.LLMText          当前累计正文（流式）或完整正文（结束）
 	//	ctx.ReasoningContent 同理（思维链）
 	//	ctx.ToolCalls        仅结束帧带（本轮解析出的工具调用）
@@ -109,7 +94,6 @@ const (
 )
 
 // 上下文策略：决定一次工具调用/输入/注入是否依据其内容裁剪上下文。
-//
 // 默认（空串或 ContextPolicyNone）**不裁剪**：裁剪会归档丢弃低相关事件，
 // 必须由工具/通道/注入点显式声明才发生——否则一个只想往上下文里塞内容的
 // 插件会在背后把别人的内容挤掉，且看不出是谁干的。
@@ -128,7 +112,6 @@ func ValidContextPolicy(policy string) bool {
 }
 
 // 召回策略：决定一次工具调用/输入/注入是否据其内容**召回**（注入）相关记忆。
-//
 // 与 ContextPolicy **正交**：ContextPolicy 管「裁剪」（把低相关 L0 事件归档），
 // RecallPolicy 管「召回」（把 L2/L3 的相关记忆注入本轮）。两者默认值刻意相反——
 // 裁剪是破坏性的，默认关（必须显式声明）；召回是只读增量、日常对话本就需要，
@@ -148,12 +131,10 @@ func ValidRecallPolicy(policy string) bool {
 }
 
 // 场面策略：决定一次输入是否参与**场面识别**（场景式记忆）。
-//
 // 与前两项再正交一轴：NoMemory 管「进不进记忆计算」、ContextPolicy 管
 // 「裁不裁上下文」、RecallPolicy 管「召不召回记忆」，本项管的是
 // 「这条输入算不算一场戏的一部分」——它决定输入会不会产出现场指纹
 // （通道/对话对象/工具/话题/时段），进而决定会不会长出、命中、写入场景。
-//
 // 默认（空串或 ScenePolicyAuto）**参与**，保持既有行为：场景式记忆自
 // v1.3 落地起就对所有通道无条件生效，没有开关。不默认关有两个原因：
 //  1. 场景只**附加**现有记忆的检索路，不改记忆本体，默认关会让存量
@@ -162,11 +143,6 @@ func ValidRecallPolicy(policy string) bool {
 //     与 ContextPolicy 刻意相反（同为破坏性操作，那里是默认关）。
 //
 // 该关的典型是纯内部通道：system（内核自循环）、kernel、timer、healthcheck。
-// 但**现网不标任何一个**（2026-09-26 裁定）：实测这些 0-refs 通道合计 70
-// strength、0 条记忆，场景召回返回空；而 declared 场景不进相似度空间
-// （loadEmergentScenesLocked 只取 origin='emergent'），多写对聚类零影响。
-// 「多写无影响、少写会缺场景」——默认 auto 保持开，声明项只作为插件
-// 将来确实需要时的闸门。
 const (
 	ScenePolicyAuto = "auto"
 	ScenePolicyNone = "none"
@@ -182,14 +158,11 @@ func ValidScenePolicy(policy string) bool {
 }
 
 // InjectOptions 声明一次注入行为在记忆层与上下文层的表现。
-//
 // 零值 = 记入记忆 + 不裁剪上下文，与历史行为（三参数注入方法）完全一致，
 // 因此调用方只有在确实需要改变行为时才需要填它。
-//
 // 为什么注入也要这两个标志：注入的内容来源千差万别——轮询到的频道消息
 // 属于真实对话（该记），而“任务还在跑”“连接已重连”这类提醒不该污染记忆，
 // 也不该把上下文按它的内容裁一遍。按调用点声明比按通道一刀切准确。
-//
 // NoMemory:       此次注入不参与记忆计算（向量化/关键词提取/蒸馏），原文仍留在上下文
 // ContextPolicy:  此次注入后是否依据（清洗后的）内容裁剪上下文；默认不裁剪。
 // RecallPolicy:   此次注入是否依据（清洗后的）内容召回相关记忆；默认 auto（召回）。
@@ -216,89 +189,46 @@ type InjectOptions struct {
 	CleanerName string
 
 	// SecurityProfile 选择**本插件自己声明的命名安全限式**（可选）。
-	//
-	// ## 用途（用户 2026-10-26）
-	//
-	// > 插件可以声明自身安全限制策略，并在插件自身 inputch 触发时携带参数
-	// > 选择其中一种 —— 正好对应 QQ 插件内部 owner 与非 owner 的差别对待。
-	//
 	// 例：QQ 声明两个档位
-	//
 	//	Security().DeclareProfile(sdk.SecurityProfile{
 	//	    Name: "qq.owner", Owner: "qq", AllowTools: []string{"*"},
-	//	})
 	//	Security().DeclareProfile(sdk.SecurityProfile{
 	//	    Name: "qq.guest", Owner: "qq", DenyTools: []string{"cmd_*", "files_write"},
-	//	})
-	//
 	// 然后按发送者身份在注入时带上 `SecurityProfile: "qq.guest"`。
-	//
 	// ## 缺省语义（重要）
-	//
 	//	空串 = **不使用档位**，一切判定沿用内核默认安全策略
-	//
 	// 也就是说这是**可选**参数：不声明、不传的插件行为与之前完全一致。
-	// 而一旦传了**未声明**的档位名，内核会**报错**而不是静默回落 ——
-	// 拼错档位名却默默用默认策略是安全事故的经典形态。
 	SecurityProfile string
 
 	// TurnHint 是**本轮附加提示**（可选）：插件把"这一轮才成立的事实"
 	// 交给内核，由内核以 system 侧说明注入，**不混进用户消息正文**。
-	//
 	// ## 为什么它属于 SDK 而不是某个插件自己拼字符串
-	//
-	// 现场（2026-10-26）：QQ 插件把"用 output_send__qq 回复、群里要 @ 对方、
-	// 可发表情包"这类提示**拼进中断文本**，于是
-	//   · 用户消息里混着给模型的操作说明，模型分不清哪句是人说的
-	//   · 每个插件各拼一套措辞，风格与安全审查都绕过了内核
-	//   · 想改提示必须重编插件
-	//
 	// 作为 SDK 字段后：提示是**结构化数据**，内核统一注入与审查，
 	// 插件只负责陈述事实。
-	//
 	// ## 该写什么 / 不该写什么（分工）
-	//
 	//	该写：本轮渠道与回复 meta、群里是否必须 @、可用表情数量与用法、
 	//	      本批合并了几条消息 —— **只放这一轮确定成立的事实**
 	//	不该写：短句、别用 markdown、别客服腔、语气与黑名单
 	//	      —— 那些是**人设**，静态且对所有轮次都成立
-	//
 	// 多行用 "\n" 分隔；内核按行注入，空行忽略。
 	TurnHint string
 
 	// Priority 声明**中断注入**的优先级（仅 InjectInterrupt* 有意义）。
-	//
 	// 取值 PriorityL1..PriorityL4；空等同 L1（默认级）。
 	// L4 只有**内核级插件**能用（见 PriorityL4 注释）；外部插件的 L4 会被夹到 L3。
-	//
 	// 排队注入（InjectText*/InjectInputSync）没有级别：它们本就是“不需及时处理”
 	// 的那一类，可被任何中断打断。
 	Priority string
 
 	// Payload 是本次注入要额外并入事件 payload 的字段（**不透明**）。
-	//
-	// ## 为什么需要它（2026-10-18）
-	//
 	// QQ 插件的「对方正在输入中」必须只在**自己引起的** before_output 里发，
 	// 而且要知道发给谁。但两条路都断了：
-	//
 	//	· `on_input` 的 stageCtx 是局部变量（runStage 完就丢）
 	//	· `before_output` 的 stageCtx 是内核**新建**的（emitResponse）
 	//	⇒ 两者**不共享 Extra**，插件拿不到“这轮是谁引起的”
-	//
 	// ## 为什么挂在 InjectOptions 而不是新造一个 Meta 字段
-	//
-	// 第一版我加了 `InjectOptions.Meta` —— 错的。它把同一件事做了两遍：
-	// `InputEvent.Payload` **本来就是通道送入内核的请求体**，身份信息本该
-	// 就在那里。但 `IOInjector` 接口全是 `(source, channel, text, opts)`，
-	// 插件无法直接给 payload 加字段 —— 所以 payload 需要一个扩展口，
-	// 而不是一个平行的新概念。
-	//
-	// 叫 Payload 而不是 Meta 还有一个好处：经内核实测确认，
-	// 它能让 HTTP/CLI/ACP 等**所有注入路径**共用同一套机制。
-	//
+	// 但 `IOInjector` 接口全是 `(source, channel, text, opts)`，插件无法直接给 payload 加字段 —— 所以 payload 需要一个扩展口，而不是一个平行的新概念。
 	// ## 内核怎么处理
-	//
 	// 与真 payload 合并（同名键以本字段为准，但**内核保留字不允许覆盖**，
 	// 否则插件能伪造 `context_policy`/`content` 等内核语义），
 	// 然后在 emitResponse 里把**非内核保留键**原样透传到 `stageCtx.Extra`。
@@ -307,7 +237,6 @@ type InjectOptions struct {
 }
 
 // 中断优先级取值。
-//
 // L1..L3 任何插件都可声明；**L4 只有内核级插件**（编译期内置插件，
 // 如 cli/webui/timer）才能声明——它用于实现真正的“立即打断”能力，
 // 例如 WebUI 的终止按钮。外部插件（走 proc 桥）声明 L4 会被内核夹到 L3。
@@ -325,7 +254,6 @@ const (
 // ContextPolicy: 此通道的输入到达后是否据此裁剪上下文，默认 none（不裁剪）
 // RecallPolicy:  此通道的输入到达后是否据此召回相关记忆，默认 auto（召回）
 // ScenePolicy:   此通道的输入到达后是否参与场面识别（场景式记忆），默认 auto（参与）
-//
 // JSON tag 是必需的：通道定义要跨进程传给内核，而 Cleaner 是函数（必须忽略）。
 // 没有 tag 时既无法整体 marshal（func 不支持），又会诱使调用方手写字段白名单——
 // 那样新增字段会被静默丢掉。
@@ -339,13 +267,10 @@ type ChannelDef struct {
 	ScenePolicy string `json:"scene_policy,omitempty"`
 
 	// Realtime 声明**本通道能承载 rt 流**（实时通话）。
-	//
 	// ## 它是什么、不是什么
-	//
 	// 它是**通道**侧的能力声明：「我这个通道知道怎么处理『新值作废旧值』的
 	// 实时流」。与「目标 agent 是不是 rtchild」是两件事，两侧都要满足才能划拨
 	// （内核侧校验见 Agent.AssignRealtime）。
-	//
 	// ★ 它**不**表示"内核要产出音频"：`outputch(rt)` 只产出**文本**，
 	//   怎么展示（含 TTS/播放）是本插件的事。
 	// ★ 它**不是**准入门槛：不带本标记的普通通道同样可以划给 rtchild，
@@ -357,20 +282,15 @@ type ChannelDef struct {
 type StageContext struct {
 	mu sync.RWMutex
 	// AgentID / AgentType / IsChild 标明**这次阶段属于哪个 agent**。
-	//
 	// ## 为什么必须在 ctx 里，而不是让插件自己推断
-	//
 	// 同一个内核里**多个 agent 并发跑**（主 agent、驻留子、rt 子）。插件收到
 	// 一次阶段调用时，靠 ctx 里现有的字段（LLMText / ToolCalls / Response）
 	// 分不出“地是哪个 agent 的现场”—— 而那个现场是该 agent 私有的。
-	//
 	// 具体后果：cli 广播 `tool_call` 时只能报工具名，不晓这一步是谁执行的；
 	// 排查时无法回答「这个工具是主 agent 调的还是驻留子调的」。
 	// 这与 `child.LogIdentity` 是同一类问题（包一层身份），但日志落在类型侧，
 	// 而 stage 是所有类型共用的入口 ⇒ 身份必须由**基座**填，不能由类型各自拼。
-	//
 	// ## 谁填
-	//
 	// 基座在创建**任何** StageContext 时填（`RunStage` / `RunKernelDrivenStage`
 	// 是唯一两个入口，它们先填再交给钩子与插件）。即使调用方自己建了 ctx，
 	// 进入入口时也会被覆写为真实值 —— 调用点不需要记得填。
@@ -431,11 +351,9 @@ type ToolResult struct {
 }
 
 // ToolError 描述一次工具调用的失败原因。
-//
 // 存在的理由：失败若只表达为文本，模型无法定位到字段，只能原样重试
 // （实测 cmd_run 失败率 34%~48%，全部源于同一个成因：参数被截断或
 // JSON 写坏，工具却只回报 "command is required" 这类与真因无关的错）。
-//
 // ⚠️ 零值语义：插件**不必**改用本类型。内核的失败识别同时兼容既有三种约定
 // （{"error":…}、{"isError":true,…}、显式 error 返回），见 core.isToolError。
 // 本类型是给**新写**的工具用的可选项，不是迁移要求。
@@ -479,78 +397,52 @@ type ToolDef struct {
 	// 默认 none：多数工具输出是噪声；需要「取回真实内容后据它召回」的工具（如 qq_get_message）应显式声明 auto。
 	RecallPolicy string `json:"recall_policy,omitempty"`
 	// ParallelSafe 声明此工具**可以被并发执行**（同一批多个 tool_call 同时跑）。
-	//
 	// ⚠️ 零值 false 是刻意的：存量插件不改一行就得到**保守**行为
 	//（整批串行），不会因升级被意外并发。声明它是**责任**而非特权。
-	//
 	// 判据（三者皆满足才可并发）：
 	//   · handler 自身线程安全（不持有跨调用的可变状态）
 	//   · 不与同批其它工具争抢同一资源（SQLite 写、设备、同一输出通道）
 	//   · 执行顺序无关（顺序敏感的工具应留 false，由内核保序）
 	ParallelSafe bool `json:"parallel_safe,omitempty"`
 	// NetworkArgs 声明本工具的参数里**哪些是网络地址**（参数名列表）。
-	//
 	// 内核据此在**执行前**判 `core.security.sandbox.allow_network`：
 	// 被禁时拒绝执行并把理由回给模型。与 PathArgs 同一套声明式边界
 	// （插件只写"哪个参数是地址"，判定规则全在内核一处）。
-	//
 	// ★ 为什么必须声明而不是"扫所有像 URL 的字符串"：
 	// `command` 里可能内嵌 curl、`text` 里可能贴了个链接 —— 按模式扫描会
 	// 把"描述一个 URL"误判成"访问这个 URL"，直接拒掉正常对话。
-	//
 	// ★ 不声明 = 不判（存量插件零改动）。
 	NetworkArgs []string `json:"network_args,omitempty"`
 
 	// PathArgs 声明本工具的参数里**哪些是文件系统路径**（参数名列表）。
-	//
 	// 内核据此在**执行前**做两件事（插件完全无感知，不需要自己判断）：
-	//
 	//	① 沙箱判定（core.security.sandbox.read_roots / write_roots）
 	//	   —— 路径落在允许根之外 ⇒ 拒绝执行，理由回给模型
 	//	② L0 写前留档（受保护路径如 /etc/ 被覆盖前，原文存档供 guard 还原）
-	//
 	// ★ 为什么由**内核**做而不是插件自己判：
-	//
 	//	· 插件各写一套 = 被约束者决定约束（本仓已有实测教训：QQ 的
 	//	  beforeToolcall 自己判身份/白名单，结果拒绝语义散落、插件崩了策略就没了）
 	//	· 外部插件（独立 plugin.bin 子进程）根本拿不到内核的文件系统策略
 	//	· 声明式：插件只写「哪个参数是路径」，判定规则全在内核一处
-	//
 	// ★ 不声明 = 不做路径判定（存量插件不改一行，行为与升级前逐字一致）。
-	//
 	// ⚠️ 别把它写成"所有字符串参数"：`command` / `text` 里的路径要按
 	// 命令语法解析才知道，**瞎猜会误拒**（future-plan §1.3 明确否决了那种做法）。
 	PathArgs []string `json:"path_args,omitempty"`
 
 	// Serial 声明本工具**必须**串行 —— ParallelSafe 的反向标记。
-	//
 	// 为什么需要它：ParallelSafe 的零值 false 已经表达"安全/串行"，
 	// 插件无法区分"我没想过"和"我确认过必须串行"。一旦工具作者需要
 	// 把"这里**故意**串行，是有原因的"写进代码（而不只是没填），
 	// 这个区分就是必需的 —— 否则只能靠命名约定传递意图。
-	//
 	// 适用场景：读操作但有隐含顺序约束（终端 read/resize 这类共享会话
 	// 状态）、或写操作虽已加锁但需要串行以获得可预测的交错顺序。
-	//
 	// 判据优先级：**Serial 胜出**。显式声明"必须串行"不允许被
 	// ParallelSafe 或任何默认值覆盖。
 	Serial bool `json:"serial,omitempty"`
 	// Timeout 声明本工具单次执行允许的最长时间（如 "2m"、"90s"）。
-	//
-	// ★ 为什么需要它（2026-10-17 生产实测）：
-	//   内核在 agent/core/toolcall.go 里有一个**写死的 60s** 外层上限。
-	//   它与工具自己的超时配置**互相矛盾**且内层形同虚设：
-	//     · cmd_run 有 timeout 参数（默认 30s，可传 "2m"），agent 真的传了
-	//       130s 级的值，但外层 60s 先到 ⇒ 工具自己的设置完全不生效
-	//     · healthcheck 声明默认 120s ⇒ 被砍掉一半
-	//     · 向开发线投递用的 output_send__* 天然是长任务（子 pipeline 执行）
-	//   实测后果：工具被内核掐断，模型看到「执行超时（60秒）」，
-	//   只能换更小的任务重试 —— 而真正的问题是内核没给它足够时间。
-	//
 	// 为零值时的行为：留空 = 用内核默认（60s）。存量插件不改一行，
 	// 行为与改动前逐字一致。声明它是**责任**：写长了要确保工具真能收敛，
 	// 否则会把"卡死"拖得更久。
-	//
 	// 内核会取 min(声明值, 内核硬上限 10m)：防止插件声明成 0（无限）
 	// 或荒唐的大值把队列堵死。
 	Timeout string `json:"timeout,omitempty"`
@@ -574,7 +466,6 @@ type IOInjector interface {
 	InjectInterruptMedia(source, channel, text string, blocks []ContentBlock)
 
 	// 以下 Opts 变体让调用点在**这一次注入**上声明记忆与裁剪行为。
-	//
 	// 上面那些不带 opts 的方法等价于传零值 InjectOptions（记入记忆 + 不裁剪），
 	// 保留它们是为了不破坏已有插件；新代码应当用 Opts 变体把意图写清楚。
 	InjectTextOpts(source, channel, text string, opts InjectOptions)
@@ -632,26 +523,18 @@ type PluginMgrAPI interface {
 	IsPluginDisabled(name string) bool
 
 	// ---- 运行态启停（设计 docs/zh/kernel-modularization-design.md §2.6.7）----
-	//
 	// ★ 与 DisablePlugin/EnablePlugin 的区别（这是这两个方法存在的全部理由）：
-	//
 	//	DisablePlugin/EnablePlugin ⇒ 改**持久**状态（disabled_plugins 配置）
 	//	StopPlugin/StartPlugin     ⇒ 只改**运行**状态，不写任何配置
-	//
 	// 心智模型：插件是 agent 的应用程序。
 	//   · disabled_plugins = 系统里"禁止运行这个程序"（持久决定）
 	//   · runtimeStopped   = 用户"现在关掉这个窗口"（运行决定，重启复位）
-	//
-	// 混用二者的后果（实测缺陷）：想临时关一下却顺带关掉了开机自启
-	// ⇒ 用户下次开机会发现"怎么不启动了"。
 
 	// StopPlugin 运行态关闭：现在停掉，**不改持久状态**。重启后按
 	// auto_start + disabled_plugins 正常决定。
-	//
 	// 拒绝作用于 pluginmgr 自身与 webui（自锁/失联，内核层面拦死）。
 	StopPlugin(name string) error
 	// StartPlugin 运行态启动：现在拉起，**不解除持久禁用**。
-	//
 	// 被持久禁用的插件会被拒绝（提示先用 EnablePlugin）——
 	// 持久禁用是用户的明确决定，运行态操作不该绕过它。
 	StartPlugin(name string) error
@@ -686,7 +569,6 @@ type InputChannelRegistrar func(name string, def ChannelDef) error
 type OutputChannelRegistrar func(name string, caps int, desc string, def ChannelDef, handler ToolHandler) error
 
 // OutputChannelUnregistrar 注销一个输出通道。
-//
 // 为什么需要它：输出通道不止有"启动时注册一次"的静态通道，还有**随外部资源生灭**的
 // 动态通道 —— 典型是远程设备：`device/<id>` 只在设备在线期间存在，设备掉线后
 // 必须注销，否则 output_list_channels 会一直列着它、模型会往一个死通道发消息。
@@ -741,7 +623,6 @@ type PluginSDK struct {
 	proxyWarn ProxyRegistrarMissing
 
 	// apiMu 保护上面这些由内核注入的 API 字段，以及 autoRestart。
-	//
 	// 这些字段的写方与读方天然跨 goroutine：
 	//   - 写方是内核（加载/重载插件时注入 API）与插件自己（SetAutoRestart）；
 	//   - 读方是插件在 Start() 里起的后台 goroutine（轮询、监听、定时器
@@ -749,10 +630,6 @@ type PluginSDK struct {
 	//     另一个 goroutine 读 AutoRestart() 决定崩溃后是否重启。
 	// SetAutoRestart 的文档用法本身就是「连接建立后再决定能否自动重启」，
 	// 而连接建立通常发生在后台 goroutine 里，于是这对读写必然并发。
-	//
-	// sdk/stress_test.go 的 -race 实测确认这是真竞态，不是理论风险。
-	// 未加锁时的生产表现是偶发 nil 解引用崩溃（读到半个接口值）。
-	//
 	// 约定：只在持锁期间取字段值，取完立刻释放再调用。
 	// 持锁调用会把 InjectInputSync 这类阻塞到 agent 回复（可达数分钟）的
 	// 方法与 SetIOInjector 串到一起，让插件重载卡死。
@@ -824,7 +701,6 @@ func (s *PluginSDK) LLM() LLMAPI {
 
 // Social returns the social graph API (may be nil if not available).
 // Secrets returns the kernel secret vault API.
-//
 // ★ 内核未启用安全模块时它**不是 nil**，而是 Available() 返回 false 的
 // 实现 —— 这样插件可以统一地"先问 Available 再决定"，不必到处判空。
 func (s *PluginSDK) Secrets() SecretsAPI {
@@ -834,7 +710,6 @@ func (s *PluginSDK) Secrets() SecretsAPI {
 }
 
 // Security 返回**策略声明面**（插件声明安全档位；判定由内核执行）。
-//
 // ★ 只声明、不判定：本接口没有 CheckTool 之类的方法 —— 那属于内核。
 // 插件自判会让策略分散到每个插件、且插件崩溃即策略失效。
 func (s *PluginSDK) Security() SecurityAPI {
@@ -844,7 +719,6 @@ func (s *PluginSDK) Security() SecurityAPI {
 }
 
 // SystemPrompt 返回**系统提示词声明面**（插件声明自己的段；渲染由内核做）。
-//
 // ★ 只声明、不渲染：本接口没有"设置整个 system prompt"的方法。
 // 插件能改的只有自己那段（段名以插件名开头，内核强制），
 // 否则任一插件都能改写别人的人格/安全说明。
@@ -869,7 +743,6 @@ func (s *PluginSDK) Social() SocialAPI {
 
 // Events returns the event subscriber for listening to kernel events (may be nil if not available).
 // AgentTypes 返回**子 agent 类型注册面**（内置插件专用）。
-//
 // ★ 只有内置插件（线程化、同地址空间）能真正注册成功：
 //
 //	载荷要携带真正的 Go 函数值，跨进程插件结构上送不进。
@@ -934,7 +807,6 @@ func (s *PluginSDK) Events() EventSubscriber {
 }
 
 // SetToolRegistrarCtx 由**运行时**注入带 ctx 的注册口。
-//
 // 插件业务代码不需要调用它：proc 模板在自己的初始化里注入，
 // 之后插件用 RegisterToolCtx 注册的工具就会进入可取消路径。
 func (s *PluginSDK) SetToolRegistrarCtx(r ToolRegistrarCtx) {
@@ -944,7 +816,6 @@ func (s *PluginSDK) SetToolRegistrarCtx(r ToolRegistrarCtx) {
 }
 
 // RegisterToolCtx 注册一个**可取消**的工具（可选，长任务推荐）。
-//
 // 宿主不支持时自动降级到 RegisterTool 并包一层 context.Background()：
 // 功能不丢，只是拿不到取消。插件不必为此写两套代码。
 func (s *PluginSDK) RegisterToolCtx(name string, def ToolDef, handler ToolHandlerCtx) error {
@@ -1022,13 +893,10 @@ func (s *PluginSDK) RegisterPluginAPI(name string) error {
 }
 
 // RegisterOutputChannel registers an output channel that the output_send tool can route to.
-//
 // 与 RegisterInputChannel 的分工：本函数声明**出站**（output_send__<name> 的回复发给谁）；
 // 入站（谁会往 <name> 注入输入）是另一件事，用 RegisterInputChannel 声明。
 // 若该通道同时也是你的注入入口，两个都要登记。
-//
 // name: channel name (e.g. "qq", "webui")。
-//
 // ❗**命名约束**：内核会把通道名拼进 LLM 的函数名（`output_send__<name>`），
 // 而上游对函数名的规范是 `^[a-zA-Z0-9_-]{1,64}$`。违反的后果不是"这个工具不可用"，
 // 而是**整条请求被上游 400 拒绝**（`Invalid 'tools[N].function.name'`），
@@ -1062,15 +930,12 @@ func (s *PluginSDK) UnregisterOutputChannel(name string) error {
 }
 
 // RegisterInputChannel registers an input channel with its memory behavior.
-//
 // 契约：**凡是用 InjectText*/InjectInput*/InjectInterrupt*(source, "<name>", ...)
 // 注入的通道名，都应当在这里登记**。inputch 是内核里最基本的**输入路由单位**：
 // 只有登记过的通道才能在 inputch 登记表里出现，父 agent 才能"把某个 inputch 划给驻留子"；
 // 没登记就划分会直接失败（`inputch 未注册`）。
-//
 // 只登记输出通道（RegisterOutputChannel）而没登记输入通道时，内核会兜底登记同名
 // inputch 并打告警日志 —— 兜底只为兼容老插件，新插件请显式登记。
-//
 // def.NoMemory: 此通道输入不参与记忆计算
 // def.Cleaner:  计算层对输入文本清洗后（不改原文）再向量化/提关键词
 func (s *PluginSDK) RegisterInputChannel(name string, def ChannelDef) error {
@@ -1115,7 +980,6 @@ func (s *PluginSDK) SetIOInjector(io IOInjector) {
 
 // SetMemoryAPI sets the memory API (called by the core at startup).
 // RawFiles 返回随包分发资源的读取接口（内核装配时注入）。
-//
 // 未注入时返回 nil —— 那是旧内核或测试环境。插件应判空后**响亮失败**，
 // 而不是拿一个空实现继续（会表现为"资源读出来是空的"，与"资源不存在"难区分）。
 func (s *PluginSDK) RawFiles() RawFilesAPI {
@@ -1211,7 +1075,6 @@ func (s *PluginSDK) SetKernelControlAPI(k KernelControlAPI) {
 }
 
 // KernelControl returns the kernel control API (restart / shutdown).
-//
 // 可能为 nil（宿主没接这条通道，或插件没有 kernel-control 能力组）。
 // 调用方必须判 nil —— 拿到 nil 时应当如实告知用户"当前环境不支持"，
 // 而不是假装点了没反应的按钮还能用。
@@ -1224,7 +1087,6 @@ func (s *PluginSDK) KernelControl() KernelControlAPI {
 // ---- IO Convenience Methods ----
 
 // injector 取当前 injector 的快照。
-//
 // 取完即释放锁再调用：InjectInputSync 会阻塞到 agent 回复（可达数分钟），
 // 若持锁调用，插件重载时的 SetIOInjector 会一起卡住。
 func (s *PluginSDK) injector() IOInjector {
@@ -1283,7 +1145,6 @@ func (s *PluginSDK) InjectTextOpts(source, channel, text string, opts InjectOpti
 }
 
 // InjectInterruptTextOpts 注入可抢占当前处理的中断文本。
-//
 // 中断也允许声明 ContextPolicyPrune：中断同样携带内容进入上下文，
 // 是否需要据此裁剪由调用方决定（默认不裁剪）。
 func (s *PluginSDK) InjectInterruptTextOpts(source, channel, text string, opts InjectOptions) {
@@ -1342,7 +1203,6 @@ func (s *PluginSDK) SetToolBlocks(blocks []ContentBlock) {
 
 // SetAutoRestart 设置插件崩溃后内核是否自动重启它。
 // 默认 true。如果插件有无法恢复的状态（如外部连接），应设为 false。
-//
 // 重启是有限度的：线性退避（第 n 次等 n×1s，即 1s→2s→3s），
 // 且同一 5 分钟窗口内第 4 次崩溃就停下不再拉起（详见 README）。
 // 注意这与「重载」（换 plugin.bin 后重新加载）是两回事。
@@ -1384,10 +1244,6 @@ func (s *PluginSDK) RunStopHandlers() {
 	}
 }
 
-// RegisterOnRemoveHandler 注册插件被删除（卸载）时的清理回调。
-// 注册的 handler 会在插件目录被移除前按"后注册先执行"的顺序调用，
-// 适用于清理外部资源、删除配置表、下线状态等删除后处理。
-// 可注册多个；执行后清空（一次删除只执行一次）。
 func (s *PluginSDK) RegisterOnRemoveHandler(fn func()) {
 	if fn == nil {
 		return
