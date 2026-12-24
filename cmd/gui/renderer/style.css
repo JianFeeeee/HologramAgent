@@ -1779,7 +1779,7 @@ code {
    静默、不抢视线，且在深浅色下都成立。
 
    旧实现是 border + rotate 的经典 spinner（.loading / .loading-spinner /
-   .live-spinner），在消息气泡里尤其刺眼 —— 一个持续旋转的圆环
+   .live-spinner；前两个类已随旧调用点一起删掉），在消息气泡里尤其刺眼 —— 一个持续旋转的圆环
    与「正在思考」的语义也不匹配（旋转暗示在加载某个确定的东西，
    而思考本身没有进度）。
 
@@ -1804,30 +1804,6 @@ code {
   37.5%,
   100% {
     opacity: 0.15;
-  }
-}
-
-/* 单点呼吸（PiDeck: tool-activity-dot） */
-@keyframes haDotFloat {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: translateY(0) scale(0.8);
-  }
-  50% {
-    opacity: 1;
-    transform: translateY(-2px) scale(1);
-  }
-}
-
-/* 扫光（PiDeck: thinking-sweep），用于「思考中」横向扫光 */
-@keyframes haSweep {
-  0% {
-    left: -300px;
-  }
-  90%,
-  100% {
-    left: 100%;
   }
 }
 
@@ -1988,50 +1964,6 @@ code {
 }
 #sm-container-chat canvas {
   display: block;
-}
-/* 旧类名保留为别名：已有 6+ 处调用点直接用 .loading / .loading-spinner。
-   把它们指到新的三点动画，而不是删掉后逐处改 HTML —— 后者容易漏。
-   （用 flex 布局装不出第三个点，::before/::after 只能造 2 个，
-     所以这三个点由 JS 插入；没插入时至少是个 2 点的退化态，
-     不会退化成旋转圈。） */
-.loading,
-.loading-spinner {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  vertical-align: middle;
-  width: auto;
-  height: auto;
-  border: none;
-  border-radius: 0;
-  background: none;
-  animation: none;
-}
-.loading::before,
-.loading::after,
-.loading-spinner::before,
-.loading-spinner::after {
-  content: "";
-  display: block;
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  animation: haDots 1.1s ease-in-out infinite;
-}
-.loading::after,
-.loading-spinner::after {
-  animation-delay: 0.2s;
-}
-.loading-spinner::before,
-.loading-spinner::after {
-  width: 6px;
-  height: 6px;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* ===== 未配置后端引导 ===== */

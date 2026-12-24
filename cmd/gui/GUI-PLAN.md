@@ -5,7 +5,7 @@
 >
 > 相关文档：
 > - `cmd/gui/DESIGN-NOTES.md` —— 借鉴 PiDeck 的设计与实现
-> - 判据：`cmd/gui/*.test.mjs`，`npm test` 全绿为准（21 个判据文件 / 354 条断言）
+> - 判据：`cmd/gui/*.test.mjs`，`npm test` 全绿为准（21 个判据文件 / 350 条断言）
 
 ---
 
@@ -27,7 +27,7 @@
 | computeruse 补高级操作（两端 9→18）；修 HiDPI 坐标；记录 PiDeck 借鉴 |
 | 加载动画改三点式 + 新增系统通知 |
 
-判据：`cd cmd/gui && npm test` —— **21 个判据文件 / 354 条断言全绿**
+判据：`cd cmd/gui && npm test` —— **21 个判据文件 / 350 条断言全绿**
 （`test-live` 另有 chat-perf / protocol-align 两组，需要真实后端）。
 
 ---
@@ -357,6 +357,19 @@ WebUI 在 2026-10-08 补过 `smAdaptGraph` 把块归一成节点/边，GUI 一�
 - **页签 7 → 4**：删「记忆」「上下文」，「终端」+「运行中命令」合并成「命令」双栏。
 - **消息渲染**：补 WebUI 的 `blocks` 顺序兜底（无 call_id 时按出现顺序取工具卡）；
   `statCard` 长文本变体（判据是"是不是短 KPI 值"而不是"长度 > N"）。
+
+**只被测试使用的，连测试断言一起删**
+
+判据不该成为死代码的"免死金牌"：
+
+- `.loading` / `.loading-spinner` 两个旧 CSS 别名（生产代码早已全部换用
+  `ha-dots`/`live-spinner`，只有 `loading-notify.test.mjs` 断言它们存在）→
+  删别名 + 删那条断言。
+- `@keyframes haDotFloat` / `haSweep` —— 只被判据断言"定义存在"，
+  没有任何 `animation` 引用 → 删。
+- `renderer/computeruse-actions.js` —— 一个 renderer/ 目录下、但只有
+  `computeruse.test.mjs` 会 `require` 的文件（应用运行时不加载它）。
+  按"只给测试用就删掉"的规矩删除该模块，期望动作清单内联回测试本身。
 
 ---
 

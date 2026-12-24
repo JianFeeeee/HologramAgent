@@ -43,8 +43,6 @@ const check = (name, ok, detail) => {
 
 // ── 1) 加载动画：三点而非旋转 ────────────────────────────────────────
 check("定义 haDots 关键帧", /@keyframes haDots/.test(css), "缺 @keyframes haDots");
-check("定义 haDotFloat 关键帧", /@keyframes haDotFloat/.test(css));
-check("定义 haSweep 关键帧", /@keyframes haSweep/.test(css));
 
 // 三点的错峰 delay 是"追逐感"的来源，缺了就变成同步闪烁
 check(
@@ -54,21 +52,14 @@ check(
   "缺 nth-child delay ⇒ 三点同步闪，不像追逐",
 );
 
-// 旧类名必须仍然可用（还有调用点用它们）
-check(
-  ".loading 别名仍指向新动画",
-  /\.loading,\s*\.loading-spinner\s*{[^}]*animation:\s*none/.test(css),
-  "别名没解除旋转 ⇒ 旧调用点仍是转圈",
-);
+// ★ .loading / .loading-spinner 旧别名已删（生产代码零引用，只有本判据
+//   断言它们存在）。同样被删的还有只被判据断言、无任何 animation 引用的
+//   @keyframes haDotFloat / haSweep。别为了让判据绿而保留死代码。
 check(
   "live-spinner 已是 flex 三点容器",
   /\.msg-bubble \.live-spinner\s*{[^}]*display:\s*inline-flex/.test(css),
   "live-spinner 仍是 inline-block 圆环",
 );
-
-// 旧的旋转实现不应再被这三类使用
-const usesOldSpin = /\.loading[^{]*\{[^}]*border-top-color/.test(css);
-check("没有残留的 border 旋转 spinner", !usesOldSpin, "仍有 border-top-color 旋转实现");
 
 // ── 2) 调用点都换成了三点结构 ──────────────────────────────────────
 const dotMarkup = (app.match(/class="ha-dots[^"]*"><i><\/i><i><\/i><i><\/i>/g) || []).length;
