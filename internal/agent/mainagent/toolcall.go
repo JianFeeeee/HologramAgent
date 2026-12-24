@@ -243,11 +243,21 @@ func (m *Module) ExecuteToolCallOutcome(tc agentAPI.ToolCall, channel string, tu
 //	① 参数可用性（__arg_error）—— 属于"这个调用写坏了"，在分岔点之前统一判
 //	② 私有族分岔（读本类型私有状态的四个族）
 //
-// ★ 判定标准：本文件 grep `SecurityDecisionFor` / `CheckPath` / `CheckNetwork` /
-//
-//	`CheckOutputGate` / `stageHost.ExecuteToolCtx` / `IO().ExecuteTool` = 0。
-//	非 0 就说明有人在类型里又判了一次授权 —— 那会与内核设施分叉。
+// ★ 本文件不写任何策略语义：私有族在分岔前只经基座 `SecurityDecisionFor`
+// 转发一次安全闸（与内核执行链同一个 `securityCheckTool` 判定），
+// 具体规则（档位 / 主体 / 全局策略）全在 security 内部。
 func (m *Module) executeToolCallInner(ctx context.Context, tc agentAPI.ToolCall, channel string, turnScenes []string) toolOutcome {
+	// 安全闸：档位/主体/全局策略的唯一实现是 security；这里只转达判定结果。
+	// 私有工具绕过了 device 执行链（RunToolBatch → securityCheckTool），
+	// 若不在分岔前补这一问，模型的 AllowTools/DenyTools（例如 qq.group 的
+	// hard_private_tools 含 stablemem_*）对这些工具全部失效。
+	if d := m.a.SecurityDecisionFor(tc.Name); !d.Allowed {
+		te := kit.NewToolError(kit.ErrReasonDenied, "",
+			fmt.Sprintf("Tool %s is not permitted: %s", tc.Name, d.Reason),
+			"This tool is blocked by security policy. Do not retry it with the same or different arguments; use another tool or report back to the user.")
+		return toolOutcome{Text: te.Error(), Raw: te, Denied: true}
+	}
+
 	// 参数没法用（被 max_tokens 截断，或 JSON 写坏了）：**不要**拿着空/残缺参数去调工具。
 	// 否则工具会报“path is required”“command is required”这类与真因无关的错，
 	// 模型看不出真因、只能原样重试。

@@ -169,6 +169,9 @@ func (m *Module) offloadPendingTasks(opts OffloadOptions) int {
 // 重建事件（如用InjectInputTo）会把 ResponseCh 丢掉 ⇒ 任务被子处理完、调用方却永远收不到回执。
 // 用排队语义（isInterrupt=false）：转投的是"待办工作"，不是"打断子"。
 func (m *Module) forwardInputToResident(residentID string, evt *agentIO.InputEvent) error {
+	// ★ 必须原样保留 payload 里的 security_profile（不要剥离）：它是这条用户
+	// 输入的安全边界，驻留子只是替主 agent 执行同一请求；剥离会让群聊/访客
+	// 输入在 offload 后逃出 AllowTools/DenyTools（提权）。
 	// 带上来源线索（不重建事件，只补充 payload，保留 ResponseCh/RequestID）。
 	if evt.Payload == nil {
 		evt.Payload = map[string]interface{}{}
