@@ -275,6 +275,10 @@ func sendOneViaChannel(scope ExecScope, channel string, dev agentIO.Device, item
 	if item.Meta != "" {
 		args["meta"] = item.Meta
 	}
+	// 输出通道 handler 与插件工具一样需要知道本次调用的发起实例（便于按实例归属推送/记账）。
+	if scope.AgentID != "" {
+		args["\x00kernel.caller_agent\x00"] = scope.AgentID
+	}
 
 	// ④ StageBeforeOutput。Extra 三个键缺一不可：插件据此判断"是不是发给我的"、
 	//   目标是谁（QQ 的 user_id/group_id 在 meta 里）。

@@ -596,11 +596,14 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.chatMu.Lock()
-		total := len(h.chatHistory)
+		total := 0
 		out := make([]ChatMsg, 0, 16)
 		for i := range h.chatHistory {
-			if h.chatHistory[i].Seq > after && agentMatch(h.chatHistory[i]) {
-				out = append(out, h.chatHistory[i])
+			if agentMatch(h.chatHistory[i]) {
+				total++
+				if h.chatHistory[i].Seq > after {
+					out = append(out, h.chatHistory[i])
+				}
 			}
 		}
 		h.chatMu.Unlock()
@@ -621,7 +624,19 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.chatMu.Lock()
-	total := len(h.chatHistory)
+	// 按 agent 视图时先过滤再分页：子 agent 的消息稀疏分布在全量历史中，
+	// 若先按全量截页再过滤，旧页窗口里可能根本没有该 agent 的消息。
+	pool := h.chatHistory
+	if agentFilter != "" {
+		filtered := make([]ChatMsg, 0, len(h.chatHistory))
+		for _, m := range h.chatHistory {
+			if agentMatch(m) {
+				filtered = append(filtered, m)
+			}
+		}
+		pool = filtered
+	}
+	total := len(pool)
 	// before 游标：默认取到末尾（最新）
 	end := parseIntDefault(q.Get("before"), total)
 	if end < 0 || end > total {
@@ -632,21 +647,10 @@ func (h *Handler) handleChatHistory(w http.ResponseWriter, r *http.Request) {
 		start = end - limit
 	}
 	result := make([]ChatMsg, end-start)
-	copy(result, h.chatHistory[start:end])
-	// agent 过滤（带 ?agent 时）：从窗口内再筛一次。
-	if agentFilter != "" {
-		filtered := result[:0]
-		for _, m := range result {
-			if agentMatch(m) {
-				filtered = append(filtered, m)
-			}
-		}
-		result = filtered
-	}
-	// last_seq 在锁内取：放锁后再读 h.chatHistory 是数据竞争。
+	copy(result, pool[start:end])
 	var lastSeq int64
 	if total > 0 {
-		lastSeq = h.chatHistory[total-1].Seq
+		lastSeq = pool[total-1].Seq
 	}
 	h.chatMu.Unlock()
 
@@ -1045,12 +1049,14 @@ func (h *Handler) RecordChannelOutput(payload map[string]interface{}) {
 			h.chatMu.Unlock()
 			return
 		}
+		agentID, _ := payload["agent_id"].(string)
 		m := ChatMsg{
 			Role:       "assistant",
 			Seq:        h.bumpSeqLocked(),
 			Source:     channel,
 			Time:       time.Now().Format(time.RFC3339),
 			Attachment: att,
+			AgentID:    agentID,
 		}
 		// 附件消息不把本地路径当正文展示（如 "/tmp/homeagent.png"），置空
 		if att != nil {
