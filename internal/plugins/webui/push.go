@@ -36,6 +36,9 @@ func (h *Handler) PushChannelOutput(args map[string]interface{}) {
 		"kind":    "channel_output",
 		"content": args["payload"],
 	}
+	if caller := sdk.CallerAgent(args); caller != "" {
+		out["agent_id"] = caller
+	}
 	if rawType, _ := args["type"].(string); rawType == "image" || rawType == "file" {
 		out["output_type"] = rawType
 		if u, _ := args["url"].(string); u != "" {
