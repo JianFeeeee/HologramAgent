@@ -22,7 +22,10 @@ cd site && python3 -m http.server 8799
 
 ## 部署
 
-纯静态，任意 web 服务器指向 `site/` 即可：
+两条发布通道，产物都来自本目录：
+
+- **GitHub Pages**（push 自动发布）：push `main` 且改动 `site/**` 时由 `.github/workflows/pages.yml` 发布到 <https://jianfeeeee.github.io/HologramAgent/>；也可手动 `workflow_dispatch`。
+- **自托管**：NAS 106 上的 introduce 站由 `deploy/scripts/deploy-sdk-site.sh --introduce` 同步，国内可直连；任意静态服务器指向 `site/` 同样可部署：
 
 ```nginx
 server {
@@ -59,7 +62,7 @@ server {
 ## 动效层
 
 | 效果 | 位置 |
-|---|---|
+| --- | --- |
 | 四团极光漂移 + 细网格 | 背景（`position: fixed`, `z-index: -2`） |
 | 粒子网络（近邻连线） | `#fx` canvas，密度按视口面积自适应，上限 72 |
 | 三色滚动进度条 | 顶部 |
@@ -158,7 +161,7 @@ print(d.get('name'), d.get('version'), d.get('description','')[:60])"; done
 2026-10-31 重新核对（生产日志 `homed_2026-10-31_10-05-16.log`）：
 
 | 页面项 | 原值 | 实测 | 说明 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 在跑插件 | 36 | **30** | 插件迁移到 org 后外部插件减少 |
 | 可用工具 | 340 | **285** | |
 | Go 代码行 | 109k | **240k** | 原核对命令漏排除 `build/`，反而少算了 |

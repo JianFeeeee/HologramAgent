@@ -400,39 +400,43 @@ stage handler 入口自动加锁 + 锁不可重入所致，**插件侧问题**�
 
 ## 5. 部署站点（SDK 文档站 / introduce）
 
-`deploy/scripts/deploy-sdk-site.sh` 覆盖两个静态站，**与 homed / waiter 是独立部署单元**。
+两个站点都通过 GitHub Pages 与 106 自托管两条通道发布，**与 homed / waiter 是独立部署单元**。
 
-| 站 | 本地源 | 线上位置 | 构建 |
-| --- | --- | --- | --- |
-| SDK 文档站 | `third_party/hologramagentsdk/site_build/` | `/vol1/docker/navi-data/sites/sdk` | 需 `tools/apidoc/build.sh`（§5.3 坑①） |
-| introduce | `site/`（排除 `README.md`） | `/vol1/docker/navi-data/sites/introduce` | 零构建，源即产物 |
+| 站 | 本地源 | GitHub Pages | 自托管位置 | 构建 |
+| --- | --- | --- | --- | --- |
+| SDK 文档站 | `third_party/hologramagentsdk/` | <https://jianfeeeee.github.io/hologramagentsdk/> | `/vol1/docker/navi-data/sites/sdk` | 需 `tools/apidoc/build.sh`（§5.3 坑①） |
+| introduce | `site/`（排除 `README.md`） | <https://jianfeeeee.github.io/HologramAgent/> | `/vol1/docker/navi-data/sites/introduce` | 零构建，源即产物 |
 
-两站部署在**同一台** 106 的同一 `sites/` 目录下。
+GitHub Pages 由仓库内的 `.github/workflows/pages.yml` 在 push `main` 时自动发布（SDK 文档站在 `third_party/hologramagentsdk` 独立仓内，介绍站在主仓），也支持手动 `workflow_dispatch`。106 自托管由 `deploy/scripts/deploy-sdk-site.sh` 推送，作为国内直连与灾备镜像。
 
 introduce 是**零构建**的 —— `site/` 里就是成品，脚本部署时**故意不带
 `README.md`**（那是仓库说明文档，不是站点资源）。
 
 ### 5.1 用法
 
+GitHub Pages：push 到 `main` 即自动部署，或手动触发对应 workflow。
+
+106 自托管：
+
 ```bash
-bash deploy/scripts/deploy-sdk-site.sh --check                        # 只核对差异，不动线上
-bash deploy/scripts/deploy-sdk-site.sh                               # 构建 + 部署 + 验证
-bash deploy/scripts/deploy-sdk-site.sh --rollback .sdk-bak-<时间戳>  # 回滚
+bash deploy/scripts/deploy-sdk-site.sh --check                        # 只核对 106 与本地产物差异，不动线上
+bash deploy/scripts/deploy-sdk-site.sh                               # 构建 + 部署到 106 + 验证
+bash deploy/scripts/deploy-sdk-site.sh --rollback .sdk-bak-<时间戳>  # 回滚 106 上的 SDK 站
 ```
 
-`--check` 逐字节比对本地与线上，两个站都一致时可直接跳过部署。
+`--check` 逐字节比对 106 与本地，两个站都一致时可直接跳过自托管部署；GitHub Pages 的内容由 workflow 独立发布。
 
-### 5.2 链路（实测确认）
+### 5.2 自托管链路
 
 ```
 本机 192.168.2.60
   └─ nginx stream 按 ssl_preread SNI 把 443 透传 → 192.168.2.106:3080
-       └─ navi 容器内的 nginx（**不是** portal-nginx，那个已 Exited 两周）
-            └─ server_name sdk.homeagent.jianfgit.xyz → root /app/data/sites/sdk
+       └─ navi 容器内的 nginx（**不是** portal-nginx）
+            └─ server_name <SDK 自托管域名> → root /app/data/sites/sdk
                  └─ 宿主对应 /vol1/docker/navi-data/sites/sdk
 ```
 
-登录 106 只能用 `admin@` + `sudo -n`，`root@` 会被拒。
+自托管域名与证书配置见 `deploy/scripts/deploy-sdk-site.sh`。登录 106 只能用 `admin@` + `sudo -n`，`root@` 会被拒。
 
 ### 5.3 ★ 两个坑
 
@@ -470,20 +474,21 @@ cd third_party/hologramagentsdk
 # 2) 在 mkdocs.yml 的 nav 里登记          ← 漏了这步站点里找不到
 # 3) 重新生成（含 docs/api/* 与 llms.txt 同步）
 tools/apidoc/build.sh
-# 4) 部署并验证
-bash deploy/scripts/deploy-sdk-site.sh
+# 4) 提交并 push main，GitHub Pages 自动发布；需要同步 106 时再跑
+#    bash deploy/scripts/deploy-sdk-site.sh
 ```
 
 验证线上是否真的可访问（**别只看本地产物**）：
 
 ```bash
-curl -s -o /dev/null -m 10 -w '%{http_code}\n' -k https://sdk.homeagent.jianfgit.xyz/guide/<新文档>/
+curl -s -o /dev/null -m 10 -w '%{http_code}\n' https://jianfeeeee.github.io/hologramagentsdk/guide/<新文档>/
+# 自托管镜像另验：bash deploy/scripts/deploy-sdk-site.sh --check
 ```
 
 ### 5.5 回滚点
 
-每次部署留 `.sdk-bak-<时间戳>`（同 `sites/` 下）。`--rollback` 会先把当前站
-`cp -a` 成 `.sdk-failed-<时间戳>` 再恢复，失败版本不丢。
+106 每次部署留 `.sdk-bak-<时间戳>`（同 `sites/` 下）。`--rollback` 会先把当前站
+`cp -a` 成 `.sdk-failed-<时间戳>` 再恢复，失败版本不丢。GitHub Pages 通过 revert 或重新触发 workflow 发布上一版站点。
 
 ---
 
@@ -495,7 +500,7 @@ curl -s -o /dev/null -m 10 -w '%{http_code}\n' -k https://sdk.homeagent.jianfgit
 | --- | --- | --- | --- |
 | homed（内核） | `cmd/homed` | 本机 `/usr/local/bin/homed` | ✅ |
 | waiter / waitercli | `cmd/waiter` | 106、30 的 `/opt/waiter/waiter` | ✅ |
-| 站点 | `site/`、`site_build/` | 106 的 `sites/` | ✅ |
+| 站点 | `site/`、`site_build/` | GitHub Pages（自动）+ 106 的 `sites/` | ✅ |
 | **GUI** | `cmd/gui` | **不在服务端** | ❌ |
 
 ### 6.1 GUI 是客户端，不在服务端

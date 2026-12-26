@@ -24,6 +24,15 @@
 
 **关键认知**：流量要穿**两层** TLS 终止。改一层不等于改完 —— 这是本手册多数坑的根源。
 
+### GitHub Pages 镜像
+
+介绍站与 SDK 文档站另有 GitHub Pages 发布通道（`.github/workflows/pages.yml`）：
+
+- 介绍站：<https://jianfeeeee.github.io/HologramAgent/>
+- SDK 文档站：<https://jianfeeeee.github.io/hologramagentsdk/>
+
+push `main` 自动部署，也可手动 `workflow_dispatch`；内容与自托管站同源，负责海外可达与灾备。自托管链路仍按本手册维护。
+
 ---
 
 ## 1. 部署一个静态站（照抄流程）
