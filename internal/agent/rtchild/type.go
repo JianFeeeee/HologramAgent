@@ -46,6 +46,10 @@ func rtDescriptor() registry.Descriptor {
 			NeedsOutputCh: true,
 			// ★ 能力面（docs §8.1.1）：rt 能承接文本与实时流。
 			AgentCap: agentIO.CapText | agentIO.CapRT,
+			DenyTools: []string{
+				"skill_load", "skill_unload", "skill_enable", "skill_disable",
+				"skill_create", "skill_install", "skill_export",
+			},
 		},
 		Actions: []registry.Action{
 			{
@@ -128,7 +132,10 @@ func rtHelpText() string {
   allow_graph_write 是否允许它写图记忆（默认 false = 只读，避免通话噪声灌满图谱）
   max_tools       单轮最大工具批数（0 = 不限；rt 是常驻对话，跑满就结束是错的）
   allowed_tools   **你为它声明**的工具白名单（只能收窄）
+  add_tools       在 allowed_tools 之外显式追加的工具（支持尾部 * 通配）
   deny_tools      **你为它声明**的追加禁止（deny 优先于 allow）
+  allowed_plugins / add_plugins / deny_plugins  插件三档（插件不可见 ⇒ 其工具/stage/通道/skill 全不生效）
+  allowed_skills / add_skills / deny_skills     全局 skill 选择三档（kernel/插件自带 skill 仍按来源与 deny 规则）
 
 【注意事项】
   · **必须成对**给 inputch + outputch，且两者都必须是 CapRT 通道：只给一半
@@ -177,6 +184,9 @@ func (m *M) spawnRTChildForAdmin(arg map[string]interface{}) (string, error) {
 		AllowedPlugins: grant.AllowedPlugins,
 		AddPlugins:     grant.AddPlugins,
 		DenyPlugins:    grant.DenyPlugins,
+		AllowedSkills:  grant.AllowedSkills,
+		AddSkills:      grant.AddSkills,
+		DenySkills:     grant.DenySkills,
 	})
 	if err != nil {
 		return "", err
@@ -222,6 +232,9 @@ func (m *M) rtAdmin(action string, arg map[string]interface{}) (string, error) {
 			msg += "  ⏳ 有待处理输入"
 		}
 		return msg, nil
+	case "destroy":
+		// 通用销毁的骨架清理由 InstanceManager 执行；类型侧无额外收尾。
+		return "", nil
 	}
 	return "", fmt.Errorf("rt: 未知动作 %q", action)
 }

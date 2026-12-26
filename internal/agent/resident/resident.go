@@ -25,6 +25,7 @@ import (
 	childpkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent/child"
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	sched "github.com/JianFeeeee/HologramAgent/internal/agent/resident/sched"
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )
@@ -66,6 +67,9 @@ type residentChild struct {
 	taskPrompt        string
 	capacity          int
 	preferredProvider string
+	// createGrant 是创建时父声明的完整授权（插件/工具/skill 三档 + 输出白名单），
+	// 作为持久化与软重启的唯一回写来源。
+	createGrant registry.GrantArg
 }
 
 // ── childpkg.Entry 实现（骨架通过它管理生命周期） ──
@@ -264,6 +268,18 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		taskPrompt:        opts.TaskPrompt,
 		capacity:          opts.Capacity,
 		preferredProvider: opts.PreferredProvider,
+		createGrant: registry.GrantArg{
+			AllowedPlugins: opts.AllowedPlugins,
+			AddPlugins:     opts.AddPlugins,
+			DenyPlugins:    opts.DenyPlugins,
+			AllowedTools:   opts.AllowedTools,
+			AddTools:       opts.AddTools,
+			DenyTools:      opts.DenyTools,
+			AllowedOutputs: opts.AllowedOutputs,
+			AllowedSkills:  opts.AllowedSkills,
+			AddSkills:      opts.AddSkills,
+			DenySkills:     opts.DenySkills,
+		},
 	}
 
 	// ★ 父为这个子**声明主体策略**。

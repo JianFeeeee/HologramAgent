@@ -220,7 +220,9 @@ func (p *LuaAdaptedProvider) Chat(ctx context.Context, req *CompletionRequest) (
 	//   部署后误报 14 次 —— 而这条诊断的本职是抓**真丢参数**，
 	//   噪音会把真信号淹掉。详见 argsLookDropped。
 	for _, tc := range result.ToolCalls {
-		if argsLookDropped(tc.RawArguments) {
+		// 非流式适配器把 arguments 直接归一成对象（无 raw_arguments 字符串）；
+		// 此时 Arguments 已解析成功，不能按 RawArguments 为空误报"丢参数"。
+		if argsLookDropped(tc.RawArguments) && len(tc.Arguments) == 0 {
 			log.Printf("[provider:%s] tool_call %s (%s) has empty arguments; raw body head: %s",
 				p.name, tc.Name, tc.ID, string(rawResp[:min(len(rawResp), 400)]))
 		}

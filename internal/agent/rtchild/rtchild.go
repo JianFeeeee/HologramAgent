@@ -34,6 +34,7 @@ import (
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
 )
 
@@ -304,7 +305,12 @@ func (rc *rtChild) Kind() child.Kind { return child.KindRT }
 func (rc *rtChild) Agent() any { return rc.agent }
 
 // State 返回运行态短名（rt 没有 contextfull 状态：撞窗口就丢最旧页）。
-func (rc *rtChild) State() string { return "running" }
+func (rc *rtChild) State() string {
+	if rc == nil || rc.Child == nil || rc.Child.Stopped() {
+		return "stopped"
+	}
+	return "running"
+}
 
 // Channels 返回本实例成对占用的通道（inputch + outputch）。
 func (rc *rtChild) Channels() []string {
@@ -417,6 +423,11 @@ type RTChildOptions struct {
 	AllowedPlugins []string
 	AddPlugins     []string
 	DenyPlugins    []string
+
+	// skill 三档（全局 skill 池选择）：与插件/工具授权同收口、同持久化。
+	AllowedSkills []string
+	AddSkills     []string
+	DenySkills    []string
 }
 
 // rtChildDefaultPrompt 是 rtchild 的默认系统提示词。
@@ -677,12 +688,17 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 		"temp_path":          opts.TempPath,
 		"allow_graph_write":  opts.AllowGraphWrite,
 	}
-	if len(opts.AllowedTools) > 0 {
-		rc.createArg["allowed_tools"] = strings.Join(opts.AllowedTools, ",")
-	}
-	if len(opts.DenyTools) > 0 {
-		rc.createArg["deny_tools"] = strings.Join(opts.DenyTools, ",")
-	}
+	registry.GrantArg{
+		AllowedPlugins: opts.AllowedPlugins,
+		AddPlugins:     opts.AddPlugins,
+		DenyPlugins:    opts.DenyPlugins,
+		AllowedTools:   opts.AllowedTools,
+		AddTools:       opts.AddTools,
+		DenyTools:      opts.DenyTools,
+		AllowedSkills:  opts.AllowedSkills,
+		AddSkills:      opts.AddSkills,
+		DenySkills:     opts.DenySkills,
+	}.WriteTo(rc.createArg)
 
 	// ★ 落盘在 goroutine 起来**之前**：重启恢复依赖它，而 rtLoop
 	//   一开始跑就可能改 rc 的状态 —— 落盘读的是创建参数，越早越干净。

@@ -16,13 +16,24 @@ import (
 )
 
 // pluginRuntime 是 AgentRuntime 的实现（一个实例一个）。
-type pluginRuntime struct{ a *agent.Agent }
+type pluginRuntime struct {
+	a     *agent.Agent
+	frame *pluginTask
+}
 
 func newRuntime(a *agent.Agent) pubsdk.AgentRuntime {
 	if a == nil {
 		return &pluginRuntime{}
 	}
 	return &pluginRuntime{a: a}
+}
+
+// newRuntimeForFrame 把当前帧挂到运行时上，用于把 Complete 的工具批填进 frame.PendingTools。
+func newRuntimeForFrame(a *agent.Agent, f *pluginTask) pubsdk.AgentRuntime {
+	if a == nil {
+		return &pluginRuntime{}
+	}
+	return &pluginRuntime{a: a, frame: f}
 }
 
 func (r *pluginRuntime) ID() string {
@@ -37,6 +48,33 @@ func (r *pluginRuntime) IsChild() bool {
 		return false
 	}
 	return r.a.IsChildAgent()
+}
+
+// Tools 返回本实例经虚拟设备面裁剪后的工具声明（供插件 Loop 组装 LLM 请求）。
+func (r *pluginRuntime) Tools() []pubsdk.ToolDef {
+	if r.a == nil {
+		return nil
+	}
+	raw := r.a.PublicToolDefs()
+	out := make([]pubsdk.ToolDef, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		fn, ok := m["function"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := fn["name"].(string)
+		if name == "" {
+			continue
+		}
+		desc, _ := fn["description"].(string)
+		params, _ := fn["parameters"].(map[string]interface{})
+		out = append(out, pubsdk.ToolDef{Name: name, Description: desc, Parameters: params})
+	}
+	return out
 }
 
 // Complete 跑一次阻塞的 LLM 调用。
@@ -59,9 +97,28 @@ func (r *pluginRuntime) Complete(req *pubsdk.CompletionRequest) (*pubsdk.Complet
 		am.ToolCallID = m.ToolCallID
 		msgs = append(msgs, am)
 	}
+	tools := make([]interface{}, 0, len(req.Tools))
+	for _, td := range req.Tools {
+		if td.Name == "" {
+			continue
+		}
+		params := td.Parameters
+		if params == nil {
+			params = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
+		}
+		tools = append(tools, map[string]interface{}{
+			"type": "function",
+			"function": map[string]interface{}{
+				"name":        td.Name,
+				"description": td.Description,
+				"parameters":  params,
+			},
+		})
+	}
 	resp, err := r.a.CompleteLLMNoRetry(r.a.Ctx(), &agentAPI.CompletionRequest{
 		Messages:        msgs,
 		MaxTokens:       req.MaxTokens,
+		Tools:           tools,
 		ToolChoice:      req.ToolChoice,
 		DisableThinking: req.DisableThinking,
 	})
@@ -76,6 +133,15 @@ func (r *pluginRuntime) Complete(req *pubsdk.CompletionRequest) (*pubsdk.Complet
 		out.ToolCalls = append(out.ToolCalls, pubsdk.ToolCall{
 			ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments,
 		})
+	}
+	if r.frame != nil {
+		r.frame.PendingTools = make([]agentAPI.ToolCall, 0, len(resp.ToolCalls))
+		for _, tc := range resp.ToolCalls {
+			r.frame.PendingTools = append(r.frame.PendingTools, agentAPI.ToolCall{
+				ID: tc.ID, Type: tc.Type, Name: tc.Name,
+				Arguments: tc.Arguments, RawArguments: tc.RawArguments,
+			})
+		}
 	}
 	return out, nil
 }
@@ -94,6 +160,9 @@ func (r *pluginRuntime) RunTools(calls []pubsdk.ToolCall) []pubsdk.ToolResult {
 	}
 	// 通道：插件类型不持有默认通道，用内置标记（工具执行本身不产出用户可见输出）。
 	results := r.a.RunToolBatch(r.a.Ctx(), kc)
+	if r.frame != nil {
+		r.frame.PendingTools = nil
+	}
 	out := make([]pubsdk.ToolResult, 0, len(results))
 	for _, br := range results {
 		out = append(out, pubsdk.ToolResult{

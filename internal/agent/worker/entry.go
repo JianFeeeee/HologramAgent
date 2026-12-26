@@ -12,6 +12,7 @@ package worker
 import (
 	"context"
 
+	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent/child"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 )
@@ -42,11 +43,13 @@ func (e *workerEntry) Kind() child.Kind { return child.KindWorker }
 func (e *workerEntry) Agent() any { return e.a }
 
 func (e *workerEntry) State() string {
-	if e == nil || e.Child == nil {
+	if e == nil || e.Child == nil || e.Child.Stopped() {
 		return "stopped"
 	}
-	if e.Child.Stopped() {
-		return "stopped"
+	if e.m != nil && e.m.state() != nil {
+		if st, ok := e.m.state().Snapshot(e.taskID); ok && !st.Running {
+			return "stopped"
+		}
 	}
 	return "running"
 }
@@ -69,6 +72,11 @@ func (e *workerEntry) OffloadOwned() bool { return false }
 func (e *workerEntry) Dispose() string {
 	if e == nil {
 		return ""
+	}
+	if e.a != nil {
+		if ag, ok := e.a.(*agent.Agent); ok && ag != nil {
+			ag.Stop()
+		}
 	}
 	if e.Child != nil {
 		e.Child.Stop()

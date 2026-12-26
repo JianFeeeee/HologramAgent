@@ -41,13 +41,18 @@ func workerDescriptor() registry.Descriptor {
 			//   定义侧渲染与执行侧拦截都问 device —— 类型不再自己判。
 			//   admin_child  子不能再起子（会无限递归）
 			//   plgreload    插件重载是内核级动作，只有父能触发
-			//   output_send__* 结果回父（child_result），子直接对用户说话会与父串台
-			DenyTools: []string{"admin_child", "plgreload", "output_send__*"},
+			//   output_send__* 结果回父（worker result 查询），子直接对用户说话会与父串台
+			DenyTools: []string{
+				"admin_child", "plgreload", "output_send__*",
+				// skill 管理动作由 skillmgr 插件承载；worker 是子实例，无写 skill 授权。
+				"skill_load", "skill_unload", "skill_enable", "skill_disable",
+				"skill_create", "skill_install", "skill_export",
+			},
 		},
 		Actions: []registry.Action{
 			{
-				Name:        "inspect",
-				Description: "查看某个工作式子任务的进度或最终产出（结果幂等：重复查询返回同一份）",
+				Name:        "result",
+				Description: "取回某个工作式子任务的最终产出或当前进度（结果幂等：重复查询返回同一份）",
 				Args: map[string]interface{}{
 					"id": map[string]interface{}{"type": "string", "description": "任务 id（create 时返回）"},
 				},
@@ -73,7 +78,7 @@ func workerDescriptor() registry.Descriptor {
 			}
 			h.OverflowHandler = workerOverflow
 			a.SetHooks(h)
-			return nil
+			return a.Validate()
 		},
 		Construct: func(host registry.Host, arg map[string]interface{}) (string, error) {
 			// ★ 载体取回要用 `ensure` 而不是 `Of`：`Of` 只查表，而根主 agent
@@ -123,12 +128,13 @@ func workerHelp() string {
   max_turns   最大工具轮数（默认 5，范围 1-30）
   channel     完成通知回到哪个通道（默认 cli）
 
-【查看】admin_child(type="worker", action="inspect", arg={id})
-  结果**幂等**：重复查询返回同一份（不会"读到即删"）。
+【查看】admin_child(type="worker", action="result", arg={id})
+  结果**幂等**：重复查询返回同一份（不会"读到即删"）；任务完成后实例退役仍可取回。
 
 【生命周期】
   · 不进 inputch 队列、不接通道 —— 它只跑这一件任务
-  · 完成后由它自己 CallParent 上报（父侧看到的是正常上报，不需要父侧另存表）
+  · 完成后实例自动退役，并由内核向父的队列注入完成通知
+  · 子无写 skill 权限：skillmgr 的 load/unload/create/install/export 等写工具对其不可见
   · 主 agent 退出时由内核 StopAll 统一收掉（不留孤儿）
 `)
 }
