@@ -1,12 +1,9 @@
-name: Pages Mirror
+name: Pages
 
-# 介绍站（site/）的 GitHub Pages 镜像。
+# 介绍站（site/）的 GitHub Pages 发布流水线。
 #
-# 为什么是「镜像」而不是主站：主站自托管在 NAS（192.168.2.106），
-# 国内访问是内网直连（毫秒级）；GitHub Pages 负责海外可达性与灾备。
-# 两边内容同源（同一个 site/ 目录），不存在谁是「真身」的问题。
-#
-# 手动触发也留着：改完 site/ 想立刻发布、或主站回滚后要重新对齐时用。
+# 同一份 site/ 目录即产物；push main 改动 site/** 自动发布，也支持手动 workflow_dispatch。
+# 站点仅通过 GitHub Pages 发布，不再支持自托管站点部署。
 
 on:
   push:

@@ -132,7 +132,6 @@ done
 
 - [`ci-cd-runbook.md`](./ci-cd-runbook.md) — CI/CD
 - [`deploy-runbook.md`](./deploy-runbook.md) — 部署
-- [`site-infra-runbook.md`](./site-infra-runbook.md) — 站点基础设施
 
 ### 3.3 参考 / 实测报告
 
