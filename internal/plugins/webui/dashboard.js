@@ -10,6 +10,9 @@ const state = {
 	disabledPlugins: [],
 	settingsPlugins: ["core"],
 	selectedSection: "core",
+	// chatAgent 是当前查看/输入的 agent；空 = 跟随根 agent（通常 "main"）。
+	chatAgent: "",
+	_chatHistoryEpoch: 0,
 	messages: [],
 	chatLoading: false,
 	chatStage: "",
@@ -531,7 +534,7 @@ var TABS = {
 		render: ["renderOverview"],
 	},
 	chat: {
-		fetch: ["status", "proxyServices", "terminals", "cmdHistory"],
+		fetch: ["status", "runtime", "proxyServices", "terminals", "cmdHistory"],
 		render: ["renderChat"],
 	},
 	plugins: {
@@ -1350,6 +1353,12 @@ function startChatTicker() {
 		var tab = document.querySelector("#tab-chat");
 		if (tab && tab.classList.contains("active")) {
 			syncChatFromHistory().catch(() => {});
+			starmapFetchBlock("runtime")
+				.then(() => {
+					renderChatAgentSidebar();
+					updateChatOwner();
+				})
+				.catch(() => {});
 		}
 	}, 3000);
 }
@@ -1523,6 +1532,165 @@ function updateOverview() {
 // ===== Chat =====
 var _chatLayoutBuilt = false;
 
+// chatRootAgent 返回根 agent id（主 agent）。
+function chatRootAgent() {
+	return (state.runtime && state.runtime.agent_id) || "main";
+}
+function activeChatAgent() {
+	return state.chatAgent || chatRootAgent();
+}
+function isMainChatAgent() {
+	return activeChatAgent() === chatRootAgent();
+}
+
+// chatAgentList 从 /runtime 的 agents 快照收集所有可查看的 agent。
+function chatAgentList() {
+	var root = chatRootAgent();
+	var rt = state.runtime || {};
+	var raw = (rt.agents && rt.agents.agents) || [];
+	var map = {};
+	raw.forEach((a) => {
+		if (a && a.id && !map[a.id]) map[a.id] = a;
+	});
+	if (!map[root]) map[root] = { id: root, type: "main", state: "running", child: false };
+	var cur = activeChatAgent();
+	if (cur && !map[cur]) map[cur] = { id: cur, type: "", state: "running", child: true, stale: true };
+	var list = Object.keys(map).map((k) => map[k]);
+	list.sort((a, b) => {
+		if (a.id === root) return -1;
+		if (b.id === root) return 1;
+		return String(a.id).localeCompare(String(b.id));
+	});
+	return list;
+}
+
+function chatAgentTypeLabel(a, root) {
+	if (!a) return __("agent", "agent");
+	if (a.id === root) return __("主 agent", "main agent");
+	switch (a.type) {
+		case "resident":
+			return __("驻留子", "resident");
+		case "worker":
+			return __("工作式子", "worker");
+		case "rt":
+		case "rtchild":
+			return __("实时子", "rt");
+		case "safemode":
+			return __("安全模式", "safemode");
+		default:
+			return a.type || __("子 agent", "child agent");
+	}
+}
+
+function renderChatAgentSidebar() {
+	var el = document.getElementById("chat-agent-sidebar");
+	if (!el) return;
+	var agents = chatAgentList();
+	var cur = activeChatAgent();
+	var root = chatRootAgent();
+	var sig =
+		cur +
+		"|" +
+		agents
+			.map((a) => a.id + ":" + (a.type || "") + ":" + (a.state || "") + ":" + (a.channels || []).join(","))
+			.join("|");
+	if (el.__sig === sig) return;
+	el.__sig = sig;
+	var html = '<div class="chat-agent-side-head">' + __("智能体", "Agents") + "</div>";
+	agents.forEach((a) => {
+		var active = a.id === cur;
+		var isRoot = a.id === root;
+		var running = isRoot || a.state === "running" || a.state === "active" || a.state === "ready";
+		var chCount = (a.channels || []).length;
+		html +=
+			'<button type="button" class="chat-agent-item' +
+			(active ? " active" : "") +
+			'" data-agent-id="' +
+			escHtml(a.id) +
+			'">' +
+			'<span class="chat-agent-dot ' +
+			(running ? "run" : "stop") +
+			'"></span>' +
+			'<span class="chat-agent-meta">' +
+			'<span class="chat-agent-name">' +
+			escHtml(isRoot ? __("主 agent", "main agent") : a.id) +
+			"</span>" +
+			'<span class="chat-agent-sub">' +
+			escHtml(chatAgentTypeLabel(a, root)) +
+			(chCount ? " · " + chCount + " ch" : "") +
+			"</span></span></button>";
+	});
+	el.innerHTML = html;
+	el.querySelectorAll(".chat-agent-item").forEach((btn) => {
+		btn.onclick = function () {
+			selectChatAgent(this.getAttribute("data-agent-id"));
+		};
+	});
+}
+
+function selectChatAgent(id) {
+	if (!id || id === activeChatAgent()) return;
+	state.chatAgent = id;
+	state._chatHistoryEpoch = (state._chatHistoryEpoch || 0) + 1;
+	state.messages = [];
+	state.chatLoading = false;
+	state._chatLoadingSince = 0;
+	if (state._turnWatchdog) {
+		clearTimeout(state._turnWatchdog);
+		state._turnWatchdog = null;
+	}
+	state.chatOffset = 0;
+	state.chatTotal = 0;
+	state.chatHasMore = false;
+	state.chatLastSeq = 0;
+	state.chatFinalIdx = -1;
+	state.pendingTools = [];
+	state.chatStage = "";
+	state.chatStick = true;
+	renderChatAgentSidebar();
+	updateChatInputState();
+	rerenderChat(true);
+	loadChatHistory()
+		.then(() => {
+			renderChatAgentSidebar();
+			updateChatInputState();
+			rerenderChat(true);
+		})
+		.catch(() => {});
+}
+
+// updateChatInputState 把输入区状态绑定到当前查看的 agent：
+// 只有主 agent 可输入；其他 agent 只读（输入框灰色且不可点击）。
+function updateChatInputState() {
+	var inp = document.getElementById("chat-input");
+	if (!inp) return;
+	var row = inp.closest ? inp.closest(".chat-input-row") : inp.parentElement;
+	var send = document.getElementById("chat-send-btn");
+	var file = document.getElementById("chat-file-btn");
+	var stop = document.getElementById("chat-stop-btn");
+	if (!isMainChatAgent()) {
+		inp.disabled = true;
+		inp.placeholder = __(
+			"当前查看的 agent 只读；仅主 agent 可输入消息",
+			"Read-only agent view; only the main agent accepts input",
+		);
+		if (send) send.disabled = true;
+		if (file) file.disabled = true;
+		if (stop) stop.disabled = true;
+		if (row) row.classList.add("chat-readonly");
+	} else {
+		inp.disabled = false;
+		inp.placeholder = __(
+			"输入消息...（Enter 发送，Shift+Enter 换行）",
+			"Type a message... (Enter to send, Shift+Enter for newline)",
+		);
+		if (send) send.disabled = !!state.chatLoading;
+		if (file) file.disabled = false;
+		if (stop) stop.disabled = false;
+		if (row) row.classList.remove("chat-readonly");
+	}
+}
+
 function buildChatLayout() {
 	var cont = document.getElementById("tab-chat");
 	// 草稿保护：重建布局会 innerHTML 覆盖整个聊天页，输入框里的未发送内容
@@ -1546,7 +1714,10 @@ function buildChatLayout() {
 		__("知识", "Knowledge") +
 		"</span></div>";
 	html +=
-		'<div class="chat-panel active" id="chat-panel-chat"><div class="chat-main">';
+		'<div class="chat-panel active" id="chat-panel-chat">' +
+		'<div class="chat-workspace">' +
+		'<aside class="chat-agent-sidebar" id="chat-agent-sidebar"></aside>' +
+		'<div class="chat-main">';
 	html +=
 		// ★ 不再自建页面标题（顶栏面包屑已显示当前页签）；只留有信息的徽标行。
 		'<div class="card"><h2 class="panel-badges">' +
@@ -1586,7 +1757,7 @@ function buildChatLayout() {
 		'<button class="btn btn-primary" onclick="sendChat()" id="chat-send-btn">' +
 		__("发送", "Send") +
 		"</button>" +
-		"</div></div></div></div>";
+		"</div></div></div></div></div>";
 	html +=
 		'<div class="chat-panel" id="chat-panel-starmap"><div class="card">' +
 		'<div id="sm-container-chat" style="display:flex;align-items:center;justify-content:center;min-height:480px"><div class="loading-spinner"></div></div></div></div>';
@@ -1648,6 +1819,8 @@ function buildChatLayout() {
 	html += "</div>";
 	cont.innerHTML = html;
 	_chatLayoutBuilt = true;
+	renderChatAgentSidebar();
+	updateChatInputState();
 	// 回填草稿（若有）。
 	if (_draft) {
 		var _ni = document.getElementById("chat-input");
@@ -1868,12 +2041,12 @@ function renderChat() {
 	}
 	var html = "";
 	if (msgs.length === 0) {
+		var emptyText = isMainChatAgent()
+			? __("开始对话以测试 Agent 回复", "Start a conversation to test Agent replies")
+			: __("该 agent 暂无聊天记录", "No chat history for this agent yet");
 		html =
 			'<div class="empty-state" style="flex:1;display:flex;align-items:center;justify-content:center"><p>' +
-			__(
-				"开始对话以测试 Agent 回复",
-				"Start a conversation to test Agent replies",
-			) +
+			escHtml(emptyText) +
 			"</p></div>";
 	} else {
 		msgs.forEach((m, i) => {
@@ -2172,6 +2345,8 @@ function renderChat() {
 	}
 	updateChatBadge();
 	updateChatOwner();
+	renderChatAgentSidebar();
+	updateChatInputState();
 }
 
 function updateChatBadge() {
@@ -2188,7 +2363,10 @@ function updateChatOwner() {
 	var el = document.getElementById("chat-owner-badge");
 	if (!el) return;
 	var s = state.status || {};
-	var ics = s.input_channels || [];
+	var ics =
+		(state.runtime && state.runtime.input_channels) ||
+		s.input_channels ||
+		[];
 	var owner = "";
 	for (var i = 0; i < ics.length; i++) {
 		if (ics[i].name === "webui") {
@@ -2196,10 +2374,15 @@ function updateChatOwner() {
 			break;
 		}
 	}
-	// owner 为空 = 未分配（归根内核默认）；否则显示目标 agent。
-	var label = owner ? owner : __("主 agent", "main agent");
-	el.textContent =
-		(owner ? __("归属: ", "Owner: ") : __("归属: ", "Owner: ")) + label;
+	var root = chatRootAgent();
+	// 00000000 是未分配虚拟 owner（agent0）；未分配通道由根 agent 兜底处理。
+	var unassigned = !owner || owner === "00000000" || owner === root;
+	var label = unassigned
+		? (owner === "00000000" || !owner
+			? __("主 agent（未分配兜底）", "main agent (unassigned fallback)")
+			: __("主 agent", "main agent"))
+		: owner;
+	el.textContent = __("归属: ", "Owner: ") + label;
 	el.style.display = "";
 }
 
@@ -3279,6 +3462,7 @@ function endChatTurn() {
 	}
 	var sb = document.getElementById("chat-stop-btn");
 	if (sb) sb.style.display = "none";
+	updateChatInputState();
 	rerenderChat(true);
 }
 
@@ -3384,6 +3568,7 @@ function initChatDragDrop() {
 	panel.addEventListener("drop", (e) => {
 		e.preventDefault();
 		panel.style.outline = "";
+		if (!isMainChatAgent()) return;
 		if (e.dataTransfer.files && e.dataTransfer.files.length) {
 			sendChatFile(e.dataTransfer.files[0]);
 		}
@@ -3393,7 +3578,7 @@ function initChatDragDrop() {
 		var chatVisible =
 			document.getElementById("chat-panel-chat") &&
 			document.getElementById("chat-input");
-		if (!chatVisible) return;
+		if (!chatVisible || !isMainChatAgent()) return;
 		var items = e.clipboardData && e.clipboardData.files;
 		if (items && items.length && document.activeElement !== null) {
 			sendChatFile(items[0]);
@@ -3403,6 +3588,7 @@ function initChatDragDrop() {
 
 async function sendChatFile(fileObj, extraText) {
 	if (!fileObj || state.chatLoading) return;
+	if (!isMainChatAgent()) return;
 	var inp = document.getElementById("chat-input");
 	var message = (extraText || inp.value || "").trim();
 	if (inp) {
@@ -3457,6 +3643,7 @@ function autoGrowChatInput(el) {
 }
 
 async function sendChat() {
+	if (!isMainChatAgent()) return;
 	var inp = document.getElementById("chat-input");
 	var btn = document.getElementById("chat-send-btn");
 	var stopBtn = document.getElementById("chat-stop-btn");
@@ -3571,6 +3758,7 @@ async function sendChat() {
 // 停止生成 / 发送中断消息。核心拦截语义：有 LLM 在跑则取消当前
 // 请求并以 [中断消息] 重启轮次；无则在跑则作为普通消息处理。
 async function interruptChat() {
+	if (!isMainChatAgent()) return;
 	try {
 		await api("/chat/interrupt", {
 			method: "POST",
@@ -4115,8 +4303,16 @@ function switchChatPanel(tab, el) {
 // 首屏分段加载条数：只拉最新 N 条，向上滚动触顶时再拉更早的。
 var CHAT_PAGE_SIZE = 40;
 async function loadChatHistory() {
+	var epoch = state._chatHistoryEpoch || 0;
+	var agent = activeChatAgent();
 	try {
-		var data = await api("/chat/history?limit=" + CHAT_PAGE_SIZE);
+		var data = await api(
+			"/chat/history?limit=" +
+				CHAT_PAGE_SIZE +
+				"&agent=" +
+				encodeURIComponent(agent),
+		);
+		if (epoch !== (state._chatHistoryEpoch || 0) || agent !== activeChatAgent()) return;
 		if (data && data.messages) {
 			state.messages = data.messages;
 			state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
@@ -4240,22 +4436,29 @@ function applyServerMessages(list, tailOnly) {
 // 这就是「暴露数据查询 api，前端轮询后 patch 视图」那条路：after=游标只拿增量，再单独探一次尾部做原地更新（工具调用/最终文本是原地改的，不会产生新 seq，只靠 after 拿不到）。
 function pollChatIncremental() {
 	var after = state.chatLastSeq || 0;
+	var agent = activeChatAgent();
+	var epoch = state._chatHistoryEpoch || 0;
+	var q = "&agent=" + encodeURIComponent(agent);
+	function stale() {
+		return epoch !== (state._chatHistoryEpoch || 0) || agent !== activeChatAgent();
+	}
 	if (!after) {
 		// 还没建立游标（首次 / 本地为空）：退回一次性全量，交给已有一致性逻辑
-		return api("/chat/history?limit=" + CHAT_PAGE_SIZE).then((data) => {
+		return api("/chat/history?limit=" + CHAT_PAGE_SIZE + q).then((data) => {
+			if (stale()) return;
 			state.chatLastSeq = historyLastSeq(data);
 			return mergeChatFromHistory(data);
 		});
 	}
-	return api("/chat/history?after=" + after)
+	return api("/chat/history?after=" + after + q)
 		.then((data) => {
-			if (!data) return;
+			if (!data || stale()) return;
 			state.chatLastSeq = historyLastSeq(data) || after;
 			applyServerMessages(data.messages || [], false);
-			return api("/chat/history?limit=1");
+			return api("/chat/history?limit=1" + q);
 		})
 		.then((tail) => {
-			if (tail && tail.messages && tail.messages.length) {
+			if (tail && !stale() && tail.messages && tail.messages.length) {
 				applyServerMessages(tail.messages.slice(-1), true);
 			}
 		});
@@ -4272,13 +4475,21 @@ async function loadOlderChat() {
 	var prevTop = chatScrollTop();
 	try {
 		var before = state.chatOffset || 0;
+		var epoch = state._chatHistoryEpoch || 0;
+		var agent = activeChatAgent();
 		if (before <= 0) {
 			state.chatHasMore = false;
 			return;
 		}
 		var data = await api(
-			"/chat/history?limit=" + CHAT_PAGE_SIZE + "&before=" + before,
+			"/chat/history?limit=" +
+				CHAT_PAGE_SIZE +
+				"&before=" +
+				before +
+				"&agent=" +
+				encodeURIComponent(agent),
 		);
+		if (epoch !== (state._chatHistoryEpoch || 0) || agent !== activeChatAgent()) return;
 		if (data && data.messages && data.messages.length) {
 			state.messages = data.messages.concat(state.messages);
 			state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
@@ -4692,6 +4903,24 @@ function renderCmdHistory() {
 	r.innerHTML = html;
 }
 
+// sseInner 兼容两种 SSE data 形状：内核事件包一层 payload，插件直推帧在顶层。
+function sseInner(ev) {
+	if (ev && ev.payload && typeof ev.payload === "object") return ev.payload;
+	return ev || {};
+}
+// sseChatActiveFor 判定这条事件是否属于当前查看的 agent。
+// 未带 agent_id 的帧视为根/全局帧，只在查看主 agent 时进入聊天视图。
+function sseChatActiveFor(ev, p) {
+	var aid = "";
+	if (p && typeof p.agent_id === "string") aid = p.agent_id;
+	if (!aid && ev && typeof ev.agent_id === "string") aid = ev.agent_id;
+	if (!aid && ev && ev.payload && typeof ev.payload.agent_id === "string")
+		aid = ev.payload.agent_id;
+	var active = activeChatAgent();
+	if (!aid) return active === chatRootAgent();
+	return aid === active;
+}
+
 function connectSSE() {
 	if (state.eventSource) {
 		console.log("[SSE] closing old connection");
@@ -4715,7 +4944,8 @@ function connectSSE() {
 	es.addEventListener("agent_output", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
+			if (!sseChatActiveFor(ev, p)) return;
 			// 光点：agent → 输出通道。总览页拓扑靠它做"消息出去了"的动画；
 			// 其它页没有该 SVG，rtSparkOutput 查不到元素就是 no-op。
 			if (p.channel) rtSparkOutput(ev.source || "", p.channel);
@@ -4808,7 +5038,7 @@ function connectSSE() {
 	es.addEventListener("agent_llm_chain", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
 			renderChatUsage(p.usage_session, p.usage, __("本会话", "this session"));
 		} catch (ex) {
 			console.error("[SSE] agent_llm_chain error", ex);
@@ -4820,7 +5050,8 @@ function connectSSE() {
 	es.addEventListener("content_delta", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
+			if (!sseChatActiveFor(ev, p)) return;
 			if (p.channel === "_consolidation_") return;
 			if (p.reset) {
 				var lm = state.messages.length
@@ -4873,7 +5104,7 @@ function connectSSE() {
 	es.addEventListener("terminal_output", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
 			if (!p.terminal_id) return;
 			var id = p.terminal_id;
 			if (!state.termScreens) state.termScreens = {};
@@ -4895,7 +5126,8 @@ function connectSSE() {
 	es.addEventListener("reasoning", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
+			if (!sseChatActiveFor(ev, p)) return;
 			if (p.channel === "_consolidation_") return;
 			if (p.content) {
 				state.chatStage = __("AI 思考中...", "AI thinking...");
@@ -4923,7 +5155,8 @@ function connectSSE() {
 	es.addEventListener("reasoning_delta", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
+			if (!sseChatActiveFor(ev, p)) return;
 			if (p.channel === "_consolidation_") return;
 			if (p.reset) return; // 轮次作废（用户中断）：清空累积中的思考
 			if (!p.content) return;
@@ -4949,7 +5182,8 @@ function connectSSE() {
 	es.addEventListener("tool_call", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
+			if (!sseChatActiveFor(ev, p)) return;
 			console.log("[SSE] tool_call", p);
 			if (!p.tool) return;
 			var last =
@@ -5004,10 +5238,11 @@ function connectSSE() {
 	es.addEventListener("stage", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
 			var phase = p.phase || "";
 			var tool = p.tool || "";
 			if (p.channel === "_consolidation_") return;
+			var chatActive = sseChatActiveFor(ev, p);
 			console.log("[SSE] stage event", phase, tool);
 			// ★ 按 agentID 分桶（虚拟化的多 agent 现场）：每个 agent 有自己的
 			//   阶段进度与轨迹，不能合成一条流。无 agent_id 时落根/默认桶。
@@ -5073,22 +5308,24 @@ function connectSSE() {
 				state.toolFlash = false;
 				rtFlashLatestTool();
 			}
-			if (phase === "pre_action") {
-				state.chatStage = __("AI 思考中...", "AI thinking...");
-			} else if (phase === "before_toolcall") {
-				state.chatStage = __("工具调用: ", "Tool: ") + (tool || "");
-				if (tool && (state.pendingTools || []).indexOf(tool) === -1) {
-					if (!state.pendingTools) state.pendingTools = [];
-					state.pendingTools.push(tool);
-					rerenderChat();
+			if (chatActive) {
+				if (phase === "pre_action") {
+					state.chatStage = __("AI 思考中...", "AI thinking...");
+				} else if (phase === "before_toolcall") {
+					state.chatStage = __("工具调用: ", "Tool: ") + (tool || "");
+					if (tool && (state.pendingTools || []).indexOf(tool) === -1) {
+						if (!state.pendingTools) state.pendingTools = [];
+						state.pendingTools.push(tool);
+						rerenderChat();
+					}
+				} else if (phase === "before_output") {
+					state.chatStage = __("生成回复中...", "Generating response...");
 				}
-			} else if (phase === "before_output") {
-				state.chatStage = __("生成回复中...", "Generating response...");
-			}
-			var badge = document.getElementById("chat-stage");
-			if (badge) {
-				badge.textContent = state.chatStage || "";
-				badge.style.display = "none";
+				var badge = document.getElementById("chat-stage");
+				if (badge) {
+					badge.textContent = state.chatStage || "";
+					badge.style.display = "none";
+				}
 			}
 		} catch (ex) {
 			console.error("[SSE] stage error", ex);
@@ -5137,7 +5374,7 @@ function connectSSE() {
 	es.addEventListener("system", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
-			var p = ev.payload || {};
+			var p = sseInner(ev);
 			if (p.event === "plugin_crashed") {
 				var nm = p.plugin || "?";
 				try {
@@ -6769,7 +7006,7 @@ function starmapMeshIndex() {
 // smOnMemoryAccess 处理 memory_access SSE 事件：真实图读写 → 星图动画。
 // 事件载荷（见 internal/events/bus.go 的 EventMemoryAccess）：
 function smOnMemoryAccess(ev) {
-	var p = ev.payload || {};
+	var p = sseInner(ev);
 	var op = p.op || "";
 	var blocks = p.blocks || [];
 	var created = p.created || [];

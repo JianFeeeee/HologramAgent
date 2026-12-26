@@ -207,6 +207,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 		payload, _ := args["payload"].(string)
 		rawType, _ := args["type"].(string)
+		callerAgent := sdk.CallerAgent(args)
 		if payload == "" {
 			return nil, fmt.Errorf("payload 不能为空")
 		}
@@ -228,6 +229,9 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 				"url":         url,
 				"size":        size,
 			}
+			if callerAgent != "" {
+				out["agent_id"] = callerAgent
+			}
 			p.handler.RecordChannelOutput(out)
 			p.pushOutput(out)
 			return map[string]interface{}{"status": "ok", "url": url, "size": size}, nil
@@ -238,6 +242,9 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 			"channel": "webui",
 			"kind":    "channel_output",
 			"content": payload,
+		}
+		if callerAgent != "" {
+			out["agent_id"] = callerAgent
 		}
 		p.handler.RecordChannelOutput(out)
 		p.pushOutput(out)
