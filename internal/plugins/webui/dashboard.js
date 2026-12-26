@@ -1680,8 +1680,29 @@ function selectChatAgent(id) {
 		.catch(() => {});
 }
 
+// chatInputPlaceholder 按可用宽度给输入框占位文案：窄屏去掉键盘操作提示，避免换行后被单行输入框裁切。
+function chatInputPlaceholder(canInput) {
+	var narrow = window.innerWidth <= 600;
+	if (!canInput) {
+		if (narrow) {
+			return __("只读：当前 agent 不可输入", "Read-only agent");
+		}
+		return __(
+			"当前查看的 agent 只读；仅持有 webui 输入通道的 agent 可输入消息",
+			"Read-only agent view; only the agent holding the webui input channel accepts input",
+		);
+	}
+	if (narrow) {
+		return __("输入消息...", "Type a message...");
+	}
+	return __(
+		"输入消息...（Enter 发送，Shift+Enter 换行）",
+		"Type a message... (Enter to send, Shift+Enter for newline)",
+	);
+}
+
 // updateChatInputState 把输入区状态绑定到当前查看的 agent：
-// 只有主 agent 可输入；其他 agent 只读（输入框灰色且不可点击）。
+// 只有持有 webui 输入通道的 agent 可输入；其他 agent 只读（输入框灰色且不可点击）。
 function updateChatInputState() {
 	var inp = document.getElementById("chat-input");
 	if (!inp) return;
@@ -1691,26 +1712,28 @@ function updateChatInputState() {
 	var stop = document.getElementById("chat-stop-btn");
 	if (!canInputChatAgent()) {
 		inp.disabled = true;
-		inp.placeholder = __(
-			"当前查看的 agent 只读；仅持有 webui 输入通道的 agent 可输入消息",
-			"Read-only agent view; only the agent holding the webui input channel accepts input",
-		);
+		inp.placeholder = chatInputPlaceholder(false);
 		if (send) send.disabled = true;
 		if (file) file.disabled = true;
 		if (stop) stop.disabled = true;
 		if (row) row.classList.add("chat-readonly");
 	} else {
 		inp.disabled = false;
-		inp.placeholder = __(
-			"输入消息...（Enter 发送，Shift+Enter 换行）",
-			"Type a message... (Enter to send, Shift+Enter for newline)",
-		);
+		inp.placeholder = chatInputPlaceholder(true);
 		if (send) send.disabled = !!state.chatLoading;
 		if (file) file.disabled = false;
 		if (stop) stop.disabled = false;
 		if (row) row.classList.remove("chat-readonly");
 	}
 }
+
+// 窗口尺寸变化（含手机横竖屏/键盘弹出）时同步占位文案与输入框高度。
+window.addEventListener("resize", function () {
+	var inp = document.getElementById("chat-input");
+	if (!inp) return;
+	updateChatInputState();
+	autoGrowChatInput(inp);
+});
 
 function buildChatLayout() {
 	var cont = document.getElementById("tab-chat");
@@ -1770,7 +1793,7 @@ function buildChatLayout() {
 		'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>' +
 		"</button>" +
 		'<textarea id="chat-input" rows="1" placeholder="' +
-		__("输入消息...（Enter 发送，Shift+Enter 换行）", "Type a message... (Enter to send, Shift+Enter for newline)") +
+		escHtml(chatInputPlaceholder(true)) +
 		'" oninput="autoGrowChatInput(this)" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendChat();}"></textarea>' +
 		'<button class="btn" onclick="interruptChat()" id="chat-stop-btn" style="display:none;background:var(--danger, #d1383d);color:#fff">' +
 		__("停止", "Stop") +
