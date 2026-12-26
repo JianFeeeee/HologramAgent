@@ -937,6 +937,7 @@ func (m *M) rtRunOnce(rc *rtChild, evt *agentIO.InputEvent, seq uint64) {
 			return
 		}
 
+		tools = m.A.PublicToolDefs()
 		resp, ok := m.rtStream(roundCtx, rc, round, msgs, tools)
 		if !ok {
 			// 被打断或被父停：就地截断，不重试（契约 1/2）。

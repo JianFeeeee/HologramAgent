@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"fmt"
+
 	"github.com/JianFeeeee/HologramAgent/internal/plugin/proc"
 	isdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
@@ -131,6 +133,18 @@ func (c procCore) RegisterOutputChannel(name string, caps int, desc string, def 
 
 func (c procCore) RegisterInputChannel(name string, def pubsdk.ChannelDef) error {
 	return c.sdk.RegisterInputChannel(name, def)
+}
+
+func (c procCore) RegisterSudoRequire(item string, def pubsdk.SudoRequireDef) error {
+	return c.sdk.RegisterSudoRequire(item, def)
+}
+
+func (c procCore) ResolveSudoRequest(requestID string, decision pubsdk.SudoDecision) error {
+	api := c.sdk.Sudo()
+	if api == nil {
+		return fmt.Errorf("sudo: API unavailable")
+	}
+	return api.Resolve(requestID, decision)
 }
 
 // ---- IO 注入 ----

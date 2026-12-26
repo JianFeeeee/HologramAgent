@@ -195,6 +195,7 @@ func (a *Agent) pluginToolDefs() []agentIO.ToolDef {
 		out = append(out, agentIO.ToolDef{
 			Name: td.Name, Description: td.Description,
 			Parameters: td.Parameters, ParallelSafe: td.ParallelSafe,
+			SudoProvider: td.SudoProvider,
 		})
 	}
 	return out
@@ -219,6 +220,7 @@ func (a *Agent) pluginToolDef(name string) *agentIO.ToolDef {
 	return &agentIO.ToolDef{
 		Name: d.Name, Description: d.Description,
 		Parameters: d.Parameters, ParallelSafe: d.ParallelSafe,
+		SudoProvider: d.SudoProvider,
 	}
 }
 
@@ -299,7 +301,17 @@ func (a *Agent) SubscribeDeviceFace(bus kernelapi.EventBus) func() {
 	if err := a.MountDeviceFaceFromKernel(); err != nil {
 		a.Logf("initial device face build failed: %v", err)
 	}
-	return unsub
+	// tools_ready 是「全部插件工具已注册完毕」的唯一信号：无通道的插件加载时
+	// 不会触发 EventDevicesChanged，但工具表已经变化，必须重建一次本实例面。
+	unsubTools := bus.Subscribe(events.EventToolsReady, func(*events.Event) {
+		if err := a.MountDeviceFaceFromKernel(); err != nil {
+			a.Logf("rebuild device face on tools_ready failed: %v", err)
+		}
+	})
+	return func() {
+		unsub()
+		unsubTools()
+	}
 }
 
 // VisibleChannels 返回本实例可见的出站设备清单（经面；无面 ⇒ 空）。

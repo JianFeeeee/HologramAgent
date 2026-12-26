@@ -53,6 +53,26 @@ func (h *coreHandler) handleRegister(method string, params json.RawMessage) (int
 		def.Cleaner = cleaner
 		return nil, h.sdk.RegisterInputChannel(p.Name, def)
 
+	case MethodSudoRegisterRequire:
+		var p struct {
+			Item string                `json:"item"`
+			Def  pubsdk.SudoRequireDef `json:"def"`
+		}
+		if err := unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return nil, h.sdk.RegisterSudoRequire(p.Item, p.Def)
+
+	case MethodSudoResolve:
+		var p struct {
+			RequestID string              `json:"request_id"`
+			Decision  pubsdk.SudoDecision `json:"decision"`
+		}
+		if err := unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return nil, h.sdk.ResolveSudoRequest(p.RequestID, p.Decision)
+
 	case MethodProxyRegister:
 		var p struct {
 			Name string          `json:"name"`

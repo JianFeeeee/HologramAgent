@@ -97,6 +97,13 @@ const (
 )
 
 type APIRegistrar = pubsdk.APIRegistrar
+type SudoRequireDef = pubsdk.SudoRequireDef
+type SudoProviderDef = pubsdk.SudoProviderDef
+type SudoRequest = pubsdk.SudoRequest
+type SudoDecision = pubsdk.SudoDecision
+type SudoAPI = pubsdk.SudoAPI
+type SudoRequireRegistrar = pubsdk.SudoRequireRegistrar
+type SudoResolveFunc = pubsdk.SudoResolveFunc
 type OutputChannelRegistrar = pubsdk.OutputChannelRegistrar
 type OutputChannelUnregistrar = pubsdk.OutputChannelUnregistrar
 type InputChannelRegistrar = pubsdk.InputChannelRegistrar
@@ -524,6 +531,8 @@ type SDKConfig struct {
 	RegAPI            APIRegistrar
 	RegOutput         OutputChannelRegistrar
 	RegOutputUnreg    OutputChannelUnregistrar
+	Sudo              pubsdk.SudoAPI
+	RegSudoRequire    pubsdk.SudoRequireRegistrar
 	// RegChannel 登记一条**完整设备声明**（替代直接 iom.RegisterDevice）。
 	RegChannel ChannelRegistrar
 	// RegChannelUnreg 撤销一条完整设备声明。
@@ -585,6 +594,12 @@ func New(name string, cfg SDKConfig) *PluginSDK {
 	}
 	if cfg.RegOutputUnreg != nil {
 		base.SetOutputChannelUnregistrar(cfg.RegOutputUnreg)
+	}
+	if cfg.Sudo != nil {
+		base.SetSudoAPI(cfg.Sudo)
+	}
+	if cfg.RegSudoRequire != nil {
+		base.SetSudoRequireRegistrar(cfg.RegSudoRequire)
 	}
 	base.SetKnowledgeAPI(cfg.Knowledge)
 	base.SetLLMAPI(cfg.LLM)

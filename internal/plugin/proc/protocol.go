@@ -116,6 +116,10 @@ const (
 	// —— 而插件作者最容易写的是运行期那个，写完了静默不生效。
 	// 有这个方法之后，插件的 RegisterProxy 才真的到达内核。
 	MethodProxyRegister = "proxy.register"
+	// sudo 授权面：插件注册自己的 sudo_require 触发项并提交验证结果。
+	// provider 工具本身仍走 tool.register（ToolDef.SudoProvider 标记）。
+	MethodSudoRegisterRequire = "sudo.registerRequire"
+	MethodSudoResolve         = "sudo.resolve"
 
 	// IO 注入（原 case 5/6/7/47）
 	MethodIOInjectText      = "io.injectText"      // 5  CORE_INJECT_TEXT

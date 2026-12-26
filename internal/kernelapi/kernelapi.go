@@ -102,6 +102,8 @@ const (
 	// FacSkills 是 skill 真实事实与文件操作设施（skill 模块提供）。
 	// ★ 与公开 SDK 的 sdk.FacilitySkills 逐字一致（CI 门禁对账）。
 	FacSkills = "skill"
+	// FacSudo 是 sudo 授权设施（sudo 模块提供）。
+	FacSudo = "sudo"
 	// FacUpdate 是更新子系统的状态面（update 模块提供）。
 	FacUpdate = "update"
 	// FacUpdateCapabilities 是本机升级能力快照（update 模块提供）。

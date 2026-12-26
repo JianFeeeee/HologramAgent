@@ -150,6 +150,9 @@ type CoreSDK interface {
 	// 的工具与入口是插件的本分，不是额外能力）。
 	RegisterProxy(name string, def pubsdk.ProxyDef)
 
+	RegisterSudoRequire(item string, def pubsdk.SudoRequireDef) error
+	ResolveSudoRequest(requestID string, decision pubsdk.SudoDecision) error
+
 	SetAutoRestart(enabled bool)
 }
 
@@ -171,7 +174,7 @@ func (h *coreHandler) Handle(method string, params json.RawMessage) (interface{}
 
 	switch method {
 	case MethodToolRegister, MethodStageRegister, MethodOutputRegister, MethodAPIRegister,
-		MethodInputRegister:
+		MethodInputRegister, MethodSudoRegisterRequire, MethodSudoResolve:
 		return h.handleRegister(method, params)
 
 	case MethodIOInjectText, MethodIOInjectInterrupt, MethodIOInjectTextNoMem,

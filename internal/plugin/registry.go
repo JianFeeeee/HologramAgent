@@ -29,6 +29,7 @@ import (
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 	"github.com/JianFeeeee/HologramAgent/internal/tracker"
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
+	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
 type NativeFactory func(name string, config map[string]interface{}) (sdk.Plugin, error)
@@ -66,6 +67,14 @@ type PluginStageCleaner interface {
 	UnregisterPluginStages(pluginName string) int
 }
 
+// SudoBridge 是插件宿主持用的 sudo 注册/验证窄面（由 sudo.Runtime 实现）。
+type SudoBridge interface {
+	RegisterRequire(plugin, item string, def pubsdk.SudoRequireDef) error
+	Resolve(plugin, requestID string, decision pubsdk.SudoDecision) error
+	CancelProvider(plugin string)
+	UnregisterPluginRequires(plugin string)
+}
+
 type Registry struct {
 	// kernelCtl 是内核重启/关机通道（装配时注入，可 nil）。
 	// 只对声明了该能力的内置插件可见（目前是 WebUI）。
@@ -92,6 +101,7 @@ type Registry struct {
 	// 与 secretStore 同源（都来自 kstate.State.Security），分两个字段是因为
 	// 消费方要的东西不同：SecretsAPI 只要 Store，EventsAPI/DeclareProfile 要 Runtime。
 	securityRT *security.Runtime
+	sudoRT     SudoBridge
 	mu         sync.RWMutex
 	plugins    map[string]sdk.Plugin
 	instances  []sdk.Plugin
@@ -360,6 +370,13 @@ func (r *Registry) SetSecurityRuntime(rt *security.Runtime) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.securityRT = rt
+}
+
+// SetSudoRuntime 注入 sudo 运行时（plugin-host 装配期调用）。
+func (r *Registry) SetSudoRuntime(rt SudoBridge) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sudoRT = rt
 }
 
 // SetSecretStore 注入变量库（plugin-host 模块装配时调用）。
@@ -751,6 +768,7 @@ type sdkDeps struct {
 	kernelCtl      sdk.KernelControlAPI
 	secretStore    *security.Store
 	securityRT     *security.Runtime
+	sudoRT         SudoBridge
 	promptSections *promptsec.Registry
 	skillReg       kernelapi.SkillRegistry
 	skillViews     func(agentID string) kernelapi.SkillHost
@@ -781,6 +799,7 @@ func (r *Registry) snapshotDeps() sdkDeps {
 		kernelCtl:      r.kernelCtl,
 		secretStore:    r.secretStore,
 		securityRT:     r.securityRT,
+		sudoRT:         r.sudoRT,
 		promptSections: r.promptSections,
 		skillReg:       r.skillReg,
 		skillViews:     r.skillViews,
@@ -888,6 +907,24 @@ func (r *Registry) stageHostOrNil() sdk.ToolSource {
 	sh := r.stageHost
 	r.mu.RUnlock()
 	return sh
+}
+
+func sudoProviderAPI(name string, rt SudoBridge) pubsdk.SudoAPI {
+	if rt == nil {
+		return nil
+	}
+	return pubsdk.NewSudoAPI(name, func(requestID string, decision pubsdk.SudoDecision) error {
+		return rt.Resolve(name, requestID, decision)
+	})
+}
+
+func sudoRequireRegistrar(name string, rt SudoBridge) sdk.SudoRequireRegistrar {
+	if rt == nil {
+		return nil
+	}
+	return func(item string, def pubsdk.SudoRequireDef) error {
+		return rt.RegisterRequire(name, item, def)
+	}
 }
 
 func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
@@ -1042,8 +1079,10 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 		Config:     sdk.NewConfig(deps.cfg),
 		Tool:       sdk.NewTool(deps.stageHost, deps.iom),
 		// ★ skill 服务：真实事实面 + 按调用方派生虚拟视图（晚绑定 device）。
-		SkillRegistry: deps.skillReg,
-		SkillViews:    deps.skillViews,
+		SkillRegistry:  deps.skillReg,
+		SkillViews:     deps.skillViews,
+		Sudo:           sudoProviderAPI(name, deps.sudoRT),
+		RegSudoRequire: sudoRequireRegistrar(name, deps.sudoRT),
 	})
 }
 
@@ -1611,6 +1650,14 @@ func (r *Registry) detachPlugin(name string) {
 	// 漏一处就是一类静默残留。
 	if n := sdk.ClearBuiltinProxyDefs(name); n > 0 {
 		log.Printf("[plugin] %s: removed %d reverse-proxy declaration(s)", name, n)
+	}
+	// sudo 注册面清理：在途 provider 请求取消，本插件 require 触发项移除。
+	r.mu.RLock()
+	sudoRT := r.sudoRT
+	r.mu.RUnlock()
+	if sudoRT != nil {
+		sudoRT.CancelProvider(name)
+		sudoRT.UnregisterPluginRequires(name)
 	}
 	// ★ skill 随插件生命周期：与工具/阶段/通道同一个清理点。
 	if sk := r.skillRegistryNow(); sk != nil {

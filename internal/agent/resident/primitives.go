@@ -203,6 +203,21 @@ func (m *M) batchRunnable(f *ResidentFrame) bool {
 	if len(f.PendingTools) <= 1 {
 		return false
 	}
+	if m.A != nil && m.A.SudoStackActive() {
+		allProviders := true
+		for _, tc := range f.PendingTools {
+			if !m.A.IsSudoProviderTool(tc.Name) {
+				allProviders = false
+				break
+			}
+		}
+		if allProviders {
+			return true
+		}
+	}
+	if m.A != nil && m.A.SudoSerialTools() {
+		return false
+	}
 	seenOut := map[string]bool{}
 	for _, tc := range f.PendingTools {
 		if !m.A.ToolParallelSafe(tc.Name) {

@@ -399,6 +399,10 @@ func (m *Module) collectPrivateNames(raw []interface{}) []string {
 
 // BuildToolDefs 渲染本 agent 的完整工具表（主 agent 的装配面）。
 func (m *Module) BuildToolDefs() []interface{} {
+	if m.a.SudoStackActive() {
+		m.DeclarePrivateTools(nil)
+		return m.a.SudoProviderToolDefs()
+	}
 	raw := m.buildToolDefs()
 	m.DeclarePrivateTools(m.collectPrivateNames(raw))
 	return raw
