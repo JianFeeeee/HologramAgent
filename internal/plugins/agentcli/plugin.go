@@ -81,6 +81,16 @@ type TerminalSession struct {
 	backoff      time.Duration // 输出风暴退避：持续高速输出时通知间隔翻倍
 	watch        terminalWatch // 该终端的提醒规则
 
+	// notifyPending 是自上次通知 / agent 读取以来新到的输出（只用于通知预览）。
+	// 旧实现用 buf 尾部做预览：缓冲区不清（mode=now）或通知积压时，
+	// 每次都会重复同一段旧内容，且关闭/过期后队列里仍残留旧输出回显。
+	notifyPending bytes.Buffer
+	// notified / notifiedAt 跟踪「已注入但 agent 尚未交互确认的通知」：
+	// 每个通知都会唤醒一整轮 LLM（~20s），输出风暴下若不等确认就继续注入，
+	// 输入队列会积压，终端关闭/过期后还会逐条被处理成旧输出回声。
+	notified   bool
+	notifiedAt time.Time
+
 	// resourcesReleased 标记 releaseResources 是否已执行（幂等保护）。
 	// 不与 closed 合用：closed 语义是「用户主动要求关闭」，releaseResources
 	// 是「后端资源已释放」，readLoop 自然退出时只后者为真。
@@ -109,6 +119,9 @@ func (t *TerminalSession) Close() {
 		return
 	}
 	t.closed = true
+	t.notified = false
+	t.notifyPending.Reset()
+	t.unreadBytes = 0
 	t.mu.Unlock()
 
 	safeclose.Safe(&t.stopOnce, t.stopCh)
@@ -154,6 +167,17 @@ func (t *TerminalSession) appendOutput(data []byte) {
 			t.stream.Reset()
 		}
 	}
+	// 通知预览只看新增部分，不把已经通知过的旧内容再带一遍（上限 8KB）。
+	const maxNotifyPending = 8 * 1024
+	if t.notifyPending.Len()+len(data) > maxNotifyPending {
+		excess := t.notifyPending.Len() + len(data) - maxNotifyPending
+		if t.notifyPending.Len() > excess {
+			t.notifyPending.Next(excess)
+		} else {
+			t.notifyPending.Reset()
+		}
+	}
+	t.notifyPending.Write(data)
 	t.stream.Write(data)
 }
 
@@ -673,6 +697,15 @@ func (p *Plugin) handleWrite(s *sdk.PluginSDK, args map[string]interface{}) (int
 		written += n
 	}
 
+	// agent 主动写入 = 已在操作这个终端：允许下一条输出通知，
+	// 同时丢弃之前尚未通知的旧输出（新命令的输出即将到来）。
+	session.mu.Lock()
+	session.notified = false
+	session.notifiedAt = time.Time{}
+	session.notifyPending.Reset()
+	session.unreadBytes = 0
+	session.mu.Unlock()
+
 	return map[string]interface{}{
 		"status":   "ok",
 		"bytes":    written,
@@ -709,6 +742,9 @@ func parseNotifyMode(s string, base terminalWatch) terminalWatch {
 			var n int
 			if _, err := fmt.Sscanf(val, "%d", &n); err == nil && n > 0 {
 				w.bufferBytes = n
+				// 显式请求 buffer 模式 ⇒ 开启输出流通知（与 exit 同理）；
+				// quiet 后续若显式出现会再打开静默。
+				w.quiet = false
 			}
 		}
 	}
@@ -744,6 +780,12 @@ func (p *Plugin) handleRead(args map[string]interface{}) (interface{}, error) {
 	} else {
 		output = session.buf.String()
 	}
+	// agent 读终端 = 已确认上一份输出：清掉未确认通知与待通知增量，
+	// 避免后续（尤其是关闭/过期后）的通知重复旧内容。
+	session.notified = false
+	session.notifiedAt = time.Time{}
+	session.notifyPending.Reset()
+	session.unreadBytes = 0
 	session.mu.Unlock()
 
 	if output == "" {
@@ -858,6 +900,9 @@ func (p *Plugin) handleWatch(args map[string]interface{}) (interface{}, error) {
 		}
 	}
 	w := session.watch
+	// 规则变更视为一次交互确认，允许新规则下立即重新计数。
+	session.notified = false
+	session.notifiedAt = time.Time{}
 	session.mu.Unlock()
 
 	log.Printf("[agentcli] watch updated for %s: %+v", id, w)
@@ -1024,8 +1069,8 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 	t.lastFeedback = now
 	t.mu.Unlock()
 
-	hardNotifyBytes := 64 * 1024
-	hardNotifyInterval := 10 * time.Second
+	// 通知合并窗口：已有未确认通知时，窗口内不再注入下一条，避免输入队列积压。
+	notifyCoalesceWindow := 60 * time.Second
 	// 输出停止判定：超过该时长无新数据则视为输出停止
 	quietLatency := 2 * time.Second
 
@@ -1058,12 +1103,9 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 			// "进程已退出"是**我们造成的**结果，不是需要告诉 agent 的新事件。
 			// 不判这一下，关闭终端会立刻收到一条"进程已退出"回声。
 			if !p.isClosing(t) {
+				// 只在显式 notify=exit 时报告退出；默认（quiet/onExit=false）静默。
 				if t.watch.onExit {
-					s.InjectTextOpts("agentcli", "agentcli", fmt.Sprintf("[终端 %s 中的命令已执行结束]", t.id),
-						sdk.InjectOptions{NoMemory: true})
-				} else {
-					s.InjectTextOpts("agentcli", "agentcli", fmt.Sprintf("[终端 %s 中的进程已退出]", t.id),
-						sdk.InjectOptions{NoMemory: true})
+					p.injectIfActive(s, t, fmt.Sprintf("[终端 %s 中的命令已执行结束]", t.id), sdk.InjectOptions{NoMemory: true})
 				}
 			}
 			p.removeSession(t.id)
@@ -1074,15 +1116,22 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 		t.mu.Lock()
 		if t.watch.interval > 0 && time.Since(t.lastFeedback) >= t.watch.interval {
 			t.lastFeedback = time.Now()
+			// 合并：已有未确认通知时窗口内不重复注入（避免堆积）。
+			if t.notified && time.Since(t.notifiedAt) < notifyCoalesceWindow {
+				t.mu.Unlock()
+				continue
+			}
 			t.lastNotify = t.lastFeedback
+			t.notified = true
+			t.notifiedAt = t.lastFeedback
 			unread := t.unreadBytes
 			t.unreadBytes = 0
-			preview := previewTail(t.buf.String(), 120)
+			preview := previewTail(t.notifyPending.String(), 120)
+			t.notifyPending.Reset()
 			t.mu.Unlock()
-			s.InjectText("agentcli", "agentcli",
-				// 刻意**不**用 NoMemory：这条带上终端真实输出（preview），
-				// 属于该记的内容。只有纯状态通知才关记忆。
-				fmt.Sprintf("[终端 %s 定时反馈: 运行中, 期间新输出约 %d 字节]\n%s", t.id, unread, preview))
+			// 刻意**不**用 NoMemory：这条带上终端真实输出（preview），
+			// 属于该记的内容。只有纯状态通知才关记忆。
+			p.injectIfActive(s, t, fmt.Sprintf("[终端 %s 定时反馈: 运行中, 期间新输出约 %d 字节]\n%s", t.id, unread, preview), sdk.InjectOptions{})
 			continue
 		}
 		t.mu.Unlock()
@@ -1108,52 +1157,48 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 				// 改为：给**结论**（进程已结束）而不是**机制**（什么 errno）。
 				// 原始错误只进日志，需要时人工看得到。
 				log.Printf("[agentcli] terminal %s read ended: %v", t.id, r.err)
-				s.InjectTextOpts("agentcli", "agentcli",
-					fmt.Sprintf("[终端 %s 读取结束]", t.id),
-					sdk.InjectOptions{NoMemory: true})
+				// 只在显式 notify=exit 时报告读取结束（默认静默）。
+				if t.watch.onExit {
+					p.injectIfActive(s, t, fmt.Sprintf("[终端 %s 读取结束]", t.id), sdk.InjectOptions{NoMemory: true})
+				}
 				return
 			}
 			if r.n > 0 {
 				t.appendOutput(r.data)
 
-				// 缓冲阈值通知（仅当 agent 显式选择 buffer 模式，或未读积累达到硬上限）。
-				// 默认模式（仅 exit 提醒）下不随输出流通知，杜绝通知风暴。
+				// ★ 输出流通知**只在显式选择 buffer 模式且非 quiet 时**发生。
+				// 默认模式 / 仅 notify=exit 不随输出流通知（否则高速输出时
+				// 会持续注入、唤醒 LLM，并在终端关闭后留下大量排队回声）。
 				t.mu.Lock()
 				t.lastData = time.Now()
 				t.unreadBytes += r.n
 				bufThr := t.watch.bufferBytes
-				if bufThr <= 0 {
-					bufThr = p.notifyBytes
-				}
+				wantBufferNotify := bufThr > 0 && !t.watch.quiet
 				minInterval := p.notifyInterval
 				if t.watch.interval > 0 {
 					minInterval = t.watch.interval
 				}
-				// 风暴退避：距上次通知不足 1s 说明输出极速，通知间隔翻倍（上限 30s）
-				if time.Since(t.lastNotify) < time.Second && t.unreadBytes >= bufThr {
-					if t.backoff == 0 {
-						t.backoff = minInterval
-					} else if t.backoff < 30*time.Second {
-						t.backoff *= 2
-						if t.backoff > 30*time.Second {
-							t.backoff = 30 * time.Second
-						}
-					}
+				// 注意：旧实现在这里根据「距上次通知 <1s」逐块累加 backoff：
+				// 而 lastNotify 在首个 1s 内是起始时刻，每个 200ms 数据块都会再次
+				// 命中该分支 ⇒ backoff 被瞬间放到 30s，阈值通知被压得很长。
+				// 现在通知间隔直接取 minInterval，并用 notified 合并窗口防堆积。
+				interval := minInterval
+				need := wantBufferNotify && t.unreadBytes >= bufThr && time.Since(t.lastNotify) >= interval
+				// 已有未确认通知时窗口内不再注入（防止输入队列积压）。
+				if need && t.notified && time.Since(t.notifiedAt) < notifyCoalesceWindow {
+					need = false
 				}
-				interval := t.backoff + minInterval
-				isHard := t.watch.bufferBytes <= 0 && t.unreadBytes >= hardNotifyBytes
-				if isHard && hardNotifyInterval > interval {
-					interval = hardNotifyInterval
-				}
-				need := t.unreadBytes >= bufThr && time.Since(t.lastNotify) >= interval
 				if need {
 					t.lastNotify = time.Now()
 					t.unreadBytes = 0
-					preview := previewTail(t.buf.String(), 200)
+					t.notified = true
+					t.notifiedAt = t.lastNotify
+					preview := previewTail(t.notifyPending.String(), 200)
+					t.notifyPending.Reset()
 					t.mu.Unlock()
-					s.InjectText("agentcli", "agentcli",
+					p.injectIfActive(s, t,
 						// 同样刻意保留记忆：preview 是终端新输出，是真实内容。
-						fmt.Sprintf("[终端 %s 有新输出]\n%s", t.id, preview))
+						fmt.Sprintf("[终端 %s 有新输出]\n%s", t.id, preview), sdk.InjectOptions{})
 				} else {
 					t.mu.Unlock()
 				}
@@ -1167,6 +1212,25 @@ func (p *Plugin) readLoop(t *TerminalSession, s *sdk.PluginSDK) {
 			t.mu.Unlock()
 		}
 	}
+}
+
+// injectIfActive 仅在终端仍然活跃（未关闭、未过期、仍在 sessions 表）时注入一条 agent 输入。
+// 用途：防止 close/超时清理与注入之间的竞态在终端消失后还唤醒一轮 LLM。
+func (p *Plugin) injectIfActive(s *sdk.PluginSDK, t *TerminalSession, text string, opts sdk.InjectOptions) bool {
+	if s == nil || t == nil {
+		return false
+	}
+	if p.isClosing(t) || t.IsExpired() {
+		return false
+	}
+	p.mu.Lock()
+	active := p.sessions[t.id] == t
+	p.mu.Unlock()
+	if !active {
+		return false
+	}
+	s.InjectTextOpts("agentcli", "agentcli", text, opts)
+	return true
 }
 
 // previewTail 返回 s 末尾最多 n 字符，并转义控制字符保证可读。
