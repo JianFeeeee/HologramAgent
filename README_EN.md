@@ -155,7 +155,10 @@ and long documents are read by section. The kernel `skill` module (one of 18 ass
 layer 2) owns the single fact table and all file writes: kernel (6 built-in always-on skills),
 plugin (shipped under `skill/` or registered via SDK, owner bound to the plugin name, removed on
 unload) and global (`<data>/skills` pool). Every agent instance gets a virtual skill view derived
-from its agentID; visibility and write gates are enforced in device. Plugins use `PluginSDK.Skills()`.
+from its agentID (`DeviceFace.SkillView()` / `Agent.SkillView()`); visibility and write gates are
+enforced in device. Skill management tools (`skillmgr`) remain authorized through instance
+plugin/tool grants, and child instances hide write tools by default. Plugins use
+`PluginSDK.Skills()`.
 
 **Security** is decided by the kernel while plugins only declare facts and profiles:
 

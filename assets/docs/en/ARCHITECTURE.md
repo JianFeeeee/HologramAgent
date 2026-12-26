@@ -66,7 +66,8 @@ real facts (single copy)
  ├ device    → VirtualDevice(agentID,isChild)   → DeviceFace (the only face the base holds)
  │   ├ IOManager → VirtualIO(agentID,seeAll)    → IOView (device/channel/inbound filters + pre-exec grant gate)
  │   ├ StageHost → VirtualStageHost(agentID)    → stage handlers filtered by instance plugin table
- │   └ skill facts + grant table → SkillViewFor(agentID) → virtual skill view (visibility + write gate)
+ │   └ skill facts + grant table → SkillViewFor(agentID) → DeviceFace.SkillView() / Agent.SkillView()
+ │       (visibility + write gate; prompt skill index is built via the base SkillView)
  └ security  → ForAgent(agentID,isChild)        → AgentScope (round profile / principal decision)
 ```
 
@@ -100,7 +101,7 @@ Five built-in types (registered only via `registry.Register`, not in the module 
 | `mainagent` | main agent (replaceable via `core.agent.main_type`) | `ctx/` relevance pruning + cold context + graph memory |
 | `resident` | resident child (long-lived parallel executor) | `resident/ctx/` (full window, reports parent when full) |
 | `rtchild` | realtime child (voice call) | rt window |
-| `worker` | one-shot worker | `ContextNone` + `MemoryNone` (plus type-level tool denies) |
+| `worker` | one-shot worker | `ContextNone` + `MemoryNone` (type denies: admin_child/plgreload/output_send__*/skillmgr write tools; result via `admin_child(type="worker", action="result")`, auto-retires after completion) |
 | `safemode` | restricted root instance started after repeated main-agent crashes | minimal restricted surface |
 
 **Nine stage hooks** (four layers):
@@ -165,8 +166,11 @@ carrier (text body and media bytes live in it), and moving between tiers is a **
 ## 5. Skill system
 
 The kernel `skill` module (layer 2, `FacSkills`) owns the single fact table and executes **all
-file writes**; `skillmgr` is only a tool shell (9 `skill_*` tools + read-only section parsing),
-holding no facts and writing no files.
+file writes**; `skillmgr` is a thin shell of 9 `skill_*` tools (read-only section parsing + kernel
+`SkillAPI` calls) and also the **authorization carrier for skill operations**: whether an instance
+may load/unload/create/install/export skills is decided by its plugin/tool grants. Child instances
+(worker/resident/rt/plugin agent types) hide skillmgr write tools by default and keep only the
+read-only `skill_list` / `skill_info` subset.
 
 | Kind | Source / owner | Load & unload | Visibility |
 | --- | --- | --- | --- |
@@ -191,8 +195,9 @@ holding no facts and writing no files.
   `allow_network`.
 - **Instance grants**: `registry/grantarg.go` is the only parser of the ten `admin_child` arg
   keys (`allowed_/add_/deny_` × plugins/tools/skills + `allowed_outputs`); `registry.Instantiate`
-  hands them over in one place; the single table algebra in `internal/authz` is
-  `(all ∩ allow) ∪ add − deny`, deny always wins.
+  hands all grants to device and remounts the device face before `Initialize`/start. Reserved
+  persistence paths (resident/rt) write back the complete grant. The single table algebra in
+  `internal/authz` is `(all ∩ allow) ∪ add − deny`, deny always wins.
 - **Declarative profiles** `Profile` (name `owner.<profile>`, cross-plugin overwrite refused):
   per-round `security_profile` is parsed by security, priority **session > longtime**; profiles
   only narrow (additional deny, sensitive words, injection markers, no network, sandbox) and can

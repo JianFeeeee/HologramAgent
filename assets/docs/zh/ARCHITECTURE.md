@@ -62,7 +62,8 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
  ├ device    → VirtualDevice(agentID,isChild)   → DeviceFace（基座唯一持有的面）
  │   ├ IOManager → VirtualIO(agentID,seeAll)    → IOView（设备/通道/入站过滤 + 执行前授权闸）
  │   ├ StageHost → VirtualStageHost(agentID)    → 阶段 handler 按实例插件表过滤
- │   └ skill 事实 + 授权表 → SkillViewFor(agentID) → 虚拟 skill 视图（可见性 + 写门禁）
+ │   └ skill 事实 + 授权表 → SkillViewFor(agentID) → DeviceFace.SkillView() / Agent.SkillView()
+ │       （可见性 + 写门禁；提示词技能索引经基座 SkillView 生成）
  └ security  → ForAgent(agentID,isChild)        → AgentScope（轮次档位/主体判定）
 ```
 
@@ -91,7 +92,7 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
 | `mainagent` | 主 agent（可替换 `core.agent.main_type`） | `ctx/` 相关性裁剪 + 冷上下文 + 图记忆 |
 | `resident` | 驻留子（长期并行执行体） | `resident/ctx/`（整窗不裁，撞窗上报父处理） |
 | `rtchild` | 实时子（通话场景） | rt 窗口 |
-| `worker` | 一次性工作式子 | `ContextNone` + `MemoryNone`（类型固有禁用若干工具） |
+| `worker` | 一次性工作式子 | `ContextNone` + `MemoryNone`（类型固有禁用：admin_child/plgreload/output_send__*/skillmgr 写工具；结果用 `admin_child(type="worker", action="result")` 查询，完成后自动退役） |
 | `safemode` | 安全模式受限根实例（主 agent 连续崩溃超限后拉起） | 受限最小面 |
 
 **九个阶段钩子**（四层）：
@@ -148,7 +149,10 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
 ## 五、技能（skill）系统
 
 内核 `skill` 模块（第 2 层，`FacSkills`）持有唯一事实表并执行**全部文件写入**；
-`skillmgr` 只是工具壳（9 个 `skill_*` 工具 + 只读章节解析），不再持有事实或写盘。
+`skillmgr` 是 9 个 `skill_*` 工具的薄壳（只读章节解析 + 调内核 `SkillAPI`），
+同时**承担 skill 操作授权载体**：实例能否 load/unload/create/install/export 由该实例的
+插件/工具授权决定；子实例（worker/resident/rt/plugin agent type）默认不渲染 skillmgr 写工具，
+只保留 `skill_list` / `skill_info` 只读子集。
 
 | 类别 | 来源 / 归属 | 加载与卸载 | 可见性 |
 | --- | --- | --- | --- |
@@ -171,8 +175,9 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
   `tool_allow` / `sandbox.enabled` + `read_roots`/`write_roots`/`allow_network`。
 - **实例授权**：`registry/grantarg.go` 唯一解析 `admin_child` arg 的十档键
   （`allowed_/add_/deny_` × plugins/tools/skills + `allowed_outputs`）；
-  `registry.Instantiate` 一处收口转交 device；表运算唯一实现 `internal/authz`：
-  `(全量 ∩ allow) ∪ add − deny`，deny 优先于 allow/add。
+  `registry.Instantiate` 在类型 `Initialize` / 启动之前把所有授权写入 device 并重挂设备面；
+  表运算唯一实现 `internal/authz`：`(全量 ∩ allow) ∪ add − deny`，deny 优先于 allow/add。
+  各类型持久化（resident/rt）与软重启统一回写完整授权键。
 - **声明式档位** `Profile`（名字 `owner.<档位>`，防跨插件覆盖）：轮次 `security_profile`
   由 security 解析，优先级 **session > longtime**；档位只收窄（追加 deny、敏感词、
   注入迹象、禁网、沙箱），不能绕过全局黑名单。`AgentScope` 是每 agent 独立视图，
