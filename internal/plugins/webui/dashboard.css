@@ -4474,7 +4474,10 @@
     gap: 10px;
   }
   .chat-agent-sidebar {
-    position: static;
+    /* 移动端仍保持可见：固定在页签下方，不再随长聊天记录滚出视口。 */
+    position: sticky;
+    top: 128px;
+    z-index: 70;
     flex: 0 0 auto;
     width: 100%;
     max-height: none;
