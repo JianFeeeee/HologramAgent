@@ -311,7 +311,7 @@ Unix, named kernel objects on Windows). No manual bridge code needed.
 > | Runtime plugin control | `PluginMgr().StopPlugin/StartPlugin/IsPluginRuntimeStopped` | Runtime-only, does not change persistent disable state; `ReloadOne` / `ListLoadedPlugins` / `IsPluginDisabled` stay public |
 > | Agent types | `AgentTypes()` | Built-in plugins only (payload carries Go function values) |
 >
-> **External plugin capability groups** (`capabilities` array in `plugin.json`; empty stays
+> **External plugin capability groups** (`capabilities` array in `plg.json`, passed through to the built `plugin.json`; empty stays
 > unrestricted for legacy plugins): `core` (implicit), `io`, `memory`, `doc_memory`, `knowledge`,
 > `text_memory`, `llm`, `social`, `events`, `plugin_mgr`, `settings_cross`, `skills`.
 > `kernel_control` is registered but has no bridge implementation; `Selftest` / `Supervisor` /

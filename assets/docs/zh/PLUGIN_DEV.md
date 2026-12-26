@@ -304,7 +304,7 @@ func NewPlugin(name string, config map[string]interface{}) (sdk.Plugin, error) {
 > | 运行态启停 | `PluginMgr().StopPlugin/StartPlugin/IsPluginRuntimeStopped` | 只改运行态，不改持久禁用；`ReloadOne` / `ListLoadedPlugins` / `IsPluginDisabled` 仍是公开面 |
 > | 子 agent 类型 | `AgentTypes()` | 仅内置插件可用（注册载荷携带 Go 函数值） |
 >
-> **外部插件 capabilities 能力组**（`plugin.json` 的 `capabilities` 数组；不声明则按不受限兼容存量）：
+> **外部插件 capabilities 能力组**（在 `plg.json` 的 `capabilities` 数组声明，`hmapdev build` 透传到产物 `plugin.json`；不声明则按不受限兼容存量）：
 > `core`（默认无需声明）、`io`、`memory`、`doc_memory`、`knowledge`、`text_memory`、`llm`、
 > `social`、`events`、`plugin_mgr`、`settings_cross`、`skills`。
 > `kernel_control` 已登记但桥接未实现；`Selftest`/`Supervisor`/`Tracker`/`Status`/`Adapter`/
