@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"time"
 
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
@@ -48,6 +49,15 @@ type coreHandler struct {
 	// nil 或 unrestricted 时不限制——存量插件未声明 capabilities，
 	// 若按最小权限处理会让它们静默降级。
 	caps *capabilitySet
+
+	// skillCallerOK 校验 skill.* 调用传入的 callerAgent 是否来自
+	// 当前正在本插件上进行的工具调用（proc.Plugin 维护的 activeCallers）。
+	// 防止子进程伪造 "main" 身份读写全局 skill。
+	skillCallerOK func(caller string) bool
+
+	// invokeConfigWarn 把内核的配置警告评估请求反向发到本插件进程，
+	// 由插件侧 handler 返回 OK/WARN/ERROR。nil 表示通道未装配。
+	invokeConfigWarn func(ctx context.Context, req pubsdk.ConfigWarningRequest) (pubsdk.ConfigWarning, error)
 }
 
 // EvtRingSubscriber 是事件环订阅接口，由 internal/plugin.EventRing 实现。
@@ -93,6 +103,8 @@ type CoreSDK interface {
 	// ★ 只声明、不判定：本接口刻意没有 CheckTool 之类的方法 ——
 	// 那属于内核。插件自判会让策略分散、且插件崩溃即策略失效。
 	Security() pubsdk.SecurityAPI
+	// Skills 是内核 skill 服务面（注册/查询/管理；owner 由内核按插件名绑定）。
+	Skills() pubsdk.SkillAPI
 	Memory() pubsdk.MemoryAPI
 	TextMemory() pubsdk.TextMemoryAPI
 	DocMemory() pubsdk.DocMemoryAPI
@@ -181,7 +193,7 @@ func (h *coreHandler) Handle(method string, params json.RawMessage) (interface{}
 	case MethodTextMemoryAppend:
 		return h.handleTextMemory(method, params)
 
-	case MethodSettingsGet, MethodSettingsSet, MethodSettingsRegisterDef,
+	case MethodSettingsGet, MethodSettingsSet, MethodSettingsRegisterDef, MethodSettingsRegisterWarning,
 		MethodSettingsSetSecret, MethodSettingsGetSecret,
 		MethodSettingsGetCore, MethodSettingsSetCore, MethodSettingsListCore,
 		MethodSettingsGetPlugin, MethodSettingsSetPlugin, MethodSettingsListPlugin,
@@ -218,6 +230,12 @@ func (h *coreHandler) Handle(method string, params json.RawMessage) (interface{}
 
 	case MethodArenaAlloc, MethodArenaFree:
 		return h.handleArena(method, params)
+
+	case MethodSkillRegister, MethodSkillRegisterPath, MethodSkillUnregister,
+		MethodSkillList, MethodSkillGet, MethodSkillReload, MethodSkillUnload,
+		MethodSkillSetEnabled, MethodSkillCreate, MethodSkillInstall, MethodSkillExport,
+		MethodSkillDir:
+		return h.handleSkill(method, params)
 	}
 
 	return nil, fmt.Errorf("未知 method: %s", method)
@@ -579,6 +597,7 @@ func (h *coreHandler) settings(method string, params json.RawMessage) (interface
 		Prefix string           `json:"prefix"`
 		Plugin string           `json:"plugin"`
 		Def    pubsdk.ConfigDef `json:"def"`
+		Remove bool             `json:"remove,omitempty"`
 	}
 	if err := unmarshal(params, &p); err != nil {
 		return nil, err
@@ -596,6 +615,33 @@ func (h *coreHandler) settings(method string, params json.RawMessage) (interface
 	case MethodSettingsRegisterDef:
 		sett.RegisterDef(p.Def)
 		return nil, nil
+	case MethodSettingsRegisterWarning:
+		localKey := p.Key
+		if p.Remove || localKey == "" {
+			if localKey != "" {
+				return nil, sett.RegisterConfigWarning(localKey, nil)
+			}
+			return nil, nil
+		}
+		err := sett.RegisterConfigWarning(localKey, func(req pubsdk.ConfigWarningRequest) pubsdk.ConfigWarning {
+			if h.invokeConfigWarn == nil {
+				return pubsdk.ConfigWarning{
+					Level:   pubsdk.ConfigWarningWarn,
+					Message: "配置警告处理器不可用（外部插件警告通道未装配）",
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+			defer cancel()
+			resp, err := h.invokeConfigWarn(ctx, req)
+			if err != nil {
+				return pubsdk.ConfigWarning{
+					Level:   pubsdk.ConfigWarningWarn,
+					Message: fmt.Sprintf("配置警告处理器不可用: %v", err),
+				}
+			}
+			return resp
+		})
+		return nil, err
 	// ---- 密文读写（强制加密，不看键名）----
 	// 与 Set/Get 的区别：这两个**必然**走加密路径，用于插件用
 	// `blob`/`payload`/`conn` 这类中性键名存凭据的场景 ——

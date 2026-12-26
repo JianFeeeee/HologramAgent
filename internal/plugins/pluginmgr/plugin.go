@@ -163,12 +163,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	p.registerTools(s)
 
-	// ★ 启动重扫随包 skill：移交只在**安装那一刻**发生，而 skill 落在
-	// 插件目录里（不在 skillmgr 的 skillsDir）⇒ worker 重启后它会**静默消失**。
-	// 延迟几秒是为了等 skillmgr 的订阅就绪（两者 Start 顺序不确定）；
-	// skillmgr 的 loadOne 幂等，重复到达无副作用。见 skill_handout.go。
-	p.scheduleStartupSkillRescan()
-
 	if p.httpAddr != "" {
 		p.startHTTPServer()
 	}
@@ -1102,9 +1096,7 @@ func (p *Plugin) installFromData(data []byte, overwrite bool) (interface{}, erro
 		os.RemoveAll(stash)
 		os.RemoveAll(backup)
 
-		// ★ 随包 skill 移交（升级路径）：解压完成后才扫，否则目录还不完整。
-		// 失败不阻断 —— skill 登记是附带收益，插件本身已装好。
-		skillN, skillFailed := p.handOutPluginSkills(target, pkg.Name)
+		// 随包 skill 由内核在插件加载时直接登记（不再经安装时移交）。
 
 		// 升级前在跑的插件，升级后自动拉回来（运行状态不该被"换个包"改变）。
 		// 失败不阻断安装：返回里如实写 running_restored=false，调用方可见。
@@ -1125,19 +1117,17 @@ func (p *Plugin) installFromData(data []byte, overwrite bool) (interface{}, erro
 			action = "reinstalled"
 		}
 		return map[string]interface{}{
-			"status":            "installed",
-			"name":              pkg.Name,
-			"version":           pkg.Version,
-			"previous_version":  oldVersion,
-			"entry":             pkg.Entry,
-			"checksum":          checksum,
-			"action":            action,
-			"reload_required":   true,
-			"config_kept":       true,
-			"was_running":       wasLoaded,
-			"running_restored":  runningRestored,
-			"skills_registered": skillN,
-			"skills_failed":     skillFailed,
+			"status":           "installed",
+			"name":             pkg.Name,
+			"version":          pkg.Version,
+			"previous_version": oldVersion,
+			"entry":            pkg.Entry,
+			"checksum":         checksum,
+			"action":           action,
+			"reload_required":  true,
+			"config_kept":      true,
+			"was_running":      wasLoaded,
+			"running_restored": runningRestored,
 		}, nil
 	}
 
@@ -1150,18 +1140,14 @@ func (p *Plugin) installFromData(data []byte, overwrite bool) (interface{}, erro
 
 	checksum := fmt.Sprintf("%x", sha256.Sum256(data))
 
-	// ★ 随包 skill 移交（全新安装路径）。
-	skillN, skillFailed := p.handOutPluginSkills(target, pkg.Name)
-
+	// 随包 skill 由内核在插件加载时直接登记（不再经安装时移交）。
 	return map[string]interface{}{
-		"status":            "installed",
-		"name":              pkg.Name,
-		"version":           pkg.Version,
-		"entry":             pkg.Entry,
-		"checksum":          checksum,
-		"action":            "reload_required",
-		"skills_registered": skillN,
-		"skills_failed":     skillFailed,
+		"status":   "installed",
+		"name":     pkg.Name,
+		"version":  pkg.Version,
+		"entry":    pkg.Entry,
+		"checksum": checksum,
+		"action":   "reload_required",
 	}, nil
 }
 

@@ -50,6 +50,8 @@ const (
 	FacilitySecurity = "security"
 	// FacilityDevice 是设备/工具数据面就绪（工具注册与分发、inputch、outputch）。
 	FacilityDevice = "device"
+	// FacilitySkills 是 skill 真实事实与文件操作设施就绪（内核 skill 模块提供）。
+	FacilitySkills = "skill"
 )
 
 // KnownFacilities 返回本 SDK 已知的全部设施名（供工具链校验插件声明）。
@@ -61,5 +63,6 @@ func KnownFacilities() []string {
 		FacilitySupervisor, FacilityTracker, FacilityLLM,
 		FacilityMultimodal, FacilityONNX,
 		FacilityStageHost, FacilityAgent, FacilitySecurity, FacilityDevice,
+		FacilitySkills,
 	}
 }

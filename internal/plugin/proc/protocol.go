@@ -86,6 +86,8 @@ const (
 	MethodStageInvoke = "stage.invoke"
 	// MethodOutputInvoke 经插件输出通道发送。
 	MethodOutputInvoke = "output.invoke"
+	// MethodSettingsWarn 是内核评估配置警告时**反向调用**插件侧警告 handler。
+	MethodSettingsWarn = "settings.warn"
 	// MethodArenaAlloc 向内核申请一块共享内存（返回偏移与大小）。
 	// MethodArenaFree 通知内核回收先前申请的共享内存。
 	// 这两个是**内部传输层接口**，不由插件开发者直接使用：共享内存是
@@ -163,20 +165,21 @@ const (
 	MethodTextMemoryAppend = "textmemory.append" // 41
 
 	// 设置（原 case 16/17/18/26/27/28/29/30/31/42/43/44/45/51）
-	MethodSettingsGet         = "settings.get"         // 16
-	MethodSettingsSet         = "settings.set"         // 17
-	MethodSettingsRegisterDef = "settings.registerDef" // 18
-	MethodSettingsGetCore     = "settings.getCore"     // 26
-	MethodSettingsSetCore     = "settings.setCore"     // 27
-	MethodSettingsListCore    = "settings.listCore"    // 28
-	MethodSettingsGetPlugin   = "settings.getPlugin"   // 29
-	MethodSettingsSetPlugin   = "settings.setPlugin"   // 30
-	MethodSettingsListPlugin  = "settings.listPlugin"  // 31
-	MethodSettingsList        = "settings.list"        // 42
-	MethodSettingsDefs        = "settings.defs"        // 43
-	MethodSettingsDump        = "settings.dump"        // 44
-	MethodSettingsPlugins     = "settings.plugins"     // 45
-	MethodSettingsDataDir     = "settings.dataDir"     // 51
+	MethodSettingsGet             = "settings.get"             // 16
+	MethodSettingsSet             = "settings.set"             // 17
+	MethodSettingsRegisterDef     = "settings.registerDef"     // 18
+	MethodSettingsRegisterWarning = "settings.registerWarning" // 54（插件注册配置警告 handler）
+	MethodSettingsGetCore         = "settings.getCore"         // 26
+	MethodSettingsSetCore         = "settings.setCore"         // 27
+	MethodSettingsListCore        = "settings.listCore"        // 28
+	MethodSettingsGetPlugin       = "settings.getPlugin"       // 29
+	MethodSettingsSetPlugin       = "settings.setPlugin"       // 30
+	MethodSettingsListPlugin      = "settings.listPlugin"      // 31
+	MethodSettingsList            = "settings.list"            // 42
+	MethodSettingsDefs            = "settings.defs"            // 43
+	MethodSettingsDump            = "settings.dump"            // 44
+	MethodSettingsPlugins         = "settings.plugins"         // 45
+	MethodSettingsDataDir         = "settings.dataDir"         // 51
 	// 密文读写（强制加密，不看键名）—— 与 settings.set/get 的区别是
 	// 这两个**必然**走加密路径，用于插件用中性键名存凭据的场景。
 	MethodSettingsSetSecret = "settings.setSecret" // 52
@@ -209,6 +212,22 @@ const (
 	MethodLLMListSources   = "llm.listSources"   // 19
 	MethodLLMSetSource     = "llm.setSource"     // 20
 	MethodLLMCurrentSource = "llm.currentSource" // 37
+
+	// skill 服务（FacSkills；见 internal/sdk/skills_impl.go 与 kernelmod/skill）。
+	// 权限组 CapSkills；注册面 owner 由内核绑定的插件名决定，
+	// 调用面的 callerAgent 须来自当前活动工具调用（见 corehandler_skills.go）。
+	MethodSkillRegister     = "skill.register"
+	MethodSkillRegisterPath = "skill.registerPath"
+	MethodSkillUnregister   = "skill.unregister"
+	MethodSkillList         = "skill.list"
+	MethodSkillGet          = "skill.get"
+	MethodSkillReload       = "skill.reload"
+	MethodSkillUnload       = "skill.unload"
+	MethodSkillSetEnabled   = "skill.setEnabled"
+	MethodSkillCreate       = "skill.create"
+	MethodSkillInstall      = "skill.install"
+	MethodSkillExport       = "skill.export"
+	MethodSkillDir          = "skill.dir"
 
 	// 社交图（只读，原 case 21/22/38/39/40）
 	MethodSocialGetPerson   = "social.getPerson"    // 21

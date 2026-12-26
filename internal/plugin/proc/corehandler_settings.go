@@ -13,7 +13,7 @@ import (
 func (h *coreHandler) handleSettings(method string, params json.RawMessage) (interface{}, error) {
 	switch method {
 	// ---- 设置（原 case 16/17/18/26~31/42~45/51）----
-	case MethodSettingsGet, MethodSettingsSet, MethodSettingsRegisterDef,
+	case MethodSettingsGet, MethodSettingsSet, MethodSettingsRegisterDef, MethodSettingsRegisterWarning,
 		MethodSettingsSetSecret, MethodSettingsGetSecret,
 		MethodSettingsGetCore, MethodSettingsSetCore, MethodSettingsListCore,
 		MethodSettingsGetPlugin, MethodSettingsSetPlugin, MethodSettingsListPlugin,

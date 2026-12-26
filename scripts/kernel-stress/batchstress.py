@@ -123,12 +123,20 @@ def one_batch(sock, key, marker, tools, results, idx):
             t0 = time.time()
             lines = send_wait(s, buf, marker)
             dt = time.time() - t0
+            err_msg = ""
+            for ln in lines:
+                if frame_type(ln) == "error":
+                    try:
+                        err_msg = str(json.loads(ln).get("error", "") or "")
+                    except Exception:
+                        err_msg = ln
+                    break
             results[idx] = {
-                "ok": any(ln.startswith("response") for ln in lines),
+                "ok": any(frame_type(ln) == "response" for ln in lines),
                 "elapsed": dt,
                 "lines": len(lines),
                 "tools": tool_names(lines),
-                "err": next((ln for ln in lines if ln.startswith("error")), ""),
+                "err": err_msg,
             }
         finally:
             s.close()

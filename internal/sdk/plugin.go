@@ -275,6 +275,15 @@ type PluginSDK struct {
 
 func (s *PluginSDK) PluginMgr() PluginManager { return s.pluginMgr }
 
+// Skills 返回内核 skill 服务面（实现来自公开 SDK 的 SkillAPI）。
+// nil ⇒ skill 设施未装配（独立/裁剪版），调用方应响亮报错而不是静默降级。
+func (s *PluginSDK) Skills() SkillAPI {
+	if s == nil || s.PluginSDK == nil {
+		return nil
+	}
+	return s.PluginSDK.Skills()
+}
+
 // PluginsAt 返回某实例可见的插件名（nil sourceVis ⇒ 不裁剪，存量行为）。
 // ★ 空 agentID 同样不裁剪：那是"非实例路径"（内部直调 / 单测），
 //
@@ -531,10 +540,17 @@ type SDKConfig struct {
 	Tracker    TrackerAPI
 	Config     ConfigAPI
 	Tool       ToolAPI
+	// SkillRegistry/SkillViews 是内核 skill 服务的注入面（真实事实 + 虚拟视图派生）。
+	SkillRegistry kernelapi.SkillRegistry
+	SkillViews    func(agentID string) kernelapi.SkillHost
 }
 
 func New(name string, cfg SDKConfig) *PluginSDK {
 	base := pubsdk.New(name, cfg.Settings, cfg.RegTool, cfg.RegStage, cfg.RegAPI, cfg.RegOutput)
+	// ★ skill 服务面：实现公开 SDK 的 SkillAPI（单一契约），内置插件经别名复用。
+	if api := newSkillAPI(name, cfg.SkillRegistry, cfg.SkillViews); api != nil {
+		base.SetSkillsAPI(api)
+	}
 	if cfg.Secrets != nil {
 		base.SetSecretsAPI(cfg.Secrets)
 	}

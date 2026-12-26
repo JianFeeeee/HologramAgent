@@ -65,6 +65,12 @@ type Plugin struct {
 	// 重载/禁用/卸载这些**内核自己发起**的停止会被 handleExit 当成崩溃上报，
 	// 触发一轮多余的自动重启（重载路径下等于把刚装好的插件又推倒一次）。
 	stopping atomic.Bool
+
+	// activeCallers 记录当前正在本插件工具调用中的发起实例（引用计数）。
+	// 用途：外部插件经 RPC 调 skill.* 时，内核校验 callerAgent 必须来自
+	// 一次真实的在途工具调用（防止子进程伪造 main 身份改全局 skill）。
+	activeCallersMu sync.Mutex
+	activeCallers   map[string]int
 }
 
 // New 创建子进程插件（不启动进程）。
@@ -155,6 +161,8 @@ func (p *Plugin) Start(core CoreSDK) error {
 	p.handler.invokeCleaner = p.invokeCleaner
 	p.handler.invokeStageFn = p.invokeStage
 	p.handler.invokeOutput = p.invokeOutput
+	p.handler.invokeConfigWarn = p.invokeConfigWarn
+	p.handler.skillCallerOK = p.hasActiveCaller
 
 	// ★ 显式把插件目录传给**插件进程**（随机化之前的隐式 cwd 不可靠：
 	// 插件自己 chdir 后就失效，而 rawfile 的路径解析依赖它）。
@@ -278,9 +286,65 @@ func (p *Plugin) handleExit(name string, err error) {
 // 结果超出预算时插件才向内核申请扩容块，并在引用上打
 // sharedRefFlagExpand，内核据此单独归还。
 // 控制面仍是 RPC（请求 ID 关联、ctx 取消、崩溃唤醒都由 Process 承载）。
+// procCallerAgentArgKey 是「本次工具调用的发起实例」旁路键。
+// ⚠️ 必须与 internal/agent/kit/toolreg.go 与 internal/sdk/caller.go 逐字一致。
+const procCallerAgentArgKey = "\x00kernel.caller_agent\x00"
+
+// callerAgentFromArgs 取出本次工具调用的发起实例（没有 ⇒ 空串）。
+func callerAgentFromArgs(args map[string]interface{}) string {
+	if args == nil {
+		return ""
+	}
+	s, _ := args[procCallerAgentArgKey].(string)
+	return s
+}
+
+// pushActiveCaller / popActiveCaller 维护「当前在本插件上活动工具调用中的调用方」。
+func (p *Plugin) pushActiveCaller(caller string) {
+	if p == nil || caller == "" {
+		return
+	}
+	p.activeCallersMu.Lock()
+	if p.activeCallers == nil {
+		p.activeCallers = map[string]int{}
+	}
+	p.activeCallers[caller]++
+	p.activeCallersMu.Unlock()
+}
+
+func (p *Plugin) popActiveCaller(caller string) {
+	if p == nil || caller == "" {
+		return
+	}
+	p.activeCallersMu.Lock()
+	if p.activeCallers != nil {
+		if n := p.activeCallers[caller]; n <= 1 {
+			delete(p.activeCallers, caller)
+		} else {
+			p.activeCallers[caller] = n - 1
+		}
+	}
+	p.activeCallersMu.Unlock()
+}
+
+func (p *Plugin) hasActiveCaller(caller string) bool {
+	if p == nil || caller == "" {
+		return false
+	}
+	p.activeCallersMu.Lock()
+	n := p.activeCallers[caller]
+	p.activeCallersMu.Unlock()
+	return n > 0
+}
+
 func (p *Plugin) invokeTool(name string, args map[string]interface{}) (interface{}, error) {
 	// 从 args 旁路取出内核放进来的执行上下文（见 core.executeCtxArgKey）。
 	// 取不到就是 Background —— 直连调用、单测、非 agent 路径都走这里，行为不变。
+	// 同时在本次调用期间登记发起实例，供 skill.* 的 callerAgent 校验。
+	if caller := callerAgentFromArgs(args); caller != "" {
+		p.pushActiveCaller(caller)
+		defer p.popActiveCaller(caller)
+	}
 	return p.invokeToolCtx(execCtxFromArgs(args), name, stripExecCtx(args))
 }
 
@@ -428,6 +492,22 @@ func (p *Plugin) invokeStage(ctx context.Context, stage string, seq uint64) erro
 		log.Printf("[proc] %s stage %s modified %d field(s)", p.name, stage, res.DirtyFields)
 	}
 	return nil
+}
+
+// invokeConfigWarn 反向调用插件进程内的配置警告 handler。
+func (p *Plugin) invokeConfigWarn(ctx context.Context, req pubsdk.ConfigWarningRequest) (pubsdk.ConfigWarning, error) {
+	if p.proc == nil {
+		return pubsdk.ConfigWarning{}, fmt.Errorf("插件 %s 进程尚未启动", p.name)
+	}
+	raw, err := p.proc.CallContext(ctx, MethodSettingsWarn, req)
+	if err != nil {
+		return pubsdk.ConfigWarning{}, err
+	}
+	var out pubsdk.ConfigWarning
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return pubsdk.ConfigWarning{}, fmt.Errorf("配置警告应答解析失败: %w", err)
+	}
+	return out, nil
 }
 
 // invokeOutput 经插件输出通道发送，**同步等待真实结果**。

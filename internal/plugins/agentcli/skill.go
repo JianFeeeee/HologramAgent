@@ -23,7 +23,9 @@ package agentcli
 
 const builtinSkillName = "agentcli-terminal"
 
-// BuiltinSkills 实现 plugin.SkillProvider —— 内核据此让 SKILL 随插件启停出入。
+// BuiltinSkills 实现 plugin.SkillDeclProvider：内核在插件 loadOne 成功后
+// **主动拉取**内嵌 skill 并登记给 skill 模块（无需插件在 Start 里推）。
+// 生命周期随插件启停：内核卸载点统一 RemoveOwner。
 func (p *Plugin) BuiltinSkills() map[string]string {
 	return map[string]string{
 		builtinSkillName: agentcliSkillMarkdown,

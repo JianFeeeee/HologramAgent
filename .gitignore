@@ -110,6 +110,7 @@ dist/
 
 # 构建产物落在仓库根（go build ./cmd/xxx 时最易发生）
 /homed
+/homed-depgraph
 /homed-graph-migrate
 /homed-graph-distill
 /homed-centroid

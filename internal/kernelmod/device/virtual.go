@@ -116,16 +116,8 @@ func (d *Device) VirtualDevice(agentID string, isChild bool) kernelapi.DeviceFac
 		outputs:     d.outputs,
 		toolGrants:  d.toolGrants,
 	}
-	// 阶段管道视图：按本实例的插件表过滤条目（与工具/通道同一把尺）。
-	if pv := v.plugins; pv != nil {
-		if gate, ok := pv.(kernelapi.PluginVisibleGate); ok {
-			v.stages = d.VirtualStageHost(agentID, gate.Visible)
-		} else {
-			v.stages = d.VirtualStageHost(agentID, nil)
-		}
-	} else {
-		v.stages = d.VirtualStageHost(agentID, nil)
-	}
+	// 阶段管道视图：按本实例的插件表过滤条目（与工具/通道同一把尺 = device 授权表）。
+	v.stages = d.VirtualStageHost(agentID, func(plugin string) bool { return v.pluginAllowed(plugin) })
 	v.exe = d.exe
 
 	// 登记"这台内核有这个实例"（通知要定向到它）。
@@ -316,6 +308,10 @@ type Device struct {
 	// toolGrants 是**工具/插件六档授权表**。
 	toolGrants *toolGrantTable
 
+	// skills 是 skill 真实事实面（FacSkills；skill 模块提供）。
+	// 虚拟 skill 视图（SkillViewFor）从这里读事实，再用 toolGrants/agentIndex 裁。
+	skills kernelapi.SkillRegistry
+
 	// restoreDone 标记"落盘归属已恢复完毕"。
 	// ★ 在它变 true 之前，`SetOnChange` 钩子**拒绝落盘**（见 mod.go 的注释）：
 	//   早写会用"Owner 全空"的当前状态覆盖掉上一进程的正确数据。
@@ -347,6 +343,14 @@ func (d *Device) Tools() []agentIO.ToolDef {
 		return nil
 	}
 	return d.io.GetAllTools()
+}
+
+// SetSkillRegistry 注入 skill 真实事实面（device 模块装配期调）。
+func (d *Device) SetSkillRegistry(reg kernelapi.SkillRegistry) {
+	if d == nil {
+		return
+	}
+	d.skills = reg
 }
 
 // Executor 返回工具执行设施（基座转发用）。
@@ -419,18 +423,12 @@ func (v *DeviceView) computeInputs(isChild bool) {
 func (v *DeviceView) Visible(name string) bool { return v.PluginVisible(name) }
 
 // PluginVisible 报告某插件是否在本实例的授权范围内（唯一判定点）。
+// ★ 走 device 统一授权表（pluginAllowed）：与渲染、执行、技能裁剪同一把尺。
 func (v *DeviceView) PluginVisible(name string) bool {
 	if v == nil {
 		return true
 	}
-	if v.plugins == nil {
-		return true // 未装配插件视图 ⇒ 不裁（与 fail-open 契约一致）
-	}
-	gate, ok := v.plugins.(kernelapi.PluginVisibleGate)
-	if !ok {
-		return true
-	}
-	return gate.Visible(name)
+	return v.pluginAllowed(name)
 }
 
 // PluginTools 返回本实例可见的插件工具声明（算定切片，调用方不得修改）。
@@ -526,6 +524,18 @@ func (v *DeviceView) ToolVisible(name string) bool {
 		return false
 	}
 	return v.toolVisible(name)
+}
+
+// SkillIndexText 返回本实例技能索引段正文（内核 skill 事实 + 本实例授权裁剪）。
+func (v *DeviceView) SkillIndexText() string {
+	if v == nil || v.owner == nil {
+		return ""
+	}
+	sv := v.owner.SkillViewFor(v.agentID)
+	if sv == nil {
+		return ""
+	}
+	return sv.IndexText()
 }
 
 // ───────────────────────── 内核族工具面（算定） ─────────────────────────
@@ -864,6 +874,9 @@ func (d *Device) DeclareOutputs(agentID string, channels []string, isChild bool)
 		return
 	}
 	d.outputs.declare(agentID, channels, isChild)
+	// ★ 写表后补发定向通知：面是算定快照，不通知就不会重算（
+	//   授权写入发生在 Construct 内 MountSurface 之后）。
+	d.publishDevicesChanged(agentID, "output-grant", "")
 }
 
 // ReleaseOutputs 撤销某 agent 的授权（实例销毁时调）。
@@ -892,6 +905,7 @@ func (d *Device) DeclareToolGrant(agentID, typeName string,
 		allowPlugins: allowPlugins, addPlugins: addPlugins, denyPlugins: denyPlugins,
 		allowTools: allowTools, addTools: addTools, denyTools: merged,
 	})
+	d.publishDevicesChanged(agentID, "tool-grant", "")
 }
 
 // DeclareTypeDeny 登记某类型的**固有禁用**工具（类型注册时声明一次）。

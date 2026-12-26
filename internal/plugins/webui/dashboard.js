@@ -4,6 +4,7 @@ const state = {
 	kernel: null,
 	settings: {},
 	meta: {},
+	settingsWarnings: {},
 	runtime: null, // /api/v1/runtime 的运行态小快照（调度器/驻留子/通道）
 	pluginMeta: {},
 	disabledPlugins: [],
@@ -638,6 +639,10 @@ async function starmapFetchBlock(name) {
 				var s2 = await api("/settings");
 				state.settings = s2.settings || {};
 				state.meta = s2.meta || {};
+				state.settingsWarnings = {};
+				(s2.warnings || []).forEach((w) => {
+					if (w && w.key) state.settingsWarnings[w.key] = w;
+				});
 				state.settingsPlugins = s2.plugins || ["core"];
 			if (state.selectedSection !== "appearance" && state.selectedSection !== "core") {
 				state.selectedSection = "core";
@@ -5295,6 +5300,10 @@ async function openPluginConfig(name) {
 		var data = await api("/settings?prefix=plugin." + encodeURIComponent(name));
 		var vals = data.settings || {};
 		var meta = data.meta || {};
+		state.pluginCfgWarnings = {};
+		(data.warnings || []).forEach((w) => {
+			if (w && w.key) state.pluginCfgWarnings[w.key] = w;
+		});
 		var keys = Object.keys(vals).sort();
 		if (!keys.length) {
 			body.innerHTML =
@@ -5303,7 +5312,7 @@ async function openPluginConfig(name) {
 				"</p>";
 			return;
 		}
-		var html = "";
+		var html = cfgWarningBannerHtml(Object.values(state.pluginCfgWarnings || {}));
 		keys.forEach((k) => {
 			var v = vals[k];
 			var sv = typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
@@ -5355,6 +5364,7 @@ async function openPluginConfig(name) {
 				(typ === "bool" ? "" : '<div class="pcfg-label">' + escHtml(label) + "</div>") +
 				inp +
 				(desc ? '<div class="pcfg-desc">' + escHtml(desc) + "</div>" : "") +
+				cfgWarningHtml(state.pluginCfgWarnings?.[k]) +
 				'<button class="btn btn-sm btn-primary" onclick="savePluginConfig(\'' +
 				escHtml(k) +
 				'\')">' +
@@ -5379,7 +5389,7 @@ function closePluginConfig() {
 }
 
 // savePluginConfig：保存弹框里的单个配置项（键形如 plugin.<name>.<key>）。
-async function savePluginConfig(k) {
+async function savePluginConfig(k, force) {
 	var inp = document.getElementById("inp-" + k.replace(/\./g, "_"));
 	if (!inp) return;
 	if (isSecretPlaceholderValue(inp.value)) return; // 未改动密钥：静默跳过
@@ -5398,12 +5408,39 @@ async function savePluginConfig(k) {
 		}
 	}
 	try {
+		var payload = { key: k, value: val };
+		if (force) payload.force = true;
 		var r = await api("/settings", {
 			method: "PUT",
-			body: JSON.stringify({ key: k, value: val }),
+			body: JSON.stringify(payload),
 		});
+		if (r.status === "confirm_required") {
+			var msg = (r.warning && r.warning.message) || r.error || "配置不合规";
+			if (
+				confirm(
+					__("配置校验失败 [ERROR]: ", "Config check failed [ERROR]: ") +
+						msg +
+						"\n\n" +
+						__("仍要保存吗？", "Save anyway?"),
+				)
+			) {
+				return savePluginConfig(k, true);
+			}
+			return;
+		}
 		if (r.status === "ok") {
-			toast(__("已保存: ", "Saved: ") + k);
+			if (r.warning) {
+				state.pluginCfgWarnings = state.pluginCfgWarnings || {};
+				state.pluginCfgWarnings[k] = r.warning;
+				toast(
+					__("已保存（", "Saved (") +
+						r.warning.level +
+						"）：" +
+						(r.warning.message || ""),
+				);
+			} else {
+				toast(__("已保存: ", "Saved: ") + k);
+			}
 		} else {
 			toast(__("保存失败: ", "Save failed: ") + (r.error || "unknown"), true);
 		}
@@ -7930,6 +7967,54 @@ function pickColor(name) {
 	renderOneSettings();
 }
 
+function cfgWarningHtml(w) {
+	if (!w || !w.level || w.level === "OK") return "";
+	var cls = w.level === "ERROR" ? "error" : "warn";
+	var label = w.level === "ERROR" ? __("错误", "ERROR") : __("警告", "WARN");
+	return (
+		'<div class="cfg-warning ' +
+		cls +
+		'"><b>' +
+		escHtml(label) +
+		"</b> " +
+		escHtml(w.message || "") +
+		"</div>"
+	);
+}
+
+function cfgWarningBannerHtml(warnings) {
+	if (!warnings || !warnings.length) return "";
+	var errs = warnings.filter((w) => w.level === "ERROR").length;
+	var warns = warnings.filter((w) => w.level === "WARN").length;
+	var cls = errs ? "error" : "warn";
+	var items = warnings
+		.map(
+			(w) =>
+				'<li><code>' +
+				escHtml(w.key || "") +
+				"</code> <b>" +
+				escHtml(w.level) +
+				"</b> " +
+				escHtml(w.message || "") +
+				"</li>",
+		)
+		.join("");
+	return (
+		'<div class="cfg-warning-banner ' +
+		cls +
+		'"><div><b>' +
+		__("配置项提醒", "Configuration notices") +
+		"</b>：" +
+		__("错误 ", "errors ") +
+		errs +
+		__(" 项，警告 ", " · warnings ") +
+		warns +
+		"</div><ul>" +
+		items +
+		"</ul></div>"
+	);
+}
+
 function renderOneSettings() {
 	if (state.selectedSection === "appearance") {
 		document.getElementById("tab-settings").innerHTML =
@@ -7980,6 +8065,10 @@ function renderOneSettings() {
 	);
 	var html =
 		'<div class="settings-layout"><div class="settings-tabs"></div><div class="settings-content">';
+	var sectionWarnings = Object.keys(state.settingsWarnings || {})
+		.map((k) => state.settingsWarnings[k])
+		.filter((w) => w && w.key && (w.key === prefix.slice(0, -1) || w.key.startsWith(prefix)));
+	html += cfgWarningBannerHtml(sectionWarnings);
 	if (
 		regularKeys.length === 0 &&
 		Object.keys(sourceMap).length === 0 &&
@@ -8140,6 +8229,7 @@ function renderOneSettings() {
 				"</div>" +
 				inp +
 				descHtml +
+				cfgWarningHtml(state.settingsWarnings?.[k]) +
 				extra +
 				'<button class="btn btn-sm btn-ghost" style="border-color:var(--save-btn-border);margin-top:4px" onclick="saveSetting(\'' +
 				k +
@@ -8175,6 +8265,28 @@ function renderOneSettings() {
 						key: "adapter_path",
 						label: __("适配器路径", "Adapter Path"),
 						type: "text",
+					},
+					{
+						key: "context_window",
+						label: __("上下文窗口（token，留空按模型推断）", "Context window (tokens; empty = infer)"),
+						type: "text",
+					},
+					{
+						key: "priority",
+						label: __("AUTO 优先级（大者优先）", "AUTO priority (higher wins)"),
+						type: "text",
+					},
+					{
+						key: "vision",
+						label: __("支持图片", "Vision"),
+						type: "select",
+						options: ["true", "false"],
+					},
+					{
+						key: "audio",
+						label: __("支持音频", "Audio"),
+						type: "select",
+						options: ["true", "false"],
 					},
 				];
 				var headerLabel = mL10n(src, "LLM Source: " + src);
@@ -8222,6 +8334,7 @@ function renderOneSettings() {
 							fk +
 							'\')" style="margin-bottom:4px">';
 					}
+					html += cfgWarningHtml(state.settingsWarnings?.[fk]);
 				});
 				html +=
 					'<div style="display:flex;gap:8px;margin-top:8px">' +
@@ -8237,7 +8350,15 @@ function renderOneSettings() {
 					("inp-" + baseKey + ".thinking_enabled").replace(/\./g, "_") +
 					"');if(inp)saveSetting('" +
 					baseKey +
-					".thinking_enabled');toast('" +
+					".thinking_enabled');saveSetting('" +
+					baseKey +
+					".context_window');saveSetting('" +
+					baseKey +
+					".priority');saveSetting('" +
+					baseKey +
+					".vision');saveSetting('" +
+					baseKey +
+					".audio');toast('" +
 					__("源", "Source") +
 					" \\'" +
 					src +
@@ -8313,6 +8434,7 @@ function renderOneSettings() {
 							'" onchange="markDirty(\'' +
 							fk +
 							'\')" style="margin-bottom:4px">';
+						html += cfgWarningHtml(state.settingsWarnings?.[fk]);
 					});
 					html +=
 						'<div style="display:flex;gap:8px;margin-top:8px">' +
@@ -8353,7 +8475,7 @@ function markDirty(k) {
 	if (inp) inp.style.borderColor = "var(--save-btn-border)";
 }
 
-async function saveSetting(k) {
+async function saveSetting(k, force) {
 	var inp = document.getElementById("inp-" + k.replace(/\./g, "_"));
 	if (!inp) return;
 	// ★ 掩码占位符**不是值**，绝不能回传。
@@ -8378,14 +8500,41 @@ async function saveSetting(k) {
 		}
 	}
 	try {
+		var payload = { key: k, value: val };
+		if (force) payload.force = true;
 		var r = await api("/settings", {
 			method: "PUT",
-			body: JSON.stringify({ key: k, value: val }),
+			body: JSON.stringify(payload),
 		});
+		if (r.status === "confirm_required") {
+			var msg = (r.warning && r.warning.message) || r.error || "配置不合规";
+			if (
+				confirm(
+					__("配置校验失败 [ERROR]: ", "Config check failed [ERROR]: ") +
+						msg +
+						"\n\n" +
+						__("仍要保存吗？", "Save anyway?"),
+				)
+			) {
+				return saveSetting(k, true);
+			}
+			return;
+		}
 		if (r.status === "ok") {
 			inp.style.borderColor = "";
 			state.settings[k] = val;
-			toast(__("已保存: ", "Saved: ") + k);
+			if (r.warning) state.settingsWarnings[k] = r.warning;
+			else delete state.settingsWarnings[k];
+			if (r.warning) {
+				toast(
+					__("已保存（", "Saved (") +
+						r.warning.level +
+						"）：" +
+						(r.warning.message || ""),
+				);
+			} else {
+				toast(__("已保存: ", "Saved: ") + k);
+			}
 		} else {
 			toast(__("保存失败: ", "Save failed: ") + (r.error || "unknown"), true);
 		}
@@ -8441,6 +8590,10 @@ function showAddSourceDialog() {
 		"adapter",
 		"adapter_path",
 		"thinking_enabled",
+		"context_window",
+		"priority",
+		"vision",
+		"audio",
 	];
 	var values = {
 		base_url: "https://api." + name + ".com",
@@ -8449,6 +8602,10 @@ function showAddSourceDialog() {
 		adapter: name,
 		adapter_path: "",
 		thinking_enabled: "false",
+		context_window: "",
+		priority: "0",
+		vision: "false",
+		audio: "false",
 	};
 	var promises = keys.map((f) =>
 		api("/settings", {
@@ -8490,6 +8647,10 @@ async function deleteSource(name) {
 		"api_key",
 		"thinking_enabled",
 		"adapter_path",
+		"context_window",
+		"priority",
+		"vision",
+		"audio",
 	];
 	try {
 		for (var f of fields) {

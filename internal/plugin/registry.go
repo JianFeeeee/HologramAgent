@@ -77,6 +77,12 @@ type Registry struct {
 	//   （FacPromptSections），基座与 SDK 都从那里取 —— 不再由外部造表再注回。
 	promptSections *promptsec.Registry
 
+	// skillReg 是 skill 真实事实模块（FacSkills）的面；由 plugin-host 装配期注入。
+	// plghost 只转达生命周期（插件加载扫描 / 卸载摘除），不持有 skill 事实表。
+	skillReg kernelapi.SkillRegistry
+	// skillViews 按调用方 agentID 取虚拟 skill 视图（晚绑定 device；plghost 不 import device）。
+	skillViews func(agentID string) kernelapi.SkillHost
+
 	// secretStore 是**变量库**（凭据别名），供 sdk.SecretsAPI 桥接。
 	// 现在由 plugin-host模块从 ks.Security 取出来注入。
 	// nil 合法：未启用安全模块时 SecretsAPI.Available() == false。
@@ -367,6 +373,30 @@ func (r *Registry) SetKernelControl(k sdk.KernelControlAPI) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.kernelCtl = k
+}
+
+// SetSkillRegistry 注入 skill 真实事实面（plugin-host 装配期调）。
+func (r *Registry) SetSkillRegistry(reg kernelapi.SkillRegistry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.skillReg = reg
+}
+
+// SetSkillViews 注入按 agentID 派生虚拟 skill 视图的解析器（晚绑定 device）。
+func (r *Registry) SetSkillViews(fn func(agentID string) kernelapi.SkillHost) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.skillViews = fn
+}
+
+// skillRegistryNow 取 skill 事实面的当前快照（未注入 ⇒ nil）。
+func (r *Registry) skillRegistryNow() kernelapi.SkillRegistry {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.skillReg
 }
 
 // kernelControlFor 按插件名决定是否授予内核控制通道。
@@ -722,6 +752,8 @@ type sdkDeps struct {
 	secretStore    *security.Store
 	securityRT     *security.Runtime
 	promptSections *promptsec.Registry
+	skillReg       kernelapi.SkillRegistry
+	skillViews     func(agentID string) kernelapi.SkillHost
 }
 
 // snapshotDeps 在一次 RLock 内取走 buildSDK 需要的全部依赖。
@@ -750,6 +782,8 @@ func (r *Registry) snapshotDeps() sdkDeps {
 		secretStore:    r.secretStore,
 		securityRT:     r.securityRT,
 		promptSections: r.promptSections,
+		skillReg:       r.skillReg,
+		skillViews:     r.skillViews,
 	}
 }
 
@@ -1007,6 +1041,9 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 		Tracker:    deps.trk,
 		Config:     sdk.NewConfig(deps.cfg),
 		Tool:       sdk.NewTool(deps.stageHost, deps.iom),
+		// ★ skill 服务：真实事实面 + 按调用方派生虚拟视图（晚绑定 device）。
+		SkillRegistry: deps.skillReg,
+		SkillViews:    deps.skillViews,
 	})
 }
 
@@ -1097,6 +1134,7 @@ func (r *Registry) Load(dir string) error {
 		r.mu.Unlock()
 		r.warnOutputOnlyChannels(name)
 		log.Printf("[plugin] loaded: %s", name)
+		r.registerPluginSkills(name, plgDir, p)
 	}
 
 	return nil
@@ -1259,10 +1297,83 @@ func (r *Registry) loadOne(plgDir, name string) bool {
 	r.mu.Unlock()
 	log.Printf("[plugin] loaded: %s", name)
 
-	// 随包 SKILL 与插件同生：加载成功才让它出现在模型可见的 skill 索引里。
-	// 放在 Start() 之后（工具已注册）—— 否则模型会看到 skill 却调不到工具。
-	r.InstallBuiltinSkill(name, plg)
+	// 随包 SKILL 与插件同生：加载成功才登记到内核 skill 模块。
+	// 内核主动拉取内置插件声明（SkillDeclProvider）+ 扫描 <plgDir>/skill/*。
+	r.registerPluginSkills(name, plgDir, plg)
 	return true
+}
+
+// SkillDeclProvider 是内置插件的可选接口：编译进二进制的插件没有磁盘包目录（
+// 其 plgDir 为空），skill 正文 embed 在插件里。实现本接口即可，内核在 loadOne
+// 成功后**主动拉取**并登记给 skill 模块（无需插件在 Start 里推，也不经 skillmgr）。
+type SkillDeclProvider interface {
+	// BuiltinSkills 返回 skill 名 → SKILL.md 全文。
+	BuiltinSkills() map[string]string
+}
+
+// registerPluginSkills 在插件加载成功后登记其自带 skill。
+// 两条路径均**由内核发起**（插件不自推）：
+//   - ① 内置插件实现 SkillDeclProvider ⇒ 内核主动拉取内嵌正文；
+//   - ② 磁盘插件包 ⇒ 内核扫描 <plgDir>/skill/*。
+//
+// 生命周期：detachPlugin 统一 RemoveOwner，不再依赖事件与延迟重扫。
+func (r *Registry) registerPluginSkills(name, plgDir string, plg sdk.Plugin) {
+	reg := r.skillRegistryNow()
+	if reg == nil {
+		return
+	}
+	// ① 内置插件内嵌 skill（内核拉取）。
+	if prov, ok := plg.(SkillDeclProvider); ok {
+		skills := prov.BuiltinSkills()
+		names := make([]string, 0, len(skills))
+		for sn := range skills {
+			names = append(names, sn)
+		}
+		sort.Strings(names)
+		for _, sn := range names {
+			body := skills[sn]
+			if strings.TrimSpace(body) == "" {
+				log.Printf("[plugin] %s: builtin skill %q has empty body, skipping", name, sn)
+				continue
+			}
+			if err := reg.RegisterPluginSkill(name, kernelapi.SkillDecl{Name: sn, Content: body}); err != nil {
+				log.Printf("[plugin] %s: register builtin skill %q failed: %v", name, sn, err)
+			}
+		}
+	}
+	if strings.TrimSpace(plgDir) == "" {
+		return
+	}
+	// ② 磁盘插件包 skill/ 目录。
+	root := filepath.Join(plgDir, "skill")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return // 没有 skill/ 目录是常态
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") || !e.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, e.Name())
+		if !dirLooksLikeSkill(path) {
+			log.Printf("[plugin] %s: %s missing SKILL.md or skill.json, skipping skill registration", name, path)
+			continue
+		}
+		if err := reg.RegisterPluginSkill(name, kernelapi.SkillDecl{Path: path}); err != nil {
+			log.Printf("[plugin] %s: register skill %s failed: %v", name, path, err)
+		}
+	}
+}
+
+// dirLooksLikeSkill 粗判目录是否含 SKILL.md / skill.json（与 skill 模块口径一致，
+// 但不复制它的排除逻辑：sidecar / OC plugin 由 skill 模块的判定器精判）。
+func dirLooksLikeSkill(dir string) bool {
+	for _, f := range []string{"SKILL.md", "skill.json"} {
+		if st, err := os.Stat(filepath.Join(dir, f)); err == nil && !st.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // runStopHandlers 执行插件注册的停止清理回调（SDK 层），须在调用插件 Stop() 之前执行。
@@ -1501,6 +1612,10 @@ func (r *Registry) detachPlugin(name string) {
 	if n := sdk.ClearBuiltinProxyDefs(name); n > 0 {
 		log.Printf("[plugin] %s: removed %d reverse-proxy declaration(s)", name, n)
 	}
+	// ★ skill 随插件生命周期：与工具/阶段/通道同一个清理点。
+	if sk := r.skillRegistryNow(); sk != nil {
+		sk.RemoveOwner(name)
+	}
 }
 
 // runOnRemoveHandlers 执行插件注册的删除清理回调（SDK 层），插件 Stop() 之后、从注册表移除前执行。
@@ -1539,13 +1654,11 @@ func (r *Registry) StopAll() {
 		}
 		stoppers = append(stoppers, stopTarget{plugin: p, sdkRef: r.sdkRefs[p.Name()]})
 	}
-	// 关停时摘掉所有随包 skill：进程要退出，留下 skill 会让下次启动
-	// 出现"索引里有、插件却没起"的错位（尤其插件被配置禁用时）。
-	// ★ 必须用**不加锁**的路径：此处 r.mu 是写锁，而 RemoveBuiltinSkill →
-	// skillDirOf 要取 RLock ⇒ 自死锁。
-	// 直接读 r.dataDir（已在锁内）并调纯函数 skillDirFrom。
-	for _, st := range stoppers {
-		r.removeBuiltinSkillLocked(st.plugin.Name(), st.plugin, r.dataDir)
+	// 关停时摘掉所有随包 skill（与工具/阶段/通道清理同源）。
+	if r.skillReg != nil {
+		for _, st := range stoppers {
+			r.skillReg.RemoveOwner(st.plugin.Name())
+		}
 	}
 	r.plugins = make(map[string]sdk.Plugin)
 	r.instances = nil
@@ -1729,6 +1842,7 @@ func (r *Registry) LoadSkipping(dir string, skip map[string]bool) error {
 		r.mu.Unlock()
 		r.warnOutputOnlyChannels(name)
 		log.Printf("[plugin] loaded: %s", name)
+		r.registerPluginSkills(name, plgDir, p)
 		loaded[name] = true
 	}
 	return nil
@@ -2017,10 +2131,10 @@ func (r *Registry) StopPlugin(name string) error {
 	}
 	// 先摘 skill 再停插件：停用后模型若仍看到 skill，会照做并拿到
 	// 一连串"工具不存在"，且无从知道原因是插件被关了。
-	// ★ 用**不加锁**版：此处 r.mu 是写锁（上面刚 Lock 过），
-	// 而 RemoveBuiltinSkill 会取 RLock ⇒ 自死锁。
-	// 与 StopAll 是同一个坑。
-	r.removeBuiltinSkillLocked(name, p, r.dataDir)
+	// RemoveOwner 走 skill 模块自己的锁，不取 r.mu；无自死锁风险。
+	if r.skillReg != nil {
+		r.skillReg.RemoveOwner(name)
+	}
 
 	r.runStopHandlers(name)
 	stopErr := p.Stop()

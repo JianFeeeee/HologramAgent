@@ -604,6 +604,7 @@ type PluginSDK struct {
 	security       SecurityAPI
 	sysPrompt      SystemPromptAPI
 	rawFiles       RawFilesAPI
+	skills         SkillAPI
 	events         EventSubscriber
 	regAgentType   AgentTypeRegistrar
 	unregAgentType AgentTypeUnregistrar
@@ -698,6 +699,13 @@ func (s *PluginSDK) LLM() LLMAPI {
 }
 
 // Social returns the social graph API (may be nil if not available).
+// Skills returns the kernel skill service API (may be nil if not available).
+func (s *PluginSDK) Skills() SkillAPI {
+	s.apiMu.RLock()
+	defer s.apiMu.RUnlock()
+	return s.skills
+}
+
 // Secrets returns the kernel secret vault API.
 // ★ 内核未启用安全模块时它**不是 nil**，而是 Available() 返回 false 的
 // 实现 —— 这样插件可以统一地"先问 Available 再决定"，不必到处判空。
@@ -997,6 +1005,13 @@ func (s *PluginSDK) SetRawFilesAPI(v RawFilesAPI) {
 func (s *PluginSDK) SetSecretsAPI(v SecretsAPI) {
 	s.apiMu.Lock()
 	s.secrets = v
+	s.apiMu.Unlock()
+}
+
+// SetSkillsAPI 由内核/桥接运行时注入 skill 服务实现（插件业务代码不调用）。
+func (s *PluginSDK) SetSkillsAPI(v SkillAPI) {
+	s.apiMu.Lock()
+	s.skills = v
 	s.apiMu.Unlock()
 }
 

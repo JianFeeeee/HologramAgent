@@ -22,19 +22,27 @@ import (
 //	段有来源且任一不可见  ⇒ 剔除（段是最小可裁单位）
 //	无 device 面但有来源  ⇒ 保守剔除
 func (a *Agent) PromptSections() []model.PromptSection {
-	ks := kstate.Get()
-	if ks == nil {
-		return nil
+	var out []model.PromptSection
+	if ks := kstate.Get(); ks != nil {
+		if impl, ok := ks.Require(kernelapi.FacPromptSections); ok {
+			if sections, _ := impl.(kernelapi.PromptSections); sections != nil {
+				out = a.mergePluginSections(sections.Snapshot())
+			}
+		}
 	}
-	impl, ok := ks.Require(kernelapi.FacPromptSections)
-	if !ok {
-		return nil
+	// ★ 技能索引由**本实例虚拟 skill 视图**直接生成（内核事实，不由插件声明）。
+	// Order 100 与 SDK PromptSection 约定一致（工具与技能使用说明区段）。
+	if df := a.DeviceFaceOf(); df != nil {
+		if txt := strings.TrimSpace(df.SkillIndexText()); txt != "" {
+			out = append(out, model.PromptSection{
+				Section:  "kernel.skills",
+				Order:    100,
+				Content:  txt,
+				Volatile: true,
+			})
+		}
 	}
-	sections, _ := impl.(kernelapi.PromptSections)
-	if sections == nil {
-		return nil
-	}
-	return a.mergePluginSections(sections.Snapshot())
+	return out
 }
 
 // SystemPromptWithSections 返回"基础提示词 + 本实例可见的插件段"。

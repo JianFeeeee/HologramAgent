@@ -137,6 +137,8 @@ for run in sdk_runs:
 _KERNEL_TO_PLUGIN = {
     "MethodCleanerInvoke", "MethodOutputInvoke", "MethodPluginInit",
     "MethodPluginStart", "MethodPluginStop", "MethodToolInvoke", "MethodStageInvoke",
+    # 内核 → 插件的反向调用（非插件可调用的 method，故不归 capability 表）
+    "MethodSettingsWarn",
 }
 import re as _re
 

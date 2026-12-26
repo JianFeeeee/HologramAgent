@@ -1,14 +1,21 @@
 package skillmgr
 
+// tools.go —— skill_* 工具定义与薄处理器。
+// 全部事实与文件写入在内核 skill 模块；本文件只做参数校验与结果格式化。
+// 调用方身份经 sdk.CallerAgent(args) 取得并传给内核虚拟视图（可见性/写门禁由内核判）。
+
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
-	"github.com/JianFeeeee/HologramAgent/internal/plugin"
 	"github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
+
+const tp = "skill_"
+
+// errSkillServiceUnavailable 表示 skill 内核服务未装配（独立/裁剪版）。
+// 响亮报错而不是静默降级：没有服务还声称"已加载/已创建"是最坏的形态。
+var errSkillServiceUnavailable = fmt.Errorf("skill service is not available (kernel skill module not wired)")
 
 // registerTools 注册 LLM 可调用的 skill 管理工具。
 func (p *Plugin) registerTools() {
@@ -23,8 +30,6 @@ func (p *Plugin) registerTools() {
 	p.registerInstall()
 }
 
-const tp = "skill_"
-
 func (p *Plugin) registerList() {
 	p.sdk.RegisterTool(tp+"list", sdk.ToolDef{
 		Name:        tp + "list",
@@ -34,9 +39,11 @@ func (p *Plugin) registerList() {
 			"properties": map[string]interface{}{},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		// ★ 按调用方身份裁：skill_list 是无参数扫描工具，
-		//   必须知道"哪个实例在调我"才能问可见性（内核本来就有的实例事实）。
-		entries := p.snapshotForCaller(sdk.CallerAgent(args))
+		api, err := p.skillAPI()
+		if err != nil {
+			return nil, err
+		}
+		entries := api.List(sdk.CallerAgent(args))
 		if len(entries) == 0 {
 			return "当前没有已加载的原生技能。", nil
 		}
@@ -44,11 +51,10 @@ func (p *Plugin) registerList() {
 		fmt.Fprintf(&b, "原生技能 (%d):\n", len(entries))
 		for _, e := range entries {
 			state := "启用"
-			if !e.enabled {
+			if !e.Enabled {
 				state = "禁用"
 			}
-			fmt.Fprintf(&b, "  %s v%s [%s] - %s\n",
-				e.sk.Name(), e.sk.Version(), state, e.sk.Description())
+			fmt.Fprintf(&b, "  %s v%s [%s] - %s\n", e.Name, e.Version, state, e.Description)
 		}
 		return b.String(), nil
 	})
@@ -72,22 +78,24 @@ func (p *Plugin) registerInfo() {
 			"required": []string{"name"},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
+		api, err := p.skillAPI()
+		if err != nil {
+			return nil, err
+		}
 		name, _ := args["name"].(string)
-		// ★ skill_info / skill_export 也必须按调用方实例裁：
-		//   否则 skill_list 里看不见，但直接点名照样读得到（裁剪成了摆设）。
-		e, ok := p.getForCaller(name, sdk.CallerAgent(args))
+		doc, ok := api.Get(sdk.CallerAgent(args), name)
 		if !ok {
 			return nil, fmt.Errorf("skill %q not loaded; use skill_list to view available skills", name)
 		}
 		state := "启用"
-		if !e.enabled {
+		if !doc.Enabled {
 			state = "禁用"
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "名称: %s\n版本: %s\n状态: %s\n路径: %s\n描述: %s\n",
-			e.sk.Name(), e.sk.Version(), state, e.path, e.sk.Description())
+			doc.Name, doc.Version, state, doc.Path, doc.Description)
 
-		raw := e.sk.RawContent()
+		raw := doc.Raw
 		sections := parseSections(raw)
 
 		// 带 section：只返回匹配的章节（这是长文档按需读的入口）。
@@ -106,9 +114,9 @@ func (p *Plugin) registerInfo() {
 			return b.String(), nil
 		}
 
-		if tools := e.sk.Tools(); len(tools) > 0 {
+		if len(doc.Tools) > 0 {
 			b.WriteString("文档中声明的操作步骤:\n")
-			for _, td := range tools {
+			for _, td := range doc.Tools {
 				fmt.Fprintf(&b, "  - %s: %s\n", td.Name, td.Description)
 			}
 		}
@@ -141,20 +149,16 @@ func (p *Plugin) registerLoad() {
 			"required": []string{"name"},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		name, _ := args["name"].(string)
-		if strings.ContainsAny(name, "/\\") || strings.HasPrefix(name, ".") {
-			return nil, fmt.Errorf("invalid skill entry name: %q", name)
-		}
-		path := filepath.Join(p.skillsDir, name)
-		if _, err := os.Stat(path); err != nil {
-			return nil, fmt.Errorf("not found in skills dir: %s", path)
-		}
-		e, err := p.loadOne(path, "")
+		api, err := p.skillAPI()
 		if err != nil {
 			return nil, err
 		}
-		p.publishIndex() // 索引变了：重新声明，否则新 skill 模型看不到
-		return fmt.Sprintf("已加载技能 %s v%s", e.sk.Name(), e.sk.Version()), nil
+		name, _ := args["name"].(string)
+		info, err := api.Reload(sdk.CallerAgent(args), name)
+		if err != nil {
+			return nil, err
+		}
+		return fmt.Sprintf("已加载技能 %s v%s", info.Name, info.Version), nil
 	})
 }
 
@@ -172,22 +176,18 @@ func (p *Plugin) registerUnload() {
 			"required": []string{"name"},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		name, _ := args["name"].(string)
+		api, err := p.skillAPI()
+		if err != nil {
+			return nil, err
+		}
+		skillName, _ := args["name"].(string)
 		delFiles, _ := args["delete_files"].(bool)
-		e, ok := p.get(name)
-		if !ok {
-			return nil, fmt.Errorf("skill %q not loaded", name)
+		info, err := api.Unload(sdk.CallerAgent(args), skillName, delFiles)
+		if err != nil {
+			return nil, err
 		}
-		path := e.path
-		if !p.removeOne(name) {
-			return nil, fmt.Errorf("skill %q not loaded", name)
-		}
-		p.publishIndex() // 索引变了
-		msg := fmt.Sprintf("已卸载技能 %s（内存）", name)
+		msg := fmt.Sprintf("已卸载技能 %s（内存）", info.Name)
 		if delFiles {
-			if err := os.RemoveAll(path); err != nil {
-				return msg + fmt.Sprintf("，但删除文件失败: %v", err), nil
-			}
 			msg += "，磁盘文件已删除"
 		}
 		return msg, nil
@@ -219,21 +219,14 @@ func (p *Plugin) registerSetEnabled(v bool) {
 			"required": []string{"name"},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		skillName, _ := args["name"].(string)
-		// ★ 不用 defer：下面要在**持锁之外**调 publishIndex，
-		// 而 publishIndex → buildIndex → snapshot 会再取 RLock。
-		// sync.RWMutex 不可重入 ⇒ defer 持写锁到函数结束会直接死锁。
-		p.mu.Lock()
-		e, ok := p.skills[skillName]
-		if !ok {
-			p.mu.Unlock()
-			return nil, fmt.Errorf("skill %q not loaded", skillName)
+		api, err := p.skillAPI()
+		if err != nil {
+			return nil, err
 		}
-		e.enabled = v
-		e.sk.SetEnabled(v)
-		p.mu.Unlock()
-
-		p.publishIndex() // 启/停改变了索引内容
+		skillName, _ := args["name"].(string)
+		if err := api.SetEnabled(sdk.CallerAgent(args), skillName, v); err != nil {
+			return nil, err
+		}
 		return fmt.Sprintf("已%s技能 %s", word, skillName), nil
 	})
 }
@@ -254,55 +247,29 @@ func (p *Plugin) registerCreate() {
 			"required": []string{"name"},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		name, _ := args["name"].(string)
-		description, _ := args["description"].(string)
-		content, _ := args["content"].(string)
-		withScripts := true
+		api, err := p.skillAPI()
+		if err != nil {
+			return nil, err
+		}
+		req := sdk.SkillCreateReq{
+			Name:        strArg(args, "name"),
+			Description: strArg(args, "description"),
+			Content:     strArg(args, "content"),
+			Scripts:     true,
+		}
 		if ws, ok := args["scripts"].(bool); ok {
-			withScripts = ws
+			req.Scripts = ws
 		}
-		if err := validateSkillName(name); err != nil {
+		res, err := api.Create(sdk.CallerAgent(args), req)
+		if err != nil {
 			return nil, err
 		}
-
-		dir := filepath.Join(p.skillsDir, name)
-
-		// 两步式第二步 / 一步式：提供 content 则校验后直接写入
-		if strings.TrimSpace(content) != "" {
-			if err := plugin.ValidateSKILLContent(content); err != nil {
-				return nil, fmt.Errorf("content 校验失败: %w", err)
-			}
-			if err := os.MkdirAll(dir, 0755); err != nil {
-				return nil, err
-			}
-			if err := os.WriteFile(filepath.Join(dir, SkillFileName), []byte(content), 0644); err != nil {
-				return nil, err
-			}
-			e, err := p.loadOne(dir, "")
-			if err != nil {
-				return nil, err
-			}
-			p.publishIndex() // 新建/覆盖技能：索引变了
-			return fmt.Sprintf("技能 %s 已写入并加载生效（v%s）。用 skill_info 可查看全文。", e.sk.Name(), e.sk.Version()), nil
-		}
-
-		// 模板模式：生成骨架
-		if fileExists(filepath.Join(dir, SkillFileName)) {
-			return nil, fmt.Errorf("skill %s already exists at %s; use a different name or edit the file directly", name, dir)
-		}
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return nil, err
-		}
-		if withScripts {
-			os.MkdirAll(filepath.Join(dir, "scripts"), 0755)
-		}
-		tpl := renderTemplate(name, description)
-		if err := os.WriteFile(filepath.Join(dir, SkillFileName), []byte(tpl), 0644); err != nil {
-			return nil, err
+		if !res.Template {
+			return fmt.Sprintf("技能 %s 已写入并加载生效（v%s）。用 skill_info 可查看全文。", res.Info.Name, res.Info.Version), nil
 		}
 		return fmt.Sprintf(
 			"骨架已生成: %s\n下一步：读取该文件，按实际用途补全正文与操作步骤（## 步骤小节会被解析为技能动作说明），\n然后调用 skill_create 并传入完整 content 覆盖写入，最后自动加载生效。",
-			filepath.Join(dir, SkillFileName)), nil
+			res.Path), nil
 	})
 }
 
@@ -319,23 +286,17 @@ func (p *Plugin) registerExport() {
 			"required": []string{"name"},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		name, _ := args["name"].(string)
-		output, _ := args["output"].(string)
-		e, ok := p.getForCaller(name, sdk.CallerAgent(args))
-		if !ok {
-			return nil, fmt.Errorf("skill %q not loaded; use skill_list first", name)
-		}
-		outPath := output
-		if outPath == "" {
-			exportsDir := filepath.Join(p.skillsDir, "..", "exports")
-			os.MkdirAll(exportsDir, 0755)
-			outPath = filepath.Join(exportsDir, name+PackExt)
-		}
-		n, err := packSkill(e.path, outPath)
+		api, err := p.skillAPI()
 		if err != nil {
 			return nil, err
 		}
-		return fmt.Sprintf("已导出 %d 个文件到 %s", n, outPath), nil
+		name := strArg(args, "name")
+		output := strArg(args, "output")
+		res, err := api.Export(sdk.CallerAgent(args), name, output)
+		if err != nil {
+			return nil, err
+		}
+		return fmt.Sprintf("已导出 %d 个文件到 %s", res.Files, res.Path), nil
 	})
 }
 
@@ -352,136 +313,27 @@ func (p *Plugin) registerInstall() {
 			"required": []string{"source"},
 		},
 	}, func(args map[string]interface{}) (interface{}, error) {
-		source, _ := args["source"].(string)
-		overwrite, _ := args["overwrite"].(bool)
-		source = strings.TrimSpace(source)
-		switch {
-		case strings.HasPrefix(source, "local:"):
-			dir := strings.TrimPrefix(source, "local:")
-			info, err := os.Stat(dir)
-			if err != nil || !info.IsDir() {
-				return nil, fmt.Errorf("local dir not found: %s", dir)
-			}
-			dstName := filepath.Base(dir)
-			if err := validateSkillName(dstName); err != nil {
-				return nil, err
-			}
-			dst := filepath.Join(p.skillsDir, dstName)
-			if err := p.replaceSkillDir(dst, overwrite); err != nil {
-				return nil, err
-			}
-			if err := copyDir(dir, dst); err != nil {
-				return nil, fmt.Errorf("copy failed: %w", err)
-			}
-			e, err := p.loadOne(dst, "")
-			if err != nil {
-				os.RemoveAll(dst)
-				return nil, fmt.Errorf("installed but load failed: %w", err)
-			}
-			p.publishIndex() // 安装：索引变了
-			return fmt.Sprintf("已从本地目录安装技能 %s v%s", e.sk.Name(), e.sk.Version()), nil
-
-		case strings.HasSuffix(strings.ToLower(source), PackExt):
-			if _, err := os.Stat(source); err != nil {
-				return nil, fmt.Errorf("pack not found: %s", source)
-			}
-			dstName := strings.TrimSuffix(filepath.Base(source), PackExt)
-			if err := validateSkillName(dstName); err != nil {
-				return nil, err
-			}
-			dst := filepath.Join(p.skillsDir, dstName)
-			if err := p.replaceSkillDir(dst, overwrite); err != nil {
-				return nil, err
-			}
-			n, err := unpackSkill(source, dst)
-			if err != nil {
-				os.RemoveAll(dst)
-				return nil, fmt.Errorf("unpack failed: %w", err)
-			}
-			e, err := p.loadOne(dst, "")
-			if err != nil {
-				os.RemoveAll(dst)
-				return nil, fmt.Errorf("unpacked %d files but load failed: %w", n, err)
-			}
-			p.publishIndex() // 安装：索引变了
-			return fmt.Sprintf("已安装 %d 个文件，技能 %s v%s 生效", n, e.sk.Name(), e.sk.Version()), nil
-
-		default:
-			return nil, fmt.Errorf("unsupported source: %q (use <path>.skm or local:<dir>)", source)
+		api, err := p.skillAPI()
+		if err != nil {
+			return nil, err
 		}
+		source := strings.TrimSpace(strArg(args, "source"))
+		overwrite, _ := args["overwrite"].(bool)
+		res, err := api.Install(sdk.CallerAgent(args), source, overwrite)
+		if err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(source, "local:") {
+			return fmt.Sprintf("已从本地目录安装技能 %s v%s", res.Info.Name, res.Info.Version), nil
+		}
+		return fmt.Sprintf("已安装 %d 个文件，技能 %s v%s 生效", res.Files, res.Info.Name, res.Info.Version), nil
 	})
 }
 
-// replaceSkillDir 安装前的同名目录处理：不存在则放行；存在且 overwrite=true
-// 则先卸载旧实例并删除旧目录（skill 无持久配置，直接替换）；否则报错。
-func (p *Plugin) replaceSkillDir(dst string, overwrite bool) error {
-	if _, err := os.Stat(dst); err != nil {
-		return nil // 不存在，直接装
+func strArg(args map[string]interface{}, key string) string {
+	if args == nil {
+		return ""
 	}
-	if !overwrite {
-		return fmt.Errorf("skill dir already exists: %s (传 overwrite=true 覆盖更新)", dst)
-	}
-	name := filepath.Base(dst)
-	p.removeOne(name) // 从注册表移除旧实例
-	if err := os.RemoveAll(dst); err != nil {
-		return fmt.Errorf("remove old skill dir: %w", err)
-	}
-	return nil
-}
-
-// validateSkillName 校验技能名：小写字母/数字/连字符，1-64 字符。
-func validateSkillName(name string) error {
-	if name == "" || len(name) > 64 {
-		return fmt.Errorf("invalid skill name length")
-	}
-	for _, r := range name {
-		ok := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.'
-		if !ok {
-			return fmt.Errorf("invalid character %q in skill name %q (allow lowercase/digits/-/_/.)", r, name)
-		}
-	}
-	if strings.HasPrefix(name, ".") {
-		return fmt.Errorf("skill name cannot start with dot")
-	}
-	return nil
-}
-
-// renderTemplate 生成 SKILL.md 骨架。
-func renderTemplate(name, description string) string {
-	if description == "" {
-		description = "(TODO: 一句话描述本技能的用途)"
-	}
-	return fmt.Sprintf(`---
-name: %s
-version: 0.1.0
-author: homeagent
----
-
-# %s
-
-%s
-
-## 使用时机
-
-(TODO: 描述什么场景下 agent 应当使用本技能)
-
-## 操作步骤
-
-### step-1
-
-(TODO: 第一步做什么。首行非标题文本会作为该步骤的描述)
-
-- param1: 参数1说明
-- param2: 参数2说明
-
-执行示例：
-
-`+"```"+`bash
-echo "hello from %s"
-`+"```"+`
-
-## 注意事项
-
-- (TODO: 安全提示、失败重试策略等)
-`, name, name, description, name)
+	v, _ := args[key].(string)
+	return v
 }

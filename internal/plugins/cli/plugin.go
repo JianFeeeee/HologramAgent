@@ -379,8 +379,8 @@ func (p *Plugin) cmdHelp(conn net.Conn) {
   /stop [消息]                 停止当前生成/发送中断消息（别名 /interrupt）
   /status                      系统运行状态
   /kernel                      内核状态（插件、工具、LLM、记忆）
-  /settings                    列出所有配置
-  /settings set <key> <val>    修改配置项
+  /settings                    列出所有配置（含配置项警告）
+  /settings set <key> <val>    修改配置项（[ERROR] 需追加 --force 确认）
   /settings core.llm           按前缀筛选
   /plugin list                 列出所有插件
   /plugin install <url>        安装插件（需回环网络）
@@ -518,16 +518,46 @@ func (p *Plugin) cmdSettings(conn net.Conn, parts []string, s *sdk.PluginSDK) {
 
 	if len(parts) >= 2 && parts[1] == "set" {
 		if len(parts) < 4 {
-			writeLine(conn, map[string]interface{}{"type": "response", "content": "用法: /settings set <key> <value>"})
+			writeLine(conn, map[string]interface{}{"type": "response", "content": "用法: /settings set <key> <value> [--force]"})
 			return
 		}
 		key := parts[2]
-		val := strings.Join(parts[3:], " ")
+		valParts := append([]string{}, parts[3:]...)
+		force := false
+		if n := len(valParts); n > 0 && valParts[n-1] == "--force" {
+			force = true
+			valParts = valParts[:n-1]
+		}
+		if len(valParts) == 0 {
+			writeLine(conn, map[string]interface{}{"type": "response", "content": "用法: /settings set <key> <value> [--force]"})
+			return
+		}
+		val := strings.Join(valParts, " ")
+		fullKey := key
+		if !strings.HasPrefix(fullKey, "core.") {
+			fullKey = "core." + fullKey
+		}
+		prevStr := ""
+		if prev, err := sett.GetCore(fullKey); err == nil && prev != nil {
+			prevStr = fmt.Sprint(prev)
+		}
+		warn := sett.EvaluateConfigWarning(fullKey, val, prevStr, true)
+		if warn != nil && warn.Level == sdk.ConfigWarningError && !force {
+			writeLine(conn, map[string]interface{}{
+				"type":  "error",
+				"error": fmt.Sprintf("配置 %s 校验失败 [ERROR]: %s；确认仍要保存请追加 --force", fullKey, warn.Message),
+			})
+			return
+		}
 		if err := sett.SetCore(key, val); err != nil {
 			writeLine(conn, map[string]interface{}{"type": "error", "error": err.Error()})
 			return
 		}
-		writeLine(conn, map[string]interface{}{"type": "response", "content": fmt.Sprintf("已设置: %s = %s", key, val)})
+		msg := fmt.Sprintf("已设置: %s = %s", key, val)
+		if warn != nil && warn.Level != sdk.ConfigWarningOK {
+			msg += fmt.Sprintf("\n[%s] %s: %s", warn.Level, fullKey, warn.Message)
+		}
+		writeLine(conn, map[string]interface{}{"type": "response", "content": msg})
 		return
 	}
 
@@ -537,18 +567,51 @@ func (p *Plugin) cmdSettings(conn net.Conn, parts []string, s *sdk.PluginSDK) {
 	}
 	keys, _ := sett.ListCore(prefix)
 	sort.Strings(keys)
-	if len(keys) == 0 {
+	warnPrefix := "core."
+	if prefix != "" {
+		warnPrefix = prefix
+		if !strings.HasPrefix(warnPrefix, "core.") {
+			warnPrefix = "core." + warnPrefix
+		}
+	}
+	warnings := sett.ConfigWarnings(warnPrefix)
+	warnByKey := make(map[string]sdk.ConfigWarningReport, len(warnings))
+	for _, w := range warnings {
+		warnByKey[w.Key] = w
+	}
+	if len(keys) == 0 && len(warnings) == 0 {
 		writeLine(conn, map[string]interface{}{"type": "response", "content": "无匹配配置项"})
 		return
 	}
 	var lines []string
+	seen := map[string]bool{}
 	for _, k := range keys {
 		v, _ := sett.GetCore(k)
-		lines = append(lines, fmt.Sprintf("  %s = %v", k, v))
+		line := fmt.Sprintf("  %s = %v", k, v)
+		if w, ok := warnByKey[k]; ok {
+			line += fmt.Sprintf("  [%s] %s", w.Level, w.Message)
+			seen[k] = true
+		}
+		lines = append(lines, line)
+	}
+	var warnLines []string
+	for _, w := range warnings {
+		if seen[w.Key] {
+			continue
+		}
+		warnLines = append(warnLines, fmt.Sprintf("  [%s] %s: %s", w.Level, w.Key, w.Message))
+	}
+	if len(warnLines) > 0 {
+		lines = append(lines, "\n配置警告:")
+		lines = append(lines, warnLines...)
+	}
+	title := fmt.Sprintf("配置 (%d 项)", len(keys))
+	if len(warnings) > 0 {
+		title += fmt.Sprintf("，警告 %d 项", len(warnings))
 	}
 	writeLine(conn, map[string]interface{}{
 		"type":    "response",
-		"content": fmt.Sprintf("配置 (%d 项):\n%s", len(keys), strings.Join(lines, "\n")),
+		"content": fmt.Sprintf("%s:\n%s", title, strings.Join(lines, "\n")),
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	internalConfig "github.com/JianFeeeee/HologramAgent/internal/config"
+	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
 type settingsImpl struct {
@@ -124,6 +125,40 @@ func (s *settingsImpl) ListPlugin(plugin, prefix string) ([]string, error) {
 	}
 	return s.reg.PluginConfig(plugin).List(prefix)
 }
+func (s *settingsImpl) RegisterConfigWarning(key string, handler pubsdk.ConfigWarningHandler) error {
+	if s.reg == nil {
+		return fmt.Errorf("config registry not available")
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return fmt.Errorf("config warning key is empty")
+	}
+	if strings.HasPrefix(key, "plugin.") {
+		return fmt.Errorf("config warning key must be a local key (got qualified %q)", key)
+	}
+	fullKey := "plugin." + s.pluginName + "." + key
+	if handler == nil {
+		s.reg.RegisterWarning(fullKey, nil)
+		return nil
+	}
+	s.reg.RegisterWarning(fullKey, handler)
+	return nil
+}
+
+func (s *settingsImpl) ConfigWarnings(prefix string) []ConfigWarningReport {
+	if s.reg == nil {
+		return nil
+	}
+	return s.reg.ConfigWarnings(prefix)
+}
+
+func (s *settingsImpl) EvaluateConfigWarning(key, value, previous string, changed bool) *ConfigWarningReport {
+	if s.reg == nil {
+		return nil
+	}
+	return s.reg.EvaluateConfigWarning(key, value, previous, changed)
+}
+
 func (s *settingsImpl) RegisterDef(def ConfigDef) {
 	if s.reg == nil {
 		return

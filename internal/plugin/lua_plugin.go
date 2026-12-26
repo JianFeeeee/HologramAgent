@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"reflect"
 	"strings"
@@ -42,6 +43,9 @@ type luaPlugin struct {
 	stages    map[sdk.Stage]*stageReg
 	outputChs map[string]*outputChReg
 	inputDefs map[string]sdk.ChannelDef
+	// pendingSkills 记录加载期（Start 前）通过 sdk.skills.register* 申请的操作；
+	// Start 拿到真实 SDK 后补登记给内核（与工具/通道的暂存-重放同形）。
+	pendingSkills []pendingSkillOp
 	// subs 是本插件注册的事件订阅取消函数；Stop 时兜底取消，
 	// 避免 L 已 Close 后残留回调被触发（use-after-close）。
 	// 用独立的 subsMu 而非 mu：subscribe 会在 Lua 的 start 回调里被调，
@@ -52,6 +56,19 @@ type luaPlugin struct {
 	// 防止“回调已通过取消订阅检查、但等锁期间 L 被 Close”的竞态。
 	closed bool
 	mu     sync.Mutex
+
+	// activeCallers 记录当前正在本 Lua 插件工具调用中的发起实例（引用计数）。
+	// 用途：sdk.skills.* 的 callerAgent 必须来自一次真实活动调用（防伪造 main）。
+	callerMu      sync.Mutex
+	activeCallers map[string]int
+}
+
+// pendingSkillOp 是一次加载期 skill 声明请求（Start 后重放）。
+type pendingSkillOp struct {
+	op      string // register | register_path | unregister
+	name    string
+	content string
+	path    string
 }
 
 func newLuaPlugin(luaPath, name string) (*luaPlugin, error) {
@@ -165,6 +182,28 @@ func replaceSDKStubs(L *lua.LState, t *lua.LTable, plg *luaPlugin) {
 		plg.mu.Unlock()
 		return 0
 	}))
+
+	// 加载期 skill 声明：暂存，Start 拿到真实 SDK 后重放给内核。
+	if st, ok := t.RawGetString("skills").(*lua.LTable); ok {
+		st.RawSetString("register", L.NewFunction(func(L *lua.LState) int {
+			plg.mu.Lock()
+			plg.pendingSkills = append(plg.pendingSkills, pendingSkillOp{op: "register", name: L.CheckString(1), content: L.CheckString(2)})
+			plg.mu.Unlock()
+			return 0
+		}))
+		st.RawSetString("register_path", L.NewFunction(func(L *lua.LState) int {
+			plg.mu.Lock()
+			plg.pendingSkills = append(plg.pendingSkills, pendingSkillOp{op: "register_path", name: L.CheckString(1), path: L.CheckString(2)})
+			plg.mu.Unlock()
+			return 0
+		}))
+		st.RawSetString("unregister", L.NewFunction(func(L *lua.LState) int {
+			plg.mu.Lock()
+			plg.pendingSkills = append(plg.pendingSkills, pendingSkillOp{op: "unregister", name: L.CheckString(1)})
+			plg.mu.Unlock()
+			return 0
+		}))
+	}
 
 	t.RawSetString("get_setting", L.NewFunction(func(L *lua.LState) int {
 		L.Push(lua.LNil)
@@ -294,6 +333,7 @@ func replaceSDKReal(L *lua.LState, t *lua.LTable, plg *luaPlugin, s *sdk.PluginS
 	c.registerDataAPIs()
 	c.registerSettings()
 	c.registerEventsAndMgr()
+	c.registerSkills()
 }
 
 // registerRegistrars 注册工具/阶段/API/输入输出通道与基础配置读写。
@@ -835,6 +875,65 @@ func (c *luaReg) registerSettings() {
 		}
 		return pushVal([]interface{}{})
 	}))
+	settTbl.RawSetString("register_warning", L.NewFunction(func(L *lua.LState) int {
+		st := s.Settings()
+		if st == nil {
+			L.RaiseError("settings API not available")
+			return 0
+		}
+		key := L.CheckString(1)
+		if L.GetTop() < 2 || L.Get(2) == lua.LNil {
+			if err := st.RegisterConfigWarning(key, nil); err != nil {
+				L.RaiseError("register_warning: %v", err)
+			}
+			return 0
+		}
+		fn := L.CheckFunction(2)
+		handler := func(req sdk.ConfigWarningRequest) sdk.ConfigWarning {
+			plg.mu.Lock()
+			defer plg.mu.Unlock()
+			if plg.closed {
+				return sdk.ConfigWarning{Level: sdk.ConfigWarningWarn, Message: "lua plugin is stopped"}
+			}
+			L2 := plg.L
+			tbl := L2.NewTable()
+			tbl.RawSetString("key", lua.LString(req.Key))
+			tbl.RawSetString("scope", lua.LString(req.Scope))
+			tbl.RawSetString("local_key", lua.LString(req.LocalKey))
+			tbl.RawSetString("value", lua.LString(req.Value))
+			tbl.RawSetString("previous", lua.LString(req.Previous))
+			tbl.RawSetString("changed", lua.LBool(req.Changed))
+			tbl.RawSetString("values", goValueToLua(L2, req.Values))
+			L2.Push(fn)
+			L2.Push(tbl)
+			if err := L2.PCall(1, 1, nil); err != nil {
+				return sdk.ConfigWarning{
+					Level:   sdk.ConfigWarningWarn,
+					Message: fmt.Sprintf("lua config warning handler error: %v", err),
+				}
+			}
+			ret := L2.Get(-1)
+			L2.Pop(1)
+			rt, ok := ret.(*lua.LTable)
+			if !ok || rt == nil {
+				return sdk.ConfigWarning{Level: sdk.ConfigWarningOK}
+			}
+			lv, _ := rt.RawGetString("level").(lua.LString)
+			msg, _ := rt.RawGetString("message").(lua.LString)
+			level := strings.ToUpper(strings.TrimSpace(string(lv)))
+			if level == "" {
+				level = "OK"
+			}
+			return sdk.ConfigWarning{
+				Level:   sdk.ConfigWarningLevel(level),
+				Message: string(msg),
+			}
+		}
+		if err := st.RegisterConfigWarning(key, handler); err != nil {
+			L.RaiseError("register_warning: %v", err)
+		}
+		return 0
+	}))
 }
 
 // registerEventsAndMgr 注册事件订阅与插件管理面。
@@ -915,6 +1014,10 @@ func (c *luaReg) registerEventsAndMgr() {
 
 func makeToolHandler(plg *luaPlugin, name string, fn *lua.LFunction) sdk.ToolHandler {
 	return func(args map[string]interface{}) (interface{}, error) {
+		if caller, _ := args[luaCallerAgentArgKey].(string); caller != "" && plg != nil {
+			plg.pushActiveCaller(caller)
+			defer plg.popActiveCaller(caller)
+		}
 		plg.mu.Lock()
 		defer plg.mu.Unlock()
 		L := plg.L
@@ -927,6 +1030,46 @@ func makeToolHandler(plg *luaPlugin, name string, fn *lua.LFunction) sdk.ToolHan
 		L.Pop(1)
 		return luaValueToGo(result), nil
 	}
+}
+
+// luaCallerAgentArgKey 与 internal/agent/kit 和 internal/sdk 的旁路键逐字一致。
+const luaCallerAgentArgKey = "\x00kernel.caller_agent\x00"
+
+func (p *luaPlugin) pushActiveCaller(caller string) {
+	if p == nil || caller == "" {
+		return
+	}
+	p.callerMu.Lock()
+	if p.activeCallers == nil {
+		p.activeCallers = map[string]int{}
+	}
+	p.activeCallers[caller]++
+	p.callerMu.Unlock()
+}
+
+func (p *luaPlugin) popActiveCaller(caller string) {
+	if p == nil || caller == "" {
+		return
+	}
+	p.callerMu.Lock()
+	if p.activeCallers != nil {
+		if n := p.activeCallers[caller]; n <= 1 {
+			delete(p.activeCallers, caller)
+		} else {
+			p.activeCallers[caller] = n - 1
+		}
+	}
+	p.callerMu.Unlock()
+}
+
+func (p *luaPlugin) hasActiveCaller(caller string) bool {
+	if p == nil || caller == "" {
+		return false
+	}
+	p.callerMu.Lock()
+	n := p.activeCallers[caller]
+	p.callerMu.Unlock()
+	return n > 0
 }
 
 func makeStageHandler(plg *luaPlugin, stage sdk.Stage, fn *lua.LFunction) sdk.StageHandler {
@@ -1224,6 +1367,8 @@ func (p *luaPlugin) Start(s *sdk.PluginSDK) error {
 	if sdkTable, ok := sdkTbl.(*lua.LTable); ok {
 		replaceSDKReal(p.L, sdkTable, p, s)
 	}
+	// 1.5) 重放加载期暂存的 skill 声明（owner 由 SDK 自动绑定本插件名）
+	p.flushPendingSkills(s)
 
 	// 2) 批量注册加载期已暂存的 tool / stage / channel handler
 	p.mu.Lock()
@@ -1310,4 +1455,217 @@ func (p *luaPlugin) Stop() error {
 	}
 	p.L.Close()
 	return nil
+}
+
+// registerSkills 把 sdk.skills.* 绑定到内核 skill 服务（FacSkills 适配面）。
+// callerAgent 由 Lua 工具 handler 里用 sdk.caller_agent(args) 取得并传入；
+// 写门禁/可见性在内核 device 的虚拟 skill 视图（与内置插件同一条路）。
+func (c *luaReg) registerSkills() {
+	L, s := c.L, c.s
+	tbl := c.subTable("skills")
+	pushVal, pushErr, pushNil := c.pushVal, c.pushErr, c.pushNil
+	unavail := func() int { return pushErr(fmt.Errorf("skill service is not available")) }
+
+	tbl.RawSetString("register", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		if err := sk.Register(L.CheckString(1), L.CheckString(2)); err != nil {
+			return pushErr(err)
+		}
+		return pushNil()
+	}))
+	tbl.RawSetString("register_path", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		if err := sk.RegisterPath(L.CheckString(1), L.CheckString(2)); err != nil {
+			return pushErr(err)
+		}
+		return pushNil()
+	}))
+	tbl.RawSetString("unregister", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		if err := sk.Unregister(L.CheckString(1)); err != nil {
+			return pushErr(err)
+		}
+		return pushNil()
+	}))
+	plg := c.plg
+	requireCaller := func(caller string) error {
+		if caller == "" || plg == nil || !plg.hasActiveCaller(caller) {
+			return fmt.Errorf("skill 操作的调用方 %q 不在本插件的活动工具调用中", caller)
+		}
+		return nil
+	}
+
+	tbl.RawSetString("list", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		return pushVal(sk.List(caller))
+	}))
+	tbl.RawSetString("get", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		doc, ok := sk.Get(caller, L.CheckString(2))
+		if !ok {
+			L.Push(lua.LNil)
+			L.Push(lua.LNil)
+			return 2
+		}
+		return pushVal(doc)
+	}))
+	tbl.RawSetString("reload", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		info, err := sk.Reload(caller, L.CheckString(2))
+		if err != nil {
+			return pushErr(err)
+		}
+		return pushVal(info)
+	}))
+	tbl.RawSetString("unload", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		info, err := sk.Unload(caller, L.CheckString(2), L.OptBool(3, false))
+		if err != nil {
+			return pushErr(err)
+		}
+		return pushVal(info)
+	}))
+	tbl.RawSetString("set_enabled", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		if err := sk.SetEnabled(caller, L.CheckString(2), L.CheckBool(3)); err != nil {
+			return pushErr(err)
+		}
+		return pushNil()
+	}))
+	tbl.RawSetString("create", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		reqTbl := L.CheckTable(2)
+		req := sdk.SkillCreateReq{
+			Name:        reqTbl.RawGetString("name").String(),
+			Description: reqTbl.RawGetString("description").String(),
+			Content:     reqTbl.RawGetString("content").String(),
+			Scripts:     lua.LVAsBool(reqTbl.RawGetString("scripts")),
+		}
+		res, err := sk.Create(caller, req)
+		if err != nil {
+			return pushErr(err)
+		}
+		return pushVal(res)
+	}))
+	tbl.RawSetString("install", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		res, err := sk.Install(caller, L.CheckString(2), L.OptBool(3, false))
+		if err != nil {
+			return pushErr(err)
+		}
+		return pushVal(res)
+	}))
+	tbl.RawSetString("export", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		caller := L.CheckString(1)
+		if err := requireCaller(caller); err != nil {
+			return pushErr(err)
+		}
+		res, err := sk.Export(caller, L.CheckString(2), L.OptString(3, ""))
+		if err != nil {
+			return pushErr(err)
+		}
+		return pushVal(res)
+	}))
+	tbl.RawSetString("dir", L.NewFunction(func(L *lua.LState) int {
+		sk := s.Skills()
+		if sk == nil {
+			return unavail()
+		}
+		return pushVal(sk.SkillsDir())
+	}))
+}
+
+// flushPendingSkills 把加载期暂存的 skill 声明重放给内核（Start 时一次）。
+func (p *luaPlugin) flushPendingSkills(s *sdk.PluginSDK) {
+	if p == nil || s == nil {
+		return
+	}
+	p.mu.Lock()
+	ops := p.pendingSkills
+	p.pendingSkills = nil
+	p.mu.Unlock()
+	if len(ops) == 0 {
+		return
+	}
+	sk := s.Skills()
+	if sk == nil {
+		log.Printf("[lua-plugin] %s: skill service unavailable; %d pending skill op(s) dropped", p.name, len(ops))
+		return
+	}
+	for _, op := range ops {
+		var err error
+		switch op.op {
+		case "register":
+			err = sk.Register(op.name, op.content)
+		case "register_path":
+			err = sk.RegisterPath(op.name, op.path)
+		case "unregister":
+			err = sk.Unregister(op.name)
+		}
+		if err != nil {
+			log.Printf("[lua-plugin] %s: skill %s %s failed: %v", p.name, op.op, op.name, err)
+		}
+	}
 }
