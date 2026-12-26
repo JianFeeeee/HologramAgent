@@ -310,9 +310,6 @@ func batchRunnable(f *TaskFrame, a *agent.Agent) bool {
 			return true
 		}
 	}
-	if a != nil && a.SudoSerialTools() {
-		return false
-	}
 	chans := map[string]bool{}
 	for _, tc := range f.PendingTools {
 		if !Wrap(a).ToolParallelSafe(tc.Name) {
