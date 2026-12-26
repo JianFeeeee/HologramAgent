@@ -237,7 +237,11 @@ func (p *Plugin) handleChat(w *connWriter, line string, s *sdk.PluginSDK) {
 		if content == "" {
 			return
 		}
-		w.writeLine(map[string]interface{}{"type": "reasoning", "content": content})
+		frame := map[string]interface{}{"type": "reasoning", "content": content}
+		if aid, _ := evt.Payload["agent_id"].(string); aid != "" {
+			frame["agent_id"] = aid
+		}
+		w.writeLine(frame)
 	})
 
 	// system：内核级状态事件（目前唯一发布者是 plugin_crashed）。
@@ -297,6 +301,9 @@ func chatResponseFrame(payload map[string]interface{}) map[string]interface{} {
 	if usage, ok := payload["usage"]; ok && usage != nil {
 		frame["usage"] = usage
 	}
+	if aid, _ := payload["agent_id"].(string); aid != "" {
+		frame["agent_id"] = aid
+	}
 	return frame
 }
 
@@ -345,6 +352,10 @@ func (p *Plugin) handleBuiltin(conn net.Conn, line string, s *sdk.PluginSDK) boo
 		p.cmdMemory(conn, parts, s)
 	case "/knowledge":
 		p.cmdKnowledge(conn, parts, s)
+	case "/_ui/agents":
+		p.cmdUIAgents(conn, s)
+	case "/_ui/history":
+		p.cmdUIHistory(conn, parts, s)
 	case "/agents":
 		p.cmdAgents(conn, s)
 	case "/config":
@@ -1058,6 +1069,127 @@ func (p *Plugin) cmdAgents(conn net.Conn, s *sdk.PluginSDK) {
 	}
 	ks := st.GetKernelStatus()
 	writeJSONContent(conn, map[string]interface{}{"agents": []interface{}{map[string]string{"id": ks.AgentID, "state": "running"}}})
+}
+
+// ======== /_ui/agents /_ui/history（CLI 客户端侧边栏数据源） ========
+
+// cmdUIAgents 返回 WebUI /api/v1/runtime 同形的 agents + input_channels 快照。
+func (p *Plugin) cmdUIAgents(conn net.Conn, s *sdk.PluginSDK) {
+	st := s.Status()
+	if st == nil {
+		writeLine(conn, map[string]interface{}{"type": "error", "error": "status provider not available"})
+		return
+	}
+	ks := st.GetKernelStatus()
+	if ks == nil {
+		writeLine(conn, map[string]interface{}{"type": "error", "error": "kernel status not available"})
+		return
+	}
+	agentsRaw := json.RawMessage(sectionRaw(ks, "agents"))
+	if len(agentsRaw) == 0 || string(agentsRaw) == "null" {
+		agentsRaw = json.RawMessage(fmt.Sprintf(`{"root_id":%q,"agents":[{"id":%q,"type":"main","state":"running","child":false}]}`, ks.AgentID, ks.AgentID))
+	}
+	payload := map[string]interface{}{
+		"agent_id":       ks.AgentID,
+		"agents":         agentsRaw,
+		"input_channels": ks.InputChannels,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		writeLine(conn, map[string]interface{}{"type": "error", "error": err.Error()})
+		return
+	}
+	writeLine(conn, map[string]interface{}{"type": "ui_agents", "content": string(data)})
+}
+
+// cmdUIHistory 从 WebUI 聊天记录文件读取指定 agent 的历史（分页尾部），
+// 供 CLI 侧边栏切换 agent 时显示历史记录。远程模式由 WebUI HTTP 直接提供。
+func (p *Plugin) cmdUIHistory(conn net.Conn, parts []string, s *sdk.PluginSDK) {
+	root := ""
+	if st := s.Status(); st != nil {
+		if ks := st.GetKernelStatus(); ks != nil {
+			root = ks.AgentID
+		}
+	}
+	if root == "" {
+		root = "main"
+	}
+	agent := root
+	if len(parts) >= 2 && strings.TrimSpace(parts[1]) != "" {
+		agent = strings.TrimSpace(parts[1])
+	}
+	limit := 40
+	if len(parts) >= 3 {
+		if n, err := strconv.Atoi(parts[2]); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	path := cliHistoryPath(s)
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		log.Printf("[cli] read history %s: %v", path, err)
+	}
+	var msgs []map[string]interface{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &msgs)
+	}
+	filtered := make([]map[string]interface{}, 0, len(msgs))
+	for _, m := range msgs {
+		aid, _ := m["agent_id"].(string)
+		match := false
+		if agent == "main" || agent == root {
+			match = aid == "" || aid == "main" || aid == root
+		} else {
+			match = aid == agent
+		}
+		if match {
+			filtered = append(filtered, m)
+		}
+	}
+	if len(filtered) > limit {
+		filtered = filtered[len(filtered)-limit:]
+	}
+	data, err := json.Marshal(map[string]interface{}{"messages": filtered, "agent_id": agent})
+	if err != nil {
+		writeLine(conn, map[string]interface{}{"type": "error", "error": err.Error()})
+		return
+	}
+	writeLine(conn, map[string]interface{}{
+		"type":     "ui_history",
+		"agent_id": agent,
+		"content":  string(data),
+	})
+}
+
+func cliHistoryPath(s *sdk.PluginSDK) string {
+	dataDir := ""
+	setting := ""
+	if s != nil && s.Settings() != nil {
+		// 与 webui 插件同源：优先 core.daemon.data_dir，缺失再退回内核数据目录。
+		if v, err := s.Settings().GetCore("daemon.data_dir"); err == nil && v != nil {
+			dataDir, _ = v.(string)
+		}
+		if dataDir == "" {
+			dataDir = s.Settings().DataDir()
+		}
+		if v, err := s.Settings().GetPlugin("webui", "history_file"); err == nil && v != nil {
+			setting, _ = v.(string)
+		}
+	}
+	setting = strings.TrimSpace(setting)
+	if setting != "" {
+		if filepath.IsAbs(setting) {
+			return setting
+		}
+		if dataDir == "" {
+			dataDir = os.TempDir()
+		}
+		return filepath.Join(dataDir, setting)
+	}
+	if dataDir == "" {
+		dataDir = os.TempDir()
+	}
+	return filepath.Join(dataDir, "webui_chat_history.json")
 }
 
 // ======== /terminals /cmd/history /terminal ========

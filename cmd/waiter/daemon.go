@@ -201,8 +201,9 @@ func (h *daemonHandler) handleClient(c net.Conn) {
 			h.appendBuf(respLine)
 			fmt.Fprintf(c, "%s\n", respLine)
 
-			// 检查是否是终结帧
-			if strings.Contains(respLine, `"type":"response"`) || strings.Contains(respLine, `"type":"error"`) {
+			// 检查是否是终结帧（CLI 侧边栏的 ui_* 请求也是单帧应答）
+			if strings.Contains(respLine, `"type":"response"`) || strings.Contains(respLine, `"type":"error"`) ||
+				strings.Contains(respLine, `"type":"ui_agents"`) || strings.Contains(respLine, `"type":"ui_history"`) {
 				break
 			}
 		}
