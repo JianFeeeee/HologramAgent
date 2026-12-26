@@ -706,6 +706,11 @@ func (m *tuiModel) layout() {
 	}
 	m.vp.Width = m.mainWidth()
 	m.vp.Height = h
+	w := m.mainWidth() - 4
+	if w < 10 {
+		w = 10
+	}
+	m.input.SetWidth(w)
 }
 
 func (m *tuiModel) refreshViewport() {
