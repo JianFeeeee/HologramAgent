@@ -94,15 +94,17 @@ const (
 // （最宽松），等于绕过权限检查。checkAllMethodsClassified 测试守着这一点。
 var methodCapability = map[string]Capability{
 	// ---- 基础能力（无需声明）----
-	MethodHandshake:      CapCore,
-	MethodToolRegister:   CapCore,
-	MethodStageRegister:  CapCore,
-	MethodOutputRegister: CapCore,
-	MethodAPIRegister:    CapCore,
-	MethodInputRegister:  CapCore,
-	MethodProxyRegister:  CapCore,
-	MethodStageLock:      CapCore,
-	MethodStageUnlock:    CapCore,
+	MethodHandshake:           CapCore,
+	MethodToolRegister:        CapCore,
+	MethodStageRegister:       CapCore,
+	MethodOutputRegister:      CapCore,
+	MethodAPIRegister:         CapCore,
+	MethodInputRegister:       CapCore,
+	MethodProxyRegister:       CapCore,
+	MethodSudoRegisterRequire: CapCore,
+	MethodSudoResolve:         CapCore,
+	MethodStageLock:           CapCore,
+	MethodStageUnlock:         CapCore,
 	// 共享槽池申请/归还：内部传输层能力，等同于核心基础能力。
 	MethodArenaAlloc: CapCore,
 	MethodArenaFree:  CapCore,

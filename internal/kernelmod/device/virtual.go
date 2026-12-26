@@ -395,6 +395,7 @@ func (v *DeviceView) computePluginTools() {
 		out = append(out, agentIO.ToolDef{
 			Name: td.Name, Description: td.Description,
 			Parameters: td.Parameters, ParallelSafe: td.ParallelSafe,
+			SudoProvider: td.SudoProvider,
 		})
 	}
 	v.pluginTools = out

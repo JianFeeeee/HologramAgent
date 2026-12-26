@@ -161,6 +161,22 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 	completed := false
 	reachedLimit := false
 	for turn := 0; turn < maxTurns; turn++ {
+		allTools = ca.PublicToolDefs()
+		childTools = childTools[:0]
+		for _, t := range allTools {
+			toolMap, ok := t.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			fn, ok := toolMap["function"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			name, _ := fn["name"].(string)
+			if name != "" && ca.ToolAllowedForRender(name) {
+				childTools = append(childTools, t)
+			}
+		}
 		req := &agentAPI.CompletionRequest{
 			Messages:        msgs,
 			MaxTokens:       4096,

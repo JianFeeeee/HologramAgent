@@ -986,6 +986,14 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 	regMeta(ConfigDef{Key: "core.security.sandbox.allow_network", Default: "true", Type: "bool", DisplayName: "允许网络访问",
 		Description: "启用沙箱后为 false 则拒绝带 URL/网络意图的调用。默认 true（不施加网络约束）。", Category: "defaults"})
 
+	// sudo 授权机制：三档 agent 状态、按插件授权项启用集合、默认授权超时。
+	reg(ConfigDef{Key: "core.sudo.mode", Default: "full", Type: "string", DisplayName: "Sudo 模式",
+		Description: "agent sudo 状态：full（完整，不拦截）/ observe（观察，只记录）/ auth（授权模式，走 sudo 栈）", Category: "security"})
+	reg(ConfigDef{Key: "core.sudo.enabled_items", Default: "", Type: "string", DisplayName: "启用的 sudo 授权项",
+		Description: "按插件授权项启用，逗号分隔 <plugin>.<item>（支持尾部 *，如 cmd.*）；留空不启用任何项", Category: "security"})
+	reg(ConfigDef{Key: "core.sudo.timeout", Default: "10s", Type: "duration", DisplayName: "sudo 授权超时",
+		Description: "授权请求等待验证的超时时间；不填默认 10s", Category: "security"})
+
 	// 各 agent 类型优先使用的模型源（空 = 用总默认 core.llm.provider）。
 	// 四类 agent 负载不同：主 agent 要强推理、rtchild 要极低首字延迟、
 	// 驻留子要长时间挂着省成本。共用一个源对三者都是妥协。

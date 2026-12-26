@@ -995,6 +995,13 @@ func buildPluginSDK(name string) *sdk.PluginSDK {
 	//
 	// 现在协议有 `proxy.register`，这里把它接上：声明真的到达内核，
 	// 与 plugin.json 的声明落到同一张表（反代层只认表）。
+	base.SetSudoRequireRegistrar(func(item string, def sdk.SudoRequireDef) error {
+		return callCoreVoid("sudo.registerRequire", map[string]interface{}{"item": item, "def": def})
+	})
+	base.SetSudoAPI(sdk.NewSudoAPI(name, func(requestID string, decision sdk.SudoDecision) error {
+		return callCoreVoid("sudo.resolve", map[string]interface{}{"request_id": requestID, "decision": decision})
+	}))
+
 	base.SetProxyRegistrar(func(svc string, d sdk.ProxyDef) {
 		// 整个结构体传（同 input.register）：手写字段白名单会让
 		// ProxyDef 新增字段静默丢失。

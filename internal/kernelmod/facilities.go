@@ -60,6 +60,9 @@ const (
 	// FacSkills 是 skill 真实事实与文件操作设施（skill 模块提供）。
 	FacSkills = kernelapi.FacSkills
 
+	// FacSudo 是 sudo 授权设施（sudo 模块提供）。
+	FacSudo = kernelapi.FacSudo
+
 	// FacDevice 是**设备/工具数据面**设施（device 模块提供）。
 	// 统一拥有：工具注册与分发、inputch、outputch、设备登记。
 	FacDevice = kernelapi.FacDevice

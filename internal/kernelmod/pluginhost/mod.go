@@ -13,6 +13,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/security"
 	"github.com/JianFeeeee/HologramAgent/internal/tracker"
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
+	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 	"log"
 	"os"
 	"path/filepath"
@@ -52,6 +53,8 @@ func (Module) Requires() []string {
 		kernelmod.FacLua, kernelmod.FacSupervisor, kernelmod.FacTracker,
 		// ★ FacSkills：skill 事实模块（plugin-host 往插件 SDK 注入 skill 服务面）。
 		kernelmod.FacSkills,
+		// ★ FacSudo：sudo 模块（插件 SDK 的 sudo 注册/验证面）。
+		kernelmod.FacSudo,
 	}
 }
 
@@ -379,6 +382,17 @@ func injectBaseDeps(ks *kstate.State) {
 			reg.SetSecretStore(secRT.Store())
 			// 同一个 Runtime 也供插件的事件闸门与档位声明面使用
 			reg.SetSecurityRuntime(secRT)
+		}
+	}
+	// sudo 运行时注入：插件 SDK 的 RegisterSudoRequire / Sudo().Resolve 面。
+	if impl, ok := ks.Require(kernelapi.FacSudo); ok {
+		if srt, _ := impl.(interface {
+			RegisterRequire(plugin, item string, def pubsdk.SudoRequireDef) error
+			Resolve(plugin, requestID string, decision pubsdk.SudoDecision) error
+			CancelProvider(plugin string)
+			UnregisterPluginRequires(plugin string)
+		}); srt != nil {
+			reg.SetSudoRuntime(srt)
 		}
 	}
 }
