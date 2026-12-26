@@ -22,20 +22,9 @@ cd site && python3 -m http.server 8799
 
 ## 部署
 
-两条发布通道，产物都来自本目录：
-
-- **GitHub Pages**（push 自动发布）：push `main` 且改动 `site/**` 时由 `.github/workflows/pages.yml` 发布到 <https://jianfeeeee.github.io/HologramAgent/>；也可手动 `workflow_dispatch`。
-- **自托管**：NAS 106 上的 introduce 站由 `deploy/scripts/deploy-sdk-site.sh --introduce` 同步，国内可直连；任意静态服务器指向 `site/` 同样可部署：
-
-```nginx
-server {
-    listen 80;
-    server_name your.domain;
-    root /path/to/HologramAgent/site;
-    index index.html;
-    location / { try_files $uri $uri/ =404; }
-}
-```
+仅通过 GitHub Pages 发布：push `main` 且改动 `site/**` 时由 `.github/workflows/pages.yml`
+发布到 <https://jianfeeeee.github.io/HologramAgent/>，也支持手动 `workflow_dispatch`。
+不再支持自托管站点部署。
 
 ## 设计说明
 
