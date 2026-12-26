@@ -4700,9 +4700,22 @@ async function loadCmdHistory() {
 	} catch (e) {}
 }
 
+// cleanTerminalText 去除 ANSI/OSC 控制序列与不可打印控制字符，并折叠行内回车重绘。
+function cleanTerminalText(s) {
+	if (!s) return "";
+	return String(s)
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+		.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+		.replace(/\x1b[@-_]/g, "")
+		.replace(/\r\n/g, "\n")
+		.replace(/\r/g, "")
+		.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+		.replace(/[\u200b\u200c\u200d\ufeff]/g, "");
+}
+
 function appendTermBuf(el, text) {
 	if (!text) return;
-	el.textContent += text;
+	el.textContent += cleanTerminalText(text);
 	if (el.textContent.length > 262144) {
 		el.textContent = el.textContent.slice(el.textContent.length - 262144);
 	}
@@ -4744,7 +4757,7 @@ function renderTerminals() {
 				__("[终端暂无输出]", "[No terminal output]") +
 				"</span>";
 		} else {
-			fullOut = escHtml(fullOut);
+			fullOut = escHtml(cleanTerminalText(fullOut));
 		}
 		html +=
 			'<div style="border:1px solid var(--border-color);border-radius:6px;margin-bottom:4px;font-size:11px">';
@@ -5111,11 +5124,17 @@ function connectSSE() {
 			var scr =
 				state.termScreens[id] ||
 				(state.termScreens[id] = { output: "", running: true });
-			if (p.output) scr.output += p.output;
+			var cleanOut = p.output ? cleanTerminalText(p.output) : "";
+			if (cleanOut) {
+				scr.output += cleanOut;
+				if (scr.output.length > 262144) {
+					scr.output = scr.output.slice(scr.output.length - 262144);
+				}
+			}
 			if (typeof p.running === "boolean") scr.running = p.running;
 			var bufel = document.getElementById("term-buf-" + id);
 			if (bufel) {
-				appendTermBuf(bufel, p.output || "");
+				appendTermBuf(bufel, cleanOut);
 				var dot = document.getElementById("term-dot-" + id);
 				if (dot) dot.className = "term-dot" + (scr.running ? "" : " stopped");
 			}
