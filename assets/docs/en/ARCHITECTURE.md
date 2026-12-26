@@ -205,7 +205,7 @@ high-risk operations that need extra authorization; plugins never mint permissio
 - **Execution**: in `auth` mode a `sudo_require` pushes a frame onto the per-agent-instance sudo
   stack and suspends the original call; only provider tools are exposed while the stack is active.
   Requests are idempotent with first-approved-wins, default 10s timeout keeps the frame for
-  re-selection, multiple frames pair in order and can be verified in one batch; approval pops the
+  re-selection, frames pair by FrameID (push order is completion order, not model call order) and can be verified in one batch; approval pops the
   frame and **automatically re-runs the original call**. `observe` records without intercepting;
   `full` allows directly. LLM source errors clear the whole stack.
 - **Security**: sudo never bypasses static security profiles/grants/deny; a provider may only
