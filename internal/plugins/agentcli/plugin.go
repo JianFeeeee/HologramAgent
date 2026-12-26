@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
+	"github.com/JianFeeeee/HologramAgent/internal/pluginview"
 	safeclose "github.com/JianFeeeee/HologramAgent/internal/safeclose"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
@@ -66,6 +67,8 @@ type TerminalSession struct {
 	buf       bytes.Buffer
 	createdAt time.Time
 	timeout   time.Duration
+	rows      uint16
+	cols      uint16
 	closed    bool
 	stopCh    chan struct{}
 	done      chan struct{}
@@ -354,7 +357,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 
 	s.RegisterTool("terminal_read", sdk.ToolDef{
 		Name:        "terminal_read",
-		Description: "读取指定终端的输出。mode=new（默认）返回自上次读取以来的新输出并清空缓冲；mode=now 返回终端当前显示的全部屏幕内容（不清空缓冲）。如需持续监控请多次调用。",
+		Description: "读取指定终端的输出。mode=new（默认）返回自上次读取以来的新输出并清空缓冲；mode=now 返回终端末尾屏幕内容（不清空缓冲）。输出会去除 ANSI/控制字符，单次最多返回末尾 16KB（超长会截断提示）；如需持续监控请多次调用。",
 		NoMemory:    true,
 		Parameters: map[string]interface{}{
 			"type": "object",
@@ -579,6 +582,8 @@ func (p *Plugin) handleCreate(s *sdk.PluginSDK, args map[string]interface{}) (in
 		session:   term,
 		createdAt: time.Now(),
 		timeout:   timeout,
+		rows:      rows,
+		cols:      cols,
 		stopCh:    make(chan struct{}),
 		done:      make(chan struct{}),
 		watch:     watch,
@@ -758,6 +763,10 @@ func (p *Plugin) handleRead(args map[string]interface{}) (interface{}, error) {
 	}
 
 	mode, _ := args["mode"].(string)
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "now" {
+		mode = "new"
+	}
 	clear := mode != "now"
 	if v, ok := args["clear"].(bool); ok {
 		clear = v
@@ -772,14 +781,13 @@ func (p *Plugin) handleRead(args map[string]interface{}) (interface{}, error) {
 
 	var output string
 	session.mu.Lock()
+	raw := session.buf.String()
 	if clear {
-		output = session.buf.String()
 		session.buf.Reset()
 		// 实时画面推流缓冲同步清空，避免 terminal_output 事件与读取结果重复
 		session.stream.Reset()
-	} else {
-		output = session.buf.String()
 	}
+	rows := session.rows
 	// agent 读终端 = 已确认上一份输出：清掉未确认通知与待通知增量，
 	// 避免后续（尤其是关闭/过期后）的通知重复旧内容。
 	session.notified = false
@@ -788,12 +796,16 @@ func (p *Plugin) handleRead(args map[string]interface{}) (interface{}, error) {
 	session.unreadBytes = 0
 	session.mu.Unlock()
 
-	if output == "" {
+	if raw == "" {
 		if mode == "now" {
 			output = "[终端当前无屏幕内容]"
 		} else {
 			output = "[终端无新输出]"
 		}
+	} else if mode == "now" {
+		output = pluginview.TerminalScreenTail(raw, int(rows))
+	} else {
+		output = pluginview.ClipTerminalOutput(raw, pluginview.MaxTerminalReadBytes)
 	}
 
 	return map[string]interface{}{
@@ -975,6 +987,7 @@ func flushTermStream(s *sdk.PluginSDK, t *TerminalSession) bool {
 	if streamData == "" {
 		return false
 	}
+	streamData = pluginview.ClipTerminalOutput(streamData, pluginview.MaxTerminalReadBytes)
 	s.Publish(&sdk.Event{
 		Type:      sdk.EventTerminalOutput,
 		Source:    "agentcli",
@@ -1235,8 +1248,13 @@ func (p *Plugin) injectIfActive(s *sdk.PluginSDK, t *TerminalSession, text strin
 
 // previewTail 返回 s 末尾最多 n 字符，并转义控制字符保证可读。
 func previewTail(s string, n int) string {
+	s = pluginview.SanitizeTerminalOutput(s)
 	if len(s) > n {
-		s = s[len(s)-n:]
+		cut := len(s) - n
+		for cut < len(s) && (s[cut]&0xC0) == 0x80 {
+			cut++
+		}
+		s = s[cut:]
 	}
 	return sanitizePreview(s)
 }
