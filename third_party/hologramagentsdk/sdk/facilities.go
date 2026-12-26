@@ -52,6 +52,8 @@ const (
 	FacilityDevice = "device"
 	// FacilitySkills 是 skill 真实事实与文件操作设施就绪（内核 skill 模块提供）。
 	FacilitySkills = "skill"
+	// FacilitySudo 是 sudo 授权设施就绪（内核 sudo 模块提供）。
+	FacilitySudo = "sudo"
 )
 
 // KnownFacilities 返回本 SDK 已知的全部设施名（供工具链校验插件声明）。
@@ -63,6 +65,6 @@ func KnownFacilities() []string {
 		FacilitySupervisor, FacilityTracker, FacilityLLM,
 		FacilityMultimodal, FacilityONNX,
 		FacilityStageHost, FacilityAgent, FacilitySecurity, FacilityDevice,
-		FacilitySkills,
+		FacilitySkills, FacilitySudo,
 	}
 }

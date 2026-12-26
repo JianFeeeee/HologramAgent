@@ -2,6 +2,8 @@ package sdk
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/JianFeeeee/hologramagentsdk/meta"
@@ -384,13 +386,16 @@ func (e *ToolError) Error() string {
 
 // ToolDef describes a tool that the plugin exposes.
 type ToolDef struct {
-	Name          string                 `json:"name"`
-	Plugin        string                 `json:"plugin,omitempty"`
-	Description   string                 `json:"description"`
-	Parameters    map[string]interface{} `json:"parameters"`
-	NoMemory      bool                   `json:"no_memory,omitempty"`      // 此工具输出不参与记忆计算，但原文保留
-	Cleaner       func(string) string    `json:"-"`                        // 计算层过滤函数，不改原文；仅在向量化/jieba/蒸馏时调用
-	ContextPolicy string                 `json:"context_policy,omitempty"` // 上下文策略：""(默认，不裁剪) / ContextPolicyNone / ContextPolicyPrune
+	Name        string                 `json:"name"`
+	Plugin      string                 `json:"plugin,omitempty"`
+	Description string                 `json:"description"`
+	Parameters  map[string]interface{} `json:"parameters"`
+	// SudoProvider 非空表示该工具是一个 sudo 授权请求途径（provider ID），
+	// 由 PluginSDK.RegisterSudoProvider 自动填写；sudo 栈激活时只暴露此类工具。
+	SudoProvider  string              `json:"sudo_provider,omitempty"`
+	NoMemory      bool                `json:"no_memory,omitempty"`      // 此工具输出不参与记忆计算，但原文保留
+	Cleaner       func(string) string `json:"-"`                        // 计算层过滤函数，不改原文；仅在向量化/jieba/蒸馏时调用
+	ContextPolicy string              `json:"context_policy,omitempty"` // 上下文策略：""(默认，不裁剪) / ContextPolicyNone / ContextPolicyPrune
 	// RecallPolicy 声明此工具输出是否触发一次记忆召回（注入）。
 	// ""(默认 none) / RecallPolicyNone / RecallPolicyAuto。
 	// 默认 none：多数工具输出是噪声；需要「取回真实内容后据它召回」的工具（如 qq_get_message）应显式声明 auto。
@@ -592,6 +597,8 @@ type PluginSDK struct {
 	regOutput      OutputChannelRegistrar
 	regOutputUnreg OutputChannelUnregistrar
 	regInput       InputChannelRegistrar
+	regSudoRequire SudoRequireRegistrar
+	sudo           SudoAPI
 	io             IOInjector
 	mem            MemoryAPI
 	textMem        TextMemoryAPI
@@ -810,6 +817,101 @@ func (s *PluginSDK) Events() EventSubscriber {
 	s.apiMu.RLock()
 	defer s.apiMu.RUnlock()
 	return s.events
+}
+
+// Sudo 返回插件使用的 sudo 运行时面（Require / Requests / Resolve）。
+func (s *PluginSDK) Sudo() SudoAPI {
+	s.apiMu.RLock()
+	defer s.apiMu.RUnlock()
+	return s.sudo
+}
+
+// SetSudoAPI 由内核/桥接运行时注入 SudoAPI 实现。
+func (s *PluginSDK) SetSudoAPI(api SudoAPI) {
+	s.apiMu.Lock()
+	s.sudo = api
+	s.apiMu.Unlock()
+}
+
+// SetSudoRequireRegistrar 由内核/桥接运行时注入 sudo_require 注册回调。
+func (s *PluginSDK) SetSudoRequireRegistrar(r SudoRequireRegistrar) {
+	s.apiMu.Lock()
+	s.regSudoRequire = r
+	s.apiMu.Unlock()
+}
+
+// RegisterSudoRequire 注册本插件的一个 sudo_require 触发项（如 "cmd_run"）。
+// 完整授权项标识为 <plugin>.<item>，用于按插件/项的启停配置。
+func (s *PluginSDK) RegisterSudoRequire(item string, def SudoRequireDef) error {
+	item = strings.TrimSpace(item)
+	if item == "" {
+		return fmt.Errorf("sudo: require item must not be empty")
+	}
+	s.apiMu.RLock()
+	reg := s.regSudoRequire
+	s.apiMu.RUnlock()
+	if reg == nil {
+		return fmt.Errorf("sudo: require registrar is not available")
+	}
+	return reg(item, def)
+}
+
+// RegisterSudoProvider 像 RegisterOutputChannel 一样注册本插件的一条 sudo
+// 授权请求途径：name 是 provider 标识（默认对外工具名 sudo_request_<name>），
+// handler 是收到待处理请求后发起/完成验证的工具处理体。
+// 该工具在普通工具表中受既有插件/工具授权过滤；压栈后仅这类工具可见。
+func (s *PluginSDK) RegisterSudoProvider(name string, def SudoProviderDef, handler ToolHandler) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("sudo: provider name must not be empty")
+	}
+	if !validSudoProviderName(name) {
+		return fmt.Errorf("sudo: invalid provider name %q (allowed: letters, digits, . _ -)", name)
+	}
+	toolName := strings.TrimSpace(def.ToolName)
+	if toolName == "" {
+		toolName = "sudo_request_" + name
+	}
+	if !validSudoToolName(toolName) {
+		return fmt.Errorf("sudo: invalid provider tool name %q", toolName)
+	}
+	params := def.Parameters
+	if params == nil {
+		params = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
+	}
+	td := ToolDef{
+		Name:         toolName,
+		Description:  def.Description,
+		Parameters:   params,
+		SudoProvider: name,
+	}
+	return s.RegisterTool(toolName, td, handler)
+}
+
+func validSudoProviderName(name string) bool {
+	if name == "" || len(name) > 48 {
+		return false
+	}
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validSudoToolName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // SetToolRegistrarCtx 由**运行时**注入带 ctx 的注册口。

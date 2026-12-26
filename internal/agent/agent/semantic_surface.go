@@ -273,6 +273,7 @@ func (a *Agent) MountSurface(io *agentIO.IOManager,
 	// ★ 面是**算定快照**：底层变了必须重拉，否则它永远停在建面那一刻。
 	// 订阅 `EventDevicesChanged`（device 按 agentID 分组发）在这里一次接好 ——与挂面同一个装配点，结构上不可能只挂面不订阅。
 	a.subscribeDeviceFaceFromKernel()
+	a.mountSudoFromKernel()
 }
 
 // subscribeDeviceFaceFromKernel 订阅"我的面需要重建"的通知（装配期一次）。

@@ -135,6 +135,8 @@ type ToolDef struct {
 	// ParallelSafe 与 SDK 的 ToolDef.ParallelSafe 同义：声明此设备工具可被
 	// **并发执行**。零值 false = 不可并发（保守默认，见 SDK 注释）。
 	ParallelSafe bool `json:"parallel_safe,omitempty"`
+	// SudoProvider 非空表示这是 sudo 授权请求途径工具（provider ID）。
+	SudoProvider string `json:"sudo_provider,omitempty"`
 	// Serial 与 SDK 的 ToolDef.Serial 同义：声明此设备工具**必须**串行。
 	// 判定标准优先级高于 ParallelSafe（显式声明不允许被任何默认值覆盖）。
 	// 对设备工具尤其重要：设备侧（C 实现）工具的并发安全性内核无从审核，

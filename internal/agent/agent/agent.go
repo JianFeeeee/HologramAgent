@@ -250,6 +250,15 @@ type Agent struct {
 	// 与面本身分开：面可以重挂多次，订阅只有一次。
 	deviceFaceUnsub func()
 
+	// sudo 是本实例的 sudo 授权运行时（装配期从 FacSudo 挂载；nil 未装配）。
+	sudo        kernelapi.SudoService
+	sudoMu      sync.RWMutex
+	sudoBatchMu sync.Mutex
+	// sudoBatchOpen 标记当前类型循环正在执行同一 LLM 回复里的工具批次；
+	// sudoBatchHadStack 记录该批次开始时栈是否已存在（存在则普通工具仍被拒）。
+	sudoBatchOpen     bool
+	sudoBatchHadStack bool
+
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**
 	// （由 gate 按 agentID 持有，见 security_profile.go 的 securityScope）。
 	// ★ 为什么是 per-agent 而不是全局：轮次档位（sessionProfile）是该 agent独有的状态。
@@ -512,6 +521,12 @@ func (a *Agent) startOnceBody() {
 	a.RegisterStatusSection(StatusSection{Key: "agents", Payload: func() any {
 		return a.agentsStatusSnapshot()
 	}})
+	a.RegisterStatusSection(StatusSection{Key: "sudo", Payload: func() any {
+		if svc := a.sudoService(); svc != nil {
+			return svc.Status(string(a.id))
+		}
+		return map[string]interface{}{"mode": "full", "stack_len": 0}
+	}})
 
 	// 跑起来是**类型**的事（它注册 Runtime.Start）；基座只负责通用登记。
 	if r := a.hooks.Runtime; r.Start != nil {
@@ -549,6 +564,9 @@ func (a *Agent) Stop() {
 	//   一个钩子完成。没交（rt/worker 没有队列）⇒ 跳过。
 	if a.hooks.Runtime.DrainTerminal != nil {
 		a.hooks.Runtime.DrainTerminal(a, "agent_stopped")
+	}
+	if svc := a.sudoService(); svc != nil {
+		svc.ReleaseAgent(string(a.id))
 	}
 	a.cancel()
 }

@@ -118,6 +118,12 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 		}
 	}
 
+	if err := s.RegisterSudoRequire("cmd_run", sdk.SudoRequireDef{
+		Description: "命令中含 sudo 调用时需要额外授权",
+	}); err != nil {
+		log.Printf("[cmd] register sudo require item failed: %v", err)
+	}
+
 	s.RegisterTool("cmd_run", sdk.ToolDef{
 		Name:        "cmd_run",
 		Description: "执行一条系统命令并返回输出。适用于查询系统信息、运行脚本、操作文件等单次命令场景。经完整 bash 执行，支持管道、分号、&&、命令替换、heredoc、重定向；不支持交互（vim/ssh/top 这类需要持续输入的程序请用 terminal_create，不要硬等它退出）。",
@@ -146,6 +152,11 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 		command, _ := args["command"].(string)
 		if command == "" {
 			return map[string]interface{}{"error": "command is required"}, nil
+		}
+		if needs := commandUsesSudo(command); needs && s.Sudo() != nil {
+			if res, required := s.Sudo().Require(args, "cmd_run", "命令调用 sudo 需要授权"); required {
+				return res, nil
+			}
 		}
 
 		timeoutStr, _ := args["timeout"].(string)
@@ -311,4 +322,63 @@ func isDangerousCommand(command string) (bool, string) {
 	}
 
 	return false, ""
+}
+
+// commandUsesSudo 检测命令中是否在命令位置调用了 sudo（忽略引号内的文本）。
+func commandUsesSudo(command string) bool {
+	inSingle, inDouble, escaped := false, false, false
+	expectCmd := true
+	var tok strings.Builder
+	flush := func() bool {
+		t := tok.String()
+		tok.Reset()
+		if t == "" || !expectCmd {
+			return false
+		}
+		if isEnvAssignment(t) {
+			return false
+		}
+		expectCmd = false
+		return t == "sudo" || strings.HasSuffix(t, "/sudo")
+	}
+	for _, r := range command {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if !inSingle && r == '\\' {
+			escaped = true
+			continue
+		}
+		if !inDouble && r == '\'' {
+			inSingle = !inSingle
+			continue
+		}
+		if !inSingle && r == '"' {
+			inDouble = !inDouble
+			continue
+		}
+		if inSingle || inDouble {
+			continue
+		}
+		switch r {
+		case ' ', '\t', '\n', '\r':
+			if flush() {
+				return true
+			}
+		case ';', '|', '&', '(', ')':
+			if flush() {
+				return true
+			}
+			expectCmd = true
+		default:
+			tok.WriteRune(r)
+		}
+	}
+	return flush()
+}
+
+func isEnvAssignment(tok string) bool {
+	i := strings.IndexByte(tok, '=')
+	return i > 0 && !strings.ContainsAny(tok[:i], "/")
 }
