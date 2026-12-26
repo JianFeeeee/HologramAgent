@@ -258,9 +258,6 @@ type Agent struct {
 	// sudoBatchHadStack 记录该批次开始时栈是否已存在（存在则普通工具仍被拒）。
 	sudoBatchOpen     bool
 	sudoBatchHadStack bool
-	// sudoDeferral 表示当前并行批次处于"首次执行阶段"：检测到 require 也不立即
-	// 压栈/配对，等批次全部执行完成后由类型按调用顺序调用 ApplyDeferredSudo。
-	sudoDeferral bool
 
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**
 	// （由 gate 按 agentID 持有，见 security_profile.go 的 securityScope）。
