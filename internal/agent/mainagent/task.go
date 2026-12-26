@@ -784,6 +784,8 @@ func (m *Module) stepToolBatch(f *TaskFrame) Outcome {
 		m.resolveTurnScenes(f, f.PendingTools[i].Name)
 	}
 
+	// 首次执行阶段：工具可并发执行；sudo_require 只记录在结果里，不在此阶段压栈。
+	m.a.BeginSudoDeferred()
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
 		wg.Add(1)
@@ -793,11 +795,21 @@ func (m *Module) stepToolBatch(f *TaskFrame) Outcome {
 		}(i)
 	}
 	wg.Wait()
+	m.a.EndSudoDeferred()
 
 	// 顺序收尾：after_toolcall / 裁剪 / 落消息 / 事件。
+	// 首次执行全部结束后，才按调用顺序处理 sudo_require 与压栈/配对。
 	for i := 0; i < n; i++ {
 		r := results[i]
-		f.CurTool = f.PendingTools[i]
+		tc := f.PendingTools[i]
+		if text, raw, denied, changed := m.a.ApplyDeferredSudo(m.a.Ctx(), tc, r.text, r.raw, r.denied); changed {
+			r.text, r.raw, r.denied = text, raw, denied
+			if ctx := toolCtxFor(f, i); len(ctx.ToolResults) > 0 {
+				ctx.ToolResults[0].Result = r.raw
+				ctx.ToolResults[0].Success = !kit.IsToolError(r.raw)
+			}
+		}
+		f.CurTool = tc
 		f.CurToolPlugin = r.plugin
 		f.CurResult = r.text
 		f.CurRaw = r.raw
