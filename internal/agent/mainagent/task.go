@@ -577,6 +577,7 @@ func (m *Module) stepLLM(f *TaskFrame) Outcome {
 	// 该 assistant 消息里其余仍有效的 call 一起重排），并记录被剔的是谁。
 	// 不静默——日志里能看出是哪一轮、哪个工具。
 	f.Msgs = kit.DropUnpairedToolCalls(f.Msgs)
+	f.Tools = m.BuildToolDefs()
 
 	req := &agentAPI.CompletionRequest{
 		Messages:        f.Msgs,
@@ -593,6 +594,7 @@ func (m *Module) stepLLM(f *TaskFrame) Outcome {
 	resp, llmErr := chatStreamWithFallback(m.a.Ctx(), m.a, req)
 
 	if llmErr != nil {
+		m.a.ClearSudoStack()
 		// ★ 上下文超页（上游 ErrContextFull）必须在 provider fallback **之前**处理：
 		//   fallback 会换 provider 重发**同一个**超限请求，换谁都一样超。
 		// 这里**不另立路径**：上游报错只是「判定已被短路」的一种（force=true），
@@ -733,6 +735,7 @@ func (m *Module) stepLLM(f *TaskFrame) Outcome {
 	}
 	f.ContentOnce = true
 	f.PendingTools = resp.ToolCalls
+	m.a.BeginSudoBatch()
 	// 阶段 2c：为批内每个工具预建独立的 StageContext（Extra 逐份复制）。
 	buildToolContexts(f)
 	// 阶段 2a：批内消息**预置**为「一个 assistant 带全部 tool_calls」。

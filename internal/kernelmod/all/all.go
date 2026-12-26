@@ -35,6 +35,7 @@ import (
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/pluginhost"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/security"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/skill"
+	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/sudo"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/supervisor"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/tracker"
 	_ "github.com/JianFeeeee/HologramAgent/internal/kernelmod/update"

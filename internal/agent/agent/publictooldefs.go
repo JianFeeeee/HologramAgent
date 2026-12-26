@@ -26,6 +26,9 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	if a == nil {
 		return nil
 	}
+	if a.SudoStackActive() {
+		return a.SudoProviderToolDefs()
+	}
 	var tools []interface{}
 
 	// ★ 内核族工具的声明**不在这里**：它们在 `registry.Tool` 登记项里（名字 + 声明 + 归属 + 执行体同一处），由 ④ 的 RegistryToolDefs 渲染。
@@ -45,7 +48,11 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	}
 
 	// ③ 插件工具：**经虚拟设备面取**（本实例可见的那些）。
+	// sudo 授权途径工具只在 sudo 栈活跃时暴露（栈活跃时本函数已提前返回）。
 	for _, td := range a.pluginToolDefs() {
+		if td.SudoProvider != "" {
+			continue
+		}
 		tools = append(tools, llmToolSchema(td.Name, td.Description, cleanParamsOf(td.Parameters)))
 	}
 

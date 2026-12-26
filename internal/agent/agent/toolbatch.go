@@ -18,10 +18,13 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
+	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
 // RunToolBatch 执行一批**非类型私有**的工具调用，返回与入参同序的结果。
@@ -41,35 +44,68 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 	if ctx == nil {
 		ctx = a.ctx
 	}
-
-	out := make([]BatchResult, len(calls))
-
-	// ── 分层：基座层负责哪些、device 负责哪些 ──
-	restToOut := make([]int, 0, len(calls)) // rest 的下标 → out 的下标
-	rest := make([]ToolCall, 0, len(calls))
-	for i, c := range calls {
-		if a.ownsTool(c.Name) {
-			if denied, text := a.toolSideDenied(c.Name, c.Arguments); denied {
-				out[i] = BatchResult{CallID: c.ID, Name: c.Name, Denied: true, Text: text}
-				continue
-			}
-			out[i] = a.runOwnTool(ctx, c)
+	svc := a.sudoService()
+	if svc != nil && a.SudoStackActive() {
+		_, _, isProvider := a.sudoProviderOf(calls[0].Name)
+		if isProvider || !a.sudoBatchAllowsNormal() {
+			return a.runSudoStackBatch(ctx, calls, svc)
+		}
+	}
+	grant := ""
+	if svc != nil && svc.Mode(string(a.id)) == kernelapi.SudoModeFull {
+		grant = `{"plugin":"*","item":"*"}`
+	}
+	out := a.runCallsRaw(ctx, calls, grant)
+	if svc == nil {
+		return out
+	}
+	for i := range out {
+		plugin, item, reason, ok := sudoRequireMarker(out[i].Raw)
+		if !ok {
 			continue
 		}
+		mode := svc.Mode(string(a.id))
+		out[i] = a.handleSudoRequireResult(ctx, calls[i], out[i], plugin, item, reason, mode, svc)
+	}
+	return out
+}
+
+// runCallsRaw 执行一批非类型私有工具调用（分层：基座层 + 设备面），不做 sudo 后处理。
+// grantJSON 非空时把 sudo 授权旁路键注入每条调用的参数副本。
+func (a *Agent) runCallsRaw(ctx context.Context, calls []ToolCall, grantJSON string) []BatchResult {
+	if a == nil || len(calls) == 0 {
+		return nil
+	}
+	out := make([]BatchResult, len(calls))
+	restToOut := make([]int, 0, len(calls))
+	rest := make([]ToolCall, 0, len(calls))
+	for i, c := range calls {
+		call := c
+		if a.ownsTool(c.Name) {
+			if denied, text := a.toolSideDenied(call.Name, call.Arguments); denied {
+				out[i] = BatchResult{CallID: call.ID, Name: call.Name, Denied: true, Text: text}
+				continue
+			}
+			out[i] = a.runOwnTool(ctx, call)
+			continue
+		}
+		if _, _, isProv := a.sudoProviderOf(c.Name); isProv {
+			raw, _ := call.Arguments[pubsdk.SudoRequestArgKey].(string)
+			if strings.TrimSpace(raw) == "" {
+				msg := fmt.Sprintf("工具 %s 是 sudo 授权请求途径工具，但当前没有内核下发的待授权请求（sudo 栈未激活）", c.Name)
+				out[i] = BatchResult{CallID: call.ID, Name: call.Name, Text: msg, Raw: msg, Denied: true}
+				continue
+			}
+		}
+		if grantJSON != "" {
+			call.Arguments = withArg(c.Arguments, "\x00kernel.sudo_grant\x00", grantJSON)
+		}
 		restToOut = append(restToOut, i)
-		rest = append(rest, c)
+		rest = append(rest, call)
 	}
 	if len(rest) == 0 {
 		return out
 	}
-
-	// ── device 层：剩下的整批交给**本实例的面** ──
-	// ★ 入口是 `DeviceFace.Execute`，不是独立的"执行设施"。
-	// 为什么要经面而不是拿一个全局执行链：
-	//	面是按 agentID 算定的（插件表 / 通道归属 / 内核族工具都在它那儿）
-	//	执行链要判"这个插件在本实例可见吗" ⇒ 必须在实例语境里跑
-	// 拿全局执行链的后果是"渲染面裁了、执行面没裁"，
-	// 而且那个设施名会让人以为存在两条并立的执行路径。
 	face := a.DeviceFaceOf()
 	if face == nil {
 		for _, i := range restToOut {
