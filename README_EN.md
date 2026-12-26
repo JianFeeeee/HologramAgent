@@ -167,13 +167,17 @@ plugin/tool grants, and child instances hide write tools by default. Plugins use
   narrow, and the global deny list is checked first.
 - **Secret firewall and log scrubbing**: model context only sees `sec_xxx` aliases; real values are
   substituted inside executors and scrubbed in both directions.
+- **sudo authorization**: a built-in `sudo` module with `full` / `observe` / `auth` modes; plugins
+  register their own `sudo_require` items and authorization request providers (`RegisterSudoProvider`,
+  like output channels), with per-agent sudo stack, per-item enablement, idempotent multi-provider
+  requests, timeout re-selection, batch verification, automatic re-run on approval, and audit.
 - **Pre-execution gates and sandbox**: private tools, `PathArgs` / `NetworkArgs` and external
   plugin `capabilities` groups are validated by the kernel before execution.
 - **Safe mode (`safemode`)**: one of the five built-in agent types; if the main agent crashes too
   often, the kernel starts a restricted root instance that keeps the minimal surface available
   until recovery or restart.
 
-Kernel assembly has **18 modules / 9 layers**: the dependency graph is computed at build time from
+Kernel assembly has **19 modules / 9 layers**: the dependency graph is computed at build time from
 each module's `Requires/Provides` and embedded in the binary; modules in the same layer start in
 parallel (`go run ./cmd/homed-depgraph -print` verifies).
 

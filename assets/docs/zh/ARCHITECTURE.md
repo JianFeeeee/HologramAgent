@@ -6,14 +6,14 @@
 > 开发视角的固证实测与取数命令见仓库根 `ARCHITECTURE.md`；设计意图与历史决策见仓库
 > `docs/zh/`（其中的代码路径引用多为当时的样子）。
 
-## 一、内核装配：18 个模块 / 9 层
+## 一、内核装配：19 个模块 / 9 层
 
 内核不是「从上到下 init 一遍」的单体启动序列，而是**声明式依赖图**：
 
 ```text
 internal/kernelmod/          模块注册表（core.go） + 设施名（facilities.go）
   agent/ bootstrapargs/ config/ configsnapshot/ device/ kernelbus/ llm/
-  logging/ lua/ migration/ multimodal/ onnx/ pluginhost/ security/ skill/
+  logging/ lua/ migration/ multimodal/ onnx/ pluginhost/ security/ skill/ sudo/
   supervisor/ tracker/ update/   ← 每个模块一个独立目录
 internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一行）
 ```
@@ -24,7 +24,7 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
 ```text
 第 0 层  bootstrap-args · kernel-bus
 第 1 层  config
-第 2 层  logging · security · skill · update
+第 2 层  logging · security · skill · sudo · update
 第 3 层  config-snapshot
 第 4 层  lua · migration · multimodal · onnx-parser · supervisor · tracker
 第 5 层  llm
@@ -39,7 +39,7 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
 - 声明 `Provides` 而未实际 `ks.Provide` 会在编译期被 AST 对账拦下；公开 SDK 声明的
   `Facility*` 必须在内核侧有同名设施（CI 门禁对账）。
 - 设施名（`config` / `kernel-io` / `memory.embedder` / `llm` / `onnx` / `stagehost` /
-  `tool.reg` / `promptsec` / `plugin.registry` / `agent` / `security` / `device` / `skill` …）
+  `tool.reg` / `promptsec` / `plugin.registry` / `agent` / `security` / `device` / `skill` / `sudo` …）
   是插件 `requires_facilities` 契约，拼错会导致插件永不启动，因此放进 SDK 常量。
 
 ## 二、真实事实与虚拟化
@@ -51,6 +51,7 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
 | 插件表 / 工具表 / 阶段管道 / 提示词段 / 插件授权 | `plugin.Registry`（plghost） | `plugins/grants.json` |
 | 设备表 / 入站通道登记表 / 执行链 / 输出与工具授权表 / IOManager | `kernelmod/device` | `channels/registry.json` |
 | skill 事实表 + 全部文件写入 | `kernelmod/skill`（`internal/skill`） | `<data_dir>/skills/`、`skill_state.json` |
+| sudo 触发项/每实例 sudo 栈/请求与票据/审计 | `kernelmod/sudo`（`internal/sudo`） | 进程内状态 + 日志审计（模式/启用项/超时在配置库） |
 | agent 实例记录（身份/父/Arg/WorkDir） | `agent` 模块记录表 | `agents/instances.json` |
 | 安全基线 / 档位 / 主体策略 / 每实例 scope | `security.Runtime` | `variables.json`、配置库 |
 
@@ -168,6 +169,25 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
   （Order 100）；不再由插件分段声明 `SourcePlugins`。
 - 解析复用 `internal/plugin.LoadSKILL` / `ParseSKILLContent`；状态持久化
   `<data_dir>/skill_state.json`（disabled 名单）。
+
+## 五（补）、sudo 授权
+
+内核 `sudo` 模块（`kernelmod/sudo` + `internal/sudo`，`FacSudo`，第 2 层）统一管理
+需要额外授权的高危操作，插件不自行发放权限：
+
+- **配置**：`core.sudo.mode`（`full` 完整 / `observe` 观察只记录 / `auth` 授权模式，默认 `full`）；
+  `core.sudo.enabled_items` 按 `<plugin>.<item>`（尾部 `*`）单项启用，默认空不启用；
+  `core.sudo.timeout` 默认 `10s`。
+- **插件注册**：能力插件用 `RegisterSudoRequire` 注册触发项，并在工具执行体调用
+  `Sudo().Require` 返回 `sudo_require` 标记；任意插件可像 outputch 一样用
+  `RegisterSudoProvider` 注册授权请求途径工具（`ToolDef.SudoProvider` 标记），
+  通过 `Sudo().Requests(args)` 读取本批请求并用 `Sudo().Resolve` 提交验证结果。
+- **执行链**：`auth` 模式下 `sudo_require` 压入该 agent 实例持有的 sudo 栈并挂起原调用，
+  当前只向模型暴露授权途径工具；多途径并发/重复请求幂等、首过生效，支持 10s 超时后保留栈
+  重新选择、多帧顺序配对与一次验证 n 个请求的批量合并；通过后弹栈并**自动重跑原调用**。
+  `observe` 记录命中不拦截；`full` 直接放行。执行中 LLM 源错误会清空 sudo 栈。
+- **安全**：sudo 不绕过静态 security profile / grant / deny；provider 只能 resolve 自己发起的
+  请求且不能签发票据；插件卸载/禁用/重载取消其在途请求并移除触发项；栈不跨 agent、不继承给子代理。
 
 ## 六、安全与权限模型
 
