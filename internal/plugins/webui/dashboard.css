@@ -2842,10 +2842,11 @@
         margin-bottom: 0;
         resize: none;
         overflow-y: hidden;
-        min-height: 42px;
+        box-sizing: border-box;
+        min-height: 44px;
         max-height: 40vh;
-        line-height: 1.55;
-        padding: 11px 16px;
+        line-height: 1.45;
+        padding: 10px 16px;
         font-family: inherit;
         font-size: 14px;
         border: 0;
@@ -2857,6 +2858,11 @@
         transition:
           box-shadow var(--dur-normal) var(--ease-out),
           background var(--dur-normal) var(--ease-out);
+      }
+      .chat-input-row textarea::placeholder {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .chat-input-row textarea:focus {
         border: 0;
@@ -3391,7 +3397,8 @@
           height: 38px;
         }
         .chat-input-row textarea {
-          min-height: 38px;
+          min-height: 42px;
+          line-height: 1.4;
           padding: 9px 12px;
         }
         /* 工具卡：窄屏不撑破 */
