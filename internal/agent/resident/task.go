@@ -782,7 +782,6 @@ func (m *M) stepToolBatch(f *ResidentFrame) Outcome {
 	// ★ 场景体系是**主 agent 的记忆面**（驻留子没有）⇒ 这里没有"批前统一解析"
 	//   这一步，也没有 map 竞争 —— 因为压根没有场景要解析。
 
-	m.A.BeginSudoDeferred()
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
 		wg.Add(1)
@@ -792,20 +791,11 @@ func (m *M) stepToolBatch(f *ResidentFrame) Outcome {
 		}(i)
 	}
 	wg.Wait()
-	m.A.EndSudoDeferred()
 
 	// 顺序收尾：after_toolcall / 裁剪 / 落消息 / 事件。
 	for i := 0; i < n; i++ {
 		r := results[i]
-		tc := f.PendingTools[i]
-		if text, raw, denied, changed := m.A.ApplyDeferredSudo(m.A.Ctx(), tc, r.text, r.raw, r.denied); changed {
-			r.text, r.raw, r.denied = text, raw, denied
-			if ctx := toolCtxFor(f, i); len(ctx.ToolResults) > 0 {
-				ctx.ToolResults[0].Result = r.raw
-				ctx.ToolResults[0].Success = !kit.IsToolError(r.raw)
-			}
-		}
-		f.CurTool = tc
+		f.CurTool = f.PendingTools[i]
 		f.CurToolPlugin = r.plugin
 		f.CurResult = r.text
 		f.CurRaw = r.raw

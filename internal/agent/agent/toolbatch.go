@@ -59,9 +59,6 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 	if svc == nil {
 		return out
 	}
-	if a.sudoDeferredActive() {
-		return out
-	}
 	for i := range out {
 		plugin, item, reason, ok := sudoRequireMarker(out[i].Raw)
 		if !ok {
