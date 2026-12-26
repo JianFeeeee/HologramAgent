@@ -81,7 +81,7 @@ plugin_start  name=cmd
 |---|---|
 | ` + "`terminal_create`" + ` | 建会话，返回 ` + "`terminal_id`" + `。` + "`command`" + ` 是**要跑的程序**（如 ` + "`vim /tmp/a.txt`" + `），不是一串命令 |
 | ` + "`terminal_write`" + ` | 送输入。普通文本用 ` + "`input`" + `；特殊键用 ` + "`key`" + `（enter/tab/escape/ctrl_c/up/down/f1…） |
-| ` + "`terminal_read`" + ` | 读输出。` + "`mode=new`" + `（默认）只给"上次读之后的新内容"；` + "`mode=now`" + ` 给整屏当前画面 |
+| ` + "`terminal_read`" + ` | 读输出。` + "`mode=new`" + `（默认）只给"上次读之后的新内容"；` + "`mode=now`" + ` 给末尾可见屏幕行。输出会自动清洗 ANSI/控制字符并截断到末尾 16KB |
 | ` + "`terminal_watch`" + ` | 设提醒规则，避免长任务的输出造成通知风暴 |
 | ` + "`terminal_close`" + ` | 关会话，释放资源 |
 

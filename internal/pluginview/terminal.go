@@ -46,7 +46,7 @@ type CmdExec struct {
 const (
 	maxCmdHistory = 100
 	maxTerminals  = 50
-	maxTermOutput = 64 * 1024
+	maxTermOutput = 32 * 1024
 )
 
 func NewTerminalView() *TerminalView {
@@ -150,6 +150,7 @@ func (r *TerminalView) OnTerminalOutput(payload map[string]interface{}) {
 	}
 	ts.Running = running
 	if output != "" {
+		output = ClipTerminalOutputTail(SanitizeTerminalOutput(output), MaxTerminalReadBytes)
 		if len(ts.Output)+len(output) > maxTermOutput {
 			excess := len(ts.Output) + len(output) - maxTermOutput
 			if len(ts.Output) > excess {
