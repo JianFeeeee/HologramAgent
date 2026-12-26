@@ -69,6 +69,14 @@ func agentCapOf(def pubsdk.AgentTypeDef) (agentIO.OutputCapability, error) {
 
 // validateSpec 校验 Spec 的取值（拼错会静默退化，所以必须拦）。
 func validateSpec(typeName string, spec pubsdk.AgentTypeSpec) error {
+	switch spec.ToolSide {
+	case "", "child":
+		// 插件类型的实例统一由 admin_child 创建为子实例；侧别由内核父子关系决定。
+	case "parent":
+		return fmt.Errorf("agenttype: 类型 %q 的 ToolSide=\"parent\" 不受支持：插件类型实例是子实例，父侧内核工具不可授予", typeName)
+	default:
+		return fmt.Errorf("agenttype: 类型 %q 的 ToolSide=%q 非法（只支持空或 child）", typeName, spec.ToolSide)
+	}
 	switch spec.Scheduler {
 	case "", pubsdk.SchedulerNone, pubsdk.SchedulerStandard:
 	default:
@@ -105,7 +113,10 @@ func toDescriptor(def pubsdk.AgentTypeDef, cap agentIO.OutputCapability) registr
 			AgentCap:      cap,
 			// ★ 类型固有的禁用工具：registry.Instantiate 收口时与六档一起
 			//   交给 device 合并（类型不在 construct 时抄、不自己判）。
-			DenyTools: def.Spec.DenyTools,
+			DenyTools: append(append([]string(nil), def.Spec.DenyTools...),
+				// 插件类型实例都是子实例；与内置子类型一致，skillmgr 写工具不应渲染给它们。
+				"skill_load", "skill_unload", "skill_enable", "skill_disable",
+				"skill_create", "skill_install", "skill_export"),
 		},
 		Actions: actions,
 		Construct: func(host registry.Host, arg map[string]interface{}) (string, error) {

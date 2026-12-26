@@ -526,12 +526,17 @@ func (v *DeviceView) ToolVisible(name string) bool {
 	return v.toolVisible(name)
 }
 
+// SkillView 返回本实例视角的虚拟 skill 视图（按 agentID 算定）。
+func (v *DeviceView) SkillView() kernelapi.SkillHost {
+	if v == nil || v.owner == nil {
+		return nil
+	}
+	return v.owner.SkillViewFor(v.agentID)
+}
+
 // SkillIndexText 返回本实例技能索引段正文（内核 skill 事实 + 本实例授权裁剪）。
 func (v *DeviceView) SkillIndexText() string {
-	if v == nil || v.owner == nil {
-		return ""
-	}
-	sv := v.owner.SkillViewFor(v.agentID)
+	sv := v.SkillView()
 	if sv == nil {
 		return ""
 	}

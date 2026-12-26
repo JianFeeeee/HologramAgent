@@ -833,6 +833,8 @@ type DeviceFace interface {
 	// SkillIndexText 返回本实例技能索引段正文（由 device 的虚拟 skill 视图生成）。
 	// ★ 技能索引是内核事实（skill 模块）按本实例授权裁剪后的结果，不由插件声明。
 	SkillIndexText() string
+	// SkillView 返回本实例视角的虚拟 skill 视图（可见性按本实例授权裁剪，写动作有身份门禁）。
+	SkillView() SkillHost
 	// ToolDefOf 取某个**本实例可见**的插件工具声明（不可见 / 不存在 ⇒ nil）。
 	ToolDefOf(name string) *agentIO.ToolDef
 	// ToolOwnerOf 取某个**本实例可见**工具的归属插件名（不可见 / 无归属 ⇒ 空）。

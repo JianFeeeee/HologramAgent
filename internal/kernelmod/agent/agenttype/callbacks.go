@@ -46,7 +46,11 @@ func installCallbacks(def pubsdk.AgentTypeDef, a *agent.Agent) error {
 //	relevance  按相关性裁 ⇒ 插件的 Loop 自己按需取
 func contextBudgetFor(kind pubsdk.ContextKind, a *agent.Agent) func(*agent.Agent, kit.TokenBudget) int {
 	switch kind {
-	case pubsdk.ContextNone:
+	case pubsdk.ContextRelevance:
+		// 策略裁剪型预算：与主 agent 同一口径（上下文 Token 预算，不是整窗）。
+		return func(_ *agent.Agent, b kit.TokenBudget) int { return b.ContextTokens }
+	case pubsdk.ContextNone, pubsdk.ContextWindow:
+		// 整窗型：只受模型窗口硬上限约束。
 		return func(_ *agent.Agent, b kit.TokenBudget) int { return b.MaxContext }
 	}
 	return func(_ *agent.Agent, b kit.TokenBudget) int { return b.MaxContext }
@@ -85,7 +89,8 @@ func runLoop(def pubsdk.AgentTypeDef, a *agent.Agent, queue bool) {
 			return
 		}
 		f := &pluginTask{Input: inputTextOf(evt), evt: evt}
-		out := def.Loop(newRuntime(a), newFrame(a, f))
+		fr := newFrame(a, f)
+		out := def.Loop(newRuntimeForFrame(a, f), fr)
 
 		if text := f.Response; text != "" {
 			a.EmitReply(evt, text)

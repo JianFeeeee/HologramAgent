@@ -41,7 +41,12 @@ func newEntry(def pubsdk.AgentTypeDef, a *agent.Agent, id string) *pluginChild {
 func (e *pluginChild) Base() *child.Child { return e.base }
 func (e *pluginChild) Kind() child.Kind   { return child.Kind(e.def.Type) }
 func (e *pluginChild) Agent() any         { return e.a }
-func (e *pluginChild) State() string      { return "running" }
+func (e *pluginChild) State() string {
+	if e == nil || e.base == nil || e.base.Stopped() {
+		return "stopped"
+	}
+	return "running"
+}
 func (e *pluginChild) Channels() []string { return nil } // 插件类型不独占通道
 
 // Disposition 报告实例销毁时通道怎么处置（插件类型不独占通道 ⇒ 无处置）。

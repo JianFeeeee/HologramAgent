@@ -126,6 +126,11 @@ func adminImpl(def pubsdk.AgentTypeDef, host registry.Host, action string, arg m
 	if a == nil {
 		return "", fmt.Errorf("agenttype: 实例 %q 的载体不是 agent", id)
 	}
+	// 通用动作由内核/骨架实现，SDK 契约明确它们不会进入插件的 Admin 回调。
+	// 目前只有 destroy 会由 InstanceManager 转发进来；类型侧无额外收尾。
+	if action == "destroy" {
+		return "", nil
+	}
 	if def.Admin == nil {
 		return "", fmt.Errorf("agenttype: 类型 %q 没有声明 Admin（动作 %q 无处处理）", def.Type, action)
 	}

@@ -34,6 +34,11 @@ type ResidentOptions struct {
 	AllowedPlugins []string
 	AddPlugins     []string
 	DenyPlugins    []string
+
+	// skill 三档（全局 skill 池选择）：与插件/工具授权同收口、同持久化。
+	AllowedSkills []string
+	AddSkills     []string
+	DenySkills    []string
 }
 
 // ResidentInfo 是父对某个驻留子的可查询状态。

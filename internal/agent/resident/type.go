@@ -41,6 +41,10 @@ func residentDescriptor() registry.Descriptor {
 			Description:  "长期派驻的子 agent：有自己的输入队列与记忆，可承接持续任务；上下文整窗不裁，撞窗口时向父上报",
 			NeedsInputCh: true,
 			AgentCap:     agentIO.CapText,
+			DenyTools: []string{
+				"skill_load", "skill_unload", "skill_enable", "skill_disable",
+				"skill_create", "skill_install", "skill_export",
+			},
 		},
 		Actions: []registry.Action{
 			{
@@ -119,7 +123,10 @@ func residentHelpText() string {
   temp_path       temp 图记忆路径（留空 = <data>/residents/<id>/graph.db）
   preferred_provider 它优先使用的模型源（留空 = 继承你的）
   allowed_tools   **你为它声明**的工具白名单（支持 cmd_* 通配）。留空=不额外限制。只能收窄
+  add_tools       在 allowed_tools 之外显式追加的工具（支持尾部 * 通配）
   deny_tools      **你为它声明**的追加禁止（deny 优先于 allow）
+  allowed_plugins / add_plugins / deny_plugins  插件三档（插件不可见 ⇒ 其工具/stage/通道/skill 全部不生效）
+  allowed_skills / add_skills / deny_skills     全局 skill 选择三档（kernel/插件自带 skill 仍按来源与 deny 规则）
 
 【注意事项】
   · 创建即开工：task_prompt 会作为第一条排队输入投给它，不必再 send 一次
@@ -184,6 +191,9 @@ func (m *M) spawnResidentForAdmin(arg map[string]interface{}) (string, error) {
 		AllowedPlugins:    grant.AllowedPlugins,
 		AddPlugins:        grant.AddPlugins,
 		DenyPlugins:       grant.DenyPlugins,
+		AllowedSkills:     grant.AllowedSkills,
+		AddSkills:         grant.AddSkills,
+		DenySkills:        grant.DenySkills,
 	})
 	if err != nil {
 		return "", err

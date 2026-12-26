@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	childpkg "github.com/JianFeeeee/HologramAgent/internal/agent/agent/child"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 )
 
 // residentRegistryFile 是登记表文件名（相对 <data>/residents/）。
@@ -44,7 +45,14 @@ type residentRecord struct {
 	Capacity          int      `json:"capacity,omitempty"`
 	PreferredProvider string   `json:"preferred_provider,omitempty"`
 	AllowedTools      []string `json:"allowed_tools,omitempty"`
+	AddTools          []string `json:"add_tools,omitempty"`
 	DenyTools         []string `json:"deny_tools,omitempty"`
+	AllowedPlugins    []string `json:"allowed_plugins,omitempty"`
+	AddPlugins        []string `json:"add_plugins,omitempty"`
+	DenyPlugins       []string `json:"deny_plugins,omitempty"`
+	AllowedSkills     []string `json:"allowed_skills,omitempty"`
+	AddSkills         []string `json:"add_skills,omitempty"`
+	DenySkills        []string `json:"deny_skills,omitempty"`
 }
 
 /*
@@ -164,18 +172,14 @@ func (rc *residentChild) toAdminArg() map[string]interface{} {
 	if len(rc.inputChs) > 0 {
 		arg["input_chs"] = strings.Join(rc.inputChs, ",")
 	}
-	if len(rc.allowed) > 0 {
-		arg["allowed_outputs"] = strings.Join(rc.allowed, ",")
-	}
 	if rc.capacity > 0 {
 		arg["capacity"] = float64(rc.capacity)
 	}
 	if rc.preferredProvider != "" {
 		arg["preferred_provider"] = rc.preferredProvider
 	}
-	// ★ 白/黑名单的事实源在 device 的授权表，不在 AgentConfig。
-	//   重建时 registry.Instantiate 会从本 arg 快照里的 allowed_tools/deny_tools
-	//   重新声明，所以这里无需回写。
+	// 完整授权回写：重启/软重启走 registry.Instantiate 重新声明，缺一档都会静默变宽。
+	rc.createGrant.WriteTo(arg)
 	return arg
 }
 
@@ -210,17 +214,27 @@ func migrateLegacyResidentRegistry(dataDir string, im *agent.InstanceManager) {
 			continue
 		}
 		tempPath := filepath.Join(dataDir, "residents", r.ID, "graph.db")
-		im.Remember(kindResident, r.ID, map[string]interface{}{
+		arg := map[string]interface{}{
 			"id":                 r.ID,
 			"task_prompt":        r.TaskPrompt,
 			"input_chs":          strings.Join(r.InputChs, ","),
-			"allowed_outputs":    strings.Join(r.AllowedOutputs, ","),
 			"capacity":           float64(r.Capacity),
 			"temp_path":          tempPath,
 			"preferred_provider": r.PreferredProvider,
-			"allowed_tools":      strings.Join(r.AllowedTools, ","),
-			"deny_tools":         strings.Join(r.DenyTools, ","),
-		})
+		}
+		registry.GrantArg{
+			AllowedTools:   r.AllowedTools,
+			AddTools:       r.AddTools,
+			DenyTools:      r.DenyTools,
+			AllowedPlugins: r.AllowedPlugins,
+			AddPlugins:     r.AddPlugins,
+			DenyPlugins:    r.DenyPlugins,
+			AllowedOutputs: r.AllowedOutputs,
+			AllowedSkills:  r.AllowedSkills,
+			AddSkills:      r.AddSkills,
+			DenySkills:     r.DenySkills,
+		}.WriteTo(arg)
+		im.Remember(kindResident, r.ID, arg)
 	}
 	if err := os.Remove(residentRegistryPath(dataDir)); err != nil && !os.IsNotExist(err) {
 		log.Printf("[resident] failed to remove old registry after migration: %v", err)

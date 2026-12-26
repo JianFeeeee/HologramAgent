@@ -19,7 +19,7 @@ import (
 )
 
 // newInstance 造一个工作式子实例（尚未登记/启动）。
-func (m *M) newInstance(id, task, parentChannel string, maxTurns int) (*workerEntry, error) {
+func (m *M) newInstance(id, task, parentChannel string, maxTurns int, workDir string) (*workerEntry, error) {
 	parent := m.A
 	if parent == nil {
 		return nil, fmt.Errorf("worker: 父 agent 未装配")
@@ -37,6 +37,7 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int) (*workerEn
 		ID:       types.AgentID(id),
 		TypeName: TypeName,
 		DataDir:  parent.DataDir(),
+		WorkDir:  workDir,
 		// ★ 能力面（docs §8.1.1）：工作式子承接文本。
 		AgentCap: agentIO.CapText,
 		// 提示词由**本类型**渲染（§ 渲染归类型）：worker 有自己的一套
@@ -58,13 +59,32 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int) (*workerEn
 	a.SetPreferredProvider(parent.PreferredProvider())
 
 	ent := newWorkerEntry(id, a, m, string(parent.ID()), childIO, ctx, cancel)
+	// ★ 上行通路：父在创建子时一次性装入，worker 的 askparent/reportparent 才能工作。
+	parentIn := "child/" + id
+	if df := parent.DeviceFaceOf(); df != nil {
+		if err := df.RegisterInbound(agentIO.InputChannel{Name: parentIn}); err != nil {
+			return nil, fmt.Errorf("worker: 注册父侧入站通道 %s 失败: %w", parentIn, err)
+		}
+	}
+	ent.Child.InboundCh = parentIn
+	a.InstallCallParent(agent.BuildCallParent(parent, id, parentIn))
+
+	// ★ 启动延迟到 Agent.Start（registry.StartInstance 在授权声明与 Initialize 之后调用），
+	//   避免子任务在授权生效前读取工具表。
+	h := a.Hooks()
+	h.Runtime = agent.RuntimeHooks{
+		Initialize: func(*agent.Agent) error { return nil },
+		Start: func(*agent.Agent) {
+			go m.runChildTask(ent, task, parentChannel, maxTurns)
+		},
+		Stop: func(*agent.Agent) {},
+	}
+	a.SetHooks(h)
 	// ★ 交出刚造的实例（两阶段装配）：registry.Instantiate 在 construct 之后经 NewlyCreated 取它来**用实例的真 id 转交授权**。
 	// ★ 漏这一步的后果：NewlyCreated 返回的是**上一个**实例，授权就写到别的 agent 名下，worker 自己查不到 → fail-open 全量。
 	if im := m.A.EnsureInstanceManager(); im != nil {
 		im.MarkCreated(a)
 	}
-	// ★ 载体回指：父侧任务表用它读产出。
-	_ = parentChannel
 	return ent, nil
 }
 

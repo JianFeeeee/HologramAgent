@@ -77,9 +77,10 @@ type AgentTypeSpec struct {
 	Context ContextKind
 	// Memory 声明记忆形态。
 	Memory MemoryKind
-	// ToolSide 声明工具可见侧别（"parent" / "child"，空 = "parent"）。
+	// ToolSide 是保留字段：插件类型实例统一是子实例（由内核父子关系决定侧别）。
+	// 合法值为空或 "child"；"parent" 会被内核拒绝（父侧内核工具不可授予子实例）。
 	ToolSide string
-	// DenyTools 是**额外禁止**的工具（前缀匹配，如 "output_send__"）。
+	// DenyTools 是**额外禁止**的工具模式（尾部 `*` 通配，如 "output_send__*"）。
 	DenyTools []string
 	// Capabilities 声明本类型**能承接的通道能力**（如 "text"、"rt"、"audio"）。
 	// ★ 它是**中立字符串**（插件不依赖内核的位类型），内核按名字映射到位；
@@ -159,6 +160,8 @@ type Message struct {
 type CompletionRequest struct {
 	Messages  []Message
 	MaxTokens int
+	// Tools 是本次可用的工具声明（通常来自 AgentRuntime.Tools()）。
+	Tools []ToolDef
 	// ToolChoice 是 "auto" / "none" / 具体工具名。
 	ToolChoice string
 	// DisableThinking 让上游不输出 reasoning（默认跟随实例配置）。
@@ -185,6 +188,8 @@ type AgentRuntime interface {
 	ID() string
 	// IsChild 报告本实例是否为子 agent。
 	IsChild() bool
+	// Tools 返回本实例经虚拟设备面裁剪后的工具声明。
+	Tools() []ToolDef
 
 	// Complete 跑一次**阻塞**的 LLM 调用（插件等它回来）。
 	// ★ 不做并发、不做重试、不做 fallback：那些在内核的 LLM 设施里，
@@ -219,7 +224,8 @@ type AgentFrame interface {
 	// Response 返回已设置的回复（空 = 未设置）。
 	Response() string
 
-	// PendingTools 返回本帧待执行的工具调用（内核填好，插件只读）。
+	// PendingTools 返回本帧最近一次 Runtime.Complete 响应里的工具调用（内核填入，插件只读）。
+	// 插件 Loop 可据此调用 Runtime.RunTools；执行后由内核清空。
 	PendingTools() []ToolCall
 	// AppendToolResult 把一条工具结果并入上下文（内核负责落消息）。
 	AppendToolResult(callID, name, text string)

@@ -32,8 +32,8 @@ func (a *Agent) PromptSections() []model.PromptSection {
 	}
 	// ★ 技能索引由**本实例虚拟 skill 视图**直接生成（内核事实，不由插件声明）。
 	// Order 100 与 SDK PromptSection 约定一致（工具与技能使用说明区段）。
-	if df := a.DeviceFaceOf(); df != nil {
-		if txt := strings.TrimSpace(df.SkillIndexText()); txt != "" {
+	if sv := a.SkillView(); sv != nil {
+		if txt := strings.TrimSpace(sv.IndexText()); txt != "" {
 			out = append(out, model.PromptSection{
 				Section:  "kernel.skills",
 				Order:    100,
@@ -43,6 +43,25 @@ func (a *Agent) PromptSections() []model.PromptSection {
 		}
 	}
 	return out
+}
+
+// SkillView 返回本实例视角的虚拟 skill 视图。
+// ★ 与工具/插件/通道同一个按 agentID 派生入口：有面走面，无面尝试现场派生；
+//
+//	独立使用（未装内核）⇒ nil，调用方按"无 skill 服务"处理。
+func (a *Agent) SkillView() kernelapi.SkillHost {
+	if a == nil {
+		return nil
+	}
+	if df := a.DeviceFaceOf(); df != nil {
+		if sv := df.SkillView(); sv != nil {
+			return sv
+		}
+	}
+	if df := a.deriveDeviceFaceFromKernel(); df != nil {
+		return df.SkillView()
+	}
+	return nil
 }
 
 // SystemPromptWithSections 返回"基础提示词 + 本实例可见的插件段"。

@@ -242,13 +242,21 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 
 	// ★ 授权转交：五个类型都不参与搬运。
 	// ★★ 必须在 **construct 之后**、用**实例的真 id**：`arg["id"]` 对某些类型是**任务 id** 而不是实例 id —— worker 的实例id 由它自己分配（`child_N`），与 arg 里的任务 id 不同。
-	if id := instanceAgentID(instance); id != "" {
+	instID := instanceAgentID(instance)
+	if instID != "" {
 		grant := ParseGrantArg(arg)
 		if gh, ok := host.(OutputGrantHost); ok {
-			gh.DeclareOutputs(id, grant.AllowedOutputs, id != "main")
+			gh.DeclareOutputs(instID, grant.AllowedOutputs, instID != "main")
 		}
 		if gh, ok := host.(ToolGrantHost); ok {
-			gh.DeclareToolGrant(id, d.Type, grant, d.DenyTools)
+			gh.DeclareToolGrant(instID, d.Type, grant, d.DenyTools)
+		}
+		// 授权写入发生在 Construct 内 MountSurface 之后；重挂面确保授权与算定
+		// 视图在 Initialize/Start 之前已经一致（通知驱动不保证同步到达）。
+		if rb, ok := instance.(DeviceFaceRebuilder); ok {
+			if err := rb.MountDeviceFaceFromKernel(); err != nil {
+				return "", nil, fmt.Errorf("registry: 类型 %q 重挂设备面失败: %w", d.Type, err)
+			}
 		}
 	}
 	if d.Initialize == nil {
@@ -257,7 +265,11 @@ func Instantiate(d Descriptor, host Host, arg map[string]interface{}) (string, f
 	if err := d.Initialize(instance); err != nil {
 		// ★ 回滚责任在造的人：调用方拿不到实例（构造失败语义一致）。
 		if r, ok := host.(RollbackHost); ok {
-			r.RollbackConstruct(d.Type, strOf(arg, "id"))
+			rollbackID := strOf(arg, "id")
+			if instID != "" {
+				rollbackID = instID
+			}
+			r.RollbackConstruct(d.Type, rollbackID)
 		}
 		return "", nil, fmt.Errorf("registry: 类型 %q 的 Initialize 失败（实例已回滚）: %w", d.Type, err)
 	}
@@ -295,6 +307,12 @@ func StartInstance(instance any) {
 // ★ 注册表不 import agent 包，所以经这个窄接口调用。
 type Starter interface {
 	Start()
+}
+
+// DeviceFaceRebuilder 是"能从内核重挂本实例设备面"的窄契约。
+// ★ 授权声明后用它把面重算到授权生效后的事实，避免通知异步造成旧快照。
+type DeviceFaceRebuilder interface {
+	MountDeviceFaceFromKernel() error
 }
 
 // NewlyCreated 由宿主实现：返回**刚刚由 construct 造出来的**实例（any）。
@@ -562,11 +580,19 @@ func destroyAll(host Host, typeName string) string {
 
 func actionNames(d Descriptor) []string {
 	out := make([]string, 0, len(genericActions)+len(d.Actions))
+	seen := make(map[string]bool, len(genericActions)+len(d.Actions))
+	add := func(name string) {
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
 	for _, a := range genericActions {
-		out = append(out, a.Name)
+		add(a.Name)
 	}
 	for _, a := range d.Actions {
-		out = append(out, a.Name)
+		add(a.Name)
 	}
 	return out
 }

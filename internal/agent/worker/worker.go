@@ -8,6 +8,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/agent"
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
+	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 )
 
 // ── 工作式子的工具禁令（**单一事实来源**） ──
@@ -43,7 +44,13 @@ func (m *M) spawnFromAdmin(arg map[string]interface{}) (string, error) {
 
 	// ★★ 造**自己的**实例并登记进骨架。
 	// 现在与 resident 同构：`agent.New` 造实例 + `Children().Add` 登记。
-	ent, err := m.newInstance(taskID, task, parentChannel, maxTurns)
+	workDir := strOf(arg, registry.ArgWorkDir)
+	if workDir == "" && m.A != nil {
+		if im := m.A.EnsureInstanceManager(); im != nil {
+			workDir = im.WorkDirOf(TypeName, taskID)
+		}
+	}
+	ent, err := m.newInstance(taskID, task, parentChannel, maxTurns, workDir)
 	if err != nil {
 		m.state().Finish(taskID, "创建失败: "+err.Error())
 		return "", err
@@ -54,22 +61,23 @@ func (m *M) spawnFromAdmin(arg map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("worker: 登记子实例 %s 失败: %w", taskID, err)
 	}
 
-	go m.runChildTask(ent, task, parentChannel, maxTurns)
-
-	return fmt.Sprintf("子任务已启动（ID: %s，最多 %d 轮）。完成后它会自己上报；"+
-		"用 admin_child(type=\"worker\", action=\"inspect\", arg={id:\"%s\"}) 查看产出（结果幂等，查一次即可）",
+	return fmt.Sprintf("子任务已启动（ID: %s，最多 %d 轮）。完成后会自动通知；"+
+		"用 admin_child(type=\"worker\", action=\"result\", arg={id:\"%s\"}) 查看产出（结果幂等，查一次即可）",
 		taskID, maxTurns, taskID), nil
 }
 
 // adminWorker 处理工作式子的类型独有动作。
 func (m *M) adminWorker(action string, arg map[string]interface{}) (string, error) {
 	switch action {
-	case "inspect":
+	case "result":
 		id := strOf(arg, "id")
 		if id == "" {
-			return "", fmt.Errorf("worker: inspect 需要 id")
+			return "", fmt.Errorf("worker: result 需要 id")
 		}
 		return m.childResultOf(id), nil
+	case "destroy":
+		// 通用销毁的骨架清理由 InstanceManager 执行；类型侧无额外收尾。
+		return "", nil
 	}
 	return "", fmt.Errorf("worker: 未知动作 %q", action)
 }
@@ -114,6 +122,7 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 	if ca == nil || (ca.LLM() == nil && ca.LLMSources() == nil) {
 		log.Printf("[child] %s failed: no LLM provider configured", taskID)
 		m.state().Finish(taskID, "子 Agent 执行失败: 没有可用的 LLM 提供者")
+		m.retireWorker(taskID)
 		return
 	}
 	log.Printf("[child] %s started: %s", taskID, truncateStr(task, 80))
@@ -122,8 +131,6 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 		{Role: "system", Content: ca.SystemPromptWithSections()},
 		{Role: "user", Content: task},
 	}
-
-	ca.Start()
 
 	// ★ 公有面由基座给（与其他类型同一个函数）。工作式子再用自己的
 	//   允许表筛一遍 —— 那是本类型的策略，不是公有面的差异。
@@ -185,12 +192,17 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 		//   禁令走工具授权声明（与 render 侧同一份），串行由工具不声明
 		//   ParallelSafe 自然成立（见 kernelmod/device/toolexec_batch.go）。
 		results := ca.RunToolBatch(ca.Ctx(), resp.ToolCalls)
+		assistant := agentAPI.Message{Role: "assistant", Content: resp.Content}
+		for _, tc := range resp.ToolCalls {
+			assistant.ToolCalls = append(assistant.ToolCalls, agentAPI.ToolCall{
+				ID: tc.ID, Type: tc.Type, Name: tc.Name, Arguments: tc.Arguments, RawArguments: tc.RawArguments,
+			})
+		}
+		msgs = append(msgs, assistant)
 		// 子 Agent 的工具调用必须自记一行。
 		for _, r := range results {
 			log.Printf("[child] %s turn %d/%d: %s -> %d bytes",
 				taskID, turn+1, maxTurns, r.Name, len(r.Text))
-			msgs = append(msgs, agentAPI.Message{Role: "assistant", Content: resp.Content,
-				ToolCalls: []agentAPI.ToolCall{{ID: r.CallID, Name: r.Name}}})
 			msgs = append(msgs, agentAPI.Message{Role: "tool", ToolCallID: r.CallID, Content: r.Text})
 		}
 	}
@@ -222,8 +234,26 @@ func (m *M) runChildTask(ent *workerEntry, task string, parentChannel string, ma
 
 	log.Printf("[child] %s done: %s", taskID, truncateStr(finalResult, 100))
 
-	notification := fmt.Sprintf("子任务 %s 已完成。请用 child_result 工具查看输出（只需查询一次；重复查询不会返回失败）。", taskID)
+	// 一次性实例在结果落入任务表后即退役；结果查询读 m.state()，不依赖实例仍在登记表中。
+	m.retireWorker(taskID)
+
+	notification := fmt.Sprintf("子任务 %s 已完成。请用 admin_child(type=\"worker\", action=\"result\", arg={id:\"%s\"}) 查看输出（结果幂等，查一次即可）。", taskID, taskID)
 	m.A.InjectSelfChannel(agent.SelfInputMsg{Text: notification, Channel: parentChannel})
+}
+
+// retireWorker 停止并摘除一个已完成/失败的 worker 实例。
+// 任务结果保留在 worker 任务表中，实例自身的授权/登记随骨架清理回收。
+func (m *M) retireWorker(taskID string) {
+	if m == nil || m.A == nil || taskID == "" {
+		return
+	}
+	im := m.A.EnsureInstanceManager()
+	if im == nil {
+		return
+	}
+	if _, err := im.DestroyChild(taskID, "drop", agent.ChannelPolicyRelease); err != nil {
+		log.Printf("[worker] %s retire failed: %v", taskID, err)
+	}
 }
 
 // executeChildResultTool 取回子任务结果。
