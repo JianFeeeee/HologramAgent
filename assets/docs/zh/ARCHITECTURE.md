@@ -184,7 +184,7 @@ internal/kernelmod/all/      唯一的空白 import 清单（加模块 = 加一�
   通过 `Sudo().Requests(args)` 读取本批请求并用 `Sudo().Resolve` 提交验证结果。
 - **执行链**：`auth` 模式下 `sudo_require` 压入该 agent 实例持有的 sudo 栈并挂起原调用，
   当前只向模型暴露授权途径工具；多途径并发/重复请求幂等、首过生效，支持 10s 超时后保留栈
-  重新选择、多帧顺序配对与一次验证 n 个请求的批量合并；通过后弹栈并**自动重跑原调用**。
+  重新选择、多帧按 FrameID 配对与一次验证 n 个请求的批量合并（不保证压栈顺序等于模型书写顺序）；通过后弹栈并**自动重跑原调用**。
   `observe` 记录命中不拦截；`full` 直接放行。执行中 LLM 源错误会清空 sudo 栈。
 - **安全**：sudo 不绕过静态 security profile / grant / deny；provider 只能 resolve 自己发起的
   请求且不能签发票据；插件卸载/禁用/重载取消其在途请求并移除触发项；栈不跨 agent、不继承给子代理。

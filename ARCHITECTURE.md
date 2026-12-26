@@ -710,14 +710,15 @@ kernelmod/sudo（第 19 个模块，第 2 层）  FacSudo → internal/sudo.Runt
   栈活跃：工具表只保留 SudoProvider 工具（PublicToolDefs + mainagent 早返回；provider 空栈时隐藏）
           普通工具被拒；provider 工具 EnsureRequests（幂等复用同 provider/frame 请求）
           多 provider 并发请求：首个 Resolve(approved) 置帧 approved、取消同帧其他 pending；迟到结果忽略
-          多帧顺序配对；provider handler 用 Requests(args) 取整批请求，可一次验证 n 条
+          多帧按 FrameID 配对（不保证模型调用顺序）；provider handler 用 Requests(args) 取整批请求，可一次验证 n 条
           WaitFrames 超时（默认 10s）→ 取消在途请求、返回超时错误、帧保留重新选择
           approved 帧 PopFrame → 带 grant 旁路自动重跑原工具调用 → 结果回填 provider 工具结果
           嵌套重跑再触发 require → 继续压栈；LLM 源错误（base complete/stream + mainagent/resident）ClearStack
   工具面追踪：mountSudoFromKernel 在 MountSurface；tools_ready 也重挂设备面（无通道插件加载后工具才进面）
   生命周期：Stop ReleaseAgent；插件 detachPlugin 调 CancelProvider + UnregisterPluginRequires
-  同批顺序：mainagent/resident auth/observe 禁并行；provider 全批例外并发发请求；BeginSudoBatch 允许原批次
-           多个工具调用依次压栈（后续 LLM 轮不沿用该豁免）
+  同批并行：工具按声明并行执行；并发返回的 require 直接由 Runtime 互斥压栈（不保证模型顺序，按 FrameID 配对）
+           首次执行阶段结束后才进入 provider 配对阶段；BeginSudoBatch 允许原批次后续普通工具执行
+           provider 全批并发发请求；后续 LLM 轮工具表切为授权途径工具
 ```
 
 **取数**：
