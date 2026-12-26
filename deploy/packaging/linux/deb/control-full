@@ -6,7 +6,7 @@ Installed-Size: INSTALLED_SIZE_PLACEHOLDER
 Depends: libc6 (>= 2.28), libstdc++6, libgcc-s1
 Section: utils
 Priority: optional
-Homepage: https://github.com/trueagent/HologramAgent
+Homepage: https://github.com/JianFeeeee/HologramAgent
 Description: HologramAgent Full Installation (Daemon + CLI + GUI)
  HologramAgent is a personal AI home assistant that integrates
  large language models with system automation.

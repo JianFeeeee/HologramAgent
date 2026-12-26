@@ -894,7 +894,7 @@ build_rpm() {
 	  --iteration 1 \
 	  -a "$RPM_ARCH" \
 	  --description "HologramAgent ${variant^} package" \
-	  --url "https://github.com/trueagent/HologramAgent" \
+	  --url "https://github.com/JianFeeeee/HologramAgent" \
 	  --license "AGPL-3.0-only" \
 	  "${fpm_args[@]}" \
 	  -C "$staging" \

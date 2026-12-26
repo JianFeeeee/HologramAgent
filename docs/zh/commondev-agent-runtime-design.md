@@ -30,7 +30,7 @@
 > - **［待定］** = 需要决策，本文给出建议但未拍板
 > - **［风险］** = 已知会让整套机制失效的点
 >
-> 撰写时间：2026-10-13。事实基线：TrueAgent `/home/program/TrueAgent`，
+> 撰写时间：2026-10-13。事实基线：HologramAgent `/home/program/HologramAgent`，
 > 生产实例 `/home/newqqagent`，SDK 仓 `third_party/hologramagentsdk`。
 
 ---

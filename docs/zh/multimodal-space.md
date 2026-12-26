@@ -190,7 +190,7 @@ core.memory.multimodal_space.options.model_dir = ${HA_DATA}/models/chinese-clip-
 
 实测（从真实 deb 解包、按 postinst 顺序跑 `setup.sh`、再冷启动包内 homed）：
 `multimodal space active: provider=chineseclip dim=512 fp=cd2a495cf990 modalities=[text image]`，
-并完成一次真实对话；`homeagent-server` 包 722MB（旧版 17MB），差额即模型与运行库。
+并完成一次真实对话；`hologramagent-server` 包 722MB（旧版 17MB），差额即模型与运行库。
 
 #### ORT 环境是进程级单例（单主不析构）
 

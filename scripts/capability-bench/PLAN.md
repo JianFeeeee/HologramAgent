@@ -108,7 +108,7 @@ verify 分支 ⇒ **永不触发**（表现为「覆盖新值找不到」，不�
 执行（串行，先 A 后 pi；v3 填充实测 `overshoot` 需给 1.45 才能达到 1.23×）：
 
 ```bash
-python3 scripts/capability-bench/memory_recall.py --harness homeagent \
+python3 scripts/capability-bench/memory_recall.py --harness hologramagent \
   --socket ${INSTANCE_C}/cli.sock --api-key "$(cat ${INSTANCE_C}/apikey)" \
   --window 200000 --expect-window 200000 --overshoot 1.45 \
   --out ${OUT_DIR}/v3-ha

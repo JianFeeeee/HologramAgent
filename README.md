@@ -153,7 +153,7 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 | **client** | waiter + 桌面 GUI | 连接远程 HologramAgent |
 
 - Linux：`.deb`（amd64/arm64）、`.rpm`（x86_64）、`.tar.gz`
-- 免安装：`homeagent-bin-<os>_<arch>.tar.gz`（含 homed/waiter/initconfig）
+- 免安装：`hologramagent_<version>_linux_<arch>.tar.gz`（含 homed/waiter/initconfig）
 
 > **Windows 原生支持已放弃**（2026-12-04）。此前承诺的 NSIS 安装向导从未在
 > `release.yml` 里出现（`grep -c windows` = 0），而平台专属原语

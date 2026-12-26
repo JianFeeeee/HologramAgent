@@ -49,7 +49,7 @@ def _int(v: object) -> int:
         return 0
 
 def _norm_ha_usage(u: object) -> dict:
-    """HomeAgent（OpenAI 口径，prompt 含缓存）→ 统一键。"""
+    """HologramAgent（OpenAI 口径，prompt 含缓存）→ 统一键。"""
     u = u if isinstance(u, dict) else {}
     return {
         "prompt": _int(u.get("prompt_tokens")),
@@ -418,7 +418,7 @@ def run(args: argparse.Namespace) -> int:
     if args.dry_run:
         return 0
 
-    driver = HomeAgentDriver(args) if args.harness == "homeagent" else PiDriver(args)
+    driver = HologramAgentDriver(args) if args.harness in ("hologramagent", "homeagent") else PiDriver(args)
     started_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
     turns: list[dict] = []
     # ★ 断点/防丢：每轮结束就把已完成轮次落盘。
@@ -549,10 +549,10 @@ def run(args: argparse.Namespace) -> int:
     print(f"结果: {out / 'memory_recall.json'}")
     return 0
 
-class HomeAgentDriver:
+class HologramAgentDriver:
     """经 cli.sock 驱动 HomeAgent（复用 bench.CliSession）。"""
 
-    name = "homeagent"
+    name = "hologramagent"
 
     def __init__(self, args: argparse.Namespace):
         self.s = bench.CliSession(args.socket, args.api_key, args.timeout)
@@ -655,7 +655,7 @@ class PiDriver:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="记忆召回 v2：偶发针/覆盖/多跳/改述")
-    ap.add_argument("--harness", choices=["homeagent", "pi"], required=True)
+    ap.add_argument("--harness", choices=["hologramagent", "homeagent", "pi"], required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--window", type=int, default=200000)
     ap.add_argument("--expect-window", type=int, default=None,
@@ -668,8 +668,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="从 <out>/partial.jsonl 续跑（要求实例未重启；探针在末尾，"
                          "崩溃后不续跑就拿不到召回信号）")
     # HomeAgent
-    ap.add_argument("--socket", help="HomeAgent cli.sock")
-    ap.add_argument("--api-key", default=os.environ.get("HOMEAGENT_CLI_KEY", ""))
+    ap.add_argument("--socket", help="HologramAgent cli.sock")
+    ap.add_argument("--api-key", default=os.environ.get("HOLOGRAM_CLI_KEY") or os.environ.get("HOMEAGENT_CLI_KEY", ""))
     # pi
     ap.add_argument("--provider", default="llmsproxy")
     ap.add_argument("--model", default="AUTO")
@@ -685,8 +685,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pi-port-base", type=int, default=20110)
     args = ap.parse_args(argv)
 
-    if args.harness == "homeagent" and not args.socket:
-        print("--harness homeagent 需要 --socket", file=sys.stderr)
+    if args.harness in ("hologramagent", "homeagent") and not args.socket:
+        print("--harness hologramagent 需要 --socket", file=sys.stderr)
         return 2
     # ★ 超窗校验：灌入量必须既超过灌入目标（--window），又被实例真实窗口
     #   （--expect-window）容纳。两个条件任一不满足都是「测错东西」：

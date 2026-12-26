@@ -261,7 +261,7 @@ git switch main && git cherry-pick <sha>   # 遵守 §三：只 pick，不 merge
   2. 备份配置库（**用 `sqlite3 .backup`，不用 `cp`**——WAL 模式下 cp 可能拿到不一致快照）
   3. 记录当前插件建链清单，供重启后逐项比对
   4. `install -m 0755` 替换（原子 rename，不会写坏正在运行的进程镜像）
-  5. `systemctl restart homeagent`
+  5. `systemctl restart hologramagent`
   6. 健康检查：版本号、插件清单无缺失、`/api/v1/status`、一次真实对话、`fatal error` 计数为 0
 - **改造期间现网不得部署 main 或 feature 的中间态**——只有发版才用发布分支的 tag。
 - alpha/beta tag 的产物**不上现网**（现网是 24/7 服务，预发布通道的存在就是为了不拿它冒险）。
@@ -392,8 +392,8 @@ git branch -d release/v1.0.x                          # tag 已保存历史，�
 
 | 产物 | 生成方式 |
 |---|---|
-| `homeagent_<版本>_linux_amd64.tar.gz` | `VERSION=<版本> bash deploy/packaging/package-linux.sh amd64` |
-| `homeagent-client_<版本>_amd64.deb`、`-server`、`-full` | 同上；server/full 需要 Chinese-CLIP 与 ONNX Runtime 资产目录（`build/model-assets/`、`build/runtime-assets/`） |
+| `hologramagent_<版本>_linux_amd64.tar.gz` | `VERSION=<版本> bash deploy/packaging/package-linux.sh amd64` |
+| `hologramagent-client_<版本>_amd64.deb`、`-server`、`-full` | 同上；server/full 需要 Chinese-CLIP 与 ONNX Runtime 资产目录（`build/model-assets/`、`build/runtime-assets/`） |
 | `SHA256SUMS` | **全部产物生成完毕之后**统一计算（边打边算会漏掉后生成的包） |
 | 4 个源码归档（`.zip` / `.tar.gz` / `.tar.bz2` / `.tar`） | gitcode 打 tag 时自动生成，无需上传 |
 
@@ -415,7 +415,7 @@ VERSION=<版本> bash deploy/packaging/package-windows.sh client amd64   # 需�
   payload 里第一个 `.deb`（`install-via-wsl.ps1`），而 server/full 的 deb 各带 ~719MB 模型 ——
   照 `build.sh` 的 `stage_linux_payload`（把所有 deb+tar 全塞）打出来会是 ~2.4GB 的安装器。
 - `client`/`full` 变体还带 Windows GUI，需要 electron-builder 产出
-  `build/homeagent-gui-win32-x64/`；缺它就**明确失败**，不产出"装完没有界面"的半残包。
+  `build/hologram-gui-win32-x64/`；缺它就**明确失败**，不产出"装完没有界面"的半残包。
 
 **上传**（两仓同一个脚本）：
 

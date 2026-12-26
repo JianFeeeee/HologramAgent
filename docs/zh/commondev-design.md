@@ -23,7 +23,7 @@
 > - **［待定］** = 需要决策，本文给出建议但未拍板
 > - **［风险］** = 已知会让整套机制失效的点
 >
-> 撰写时间：2026-10-13。事实基线：TrueAgent 工作区 `/home/program/TrueAgent`，
+> 撰写时间：2026-10-13。事实基线：HologramAgent 工作区 `/home/program/HologramAgent`，
 > 生产实例 `/home/newqqagent`（homed PID 2966649 guard / 2966664 agent）。
 
 ---
@@ -47,7 +47,7 @@
 
 关于 agent 如何进目录，用户后续澄清：
 
-> 「是 homeagent 负责把仓库拉下来，开出分支，然后在目录中拉起 agent 注入提示词，
+> 「是 hologramagent 负责把仓库拉下来，开出分支，然后在目录中拉起 agent 注入提示词，
 > 这好像需要进一步完善优化 a2a/acp 或者直接调 cli」
 
 ### 1.2 角色模型 ［已定］
@@ -103,7 +103,7 @@
 
 | 事实 | 证据 |
 |---|---|
-| TrueAgent 自身 remote 为 `gitcode` + `origin`(github) | `git remote -v` |
+| HologramAgent 自身 remote 为 `gitcode` + `origin`(github) | `git remote -v` |
 | 本机有 **Gitea 1.24.2** 在 `192.168.2.106:3000` | `curl /api/v1/version` → `{"version":"1.24.2"}` |
 | 本机无 git 库依赖（go.mod 无 go-git/git2go） | 插件现只能用 `os/exec` 调 git |
 | `~/.git-credentials` 存在 | `ls ~/.git-credentials` |
@@ -200,7 +200,7 @@
 
 `spawn_child` 是内核自有的**工作式轻量子**（goroutine），参数只有 `task` 与 `max_turns`
 （`internal/agent/core/spawn.go:49`），**不是**拉起外部编码 agent。
-用户已明确：本需求是「homeagent 拉起本机的编码 agent（pi 和 dsh）」，与此无关。
+用户已明确：本需求是「hologramagent 拉起本机的编码 agent（pi 和 dsh）」，与此无关。
 
 ### 3.8 值得保留的历史结论（前序 git worktree 讨论）
 
@@ -338,7 +338,7 @@ branchKey(project, branch) = project + "\x00" + branch
 若只按仓库名建目录，两条分支会**共用同一个工作树** —— 那是灾难性的：
 agent A 的未提交改动会出现在 agent B 的 `git status` 里，且「独立 clone」的前提（§4.3）不成立。
 
-**验证**（已实施）：`branchDir("TrueAgent","feat/a") != branchDir("TrueAgent","feat/b")`，
+**验证**（已实施）：`branchDir("HologramAgent","feat/a") != branchDir("HologramAgent","feat/b")`，
 且同输入可重算。变异（hash 只用项目名）→ 报红。
 
 **⚠️ name 不能承担唯一性**：分支名经派生后可能撞（如 `feat/a` 与 `feat.a` 都派生为 `feat_a`），
@@ -880,7 +880,7 @@ commondev_branch_open(..., account="gitea-local")   ← 参数里永远不出现
 
 ```bash
 # §3.1 平台
-git -C /home/program/TrueAgent remote -v
+git -C /home/program/HologramAgent remote -v
 curl -s http://192.168.2.106:3000/api/v1/version          # 期望 {"version":"1.24.2"}
 
 # §3.2 凭据现状（注意：不要打印完整 token）
@@ -895,21 +895,21 @@ cd /tmp/probe-a && pi -p --provider <可用provider> --model <可用model> \
 
 # §3.4 a2a/acp 无 cwd
 grep -n "agent_url\|query\|session_id" \
-  /home/program/TrueAgent/third_party/hologramagentsdk/example/a2a/plugin.go
+  /home/program/HologramAgent/third_party/hologramagentsdk/example/a2a/plugin.go
 grep -n "cwd" /root/.pi/agent/extensions/pi-acp/index.ts   # 期望无结果
 
 # §3.5 端口归属
 ss -tlnp | grep -E "14010|14011"                           # 期望 pid=819 pi-web-sessiond
 
 # §3.8 core.agent.workdir 是全局单值
-grep -n "core.agent.workdir" /home/program/TrueAgent/internal/config/registry.go
+grep -n "core.agent.workdir" /home/program/HologramAgent/internal/config/registry.go
 # 期望 Type: "string"
 
 # §3.7 spawn_child 参数
-grep -n "max_turns\|task" /home/program/TrueAgent/internal/agent/core/spawn.go | head
+grep -n "max_turns\|task" /home/program/HologramAgent/internal/agent/core/spawn.go | head
 
 # §4.5 变异能咬住判据的现成范例
-cd /home/program/TrueAgent
+cd /home/program/HologramAgent
 go test -count=1 -run TestStageFrameFieldsMatchServer ./internal/plugins/webui/
 grep -n "phase,omitempty" cmd/waiter/state.go              # 判据匹配的是完整 tag
 ```
@@ -1070,7 +1070,7 @@ HA_E2E_LLM=1 HA_E2E_API_KEY="$K" HA_E2E_REAL_DB=/home/newqqagent/config.db \
 | 刀 4：判据、正向、变异、三档 verdict、后台复核 | `criteria.go`；真实 `go test` 端到端 + 机制元变异 |
 | 原 §4.1 工具面 | 项目/分支/工作目录/agent/PR/判据/pi 配置/MCP/仓库搜索工具均已注册 |
 | Secret Firewall 与配置加密 | `internal/security`、`internal/config`；race 与三层回归 |
-| E-4 生产密钥注入 | `deploy/homeagent.service` 的 `LoadCredential`；真实 systemd 262 实测 tmpfs/0400/不进 environ |
+| E-4 生产密钥注入 | `deploy/hologramagent.service` 的 `LoadCredential`；真实 systemd 262 实测 tmpfs/0400/不进 environ |
 
 ### 14.2 设计文字与实现的取舍
 

@@ -552,7 +552,7 @@ hmapdev sdk current    # 当前活跃 SDK 版本（★ 动手前必看）
 hmapdev sdk list       # 本机已装的所有 SDK 版本
 ```
 
-- 核心仓 `/home/program/TrueAgent`（Go module `github.com/JianFeeeee/HologramAgent`）
+- 核心仓 `/home/program/HologramAgent`（Go module `github.com/JianFeeeee/HologramAgent`）
 - **SDK 仓** `third_party/hologramagentsdk`（独立 git 仓、独立版本号）
 
 ### 33. 开工流程
@@ -636,8 +636,8 @@ cp plugin.json /home/newqqagent/plugins/<name>/
 cp plugin.bin.linux.amd64 /home/newqqagent/plugins/<name>/plugin.bin
 chmod +x /home/newqqagent/plugins/<name>/plugin.bin
 # ③ 重启并确认工具**真的注册了**
-systemctl restart homeagent.service
-journalctl -u homeagent.service --since "-2 min" | grep "registering tool: <你的工具名>"
+systemctl restart hologramagent.service
+journalctl -u hologramagent.service --since "-2 min" | grep "registering tool: <你的工具名>"
 ```
 
 **内置 vs 独立**（目录存在 ≠ 有 `plugin.bin`）：
@@ -666,9 +666,9 @@ curl -s -H "X-API-Key: $K" http://127.0.0.1:8080/api/v1/status | grep -oE '"comm
 
 ```bash
 ls /home/newqqagent/plugins/<name>/plugin.bin          # 1) 内置还是独立
-journalctl -u homeagent.service --since "-5 min" | grep "registering tool:" | grep -i <name>   # 2) 注册了吗
-journalctl -u homeagent.service --since "-5 min" | grep -E "loaded: <name>"                    # 3) 加载了吗
-journalctl -u homeagent.service --since "-5 min" | grep -iE "<name>.*(error|panic|failed)"     # 4) 启动报错
+journalctl -u hologramagent.service --since "-5 min" | grep "registering tool:" | grep -i <name>   # 2) 注册了吗
+journalctl -u hologramagent.service --since "-5 min" | grep -E "loaded: <name>"                    # 3) 加载了吗
+journalctl -u hologramagent.service --since "-5 min" | grep -iE "<name>.*(error|panic|failed)"     # 4) 启动报错
 ```
 
 ### 39. ★ 安全纪律（commondev 拿的是**能 push 用户所有仓库**的权限）
