@@ -99,13 +99,53 @@ func (a *Agent) sudoBatchAllowsNormal() bool {
 	return a.sudoBatchOpen && !a.sudoBatchHadStack
 }
 
-// SudoSerialTools 报告当前模式是否要求同批工具串行（保证 require 压栈顺序与调用顺序一致）。
-func (a *Agent) SudoSerialTools() bool {
+// BeginSudoDeferred 标记并行批次进入首次执行阶段：此阶段只执行原工具，
+// 不压 sudo 栈；执行完成后由 ApplyDeferredSudo 按调用顺序处理 require。
+func (a *Agent) BeginSudoDeferred() {
+	if a == nil {
+		return
+	}
+	a.sudoBatchMu.Lock()
+	a.sudoDeferral = true
+	a.sudoBatchMu.Unlock()
+}
+
+func (a *Agent) EndSudoDeferred() {
+	if a == nil {
+		return
+	}
+	a.sudoBatchMu.Lock()
+	a.sudoDeferral = false
+	a.sudoBatchMu.Unlock()
+}
+
+func (a *Agent) sudoDeferredActive() bool {
 	if a == nil {
 		return false
 	}
+	a.sudoBatchMu.Lock()
+	defer a.sudoBatchMu.Unlock()
+	return a.sudoDeferral
+}
+
+// ApplyDeferredSudo 在首次执行阶段结束后，按调用顺序处理一条工具结果里的
+// sudo_require 标记（压栈/观察记录/未启用放行）。返回更新后的结果与是否命中 require。
+func (a *Agent) ApplyDeferredSudo(ctx context.Context, call agentAPI.ToolCall, text string, raw interface{}, denied bool) (string, interface{}, bool, bool) {
+	if a == nil {
+		return text, raw, denied, false
+	}
 	svc := a.sudoService()
-	return svc != nil && svc.Mode(string(a.id)) != kernelapi.SudoModeFull
+	if svc == nil {
+		return text, raw, denied, false
+	}
+	plugin, item, reason, ok := sudoRequireMarker(raw)
+	if !ok {
+		return text, raw, denied, false
+	}
+	mode := svc.Mode(string(a.id))
+	res := agentAPI.BatchResult{CallID: call.ID, Name: call.Name, Text: text, Raw: raw, Denied: denied}
+	res = a.handleSudoRequireResult(ctx, call, res, plugin, item, reason, mode, svc)
+	return res.Text, res.Raw, res.Denied, true
 }
 
 // SudoStackActive 报告本实例当前是否有挂起的 sudo 栈帧。
