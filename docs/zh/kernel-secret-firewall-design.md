@@ -494,7 +494,7 @@ Get/Dump/ToConfig/GetString → Open → 调用方永远只看到明文
 #### 密钥：域隔离派生
 
 ```
-subKey = HMAC-SHA256(masterKey, "homeagent/config-at-rest/v1")
+subKey = HMAC-SHA256(masterKey, "hologramagent/config-at-rest/v1")
 ```
 
 同一把主密钥服务多类用途（变量别名 HMAC、配置 AES、未来审计签名…）。

@@ -6,7 +6,8 @@ package security
 // （未来可能的）审计日志签名……若它们**共用同一把密钥**，就会产生
 // 跨域攻击面：一处的输出可能在另一处被当作合法输入。
 // 所以每类用途用 **HKDF 风格的派生子密钥**：
-//	subKey = HMAC-SHA256(masterKey, "homeagent/<domain>/v1")
+//	subKey = HMAC-SHA256(masterKey, "hologramagent/<domain>/v1")
+// 兼容旧数据：解密时仍会尝试旧前缀派生出的子密钥（"homeagent/<domain>/v1"）。
 // 这样一把主密钥可以安全地派生出无限多个互不相关的子密钥，
 // 而部署方只需要管一把密钥。
 // ## 与 Alias() 的关系
@@ -46,17 +47,16 @@ type Codec struct {
 	oldKeys [][]byte
 }
 
+// 域隔离派生密钥的前缀。新写入使用 hologramagent 前缀；解密时额外尝试
+// legacy 前缀，保证产品改名前的既有密文仍能解开（惰性重加密走 Rekey）。
+const (
+	domainKeyPrefix       = "hologramagent/"
+	legacyDomainKeyPrefix = "homeagent/"
+)
+
 // NewCodec 由主密钥派生出某个用途的子密钥。
 func NewCodec(masterKey []byte, domain string) (*Codec, error) {
-	if len(masterKey) != 32 {
-		return nil, fmt.Errorf("security: 主密钥必须是 32 字节，实际 %d", len(masterKey))
-	}
-	if domain == "" {
-		return nil, errors.New("security: codec 域不能为空（域隔离是安全要求）")
-	}
-	m := hmac.New(sha256.New, masterKey)
-	m.Write([]byte("homeagent/" + domain + "/v1"))
-	return &Codec{key: m.Sum(nil), domain: domain}, nil
+	return NewCodecWithOldKeys(masterKey, domain, nil)
 }
 
 // Enabled 报告编解码器是否可用。
@@ -73,15 +73,17 @@ func NewCodecWithOldKeys(current []byte, domain string, oldMasters [][]byte) (*C
 	if domain == "" {
 		return nil, errors.New("security: codec 域不能为空（域隔离是安全要求）")
 	}
-	derive := func(master []byte) []byte {
+	derive := func(master []byte, prefix string) []byte {
 		m := hmac.New(sha256.New, master)
-		m.Write([]byte("homeagent/" + domain + "/v1"))
+		m.Write([]byte(prefix + domain + "/v1"))
 		return m.Sum(nil)
 	}
-	c := &Codec{key: derive(current), domain: domain}
+	c := &Codec{key: derive(current, domainKeyPrefix), domain: domain}
+	// 同主密钥的旧域前缀子密钥：解开改名前的密文。
+	c.oldKeys = append(c.oldKeys, derive(current, legacyDomainKeyPrefix))
 	for _, old := range oldMasters {
 		if len(old) == 32 {
-			c.oldKeys = append(c.oldKeys, derive(old))
+			c.oldKeys = append(c.oldKeys, derive(old, domainKeyPrefix), derive(old, legacyDomainKeyPrefix))
 		}
 	}
 	return c, nil

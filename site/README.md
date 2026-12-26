@@ -28,7 +28,7 @@ cd site && python3 -m http.server 8799
 server {
     listen 80;
     server_name your.domain;
-    root /path/to/TrueAgent/site;
+    root /path/to/HologramAgent/site;
     index index.html;
     location / { try_files $uri $uri/ =404; }
 }

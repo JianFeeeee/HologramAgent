@@ -20,7 +20,7 @@ python3 bench.py --data ${HA_DATA} \
     --tasks tasks.example.json --out /var/tmp/bench --dry-run
 
 # 真跑
-HOMEAGENT_CLI_KEY=<cli 或 webui 的 api_key> \
+HOLOGRAM_CLI_KEY=<cli 或 webui 的 api_key> \
 python3 bench.py --data ${HA_DATA} \
     --tasks tasks.example.json --out /var/tmp/bench
 
@@ -137,7 +137,7 @@ mock 上报        prompt=300 completion=30 cache_read=200 cache_miss=100
 
 ```bash
 # 小窗口先验仪器（快）
-python3 memory_recall.py --harness homeagent --socket <cli.sock> --api-key KEY \
+python3 memory_recall.py --harness hologramagent --socket <cli.sock> --api-key KEY \
     --window 20000 --overshoot 1.3 --needles 3 --out /var/tmp/mem/probe
 
 # 正式：200k

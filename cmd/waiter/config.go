@@ -75,9 +75,10 @@ func configCandidates() []string {
 
 	home, _ := os.UserHomeDir()
 	if home != "" {
-		cands = append(cands, filepath.Join(home, ".config", "homeagent", "waiter.yaml"))
+		cands = append(cands, filepath.Join(home, ".config", "hologramagent", "waiter.yaml"))
+		cands = append(cands, filepath.Join(home, ".config", "homeagent", "waiter.yaml")) // legacy
 	}
-	cands = append(cands, "/root/.config/homeagent/waiter.yaml")
+	cands = append(cands, "/root/.config/hologramagent/waiter.yaml", "/root/.config/homeagent/waiter.yaml")
 
 	cands = append(cands, filepath.Join(".", "waiter.yaml"))
 
@@ -93,7 +94,7 @@ func configPath() string {
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".config", "homeagent", "waiter.yaml")
+	return filepath.Join(home, ".config", "hologramagent", "waiter.yaml")
 }
 
 func readFile(path string) *Config {

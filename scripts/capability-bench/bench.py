@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HomeAgent 能力标定台 —— 经 cli.sock 驱动部署实例，记录账目与结果。
+"""HologramAgent 能力标定台 —— 经 cli.sock 驱动部署实例，记录账目与结果。
 
 为什么要它
 ==========
@@ -294,7 +294,7 @@ def render_markdown(meta: dict, summary: dict, records: list[dict]) -> str:
     rate = fmt_rate(summary["cache_hit_rate"])
     pr = "—" if summary["pass_rate"] is None else f"{summary['pass_rate'] * 100:.0f}%"
     lines = [
-        "# HomeAgent 能力标定报告",
+        "# HologramAgent 能力标定报告",
         "",
         f"- 时间：{meta['started_at']}",
         f"- socket：`{meta['socket']}`",
@@ -423,11 +423,11 @@ def self_test() -> int:
     return 0
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="HomeAgent 能力标定台（经 cli.sock）")
+    ap = argparse.ArgumentParser(description="HologramAgent 能力标定台（经 cli.sock）")
     ap.add_argument("--data", help="实例 data 目录（用它的 cli.sock）")
     ap.add_argument("--socket", help="直接指定 cli.sock 路径（覆盖 --data）")
-    ap.add_argument("--api-key", default=os.environ.get("HOMEAGENT_CLI_KEY", ""),
-                    help="cli 认证密钥（默认读环境变量 HOMEAGENT_CLI_KEY）")
+    ap.add_argument("--api-key", default=os.environ.get("HOLOGRAM_CLI_KEY") or os.environ.get("HOMEAGENT_CLI_KEY", ""),
+                    help="cli 认证密钥（默认读环境变量 HOLOGRAM_CLI_KEY）")
     # --tasks/--out 不设为 required：--self-test 与 --dry-run 都不需要它们。
     # 缺参由下面显式校验（报错更清楚，也让自检能在无任务集时跑）。
     ap.add_argument("--tasks", help="任务集 JSON")
@@ -446,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     sock = args.socket or (str(Path(args.data) / "cli.sock") if args.data
-                           else str(Path.home() / ".homeagent" / "cli.sock"))
+                           else str(Path.home() / ".hologramagent" / "cli.sock"))
     try:
         tasks = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:

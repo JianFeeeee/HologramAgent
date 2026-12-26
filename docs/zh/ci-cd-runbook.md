@@ -34,26 +34,14 @@ cross×5、GUI、C gates、Docs）+ `strict`（必须与 main 同步）+ 禁 for
 两个 workflow 是独立 workflow，因此各自一个定义（不能跨文件共享 env）。
 **gitcode 侧以后再改仓名，只改这三个定义点即可**，消费点无需动。
 
-**当前取值 `JianFeeeee/HologramAgent`**（与 GitHub 主仓同名）。gitcode 侧镜像仓
-**已由 `HologramAgent` 改名为 `HologramAgent`**；旧地址仍 301 跳转，跟随后也能到，
-但走重定向，不应再用。实测（2026-10-21 20:1x，直连不带代理，
-`curl -s -o /dev/null -w '%{http_code}' https://gitcode.com/JianFeeeee/<repo>`）：
+**当前取值 `JianFeeeee/HologramAgent`**（与 GitHub 主仓同名）。gitcode 侧镜像仓即
+`HologramAgent`，旧地址仍 301 跳转，但走重定向，不应再用。实测
+`curl -s -o /dev/null -w '%{http_code}' https://gitcode.com/JianFeeeee/<repo>`：
 
 | 仓名 | HTTP | 说明 |
 | --- | --- | --- |
-| `HologramAgent` | **200** | 当前取值（主仓镜像） |
-| `HologramAgent` | 301 | 旧名，跳转到 `HologramAgent` |
-| `homeagent-sdk` | 200 | SDK 仓，另一对象 |
-| `hologramagentsdk` | 200 | SDK 仓，另一对象 |
-| `homeagentsdk` | 404 | 不存在 |
-| `HologramAgent-sdk` | 404 | 不存在 |
-
-判定「301 不是另一个仓、就是同一仓改名」的依据：两个地址 `git ls-remote`
-得到的 refs 列表 md5 相同（同一组分支与 SHA）。
-
-API 侧同样兼容两个名字：`/api/v5/repos/JianFeeeee/{HologramAgent,HologramAgent}`
-不带 token 都返回 **400**（需要鉴权，不是仓不存在），
-`/releases/tags/v1.3.13` 都返回 **200** 且响应体一致。
+| `HologramAgent` | **200** | 主仓镜像 |
+| `hologramagentsdk` | 200 | SDK 仓 |
 
 **失败面（两个 job 不一样，别搞混）**：
 
@@ -139,10 +127,10 @@ cherry-pick 维护提交）则 Build/Publish/Sync 全部 skipped。**不会重�
 产物（v1.3.13 实测）：
 
 ```text
-homeagent-client_1.3.13_amd64.deb      83.5MB   客户端（不含模型）
-homeagent-server_1.3.13_amd64.deb     730.1MB   服务端（含向量模型）
-homeagent-full_1.3.13_amd64.deb       808.3MB   全量（模型+ORT+GUI）
-homeagent_1.3.13_linux_amd64.tar.gz   839.2MB   内核+CLI+GUI 打包
+hologramagent-client_1.3.13_amd64.deb      83.5MB   客户端（不含模型）
+hologramagent-server_1.3.13_amd64.deb     730.1MB   服务端（含向量模型）
+hologramagent-full_1.3.13_amd64.deb       808.3MB   全量（模型+ORT+GUI）
+hologramagent_1.3.13_linux_amd64.tar.gz   839.2MB   内核+CLI+GUI 打包
 SHA256SUMS                                       全量校验和
 ```
 
@@ -210,9 +198,8 @@ CI 的 sync job 需要仓库 secret `GITCODE_TOKEN`；**未配置时该 job 显�
 （不阻断 GitHub 侧发布）。
 
 **2026-09-29 已配置**：两仓均已设同名 secret，取值自 `~/.git-credentials`
-里那条 `https://JianFeeeee:<token>@gitcode.com`。配置时 SDK 仓还叫
-`homeagentsdk`，2026-10-21 改名 `hologramagentsdk` 后 secret 随仓迁移，
-无需重设；下面命令写的是**当前**仓名。
+里那条 `https://JianFeeeee:<token>@gitcode.com`。两仓均已配置同名 secret；
+下面命令写的是**当前**仓名。
 配置方式（经 stdin 传入，避免 token 出现在进程列表）：
 
 ```bash

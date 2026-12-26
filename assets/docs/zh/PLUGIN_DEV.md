@@ -16,11 +16,7 @@ git clone https://github.com/JianFeeeee/hologramagentsdk.git
 cd hologramagentsdk
 ```
 
-> **仓名与 module 路径不是一回事**：仓 2026-10 已改名为 `hologramagentsdk`，
-> 但**已发布 tag（v1.3.0 及更早）的 go.mod 里 module 仍是**
-> `github.com/JianFeeeee/homeagentsdk`，所以 `import` 与 `go.mod` 里继续写旧
-> module 路径（下面示例即如此）。等 SDK 发新 tag 把 module 改成新名后，
-> 主仓与新插件再一起改 import。
+SDK 仓与 Go module 路径均为 `hologramagentsdk`（`github.com/JianFeeeee/hologramagentsdk`）。
 
 每个插件实现一个三方法接口：
 
@@ -49,8 +45,7 @@ type Plugin interface {
 `hmapdev` 是 SDK 仓库提供的统一插件开发工具链，支持 Go 和 Lua 两种插件类型，
 最终产出 `.hmap` 插件包（工具名即来自这个包格式）。
 
-> 改名说明：1.2.0 起工具链由 `plugindev` 更名为 `hmapdev`；SDK 存储目录同时由
-> `~/.homeagent/plugindev/sdk` 迁到 `~/.homeagent/hmapdev/sdk`（旧目录会自动继续沿用）。
+SDK 存储目录为 `~/.hologram/hmapdev/sdk`。
 
 ### 安装
 
@@ -74,7 +69,7 @@ hmapdev sdk use v1.2.0      # 切换使用版本
 hmapdev sdk path       # 显示当前 SDK 路径
 ```
 
-SDK 存储在 `~/.homeagent/hmapdev/sdk/<version>/`，`hmapdev init` 自动读取当前 SDK 版本填充 `go.mod`。
+SDK 存储在 `~/.hologram/hmapdev/sdk/<version>/`，`hmapdev init` 自动读取当前 SDK 版本填充 `go.mod`。
 
 ### 源码调试
 
@@ -256,7 +251,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/plugins \
 ```go
 package main
 
-import "github.com/JianFeeeee/homeagentsdk/sdk"
+import "github.com/JianFeeeee/hologramagentsdk/sdk"
 
 type Plugin struct {
     name string
@@ -451,7 +446,7 @@ s.RegisterOutputChannel("email", 1, "邮件发送", sdk.ChannelDef{
 #### 事件订阅
 
 ```go
-import "github.com/JianFeeeee/homeagentsdk/sdk"
+import "github.com/JianFeeeee/hologramagentsdk/sdk"
 
 unsub := s.Events().Subscribe(sdk.EventToolCall, func(evt *sdk.Event) {
     log.Printf("工具被调用: %v", evt.Payload)

@@ -92,14 +92,14 @@ kbtree: 连不上 $BASE（端口未监听）。
 需要二进制里含它才会启动。若 homed 是在合入该插件之前构建/部署的，
 就一直没有这个服务。上线后验证：
 
-  systemctl show homeagent -p MainPID --value
+  systemctl show hologramagent -p MainPID --value
   strings /usr/local/bin/homed | grep -c kbtree     # 0 = 二进制里没有
 
 本机上线步骤（会重启守护进程）：
   sqlite3 <data_dir>/config.db ".backup '<data_dir>/config.db.bak-\$(date +%Y%m%d-%H%M%S)'"
   install -m 0755 <新二进制> /usr/local/bin/homed    # 勿用 cp：会写坏运行中进程的映像
-  systemctl restart homeagent
-  journalctl -u homeagent -f | grep kbtree
+  systemctl restart hologramagent
+  journalctl -u hologramagent -f | grep kbtree
 EOF
   exit 7
 fi

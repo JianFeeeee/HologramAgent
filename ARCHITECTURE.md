@@ -1,4 +1,4 @@
-# TrueAgent 当前架构（固化版）
+# HologramAgent 当前架构（固化版）
 
 > **本文只写实测事实。** 每条断言都给了取数命令，重跑即可复核。
 > 与 `docs/zh/*.md` 冲突时以本文为准 —— 那批文档混着"设计意图"与"当时实测"，
@@ -12,7 +12,7 @@
 ## 〇、环境
 
 ```text
-仓库   /home/program/TrueAgent
+仓库   /home/program/HologramAgent
 模块   github.com/JianFeeeee/HologramAgent
 分支   main
 

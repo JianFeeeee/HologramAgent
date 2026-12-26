@@ -215,7 +215,7 @@ H 形结构 ─ 左蓝竖线（粗），右灰竖线（开口分段），中蓝�
 ### 立绘 / 全身 (Full Body)
 
 ```
-masterpiece, best quality, 1girl, xiao zhai, homeagent mascot,
+masterpiece, best quality, 1girl, xiao zhai, hologramagent mascot,
 short black hair, ahoge, sidelocks, hair ribbons, blue cyan gold gradient ribbons,
 (left eye: blue glowing smart glasses), hud display on glasses,
 round face, gentle smile, large eyes,
@@ -234,7 +234,7 @@ white background, simple background, full body,
 ### 半身 / 胸像 (Half Body / Portrait)
 
 ```
-masterpiece, best quality, 1girl, xiao zhai, homeagent mascot,
+masterpiece, best quality, 1girl, xiao zhai, hologramagent mascot,
 short black hair, ahoge, blue cyan gold gradient hair ribbons,
 (left eye: smart glasses with cyan hud display),
 gentle smile, soft expression, looking at viewer,

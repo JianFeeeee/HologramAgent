@@ -15,12 +15,7 @@ git clone https://github.com/JianFeeeee/hologramagentsdk.git
 cd hologramagentsdk
 ```
 
-> **The repo name and the module path are two different things.** The repository
-> was renamed to `hologramagentsdk` in Oct 2026, but the `go.mod` of every
-> **published tag** (v1.3.0 and earlier) still declares
-> `module github.com/JianFeeeee/homeagentsdk`, so `import` / `go.mod` keep using
-> the old module path (as in the examples below). Once the SDK ships a tag with
-> the new module name, the core repo and new plugins can migrate together.
+The SDK repository and Go module path are both `hologramagentsdk` (`github.com/JianFeeeee/hologramagentsdk`).
 
 Each plugin implements a three-method interface:
 
@@ -49,8 +44,7 @@ type Plugin interface {
 `hmapdev` is the unified plugin development toolchain provided in the SDK repository, supporting both Go and Lua
 plugin types, and producing `.hmap` plugin bundles (the tool is named after that package format).
 
-> Rename note: as of 1.2.0 the toolchain was renamed from `plugindev` to `hmapdev`; the SDK store moved from
-> `~/.homeagent/plugindev/sdk` to `~/.homeagent/hmapdev/sdk` (the old directory keeps working automatically).
+The SDK store lives at `~/.hologram/hmapdev/sdk`.
 
 ### Installation
 
@@ -74,7 +68,7 @@ hmapdev sdk use v1.2.0      # switch to a version
 hmapdev sdk path       # show current SDK path
 ```
 
-SDK is stored at `~/.homeagent/hmapdev/sdk/<version>/`; `hmapdev init` reads the current SDK version for `go.mod`.
+SDK is stored at `~/.hologram/hmapdev/sdk/<version>/`; `hmapdev init` reads the current SDK version for `go.mod`.
 
 ### Source Debugging
 
@@ -259,7 +253,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/plugins \
 ```go
 package main
 
-import "github.com/JianFeeeee/homeagentsdk/sdk"
+import "github.com/JianFeeeee/hologramagentsdk/sdk"
 
 type Plugin struct {
     name string
@@ -459,7 +453,7 @@ Parameters: `name` (route key), `caps` (1=text/2=rich/4=file/8=image), `desc`, `
 #### Event Subscription
 
 ```go
-import "github.com/JianFeeeee/homeagentsdk/sdk"
+import "github.com/JianFeeeee/hologramagentsdk/sdk"
 
 unsub := s.Events().Subscribe(sdk.EventToolCall, func(evt *sdk.Event) {
     log.Printf("Tool was called: %v", evt.Payload)

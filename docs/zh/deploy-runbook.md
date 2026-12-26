@@ -2,7 +2,7 @@
 
 > **状态：操作手册（现行）。** 照着做即可；命令与配置如有变更需同步更新本文。
 
-> 适用范围：本机（`.60`）的 `homeagent.service`，以及两台设备桥宿主上的
+> 适用范围：本机（`.60`）的 `hologramagent.service`，以及两台设备桥宿主上的
 > `waiter-remote.service`。
 >
 > 静态站 / nginx / 证书的运维见另册
@@ -16,7 +16,7 @@
 
 ```
                     ┌─────────────────── 本机 .60 ───────────────────┐
-                    │ homeagent.service ← /usr/local/bin/homed      │
+                    │ hologramagent.service ← /usr/local/bin/homed      │
                     │   （必须 -tags=onnxruntime 构建）              │
   QQ 用户 ─NapCat─► │   :9890  remotedevice 网关                    │
    （在 106 上）    │   ${HA_DATA}/  51G 模型资产（部署不动）   │
@@ -128,9 +128,9 @@ bash deploy/scripts/deploy-plan.sh rollback                          # 回滚
 ### 1.4 部署后必须核对
 
 ```bash
-systemctl is-active homeagent.service
-journalctl -u homeagent.service --since "-3 min" | grep "multimodal space active"
-journalctl -u homeagent.service --since "-3 min" | grep -c "registering tool: seq_"  # 应为 7
+systemctl is-active hologramagent.service
+journalctl -u hologramagent.service --since "-3 min" | grep "multimodal space active"
+journalctl -u hologramagent.service --since "-3 min" | grep -c "registering tool: seq_"  # 应为 7
 ```
 
 `multimodal space active: provider=chineseclip dim=512` 是 ONNX 链路真的
@@ -251,7 +251,7 @@ bash deploy/scripts/deploy-waiter.sh rollback <ip>
 ### 2.3 部署后确认设备已注册
 
 ```bash
-journalctl -u homeagent.service --since "-2 min" | grep "device waiter-"
+journalctl -u hologramagent.service --since "-2 min" | grep "device waiter-"
 # 期望：device waiter-fnnas online / device waiter-mainnas online
 ```
 
@@ -344,14 +344,14 @@ systemctl restart hologramagent
 
 ```bash
 # 1) 消息到了吗
-journalctl -u homeagent.service --since "-5 min" | grep -E "interrupt from|webhook recv"
+journalctl -u hologramagent.service --since "-5 min" | grep -E "interrupt from|webhook recv"
 #    群聊里没 @bot 会打 not @bot —— 那不是 bug，是设计
 
 # 2) 任务执行了吗（tools=[] 说明模型没发 tool_call）
-journalctl -u homeagent.service --since "-5 min" | grep "→ response"
+journalctl -u hologramagent.service --since "-5 min" | grep "→ response"
 
 # 3) LLM 通吗
-journalctl -u homeagent.service --since "-10 min" | grep -i unreachable
+journalctl -u hologramagent.service --since "-10 min" | grep -i unreachable
 
 # 4) 代理层活着吗
 curl -s --max-time 8 http://127.0.0.1:8081/v1/models -H "Authorization: Bearer <key>"
@@ -364,7 +364,7 @@ curl -s --max-time 8 http://127.0.0.1:8081/v1/models -H "Authorization: Bearer <
 ### 3.2 设备命令被拒
 
 ```bash
-journalctl -u homeagent.service --since "-10 min" | grep "not in whitelist"
+journalctl -u hologramagent.service --since "-10 min" | grep "not in whitelist"
 ```
 
 先确认命令**第一段在不在** `waiter.yaml` 的 `device_cmd_allowlist` 里
@@ -373,7 +373,7 @@ journalctl -u homeagent.service --since "-10 min" | grep "not in whitelist"
 ### 3.3 适配器流式 tool_call 异常
 
 ```bash
-journalctl -u homeagent.service --since "-10 min" | grep -E "finish_reason=length|unmarshal unified"
+journalctl -u hologramagent.service --since "-10 min" | grep -E "finish_reason=length|unmarshal unified"
 ```
 
 `非法 JSON 帧` 出现在**启动握手期**属正常（插件启动时的非 JSON 帧），
@@ -509,7 +509,7 @@ curl -s -o /dev/null -m 10 -w '%{http_code}\n' -k https://sdk.homeagent.jianfgit
 > 确认进程是否存在要**看列出的内容**，别只看计数。
 
 ⇒ **不要**在服务端找 GUI 的产物或配置；排查 GUI 问题时，
-要看**用户机器上运行的客户端**，而不是 `homeagent.service` 的日志。
+要看**用户机器上运行的客户端**，而不是 `hologramagent.service` 的日志。
 
 它与 waiter 的关系是**两端**：GUI 用 `devicebridge_dll.js` 走设备桥协议
 连接服务端 waiter，`a781f8e`/`ff69127` 修的正是 GUI 侧 bind 结果判 ok
@@ -527,7 +527,7 @@ curl -s -o /dev/null -m 10 -w '%{http_code}\n' -k https://sdk.homeagent.jianfgit
 本机这份**早于** main 在 2026-09-26 合入的那批修复（设备反复掉线、
 bind 判 ok、服务端发现自动链接），因此**缺**它们。
 
-不过它**无进程、无服务**（只有 `~/.config/homeagent/waiter.yaml`），
+不过它**无进程、无服务**（只有 `~/.config/hologramagent/waiter.yaml`），
 所以不影响生产设备桥。若要更新，用与 106/30 同样的构建：
 
 ```bash

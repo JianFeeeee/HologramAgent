@@ -42,11 +42,11 @@ strings /tmp/homed-new | grep -c kbtree    # 期望 ≥ 1；为 0 说明候选�
 install -m 0755 /tmp/homed-new /usr/local/bin/homed
 
 # 4. 重启
-systemctl restart homeagent
+systemctl restart hologramagent
 
 # 5. 验证
-systemctl is-active homeagent
-journalctl -u homeagent --since "-2min" | grep kbtree
+systemctl is-active hologramagent
+journalctl -u hologramagent --since "-2min" | grep kbtree
 ss -ltn | grep 9892
 ```
 
@@ -99,7 +99,7 @@ token 自动从 `config/config.json` 读（权限 600），无需手动 export�
 
 ```bash
 install -m 0755 <旧二进制> /usr/local/bin/homed
-systemctl restart homeagent
+systemctl restart hologramagent
 ```
 
 配置与 skill 都不影响回滚（kbtree 未启动时它们只是闲置文件）。

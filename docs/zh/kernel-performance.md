@@ -14,7 +14,7 @@
 
 ## 1. 冷启动
 
-`systemctl restart homeagent` → `内核装配完成`。
+`systemctl restart hologramagent` → `内核装配完成`。
 
 | 阶段 | 时刻 | 累计 | 说明 |
 | --- | --- | --- | --- |
@@ -45,8 +45,8 @@
 ### 复现
 
 ```bash
-systemctl restart homeagent
-journalctl -u homeagent --since "1 min ago" \
+systemctl restart hologramagent
+journalctl -u hologramagent --since "1 min ago" \
   | grep -E "启动顺序来自|第 [0-9] 层完成|内核装配完成"
 ```text
 
@@ -189,8 +189,8 @@ tool call loop start, max_ctx=1048576 target=600000 fixed=3004 mem=198998 ctx=39
 
 ```bash
 # 冷启动
-systemctl restart homeagent && sleep 20
-journalctl -u homeagent --since "1 min ago" | grep "内核装配完成"
+systemctl restart hologramagent && sleep 20
+journalctl -u hologramagent --since "1 min ago" | grep "内核装配完成"
 
 # 资源
 ps -o rss= -p $(pgrep -f "homed" | head -1) | awk '{printf "RSS: %.0f MB\n", $1/1024}'
