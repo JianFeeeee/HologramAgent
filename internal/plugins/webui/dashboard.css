@@ -1248,6 +1248,49 @@
         color: var(--text-muted);
         margin-bottom: 2px;
       }
+      .cfg-warning {
+        margin: 6px 0 8px;
+        padding: 7px 10px;
+        border-radius: var(--radius-sm, 8px);
+        font-size: 12px;
+        line-height: 1.5;
+        border: 1px solid transparent;
+      }
+      .cfg-warning.warn {
+        color: #b45309;
+        background: rgba(245, 158, 11, 0.12);
+        border-color: rgba(245, 158, 11, 0.4);
+      }
+      .cfg-warning.error {
+        color: #dc2626;
+        background: rgba(239, 68, 68, 0.12);
+        border-color: rgba(239, 68, 68, 0.4);
+      }
+      .cfg-warning-banner {
+        margin-bottom: 14px;
+        padding: 10px 12px;
+        border-radius: var(--radius-md, 12px);
+        border: 1px solid transparent;
+        font-size: 12px;
+        line-height: 1.55;
+      }
+      .cfg-warning-banner.warn {
+        color: #b45309;
+        background: rgba(245, 158, 11, 0.12);
+        border-color: rgba(245, 158, 11, 0.4);
+      }
+      .cfg-warning-banner.error {
+        color: #dc2626;
+        background: rgba(239, 68, 68, 0.12);
+        border-color: rgba(239, 68, 68, 0.4);
+      }
+      .cfg-warning-banner ul {
+        margin: 6px 0 0;
+        padding-left: 18px;
+      }
+      .cfg-warning-banner li {
+        margin: 2px 0;
+      }
       .reasoning {
         /* 去硬左侧线：改内发光 + 留白 */
         padding: 2px 0 2px 12px;

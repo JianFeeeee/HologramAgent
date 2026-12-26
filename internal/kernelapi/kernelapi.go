@@ -99,6 +99,9 @@ const (
 	FacSecurity = "security"
 	// FacDevice 是设备/工具数据面（device 模块提供）。
 	FacDevice = "device"
+	// FacSkills 是 skill 真实事实与文件操作设施（skill 模块提供）。
+	// ★ 与公开 SDK 的 sdk.FacilitySkills 逐字一致（CI 门禁对账）。
+	FacSkills = "skill"
 	// FacUpdate 是更新子系统的状态面（update 模块提供）。
 	FacUpdate = "update"
 	// FacUpdateCapabilities 是本机升级能力快照（update 模块提供）。
@@ -827,6 +830,9 @@ type DeviceFace interface {
 	// ★ 基座渲染只问本方法（虚拟 device），device 内部再问虚拟 plghost 的
 	//   Grant.ToolVisible —— 基座不再自持白/黑名单副本。
 	ToolVisible(name string) bool
+	// SkillIndexText 返回本实例技能索引段正文（由 device 的虚拟 skill 视图生成）。
+	// ★ 技能索引是内核事实（skill 模块）按本实例授权裁剪后的结果，不由插件声明。
+	SkillIndexText() string
 	// ToolDefOf 取某个**本实例可见**的插件工具声明（不可见 / 不存在 ⇒ nil）。
 	ToolDefOf(name string) *agentIO.ToolDef
 	// ToolOwnerOf 取某个**本实例可见**工具的归属插件名（不可见 / 无归属 ⇒ 空）。

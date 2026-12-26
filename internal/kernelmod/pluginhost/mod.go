@@ -50,6 +50,8 @@ func (Module) Requires() []string {
 		kernelmod.FacDataDir,
 		kernelmod.FacLLM,
 		kernelmod.FacLua, kernelmod.FacSupervisor, kernelmod.FacTracker,
+		// ★ FacSkills：skill 事实模块（plugin-host 往插件 SDK 注入 skill 服务面）。
+		kernelmod.FacSkills,
 	}
 }
 
@@ -76,6 +78,33 @@ func (Module) Init(ks *kstate.State) error {
 	// 现在：本模块是 plghost 的**唯一创建者**；依赖它的模块（device / agent）
 	// 只从设施取，不创建。
 	pluginReg := plugin.NewRegistry()
+
+	// ★ skill 真实事实面（skill 模块早于本层装配）；注入 plghost，供插件 SDK 使用。
+	//   虚拟视图按调用方 agentID 晚绑定 device（此处不 import device，避免层间倒挂）。
+	skillImpl, ok := ks.Require(kernelapi.FacSkills)
+	if !ok || skillImpl == nil {
+		return fmt.Errorf("plugin-host：FacSkills 未提供 —— skill 模块必须先完成")
+	}
+	skillReg, _ := skillImpl.(kernelapi.SkillRegistry)
+	if skillReg == nil {
+		return fmt.Errorf("plugin-host：FacSkills 未实现 kernelapi.SkillRegistry")
+	}
+	pluginReg.SetSkillRegistry(skillReg)
+	pluginReg.SetSkillViews(func(agentID string) kernelapi.SkillHost {
+		k := kstate.Get()
+		if k == nil {
+			return nil
+		}
+		impl, ok := k.Require(kernelapi.FacDevice)
+		if !ok || impl == nil {
+			return nil
+		}
+		der, ok := impl.(kernelapi.SkillViewDeriver)
+		if !ok {
+			return nil
+		}
+		return der.SkillViewFor(agentID)
+	})
 
 	// ★ 内核级启动配置注入（§7.6）。
 	// 代价：stagehost（内核模块）必须 import 两个具体插件 ⇒ 分层倒挂；

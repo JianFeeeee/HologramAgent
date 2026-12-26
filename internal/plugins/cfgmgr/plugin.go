@@ -2,8 +2,10 @@ package cfgmgr
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"sort"
+	"strings"
 
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
@@ -64,6 +66,7 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 				"scope": map[string]interface{}{"type": "string", "description": "配置作用域：core 表示核心配置，插件名表示该插件的配置"},
 				"key":   map[string]interface{}{"type": "string", "description": "配置项键名"},
 				"value": map[string]interface{}{"type": "string", "description": "配置项值（字符串形式，布尔用 true/false，数字用字面量）"},
+				"force": map[string]interface{}{"type": "boolean", "description": "配置项警告为 ERROR 时，显式确认仍要保存（默认 false）"},
 			},
 			"required": []string{"scope", "key", "value"},
 		},
@@ -195,7 +198,23 @@ func (p *Plugin) handleGet(s *sdk.PluginSDK) sdk.ToolHandler {
 		if err != nil {
 			return map[string]interface{}{"error": err.Error(), "scope": scope, "key": key}, nil
 		}
-		return map[string]interface{}{"scope": scope, "key": key, "value": val}, nil
+		res := map[string]interface{}{"scope": scope, "key": key, "value": val}
+		fullKey := key
+		if scope == "core" {
+			if !strings.HasPrefix(fullKey, "core.") {
+				fullKey = "core." + fullKey
+			}
+		} else {
+			fullKey = "plugin." + scope + "." + key
+		}
+		valStr := ""
+		if val != nil {
+			valStr = fmt.Sprint(val)
+		}
+		if w := sett.EvaluateConfigWarning(fullKey, valStr, "", false); w != nil && w.Level != sdk.ConfigWarningOK {
+			res["warning"] = w
+		}
+		return res, nil
 	}
 }
 
@@ -208,13 +227,36 @@ func (p *Plugin) handleSet(s *sdk.PluginSDK) sdk.ToolHandler {
 		scope, _ := args["scope"].(string)
 		key, _ := args["key"].(string)
 		value, _ := args["value"].(string)
+		force, _ := args["force"].(bool)
 		if scope == "" || key == "" {
 			return map[string]interface{}{"error": "scope and key are required"}, nil
 		}
-
+		fullKey := key
+		var prev interface{}
 		var err error
 		if scope == "core" {
-			err = sett.SetCore(key, value)
+			if !strings.HasPrefix(fullKey, "core.") {
+				fullKey = "core." + fullKey
+			}
+			prev, _ = sett.GetCore(fullKey)
+		} else {
+			fullKey = "plugin." + scope + "." + key
+			prev, _ = sett.GetPlugin(scope, key)
+		}
+		prevStr := ""
+		if prev != nil {
+			prevStr = fmt.Sprint(prev)
+		}
+		warn := sett.EvaluateConfigWarning(fullKey, value, prevStr, true)
+		if warn != nil && warn.Level == sdk.ConfigWarningError && !force {
+			return map[string]interface{}{
+				"error":                 fmt.Sprintf("配置 %s 校验失败 [ERROR]: %s；确认仍要保存请传 force=true", fullKey, warn.Message),
+				"requires_confirmation": true,
+				"warning":               warn,
+			}, nil
+		}
+		if scope == "core" {
+			err = sett.SetCore(fullKey, value)
 		} else {
 			err = sett.SetPlugin(scope, key, value)
 		}
@@ -222,7 +264,11 @@ func (p *Plugin) handleSet(s *sdk.PluginSDK) sdk.ToolHandler {
 			return map[string]interface{}{"error": err.Error()}, nil
 		}
 		log.Printf("[cfgmgr] set %s.%s = %s", scope, key, value)
-		return map[string]interface{}{"status": "ok", "scope": scope, "key": key, "value": value}, nil
+		res := map[string]interface{}{"status": "ok", "scope": scope, "key": key, "value": value}
+		if warn != nil && warn.Level != sdk.ConfigWarningOK {
+			res["warning"] = warn
+		}
+		return res, nil
 	}
 }
 
@@ -260,7 +306,18 @@ func (p *Plugin) handleListKeys(s *sdk.PluginSDK) sdk.ToolHandler {
 			}
 			items = append(items, map[string]interface{}{"key": k, "value": val})
 		}
-		return map[string]interface{}{"scope": scope, "count": len(items), "items": items}, nil
+		res := map[string]interface{}{"scope": scope, "count": len(items), "items": items}
+		warnPrefix := "core."
+		if scope != "core" {
+			warnPrefix = "plugin." + scope + "."
+		}
+		if prefix != "" {
+			warnPrefix += prefix
+		}
+		if ws := sett.ConfigWarnings(warnPrefix); len(ws) > 0 {
+			res["warnings"] = ws
+		}
+		return res, nil
 	}
 }
 

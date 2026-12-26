@@ -245,6 +245,10 @@ function sdk.settings.defs(prefix) return {} end
 function sdk.settings.dump() return {} end
 -- !impl
 function sdk.settings.plugins() return {} end
+-- !impl
+-- register_warning(key, handler)：handler 收到 {key, scope, local_key, value, previous, changed, values}，
+-- 返回 { level = "OK"|"WARN"|"ERROR", message = "..." }。
+function sdk.settings.register_warning(key, handler) return nil end
 
 -- ============ events（只读订阅） ============
 -- !impl
@@ -263,6 +267,34 @@ sdk.plugin_mgr = {}
 function sdk.plugin_mgr.reload_one(name) return nil end
 function sdk.plugin_mgr.list_loaded() return {} end
 function sdk.plugin_mgr.is_disabled(name) return false end
+
+-- ============ skills（内核 skill 服务） ============
+-- 取本次工具调用的发起实例 id（工具 handler 内把它传给 sdk.skills.* 的 caller 参数）。
+-- 与内核旁路键逐字一致：\x00kernel.caller_agent\x00。
+function sdk.caller_agent(args)
+    if type(args) ~= "table" then return "" end
+    local key = string.char(0) .. "kernel.caller_agent" .. string.char(0)
+    local v = args[key]
+    if type(v) == "string" then return v end
+    return ""
+end
+
+-- !impl
+-- skills 表在插件 Start 时被内核替换为真实实现；此处是离线 mock。
+-- 所有函数返回 (结果, 错误)：错误为 nil 表示成功。
+sdk.skills = {}
+function sdk.skills.register(name, content) return nil end
+function sdk.skills.register_path(name, path) return nil end
+function sdk.skills.unregister(name) return nil end
+function sdk.skills.list(caller) return {} end
+function sdk.skills.get(caller, name) return nil end
+function sdk.skills.reload(caller, name) return nil end
+function sdk.skills.unload(caller, name, delete_files) return nil end
+function sdk.skills.set_enabled(caller, name, enabled) return nil end
+function sdk.skills.create(caller, req) return nil end
+function sdk.skills.install(caller, source, overwrite) return nil end
+function sdk.skills.export(caller, name, output) return nil end
+function sdk.skills.dir() return "" end
 
 -- json utils (pure Lua)
 sdk.json = {}

@@ -30,6 +30,9 @@ const (
 	ArgAddTools       = "add_tools"
 	ArgDenyTools      = "deny_tools"
 	ArgAllowedOutputs = "allowed_outputs"
+	ArgAllowedSkills  = "allowed_skills"
+	ArgAddSkills      = "add_skills"
+	ArgDenySkills     = "deny_skills"
 )
 
 // GrantArg 是 `admin_child` arg 里的授权声明（规范化后的形态）。
@@ -44,6 +47,11 @@ type GrantArg struct {
 	DenyTools    []string
 
 	AllowedOutputs []string
+
+	// skill 三档（全局 skill 选择：allowed/add 为全局池白名单+追加，deny 对所有非 kernel 生效）。
+	AllowedSkills []string
+	AddSkills     []string
+	DenySkills    []string
 }
 
 // ParseGrantArg 从 arg 读出七档（缺键 = nil，不裁剪）。
@@ -57,6 +65,9 @@ func ParseGrantArg(arg map[string]interface{}) GrantArg {
 		AddTools:       splitArgList(arg, ArgAddTools),
 		DenyTools:      splitArgList(arg, ArgDenyTools),
 		AllowedOutputs: splitArgList(arg, ArgAllowedOutputs),
+		AllowedSkills:  splitArgList(arg, ArgAllowedSkills),
+		AddSkills:      splitArgList(arg, ArgAddSkills),
+		DenySkills:     splitArgList(arg, ArgDenySkills),
 	}
 }
 
@@ -79,13 +90,17 @@ func (g GrantArg) WriteTo(arg map[string]interface{}) {
 	put(ArgAddTools, g.AddTools)
 	put(ArgDenyTools, g.DenyTools)
 	put(ArgAllowedOutputs, g.AllowedOutputs)
+	put(ArgAllowedSkills, g.AllowedSkills)
+	put(ArgAddSkills, g.AddSkills)
+	put(ArgDenySkills, g.DenySkills)
 }
 
 // IsZero 报告七档是否全空（调用方可据此跳过写 arg）。
 func (g GrantArg) IsZero() bool {
 	return len(g.AllowedPlugins) == 0 && len(g.AddPlugins) == 0 && len(g.DenyPlugins) == 0 &&
 		len(g.AllowedTools) == 0 && len(g.AddTools) == 0 && len(g.DenyTools) == 0 &&
-		len(g.AllowedOutputs) == 0
+		len(g.AllowedOutputs) == 0 && len(g.AllowedSkills) == 0 &&
+		len(g.AddSkills) == 0 && len(g.DenySkills) == 0
 }
 
 // ValidationError 报告七档里的通配用法问题（如中间 `*`）。
@@ -117,6 +132,9 @@ func (g GrantArg) ValidationError() error {
 		{ArgAddTools, g.AddTools},
 		{ArgDenyTools, g.DenyTools},
 		{ArgAllowedOutputs, g.AllowedOutputs},
+		{ArgAllowedSkills, g.AllowedSkills},
+		{ArgAddSkills, g.AddSkills},
+		{ArgDenySkills, g.DenySkills},
 	} {
 		if err := check(t.name, t.pats); err != nil {
 			return err
@@ -140,6 +158,9 @@ func (g GrantArg) sortedKeys() []string {
 	add(ArgAddTools, g.AddTools)
 	add(ArgDenyTools, g.DenyTools)
 	add(ArgAllowedOutputs, g.AllowedOutputs)
+	add(ArgAllowedSkills, g.AllowedSkills)
+	add(ArgAddSkills, g.AddSkills)
+	add(ArgDenySkills, g.DenySkills)
 	sort.Strings(out)
 	return out
 }

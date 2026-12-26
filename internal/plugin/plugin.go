@@ -121,6 +121,28 @@ func LoadSKILL(path string) (*SKILLPlugin, error) {
 	return p, nil
 }
 
+// ParseSKILLContent 从 SKILL.md 正文解析一个 SKILLPlugin（不碰磁盘）。
+// ★ 与 LoadSKILL 共用同一套 extract 规则：内嵌注册（SDK/内核自带 skill）与
+// 磁盘扫描必须得到同一个解析结果，不能有两份解析器。
+func ParseSKILLContent(name, content string) *SKILLPlugin {
+	p := &SKILLPlugin{
+		name:       strings.TrimSpace(name),
+		enabled:    true,
+		rawContent: content,
+	}
+	if p.name == "" {
+		p.name = extractField(content, "name")
+	}
+	p.description = extractDescription(content)
+	p.version = extractField(content, "version")
+	p.author = extractField(content, "author")
+	p.ioConfig = extractIOConfig(content)
+	if content != "" {
+		p.toolDefs = extractToolDefs(content)
+	}
+	return p
+}
+
 func (p *SKILLPlugin) Name() string           { return p.name }
 func (p *SKILLPlugin) PluginType() PluginType { return PluginTypeSKILL }
 func (p *SKILLPlugin) Description() string    { return p.description }

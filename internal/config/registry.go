@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/JianFeeeee/HologramAgent/pkg/types"
+	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -60,6 +61,9 @@ type ConfigRegistry struct {
 	// 且 secret 判定必须对**无 def 的键**也能生效（见 secretByKeyPattern）。
 	secrets map[string]bool
 
+	// warnings 是按全限定键注册的配置警告 handler（键名如 plugin.<name>.<key> 或 core.*）。
+	warnings map[string]pubsdk.ConfigWarningHandler
+
 	// codec 是配置落盘加密执行者（由 security 模块注入）。
 	// ★ 为什么是字段注入而不是让 config import kstate：
 	// kstate 依赖 config（State.CfgReg 的类型），config 再 import kstate
@@ -99,7 +103,7 @@ func NewConfigRegistry(dbPath string) *ConfigRegistry {
 		panic(fmt.Sprintf("open config db: %v", err))
 	}
 	db.Exec("PRAGMA journal_mode=WAL")
-	r := &ConfigRegistry{db: db, dbPath: dbPath, defs: make(map[string]*ConfigDef), secrets: make(map[string]bool), seeded: make(map[string]bool)}
+	r := &ConfigRegistry{db: db, dbPath: dbPath, defs: make(map[string]*ConfigDef), secrets: make(map[string]bool), seeded: make(map[string]bool), warnings: make(map[string]pubsdk.ConfigWarningHandler)}
 	r.initCoreTable()
 	return r
 }
@@ -310,6 +314,7 @@ func (r *ConfigRegistry) registerSourceDefs(name string) {
 			Category:    "sources",
 		}
 	}
+	r.registerCoreSourceWarningsLocked(name)
 }
 
 // scanAndRegisterSourceDefsLocked 扫描 config DB 中已有的 core.llm.sources.<name>.* 键并注册 defs（调用方已持锁）
@@ -348,6 +353,7 @@ func (r *ConfigRegistry) defsLockedRegisterSource(name string) {
 			Category:    "sources",
 		}
 	}
+	r.registerCoreSourceWarningsLocked(name)
 }
 
 // pluginDefPrefix 是插件级配置定义在全局 def 表里的命名空间前缀。

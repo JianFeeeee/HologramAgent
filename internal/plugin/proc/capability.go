@@ -82,6 +82,11 @@ const (
 	// 与 CapCore 里的「读写自己的配置」区分开：跨插件配置读写能改别人的行为，
 	// 核心配置读写能改内核行为。
 	CapCrossPluginSettings Capability = "settings_cross"
+
+	// CapSkills 是 skill 服务（注册/查询/管理全局 skill）。
+	// 写动作（create/install/export/unload/setEnabled）会改内核数据与磁盘，
+	// 因此独立成组；外部插件需在 plugin.json 声明 "skills" 才能调用 skill.*。
+	CapSkills Capability = "skills"
 )
 
 // methodCapability 把每个 method 映射到所需能力。
@@ -108,21 +113,22 @@ var methodCapability = map[string]Capability{
 	// 相关行为 就是防这个）。
 	MethodCallCancel: CapCore,
 	// 自身配置读写与元信息属基础能力
-	MethodSettingsGet:         CapCore,
-	MethodSettingsSet:         CapCore,
-	MethodSettingsSetSecret:   CapCore,
-	MethodSettingsGetSecret:   CapCore,
-	MethodSettingsList:        CapCore,
-	MethodSettingsDefs:        CapCore,
-	MethodSettingsRegisterDef: CapCore,
-	MethodSettingsDataDir:     CapCore,
-	MethodSecretsAvailable:    CapCore,
-	MethodSecretsStore:        CapCore,
-	MethodSecretsList:         CapCore,
-	MethodSecretsForget:       CapCore,
-	MethodSecretsFill:         CapCore,
-	MethodSecretsEncrypt:      CapCore,
-	MethodSecretsDecrypt:      CapCore,
+	MethodSettingsGet:             CapCore,
+	MethodSettingsSet:             CapCore,
+	MethodSettingsSetSecret:       CapCore,
+	MethodSettingsGetSecret:       CapCore,
+	MethodSettingsList:            CapCore,
+	MethodSettingsDefs:            CapCore,
+	MethodSettingsRegisterDef:     CapCore,
+	MethodSettingsRegisterWarning: CapCore,
+	MethodSettingsDataDir:         CapCore,
+	MethodSecretsAvailable:        CapCore,
+	MethodSecretsStore:            CapCore,
+	MethodSecretsList:             CapCore,
+	MethodSecretsForget:           CapCore,
+	MethodSecretsFill:             CapCore,
+	MethodSecretsEncrypt:          CapCore,
+	MethodSecretsDecrypt:          CapCore,
 	// 策略声明是 CapCore：任何插件都只能声明**自己名下**的档位
 	//（Owner 由内核填），所以它不构成越权面；限制在"声明别人的档位"
 	// 那一层由 internal/sdk/security_impl.go 拒绝。
@@ -204,6 +210,20 @@ var methodCapability = map[string]Capability{
 	MethodSettingsListPlugin: CapCrossPluginSettings,
 	MethodSettingsDump:       CapCrossPluginSettings,
 	MethodSettingsPlugins:    CapCrossPluginSettings,
+
+	// ---- skill 服务（内核 skill 模块）----
+	MethodSkillRegister:     CapSkills,
+	MethodSkillRegisterPath: CapSkills,
+	MethodSkillUnregister:   CapSkills,
+	MethodSkillList:         CapSkills,
+	MethodSkillGet:          CapSkills,
+	MethodSkillReload:       CapSkills,
+	MethodSkillUnload:       CapSkills,
+	MethodSkillSetEnabled:   CapSkills,
+	MethodSkillCreate:       CapSkills,
+	MethodSkillInstall:      CapSkills,
+	MethodSkillExport:       CapSkills,
+	MethodSkillDir:          CapSkills,
 }
 
 // withheldCapabilities 是**刻意不提供给外部插件**的内核内部机制（§3.8 最后一行）。

@@ -57,6 +57,9 @@ const (
 	// FacPluginRegistry 是插件注册表（plugin-host 模块提供）。
 	FacPluginRegistry = kernelapi.FacPluginRegistry
 
+	// FacSkills 是 skill 真实事实与文件操作设施（skill 模块提供）。
+	FacSkills = kernelapi.FacSkills
+
 	// FacDevice 是**设备/工具数据面**设施（device 模块提供）。
 	// 统一拥有：工具注册与分发、inputch、outputch、设备登记。
 	FacDevice = kernelapi.FacDevice

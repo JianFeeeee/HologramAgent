@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"fmt"
 	"log"
 	"math"
 	"sort"
@@ -131,17 +132,23 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 			disabledPlugins = h.pluginMgr.ListDisabledPlugins()
 		}
 		sort.Strings(plugins)
+		warnings := h.settings.ConfigWarnings(prefix)
+		if warnings == nil {
+			warnings = []sdk.ConfigWarningReport{}
+		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"settings":         values,
 			"meta":             meta,
 			"plugins":          plugins,
 			"plugin_meta":      pm,
 			"disabled_plugins": disabledPlugins,
+			"warnings":         warnings,
 		})
 	case http.MethodPut:
 		var body struct {
 			Key   string      `json:"key"`
 			Value interface{} `json:"value"`
+			Force bool        `json:"force,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
@@ -166,18 +173,44 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		deleting := body.Value == nil
-		if strings.HasPrefix(body.Key, "plugin.") {
-			parts := strings.SplitN(body.Key, ".", 3)
-			if len(parts) >= 3 {
-				if isInternalSetting(parts[1], parts[2]) {
+		proposed := ""
+		if !deleting {
+			proposed = fmt.Sprint(body.Value)
+		}
+		previous := ""
+		var pluginParts []string
+		isPlugin := strings.HasPrefix(body.Key, "plugin.")
+		if isPlugin {
+			pluginParts = strings.SplitN(body.Key, ".", 3)
+			if len(pluginParts) >= 3 {
+				if isInternalSetting(pluginParts[1], pluginParts[2]) {
 					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "该键属于插件内部数据，不经设置接口读写"})
 					return
 				}
+				if prev, err := h.settings.GetPlugin(pluginParts[1], pluginParts[2]); err == nil && prev != nil {
+					previous = fmt.Sprint(prev)
+				}
+			}
+		} else if prev, err := h.settings.GetCore(body.Key); err == nil && prev != nil {
+			previous = fmt.Sprint(prev)
+		}
+		warn := h.settings.EvaluateConfigWarning(body.Key, proposed, previous, true)
+		if warn != nil && warn.Level == sdk.ConfigWarningError && !body.Force {
+			writeJSON(w, http.StatusConflict, map[string]interface{}{
+				"status":                "confirm_required",
+				"error":                 warn.Message,
+				"warning":               warn,
+				"requires_confirmation": true,
+			})
+			return
+		}
+		if isPlugin {
+			if len(pluginParts) >= 3 {
 				var err error
 				if deleting {
-					err = h.settings.RemovePlugin(parts[1], parts[2])
+					err = h.settings.RemovePlugin(pluginParts[1], pluginParts[2])
 				} else {
-					err = h.settings.SetPlugin(parts[1], parts[2], body.Value)
+					err = h.settings.SetPlugin(pluginParts[1], pluginParts[2], body.Value)
 				}
 				if err != nil {
 					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -201,7 +234,11 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 				log.Printf("[webui] failed to reload LLM providers: %v", err)
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		resp := map[string]interface{}{"status": "ok"}
+		if warn != nil && warn.Level != sdk.ConfigWarningOK {
+			resp["warning"] = warn
+		}
+		writeJSON(w, http.StatusOK, resp)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}

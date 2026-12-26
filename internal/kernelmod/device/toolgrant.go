@@ -18,11 +18,13 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/authz"
 )
 
-// toolGrant 是一个实例的六档授权。
+// toolGrant 是一个实例的六档授权（插件/工具）+ 三档 skill 选择。
 type toolGrant struct {
 	typeName                              string
 	allowPlugins, addPlugins, denyPlugins []string
 	allowTools, addTools, denyTools       []string
+	// skill 三档（allowed/add 为全局池白名单+追加，deny 对所有非 kernel skill 生效）。
+	allowSkills, addSkills, denySkills []string
 }
 
 // toolGrantTable 是"agentID → 六档授权"的表。
@@ -63,6 +65,50 @@ func (t *toolGrantTable) typeDenyOf(typeName string) []string {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.typeDeny[typeName]
+}
+
+// declareSkill 登记某 agent 的 skill 三档（与六档同表，保留已有六档字段）。
+func (t *toolGrantTable) declareSkill(agentID string, allow, add, deny []string) {
+	if t == nil || agentID == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	g := t.grants[agentID]
+	g.allowSkills = allow
+	g.addSkills = add
+	g.denySkills = deny
+	t.grants[agentID] = g
+}
+
+// skillDenied 报告某 skill 名是否被本实例的 deny_skills 命中。
+func (t *toolGrantTable) skillDenied(agentID, name string) bool {
+	if t == nil || agentID == "" {
+		return false
+	}
+	t.mu.RLock()
+	g, ok := t.grants[agentID]
+	t.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	return authz.AnyHit(g.denySkills, name)
+}
+
+// globalSkillVisible 报告某全局 skill 是否在实例选择范围内。
+// 语义沿用三档表运算（未声明 = 不裁剪，存量 fail-open 契约）；
+// allow/add 是「选择」白名单，deny 优先。
+func (t *toolGrantTable) globalSkillVisible(agentID, name string) bool {
+	if t == nil || agentID == "" {
+		return true
+	}
+	t.mu.RLock()
+	g, ok := t.grants[agentID]
+	t.mu.RUnlock()
+	if !ok {
+		return true
+	}
+	return authz.Visible(name, g.allowSkills, g.addSkills, g.denySkills)
 }
 
 // declare 登记某 agent 的六档（幂等覆盖）。

@@ -1,4 +1,4 @@
-package skillmgr
+package skill
 
 // 内核自带的 skill：把**技术机制**写进 skill，由 skillmgr 注入，而不是塞进
 // 系统提示词。
@@ -58,7 +58,7 @@ func materializeBuiltinSkills(skillsDir string) int {
 	}
 	entries, err := builtinSkills.ReadDir(builtinSkillDir)
 	if err != nil {
-		log.Printf("[skillmgr] read embedded skills: %v", err)
+		log.Printf("[skill] read embedded skills: %v", err)
 		return 0
 	}
 	written := 0
@@ -70,7 +70,7 @@ func materializeBuiltinSkills(skillsDir string) int {
 		dstDir := filepath.Join(skillsDir, name)
 		data, readErr := fs.ReadFile(builtinSkills, builtinSkillDir+"/"+name+"/"+skillFileName)
 		if readErr != nil {
-			log.Printf("[skillmgr] embedded skill %s: %v", name, readErr)
+			log.Printf("[skill] embedded skill %s: %v", name, readErr)
 			continue
 		}
 		// 已存在：判断是不是"内核写的且没人改过"，是才覆盖。
@@ -88,34 +88,34 @@ func materializeBuiltinSkills(skillsDir string) int {
 				if !builtinSkillOutdated(dstDir, data) {
 					continue // 用户改过（或无法确认）：保留人的版本
 				}
-				log.Printf("[skillmgr] upgrading stale builtin skill %s "+
+				log.Printf("[skill] upgrading stale builtin skill %s "+
 					"(no stamp, on-disk version older than embedded)", name)
 			}
 			if cur, err := os.ReadFile(filepath.Join(dstDir, skillFileName)); err == nil && string(cur) == string(data) {
 				continue // 内容已是最新，不用重写（保留 mtime）
 			}
 			if wErr := os.WriteFile(filepath.Join(dstDir, skillFileName), data, 0644); wErr != nil {
-				log.Printf("[skillmgr] update %s: %v", dstDir, wErr)
+				log.Printf("[skill] update %s: %v", dstDir, wErr)
 				continue
 			}
 			writeBuiltinStamp(dstDir, data)
-			log.Printf("[skillmgr] updated builtin skill %s (kernel-owned, unmodified by user)", name)
+			log.Printf("[skill] updated builtin skill %s (kernel-owned, unmodified by user)", name)
 			written++
 			continue
 		}
 		if mkErr := os.MkdirAll(dstDir, 0755); mkErr != nil {
-			log.Printf("[skillmgr] create %s: %v", dstDir, mkErr)
+			log.Printf("[skill] create %s: %v", dstDir, mkErr)
 			continue
 		}
 		if wErr := os.WriteFile(filepath.Join(dstDir, skillFileName), data, 0644); wErr != nil {
-			log.Printf("[skillmgr] write %s: %v", dstDir, wErr)
+			log.Printf("[skill] write %s: %v", dstDir, wErr)
 			continue
 		}
 		writeBuiltinStamp(dstDir, data)
 		written++
 	}
 	if written > 0 {
-		log.Printf("[skillmgr] materialized %d kernel skills (mechanics live here, not in the system prompt)", written)
+		log.Printf("[skill] materialized %d kernel skills (mechanics live here, not in the system prompt)", written)
 	}
 	return written
 }
@@ -140,7 +140,7 @@ func builtinSkillUnmodified(dir string) bool {
 // "下次不会被自动更新"（保守侧），而不是 skill 坏了。
 func writeBuiltinStamp(dir string, data []byte) {
 	if err := os.WriteFile(filepath.Join(dir, builtinStampName), []byte(sha256Hex(data)), 0644); err != nil {
-		log.Printf("[skillmgr] write stamp %s: %v", dir, err)
+		log.Printf("[skill] write stamp %s: %v", dir, err)
 	}
 }
 

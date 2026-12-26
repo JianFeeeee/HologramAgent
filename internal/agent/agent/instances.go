@@ -424,6 +424,10 @@ func (m *InstanceManager) DeclareToolGrant(agentID, typeName string, g registry.
 				g.AllowedPlugins, g.AddPlugins, g.DenyPlugins,
 				g.AllowedTools, g.AddTools, g.DenyTools, typeDeny)
 		}
+		// skill 三档授权同一收口点转交（device 的 SkillView 用它裁全局 skill 选择）。
+		if sw, ok := impl.(kernelapi.SkillGrantWriter); ok {
+			sw.DeclareSkillGrant(agentID, g.AllowedSkills, g.AddSkills, g.DenySkills)
+		}
 	}
 }
 

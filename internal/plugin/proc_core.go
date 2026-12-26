@@ -46,6 +46,15 @@ func (c procCore) Security() pubsdk.SecurityAPI {
 	return nil
 }
 
+// Skills 转发到内核的 skill 服务面（公开 SDK 契约）。
+// owner 由 internal/sdk 绑定到本插件名；调用方身份校验在 proc corehandler。
+func (c procCore) Skills() pubsdk.SkillAPI {
+	if v := c.sdk.Skills(); v != nil {
+		return v
+	}
+	return nil
+}
+
 func (c procCore) Settings() pubsdk.SettingsAPI {
 	if s := c.sdk.Settings(); s != nil {
 		return s

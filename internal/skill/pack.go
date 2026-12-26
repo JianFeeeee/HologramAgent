@@ -1,4 +1,4 @@
-package skillmgr
+package skill
 
 import (
 	"archive/tar"

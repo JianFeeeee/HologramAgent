@@ -49,6 +49,8 @@ func (Module) Requires() []string {
 		//   四合一的内化层，虚拟阶段管道也由它派生。
 		//   不声明就会读到 nil（运行期报"未提供"，而不是图把它排后面）。
 		kernelmod.FacStageHost,
+		// ★ FacSkills：skill 真实事实（device 的虚拟 skill 视图从它读）。
+		kernelmod.FacSkills,
 	}
 }
 
@@ -105,6 +107,16 @@ func (Module) Init(ks *kstate.State) error {
 	}
 
 	dev := NewDevice(iom, pluginReg, tools, stages, NewExecutor(secRT.AsGate(), tools), secRT.AsGate())
+	// ★ skill 真实事实面（skill 模块早于本层装配）：注入 device，供虚拟 skill 视图裁表。
+	skillImpl, ok := ks.Require(kernelapi.FacSkills)
+	if !ok || skillImpl == nil {
+		return fmt.Errorf("device module: facility %q 未提供 —— skill 模块必须先生成", kernelapi.FacSkills)
+	}
+	skillReg, _ := skillImpl.(kernelapi.SkillRegistry)
+	if skillReg == nil {
+		return fmt.Errorf("device module: facility %q 未实现 kernelapi.SkillRegistry", kernelapi.FacSkills)
+	}
+	dev.SetSkillRegistry(skillReg)
 	ks.Provide(kernelapi.FacDevice, dev)
 
 	// 结果：面是**死快照**，底层变了永不更新（判定标准只能手动重挂掩盖它）。
