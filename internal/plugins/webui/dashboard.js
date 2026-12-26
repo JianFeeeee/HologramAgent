@@ -1357,6 +1357,7 @@ function startChatTicker() {
 				.then(() => {
 					renderChatAgentSidebar();
 					updateChatOwner();
+					updateChatInputState();
 				})
 				.catch(() => {});
 		}
@@ -1542,6 +1543,23 @@ function activeChatAgent() {
 function isMainChatAgent() {
 	return activeChatAgent() === chatRootAgent();
 }
+// chatInputAgent 返回当前可输入消息的 agent：
+// 若 webui inputch 已分配给某实例，由该实例接收输入；未分配（00000000）时由根 agent 兜底。
+function chatInputAgent() {
+	var rt = state.runtime || {};
+	var ics = rt.input_channels || [];
+	for (var i = 0; i < ics.length; i++) {
+		if (ics[i].name === "webui") {
+			var owner = ics[i].owner || "";
+			if (owner && owner !== "00000000") return owner;
+			break;
+		}
+	}
+	return chatRootAgent();
+}
+function canInputChatAgent() {
+	return activeChatAgent() === chatInputAgent();
+}
 
 // chatAgentList 从 /runtime 的 agents 快照收集所有可查看的 agent。
 function chatAgentList() {
@@ -1591,6 +1609,8 @@ function renderChatAgentSidebar() {
 	var sig =
 		cur +
 		"|" +
+		chatInputAgent() +
+		"|" +
 		agents
 			.map((a) => a.id + ":" + (a.type || "") + ":" + (a.state || "") + ":" + (a.channels || []).join(","))
 			.join("|");
@@ -1618,6 +1638,7 @@ function renderChatAgentSidebar() {
 			'<span class="chat-agent-sub">' +
 			escHtml(chatAgentTypeLabel(a, root)) +
 			(chCount ? " · " + chCount + " ch" : "") +
+			(a.id === chatInputAgent() ? " · " + __("可输入", "input") : "") +
 			"</span></span></button>";
 	});
 	el.innerHTML = html;
@@ -1668,11 +1689,11 @@ function updateChatInputState() {
 	var send = document.getElementById("chat-send-btn");
 	var file = document.getElementById("chat-file-btn");
 	var stop = document.getElementById("chat-stop-btn");
-	if (!isMainChatAgent()) {
+	if (!canInputChatAgent()) {
 		inp.disabled = true;
 		inp.placeholder = __(
-			"当前查看的 agent 只读；仅主 agent 可输入消息",
-			"Read-only agent view; only the main agent accepts input",
+			"当前查看的 agent 只读；仅持有 webui 输入通道的 agent 可输入消息",
+			"Read-only agent view; only the agent holding the webui input channel accepts input",
 		);
 		if (send) send.disabled = true;
 		if (file) file.disabled = true;
@@ -3568,7 +3589,7 @@ function initChatDragDrop() {
 	panel.addEventListener("drop", (e) => {
 		e.preventDefault();
 		panel.style.outline = "";
-		if (!isMainChatAgent()) return;
+		if (!canInputChatAgent()) return;
 		if (e.dataTransfer.files && e.dataTransfer.files.length) {
 			sendChatFile(e.dataTransfer.files[0]);
 		}
@@ -3578,7 +3599,7 @@ function initChatDragDrop() {
 		var chatVisible =
 			document.getElementById("chat-panel-chat") &&
 			document.getElementById("chat-input");
-		if (!chatVisible || !isMainChatAgent()) return;
+		if (!chatVisible || !canInputChatAgent()) return;
 		var items = e.clipboardData && e.clipboardData.files;
 		if (items && items.length && document.activeElement !== null) {
 			sendChatFile(items[0]);
@@ -3588,7 +3609,7 @@ function initChatDragDrop() {
 
 async function sendChatFile(fileObj, extraText) {
 	if (!fileObj || state.chatLoading) return;
-	if (!isMainChatAgent()) return;
+	if (!canInputChatAgent()) return;
 	var inp = document.getElementById("chat-input");
 	var message = (extraText || inp.value || "").trim();
 	if (inp) {
@@ -3643,7 +3664,7 @@ function autoGrowChatInput(el) {
 }
 
 async function sendChat() {
-	if (!isMainChatAgent()) return;
+	if (!canInputChatAgent()) return;
 	var inp = document.getElementById("chat-input");
 	var btn = document.getElementById("chat-send-btn");
 	var stopBtn = document.getElementById("chat-stop-btn");
@@ -3758,7 +3779,7 @@ async function sendChat() {
 // 停止生成 / 发送中断消息。核心拦截语义：有 LLM 在跑则取消当前
 // 请求并以 [中断消息] 重启轮次；无则在跑则作为普通消息处理。
 async function interruptChat() {
-	if (!isMainChatAgent()) return;
+	if (!canInputChatAgent()) return;
 	try {
 		await api("/chat/interrupt", {
 			method: "POST",
