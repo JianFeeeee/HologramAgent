@@ -6,7 +6,10 @@ history lives here.
 Entry points: [README](README_EN.md) · [Architecture](assets/docs/en/ARCHITECTURE.md) · [Future plan](docs/zh/future-plan.md)
 
 
-**v1.4.x line** (in progress, `main`) — **declarative concurrency safety** + **sequence orchestration (seq)** + **honest tool results**.
+**v1.4.x line** (in progress, `main`) — **kernel skill modularization** + **declarative security** + **safe-mode agent type** + **declarative concurrency safety** + **sequence orchestration (seq)** + **honest tool results**.
+
+- **Kernel skill modularization**: skills move from full ownership by the `skillmgr` plugin into `kernelmod/skill` (the 18th assembly module, layer 2, `FacSkills`); three sources (6 always-on kernel skills / plugin skills shipped under `skill/` or registered via SDK with owner bound to the plugin name / global user pool) and all file writes (create/install/export/unload/persist/state) belong to the kernel. SDK adds `Skills()` (`SkillAPI`) and `CallerAgent(args)`; device adds a fifth virtual face `SkillViewFor(agentID)` for per-instance visibility and write gates; `skillmgr` keeps only 9 thin tools.
+- **Declarative security and safe mode**: plugins declare named security profiles (`AllowTools`/`DenyTools`/sensitive words/injection markers) and the kernel decides; `safemode` becomes the fifth built-in agent type alongside main / resident / rtchild / worker; private tools run through the security gate before execution; external plugin `capabilities` groups are enforced at the RPC boundary.
 
 - **Same-round parallel tool execution**: multiple `tool_call`s in one round run concurrently,
   **but safety gates it** — a tool must explicitly declare `ParallelSafe` in its own `ToolDef`

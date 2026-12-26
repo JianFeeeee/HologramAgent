@@ -1,115 +1,140 @@
-**中文** | [English](../en/OVERVIEW.md)
+[**中文**](../zh/OVERVIEW.md) | English
 
-# HologramAgent — Project Overview
+# HologramAgent — Overview
 
-## What Is This
+## What this is
 
-HologramAgent is a continuously-running personal intelligent Agent framework.
+HologramAgent is a self-hosted, continuously running agent kernel. A long-lived daemon
+(`homed`) owns LLM orchestration, context and memory, retrieval, scheduling, the security
+gate and plugin lifecycle. Peripheral capabilities (web UI, QQ, CLI, files, devices,
+browser, …) attach as **separate-process plugins** (built-in plugins compile into the kernel).
 
-Core architecture: a long-running kernel process (`homed`) that connects to various IO channels (QQ, Web, CLI, etc.) through a plugin system. The kernel handles LLM orchestration, memory management, and knowledge retrieval; plugins handle all external IO — sending/receiving messages, file operations, web search, etc.
+The kernel is not a monolithic "init top to bottom" sequence: **18 modules in 9 layers**
+assemble in parallel from a build-time dependency graph (`go run ./cmd/homed-depgraph -print`).
+Startup order is a build artifact (`depgraph.bin` + `EmbeddedGraphHash`), not a runtime guess.
 
-### Design Highlights
+### Design points
 
-**Separation of Core Domain and Application Domain** — The kernel (core domain) performs no IO operations; all IO capabilities belong to plugins (application domain). The boundary is defined through PluginSDK:
-- Plugins register tools (Tool) with the kernel for LLM invocation
-- Plugins hook into the processing pipeline (Stage) to intercept/rewrite message flow at various phases
-- Plugins subscribe/publish events (Event) for loosely-coupled communication
-- Plugins queue or interrupt input delivery through IO API
+- **Kernel domain vs plugin domain**: business objects (terminal sessions, QQ groups,
+  device state) live in plugins. Plugins register tools, stage hooks, channels, event
+  subscriptions, security profiles and skills; the kernel only orchestrates.
+- **One copy of truth, one virtual view per instance**: facts for plugins / tools / channels /
+  stages / skills are owned by their modules (plghost, device, skill, …). Every agent instance
+  sees virtual views computed for its `agentID` (`DeviceFace`, `IOView`, `VirtualStageHost`,
+  virtual plugin manager, virtual skill view). Authorization, visibility and write gates live
+  in these views; no full handle is passed between parent and child.
+- **Three memory tiers (L1 Context / L2 Cold Context / L3 Stable Memory) are three holding
+  relations over the same memory blocks**: blocks are the only carrier (text body and media
+  bytes live in the block) and moving between tiers is a **migration**, not a copy. Low-scoring
+  events sink to L2; L2 distils triples into the L3 graph. Retrieval uses the unified
+  multimodal space first (`FacEmbedder`: chineseclip / qwen3vl / external provider — text and
+  images in one space with one fingerprint), TF-IDF as text fallback; media is first-class,
+  content-addressed memory.
+- **Skills** are operation manuals for the model (`SKILL.md`, progressive disclosure: compact
+  index in the prompt, `skill_info` reads the full body or a section on demand). The kernel
+  `skill` module owns the single fact table and all file writes (create / install / export /
+  unload / persist / enabled state). Sources: kernel (6 embedded, always on) / plugin (shipped
+  `skill/` dir or SDK registration, owner bound to plugin name, removed on unload) / global
+  (user pool).
+- **Security is decided by the kernel**: global tool allow/deny and path/network sandbox,
+  per-instance plugin/tool/skill grants, plugin-declared named profiles (session > longtime,
+  narrowing only), credential firewall (`@{sec_xxx}` aliases), event-bus authorization,
+  output-channel grants, external plugin capability groups, and the restricted root
+  `safemode` instance.
+- **Five built-in agent types**: main / resident / rtchild / worker / safemode; each owns its
+  own context-management method and scheduler.
 
-The significance lies in clear responsibility boundaries: the kernel focuses on orchestration and memory management, while plugins handle IO implementation — the two are not coupled.
+## What it actually does
 
-**Business semantics stay in plugins** — the kernel does not define business
-objects: terminals, command history, device state and media libraries all belong to
-the plugin domain. Take terminals: the PTY, session lifecycle and output buffering
-all live in `agentcli`; when WebUI or CLI needs a terminal panel it **subscribes to
-the event bus** (`EventTerminalOutput` + `EventToolCall`) and builds its own view
-instead of reading a state component inside the kernel. The kernel offers only the
-event bus and the plugin registration surface — adding a new capability does not
-require touching the kernel, and no second version of business truth accumulates there.
+- **Agent runtime** (`internal/agent/`)
+  - base `internal/agent/agent`: prompt assembly, stage scheduling, tool-batch routing, virtual
+    face mounting;
+  - `mainagent`: main agent (`ctx/` relevance pruning, `coldcontext`, `memory/` graph memory,
+    `sched/` scheduler, `distill` / `overflow` / `scene`, …);
+  - `resident` / `rtchild` / `worker` / `safemode`: the other four types;
+  - nine stage hooks (Input / LLM / Tool / Output layers); inner loop
+    `post_action → [before_toolcall → execute → after_toolcall] → post_action`;
+  - `internal/agent/io`: IOManager (input queues / interrupts / device and channel registry);
+  - `internal/agent/registry`: the single instantiation entry and the single grant-arg parser
+    (`grantarg.go`).
+- **Kernel modules** (`internal/kernelmod/`, 18 modules)
+  - `config` → `configsnapshot` / `logging` / `security` / `update` / `skill`; then
+    `lua` / `migration` / `multimodal` / `onnx` / `supervisor` / `tracker` → `llm` →
+    `pluginhost` → `device` → `agent`;
+  - `internal/kernelmod/device` is the single internalization layer for the tool data plane:
+    IOManager, execution chain (routing / security gate / path & network guards / timeout /
+    cancel / scrubbing / content review), output and tool grant tables, virtual view derivation.
+- **Skills** (`internal/kernelmod/skill` + `internal/skill`)
+  - 6 kernel skills are embedded and materialized to `<data_dir>/skills/`; plugin skills are
+    pulled by the kernel at plugin load (`SkillDeclProvider`) or discovered under
+    `<pluginDir>/skill/`, and removed by plghost on unload/disable;
+  - plugins register and use skills through the public SDK `PluginSDK.Skills()`
+    (`SkillAPI`); `grantarg`'s `allowed_skills` / `add_skills` / `deny_skills` select global
+    skills;
+  - the `kernel.skills` prompt section (Order 100) is generated from the instance's virtual
+    skill view.
+- **Plugin system** (`internal/plugin/` + `internal/plugins/`)
+  - 12 built-in plugins (compiled into `homed`): `agentcli`, `cfgmgr`, `cli`, `healthcheck`,
+    `knowledge`, `multimodal`, `pluginmgr`, `remotedevice`, `seemedia`, `seq`, `skillmgr`,
+    `webui`;
+  - external plugins: Go subprocess (`plugin.bin`, stdio JSON-RPC + shared-memory arena + event
+    ring) and Lua plugins (`main.lua`), packaged as `.hmap` via `hmapdev`; manifests declare
+    `capabilities` groups;
+  - plugin registration facts (tool table / stage pipeline / prompt sections / channel
+    declarations / skills) live in plghost; device derives per-instance views; the SDK is split
+    into internal SDK (`internal/sdk`) and public SDK (`third_party/hologramagentsdk`, used by
+    external plugins: `ToolDef` / `Skills` / `Security` / `Secrets` / `RawFiles` /
+    `Settings.RegisterConfigWarning`, …).
+- **Memory and vectors** (`internal/agent/mainagent/{memory,coldcontext}`, `internal/colddoc`,
+  `internal/kernelmod/multimodal`, `providers/{chineseclip,qwen3vl,ollama}`, `internal/tfidf`)
+  - L1 Context prunes by relevance (topK + recent N, with N bounded by token budget);
+  - L2 Cold Context is isomorphic to L1; `coldcontext_query` does Peek then Remove;
+  - L3 graph memory is SQLite triples/blocks; distillation writes stable facts from L2;
+  - scenes cluster on five features (channel / peer / tools / topic / time-of-day), reinforce
+    on recurrence and decay by half-life.
+- **Security** (`internal/security` + `internal/authz` + `internal/kernelmod/security`)
+  - global policy (`core.security.*` tool lists + path/network sandbox), declarative profiles,
+    principal policies (`HardPrivateTools`, …), credential firewall and log scrubbing, event
+    bus authorization, interrupt priority clamping;
+  - one table algebra implementation in `internal/authz`
+    (`(all ∩ allow) ∪ add − deny`);
+  - private tools and the external-plugin RPC boundary both pass a pre-execution security gate;
+    caller identity for external skill calls must come from an active tool invocation.
+- **LLM sources and adapters**
+  - `internal/agent/provider` provides multi-source fallback and active source; protocol
+    transforms are Lua adapters (built-in under `internal/lua/adapters/`, user overrides in
+    `<data_dir>/adapters/`): openai / deepseek / anthropic / gemini / mistral / groq / github /
+    kimicode / ollama / server.
+- **Channels and devices** (`internal/agent/io` + `internal/kernelmod/device`)
+  - channels: web UI, CLI (`cmd/waiter`), QQ, A2A, IDE ACP, device gateway;
+  - `output_send__<channel>` projections live in device; inbound channels are owned per
+    instance with assign/orphan/restore and persistence; media travels as content-addressed
+    blocks.
+- **Configuration** (`internal/config`)
+  - SQLite config store (`config` plus per-plugin tables), sensitive entries encrypted at rest
+    (master key derived from `security.key`, domain-separated subkeys);
+  - plugins declare `ConfigDef` and optional config-warning handlers
+    (`RegisterConfigWarning`, OK/WARN/ERROR; ERROR blocks saving by default).
 
-**Three-Layer Memory Architecture** — Manages information retention across long agent runtimes through a tiered storage strategy:
-- **Context Layer**: In-memory pretrained word embedding scored event window (StaticEmbedder word vectors → CosineSimilarity, TF-IDF fallback), maintains recent context in real-time, low-relevance events automatically sink to the next layer
-- **Cold Context Layer (L2)**: JSON-file-backed cold memory with dense + TF-IDF retrieval, supports explicit submission and implicit archival, cold data distills to Graph
-- **Stablemem Layer**: SQLite graph database, persists entities and relations, BFS traversal recall, distillation pipeline extracts triples from conversations
+## Project status
 
-Three progressive layers — context, cold archive, long-term stable memory — form an information decay and consolidation pipeline from short-term to persistent storage.
+Core is runnable; plugin system and SDK are ready for independent plugin development.
 
-**Media Memory (first-class memory blocks since v1.2.0)** — Images and audio are not attachments; they are first-class nodes of memory:
-- **Content-addressed store (CAS)**: addressed by digest, metadata in SQLite and blobs on disk (two-level
-  bucketing), identical bytes stored once. Every `Get` re-verifies the digest (silently returning corrupt
-  data is worse than an error).
-- **Blocks carry their own multimodal vector and fingerprint**, and are retrieved directly — there is no
-  media marker in the body text any more.
-- **No separate GC, no reference counting, no keep-set**: blocks follow the single-layer invariant —
-  Context → Cold Context → Graph is a **migration** of a block, not a copy, and nothing is kept alive by
-  references; **deleting a block deletes its content.**
-- **Reaches the plugin boundary since v1.1.1**: plugins read and write media through `InsertWithMedia` /
-  `InjectInputMedia`; the model attaches media via the `media_digests` argument of `memory_commit` / `coldcontext_commit`.
-- **The old mechanism was removed entirely**: the **descriptive index** — writing the vision model's
-  description into the body text as a `[<mime> <short digest>] <description>` marker and retrieving by it —
-  together with `media_refs` reference counting, was deleted in v1.2.0. A description is second-hand
-  information produced by a model; retrieving "someone else's rendering of the image" is worse than
-  retrieving the image's own vector.
+- **12 built-in plugins** (listed above; only plugins needing internal-only SDK capability
+  stay built in, everything else is external);
+- **External plugins**: one repo per plugin under the GitHub org `HologramAgent`; examples kept
+  in the SDK repo `example/` (`feiyu_voice`, `rtvoice`);
+- **Packaging**: `.hmap` plugin bundles installed via WebUI / pluginmgr / `hmapdev`; kernel
+  releases ship as full / server / client;
+- **Language / platform**: Go 1.27+, CGO (sqlite3 / gojieba / onnxruntime), Linux only
+  (Windows via WSL2);
+- **License**: AGPL-3.0-only (bundled third-party components keep their own licenses).
 
-## What It Actually Does
+Further reading:
 
-Code is in the project root, implemented in Go.
-
-**Kernel** (`internal/agent/core/`):
-- `eventloop.go` — Message loop (`eventLoop`), queuing input from the IO layer
-- `process.go` / `stages.go` — Processing pipeline: memory recall → persona injection → LLM call → tool execution → output delivery, 7 stage hooks
-- `toolcall.go` — Tool scheduling and execution
-- `context.go` — Context management (pretrained word embedding scoring StaticEmbedder → CosineSimilarity, TF-IDF fallback), automatic pruning of low-relevance events
-- LLM calls abstracted through the Provider interface, with multi-source automatic fallback
-
-**Memory System** (`internal/memory/`):
-- **GraphDB** (`graph.go`) — SQLite, entities + relations tables, BFS traversal
-- **Cold Context Store** (`internal/memory/coldcontext/`) — cold memory with two-phase retrieval (Peek, then Remove)
-- **Text Memory** (`text/text.go`) — Raw conversation logs, JSONL file rotation
-- **Social Store** (`social/social.go`) — Persona traits + relationship network, wraps GraphDB
-- **Memory Indexer** (`indexer.go`) — Auto-vectorizes GraphDB entities, recalls and injects into system prompt on user input
-
-**Knowledge Base** (`internal/knowledge/knowledge.go`):
-- File system directory `knowledge/<name>/content.md`
-- TF-IDF vector search, independent index instance from the memory system
-- LLM operates via three tools: `knowledge_search` / `knowledge_create` / `knowledge_list`
-
-**Plugin System** (`internal/plugin/`):
-- Built-in plugins: Go `init()` self-registration, compiled into kernel
-- External plugins (since v1.0.0): compiled to an ordinary Go binary `plugin.bin`, spawned by the
-  kernel as an **independent subprocess**, communicating over stdio JSON-RPC (control plane) +
-  a shared memory segment (data plane) + an event ring (notification plane); Lua script plugins are
-  also supported (the C ABI shared-library channel, `-buildmode=c-shared`, was removed entirely in v1.0.0)
-- PluginSDK (`internal/sdk/`) defines four channels: RegisterTool / RegisterStage / Subscribe / RegisterOutputChannel
-- 7 stage hooks: on_input → pre_action → post_action → before_toolcall → after_toolcall → before_output → after_output
-
-**LLM Provider** (`internal/agent/api/provider.go`):
-- Provider interface: Name / Chat / ChatStream / MaxContextTokens
-- Single implementation, `LuaAdaptedProvider`: every source goes through a Lua adapter script that
-  transforms requests/responses; adapter scripts live in `internal/lua/adapters/`, one `.lua` per protocol
-- 10 built-in adapters: deepseek / openai / anthropic / gemini / mistral / groq / github / kimicode / ollama / server
-- Sources (`core.llm.sources.<name>.*`) are configured at deploy time — the count is deployment-specific
-  and is not tied to the number of built-in adapters
-
-**WebUI** (`internal/plugins/webui/`):
-- Embedded SPA dashboard (`dashboard.html` packaged via `//go:embed`)
-- REST API: status query, configuration management, memory operations, knowledge management, plugin management
-- OpenAI API-compatible `/v1/chat/completions` endpoint
-- SSE event stream `/api/v1/chat/events`
-
-**ClawHub Adapter** (`internal/plugins/clawhubadapter/`):
-- Unified loader for OC plugins (Node.js), Python sidecar, JS sidecar, and SKILL plugins
-- RegistryDispatcher pattern: routes registration notifications to Tool/Provider/Channel/Stage registries
-- ClawHub marketplace search and install: `clawhubadapter_search` / `clawhubadapter_npm_install`
-- 9 provider types mapped to LLM-accessible tools (image generation, web search, speech, etc.)
-- OC channels auto-registered as IO devices with text/file/image/audio capability flags
-
-
-## Project Status
-
-Core functionality is operational. Plugin system and SDK are ready for independent external plugin development.
-
-- Built-in plugins (13): webui / cli / agentcli / cfgmgr / healthcheck / kbtree / multimodal / pluginmgr / clawhubadapter / remotedevice / skillmgr / seemedia / seq
-- Criterion: **a plugin stays built-in only if it requires internal-SDK-only capabilities**; everything else ships as an .hmap external plugin (see ARCHITECTURE)
-- External plugin examples ([hologramagentsdk](https://github.com/JianFeeeee/hologramagentsdk) repo `example/`, both Go and Lua types): qq / files / a2a / ai_image / bili / browser / calendar / editdoc / memo / music / ocr / rss / sanitizer / weather / luademo
-- Distribution: `.hmap` plugin package format, installable via WebUI
+- Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Plugin development: [PLUGIN_DEV.md](PLUGIN_DEV.md)
+- LLM adapters: [ADAPTER.md](ADAPTER.md)
+- Plugin SDK docs: [jianfeeeee.github.io/hologramagentsdk](https://jianfeeeee.github.io/hologramagentsdk/)
+- Repository root `ARCHITECTURE.md`: developer-oriented solidified architecture with
+  verification commands (shipped with the source repo).

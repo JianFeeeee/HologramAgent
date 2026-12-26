@@ -144,17 +144,21 @@ print(d.get('name'), d.get('version'), d.get('description','')[:60])"; done
 
 ## 改内容前请核对事实
 
-页面上的数字都是**实测值**，不是估算。**「在跑插件」是加载总数，不是外部插件数**
-—— 早期版本写成「36 外部插件」是错的。
+页面上的数字都是**实测值**，不是估算。**「在跑插件」是加载总数，不是外部插件数**。
+最近核对：2026-12-26（架构 18 模块 / 9 层；站点统计取自最新生产日志与当前源码树）：
 
-2026-10-31 重新核对（生产日志 `homed_2026-10-31_10-05-16.log`）：
+| 页面项 | 实测 | 说明 |
+| --- | --- | --- |
+| 在跑插件 | **26** | 生产日志 `homed_2026-12-23_19-57-40.log` 实际 loaded 数（12 内置 + 外部） |
+| 可用工具 | **284** | 同一日志注册后的真实值（tail 命中 `[plugin] tools_ready` 之后的注册计数） |
+| Go 代码行 | **151k** | 排除 third_party / 鸿蒙工程 / build / dist / site_build / package |
+| LLM 适配器 | **9** | `internal/lua/adapters/*.lua` 排除网关脚本 `server.lua` |
+| 内核装配 | **18 模块 / 9 层** | `go run ./cmd/homed-depgraph -print`（skill 模块加入后） |
+| 阶段钩子 | **9** | 输入 1、LLM 3、工具 3、输出 2 |
+| 内置插件 | **12** | 编译进 homed；其余为外部插件，一插件一仓 |
 
-| 页面项 | 原值 | 实测 | 说明 |
-| --- | --- | --- | --- |
-| 在跑插件 | 36 | **30** | 插件迁移到 org 后外部插件减少 |
-| 可用工具 | 340 | **285** | |
-| Go 代码行 | 109k | **240k** | 原核对命令漏排除 `build/`，反而少算了 |
-| LLM 适配器 | 9 | 9 ✓ | `server.lua` 是网关脚本不算厂商适配器 |
+插件墙卡片来自各插件 `plugin.json` 的版本/描述；新增或迁移插件时同步更新徽章与卡片，
+并确保每张卡片的源码链接可用（无公开仓时显式标「本地开发仓」）。
 
 改动前建议重新取一遍：
 
@@ -167,8 +171,6 @@ grep -h '\[plugin\] loaded:' $(ls -t ${HA_DATA}/log/homed_*.log | head -1) \
 grep -ohE '[0-9]+ tools' $(ls -t ${HA_DATA}/log/homed_*.log | head -1) | tail -1
 
 # Go 代码行（排除第三方、鸿蒙工程、以及 build/dist 里的打包副本）
-# ★ 必须排除 build/ 与 dist/：那里有打包进去的 SDK 副本，会把数字翻倍
-#   （实测不排除时 516549 行，排除后 240056 行）
 find . -name '*.go' -not -path './.git/*' -not -path './.go/*' \
   -not -path './third_party/*' -not -path './cmd/ohos/*' \
   -not -path './build/*' -not -path './dist/*' -not -path './site_build/*' \
@@ -176,4 +178,7 @@ find . -name '*.go' -not -path './.git/*' -not -path './.go/*' \
 
 # LLM 适配器（注意 server.lua 是网关脚本，不是厂商适配器，故为 9）
 ls internal/lua/adapters/*.lua | xargs -n1 basename
+
+# 内核装配层数与模块数
+go run ./cmd/homed-depgraph -print
 ```
