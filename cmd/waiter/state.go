@@ -121,6 +121,7 @@ func (s *State) readLine() (string, error) {
 
 type respLine struct {
 	Type    string `json:"type"`
+	AgentID string `json:"agent_id,omitempty"`
 	Content string `json:"content"`
 	Error   string `json:"error"`
 	Tool    string `json:"tool"`

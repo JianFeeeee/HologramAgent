@@ -368,6 +368,7 @@ func (m *Module) EmitResponse(evt *agentIO.InputEvent, response string, turnUsag
 	payload := map[string]interface{}{
 		"content":    response,
 		"request_id": evt.RequestID,
+		"agent_id":   m.a.AgentID(),
 	}
 	if stageCtx.ReasoningContent != "" {
 		payload["reasoning_content"] = stageCtx.ReasoningContent

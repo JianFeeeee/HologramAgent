@@ -31,6 +31,7 @@ func (a *Agent) EmitReply(evt *agentIO.InputEvent, text string) {
 	payload := map[string]interface{}{
 		"content":    text,
 		"request_id": evt.RequestID,
+		"agent_id":   string(a.id),
 	}
 	if a.io != nil && ch != "" && text != "" {
 		a.io.EmitOutputTo(ch, ch, "text", payload)

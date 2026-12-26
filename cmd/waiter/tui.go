@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -39,6 +40,8 @@ var (
 	styleReason      = lipgloss.NewStyle().Foreground(cStep11)
 	styleInputBox    = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cStep7)
 	styleInputFocus  = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cPrimary)
+	styleInputRO     = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cStep11)
+	styleSidebarBox  = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(cStep7).Padding(0, 1)
 	styleStatusBar   = lipgloss.NewStyle().Foreground(cStep11).Background(cStep3).Padding(0, 1)
 	styleSep         = lipgloss.NewStyle().Foreground(cStep7)
 	styleToolPending = lipgloss.NewStyle().Foreground(cYellow)
@@ -108,6 +111,16 @@ type tuiModel struct {
 	readerAlive bool
 
 	reconnecting bool
+
+	// 按 agent 视图：侧边栏、输入归属与每 agent 的显示缓存。
+	agents        []uiAgentInfo
+	rootAgent     string
+	inputOwner    string
+	inputChannel  string
+	selectedAgent string
+	agentCache    map[string][]chatMsg
+	uiInit        bool
+	agentsLoaded  bool
 }
 
 func newTuiModel(state *State, cfg *Config, history *History, lines chan string, errs chan readerErrMsg) tuiModel {
@@ -120,15 +133,19 @@ func newTuiModel(state *State, cfg *Config, history *History, lines chan string,
 	ti.Focus()
 
 	return tuiModel{
-		state:       state,
-		cfg:         cfg,
-		input:       ti,
-		vp:          viewport.New(80, 20),
-		history:     history,
-		historyIdx:  -1,
-		lines:       lines,
-		errs:        errs,
-		readerAlive: true,
+		state:         state,
+		cfg:           cfg,
+		input:         ti,
+		vp:            viewport.New(80, 20),
+		history:       history,
+		historyIdx:    -1,
+		lines:         lines,
+		errs:          errs,
+		readerAlive:   true,
+		rootAgent:     "main",
+		inputOwner:    "main",
+		selectedAgent: "main",
+		agentCache:    map[string][]chatMsg{},
 	}
 }
 
@@ -213,12 +230,29 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				text: fmt.Sprintf("connected %s://%s", m.modeLabel(), m.addrLabel())})
 		}
 		m.layout()
+		if !m.uiInit {
+			m.uiInit = true
+			return m, m.loadAgentsCmd()
+		}
 
 	case tea.KeyMsg:
 		switch msg.Type {
 		case tea.KeyCtrlC, tea.KeyCtrlD:
 			return m, tea.Quit
+		case tea.KeyTab:
+			if m.busy {
+				return m, nil
+			}
+			return m, m.cycleAgent(1)
+		case tea.KeyShiftTab:
+			if m.busy {
+				return m, nil
+			}
+			return m, m.cycleAgent(-1)
 		case tea.KeyEnter:
+			if !m.canInput() {
+				return m, nil
+			}
 			return m.handleSubmit()
 		case tea.KeyUp:
 			lines := m.history.all()
@@ -251,6 +285,12 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.vp.HalfPageDown()
 			return m, nil
 		}
+		if !m.canInput() {
+			switch msg.Type {
+			case tea.KeyUp, tea.KeyDown, tea.KeyRunes, tea.KeySpace, tea.KeyBackspace, tea.KeyDelete:
+				return m, nil
+			}
+		}
 
 	case spinnerTickMsg:
 		if m.busy {
@@ -282,10 +322,27 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.ok {
 			m.restartReader()
 			m.append(chatMsg{kind: msgSystem, text: "reconnected"})
-			return m, waitServer(m.lines, m.errs)
+			var cmd tea.Cmd
+			if m.uiInit {
+				cmd = m.loadAgentsCmd()
+			}
+			return m, tea.Batch(waitServer(m.lines, m.errs), cmd)
 		}
 		m.append(chatMsg{kind: msgError, text: "reconnect failed after 15 attempts"})
 		return m, nil
+
+	case uiAgentsMsg:
+		if msg.err != nil {
+			m.append(chatMsg{kind: msgError, text: "load agents failed: " + msg.err.Error()})
+			return m, nil
+		}
+		return m, m.applyAgentsPayload(msg.payload)
+
+	case uiHistoryMsg:
+		if msg.err != nil {
+			return m, nil
+		}
+		return m, m.applyHistoryPayload(msg.agent, msg.data)
 	}
 
 	// 其余按键交给输入框
@@ -297,6 +354,9 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m tuiModel) handleSubmit() (tea.Model, tea.Cmd) {
+	if !m.canInput() {
+		return m, nil
+	}
 	text := strings.TrimSpace(m.input.Value())
 	m.input.Reset()
 	m.historyIdx = -1
@@ -360,6 +420,32 @@ func (m tuiModel) handleSubmit() (tea.Model, tea.Cmd) {
 func (m *tuiModel) handleServerLine(line string) {
 	rl := parseRespLineStruct(line)
 	switch rl.Type {
+	case "ui_agents":
+		var p uiAgentsPayload
+		if err := json.Unmarshal([]byte(rl.Content), &p); err == nil {
+			m.applyAgentsPayload(p)
+		}
+		return
+	case "ui_history":
+		_ = m.applyHistoryPayload(rl.AgentID, []byte(rl.Content))
+		return
+	}
+	if rl.AgentID != "" && m.selectedAgent != "" && rl.AgentID != m.selectedAgent &&
+		rl.Type != "response" && rl.Type != "error" {
+		return
+	}
+	switch rl.Type {
+	case "stage":
+		// 阶段进度帧仅用于无头/行模式；TUI 主要靠思考/工具/正文流。
+		return
+	case "system":
+		txt := rl.Event
+		if rl.Event == "plugin_crashed" {
+			txt = "插件 " + rl.Plugin + " 异常退出，内核正在重启它"
+		}
+		if txt != "" {
+			m.append(chatMsg{kind: msgSystem, text: txt})
+		}
 	case "reasoning":
 		cm := chatMsg{kind: msgReasoning, text: rl.Content}
 		// 连续 reasoning 增量合并到最后一条，形成流式效果
@@ -406,6 +492,7 @@ func (m *tuiModel) handleServerLine(line string) {
 			cm := chatMsg{kind: msgAgent, text: rl.Content, final: true}
 			m.append(cm)
 		}
+		m.refreshAgentsAfterTurn()
 	case "error":
 		m.busy = false
 		m.sealLastAgent()
@@ -428,6 +515,15 @@ func (m *tuiModel) sealLastAgent() {
 func (m *tuiModel) append(cm chatMsg) {
 	m.messages = append(m.messages, cm)
 	m.refreshViewport()
+}
+
+func (m *tuiModel) cacheCurrent() {
+	if m.agentCache == nil {
+		m.agentCache = map[string][]chatMsg{}
+	}
+	if m.selectedAgent != "" {
+		m.agentCache[m.selectedAgent] = append([]chatMsg(nil), m.messages...)
+	}
 }
 
 func (m *tuiModel) modeLabel() string {
@@ -608,13 +704,13 @@ func (m *tuiModel) layout() {
 	if h < minVpHeight {
 		h = minVpHeight
 	}
-	m.vp.Width = m.width
+	m.vp.Width = m.mainWidth()
 	m.vp.Height = h
 }
 
 func (m *tuiModel) refreshViewport() {
 	var b strings.Builder
-	w := m.width - 2
+	w := m.mainWidth() - 2
 	if w < 40 {
 		w = 40
 	}
@@ -626,6 +722,7 @@ func (m *tuiModel) refreshViewport() {
 	}
 	m.vp.SetContent(b.String())
 	m.vp.GotoBottom()
+	m.cacheCurrent()
 }
 
 func (m tuiModel) View() string {
@@ -644,34 +741,43 @@ func (m tuiModel) View() string {
 	right := styleDim.Render(truncMid(m.addrLabel(), maxInt(10, m.width-lipgloss.Width(left)-8)))
 	header := styleHeaderBox.Width(m.width).MaxWidth(m.width).Render(left + "  " + right)
 
-	// 输入区
-	boxStyle := styleInputBox
-	if m.input.Focused() {
-		boxStyle = styleInputFocus
+	// 输入区：仅当前视图的 agent 持有输入通道时才可输入
+	boxStyle := styleInputRO
+	if m.canInput() {
+		boxStyle = styleInputBox
+		if m.input.Focused() {
+			boxStyle = styleInputFocus
+		}
 	}
-	inputBox := boxStyle.Width(m.width - 2).Render(m.input.View())
+	mainW := m.mainWidth()
+	inputBox := boxStyle.Width(mainW - 2).Render(m.input.View())
 
-	statusBar := styleStatusBar.Width(m.width).MaxWidth(m.width).Render(m.statusLine())
+	mainArea := lipgloss.JoinVertical(lipgloss.Left,
+		m.vp.View(),
+		"",
+		inputBox,
+		styleStatusBar.Width(mainW).MaxWidth(mainW).Render(m.statusLine(mainW)),
+	)
+	body := lipgloss.JoinHorizontal(lipgloss.Top, m.sidebarView(), " ", mainArea)
 
 	return lipgloss.JoinVertical(lipgloss.Left,
 		header,
 		"",
-		m.vp.View(),
-		"",
-		inputBox,
-		statusBar,
+		body,
 	)
 }
 
-func (m tuiModel) statusLine() string {
+func (m tuiModel) statusLine(width int) string {
 	var leftSeg string
 	if m.busy {
 		leftSeg = styleTitle.Render(spinnerFrames[m.spinnerIdx%len(spinnerFrames)] + " thinking...")
+	} else if !m.canInput() {
+		leftSeg = styleDim.Render(fmt.Sprintf("只读 · 仅 %s 可输入 · Tab 切换 agent", m.inputOwner))
 	} else {
-		leftSeg = styleDim.Render("enter 发送 · PgUp/PgDn 翻页 · ctrl+c 退出")
+		leftSeg = styleDim.Render("enter 发送 · Tab 切换 agent · PgUp/PgDn 翻页 · ctrl+c 退出")
 	}
 	right := styleDim.Render(connSummary(m.state, m.modeLabel()))
-	gap := m.width - lipgloss.Width(leftSeg) - lipgloss.Width(right) - 2
+	gap := width - lipgloss.Width(leftSeg) - lipgloss.Width(right) - 2
 	if gap < 1 {
 		gap = 1
 	}
