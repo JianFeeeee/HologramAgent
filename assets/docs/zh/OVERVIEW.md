@@ -4,110 +4,113 @@
 
 ## 这是什么
 
-HologramAgent 是一个持续运行的个人智能 Agent 框架。
+HologramAgent 是一个自托管的持续运行 Agent 内核。一个长期运行的守
+护进程 `homed` 负责 LLM 编排、上下文与记忆、检索、调度、安全闸门与插件生命周期；
+HTTP/QQ/命令行/文件/设备/浏览器等外围能力由**独立进程插件**接入（内置插件编译进内核）。
 
-核心架构：一个长时间运行的内核进程（`homed`），通过插件系统接入各种 IO 通道（QQ、Web、命令行等）。内核负责 LLM 调用编排、记忆管理、知识检索；插件负责所有外部 IO——收发消息、执行文件操作、搜索网络等。
+内核不是「从上到下 init 一遍」的单体：它由 **18 个模块 / 9 层**在编译期依赖图上并行装配
+（`go run ./cmd/homed-depgraph -print` 可复核），启动顺序是构建产物（`depgraph.bin` +
+`EmbeddedGraphHash`），不是运行期猜出来的。
 
 ### 设计要点
 
-**核心域与应用域分离** — 内核（核心域）不执行任何 IO 操作，所有 IO 能力归属插件（应用域）。边界通过 PluginSDK 明确定义：
-- 插件向内核注册工具（Tool），供 LLM 调用
-- 插件挂入处理管道（Stage），在各阶段拦截/改写消息流
-- 插件订阅/发布事件（Event），松耦合通信
-- 插件通过 IO API 排队或打断投递输入
-
-这一划分的意义在于职责边界清晰：内核专注于编排与记忆管理，插件负责具体 IO 实现，二者互不耦合。
-
-**业务语义留在插件层** — 内核不定义业务对象：终端、命令历史、设备状态、媒体库
-都属于插件域。以终端为例，PTY、会话生命周期与输出缓冲全归 `agentcli`；WebUI 与
-CLI 需要终端面板时，**订阅事件总线**（`EventTerminalOutput` + `EventToolCall`）
-自己攒视图，而不是去读内核里的某个状态组件。内核只提供事件总线与插件注册面——
-新增一类能力不需要改内核，也不会在核心里堆出第二套业务真相。
-
-**三层记忆架构** — 三层不是三种数据结构，而是**同一批记忆块的三层持有关系**：
-- **Context 层（L1，直接投喂）**：内存中预训练词嵌入评分的事件窗口（StaticEmbedder 词向量 → CosineSimilarity，TF-IDF 回退），实时维护最近上下文，低相关性事件自动下沉到下一层
-- **冷上下文层 Cold Context（L2，不直接投喂）**：与 L1 **结构同构**——同样的事件 + 同样的块，只是不直接进模型视野；支持显式提交和隐式归档，冷数据蒸馏到稳定记忆（stablemem）
-- **Stablemem 层（L3，持久）**：SQLite 图数据库，**顶层仍是三元组**（节点 + 关系边），但节点从 `entities` 表升级为 `memory_blocks`；BFS 遍历召回，蒸馏管道从对话中提取三元组
-
-★ **L1 与 L2 唯一区别是「是否被直接投喂给模型」**：L2 不是 L1 的摘要层，也不是
-另一种数据形态。召回 = 把事件（连同它持有的块）从“不投喂”的持有层**迁回**“投喂”的持有层。
-
-★ **正文（含多媒体正文）内联在块里**：文本块的 `Text` 是正文，媒体块的 `Data` 是字节。
-不存在「块 + 外部正文」的分离形态。**任何一层都不压缩** —— 视图（检索摘要、渲染结果）
-可以是压缩的，但视图不是记忆。
-
-三层流动：上下文 → 冷归档 → 长期稳定记忆，构成从短期到持久的信息衰减与整合管道；
-每一次都是**迁移**（块 ID 与向量不变，只换持有层），不是复制。
-
-**媒体记忆（v1.2.0 起：一等记忆块）** — 图片/音频不是附属物，而是记忆的一等节点：
-- **内容寻址存储（CAS）**：digest 寻址，元数据在 SQLite、blob 在磁盘（两级分桶），相同字节只存一份，
-  每次 `Get` 重校 digest（磁盘损坏静默返回脏数据比报错更危险）
-- **媒体块直接参与向量检索**：块携带**自己的多模态向量与指纹**，正文里不再有任何媒体标记
-- **无独立 GC、无引用计数、无 keep-set**：记忆块遵循单层不变量——Context → Cold Context → Graph
-  是块的**迁移**，不是复制、也不靠引用保活；**删除块即删内容**
-- **v1.1.1 起贯通插件边界**：插件可通过 `InsertWithMedia` / `InjectInputMedia` 读写媒体，
-  模型可用 `stablemem_commit` / `coldcontext_commit` 的 `media_digests` 参数关联媒体
-- **旧机制已整体拆除**：此前把视觉模型生成的描述写进正文、以 `[<mime> <短digest>] <描述>` 标记
-  参与检索的**描述式索引**，以及 `media_refs` 引用计数，均已在 v1.2.0 删除——描述是模型生成的
-  二手信息，检索「别人转述的图片」不如检索图片自己的向量
+- **内核域与插件域分离**：内核不定义业务对象（终端会话、QQ 群、设备状态都属于插件）；
+  插件向内核注册工具、阶段钩子、通道、事件订阅、安全档位与 skill。
+- **真实事实一份，每实例一份虚拟视图**：插件/工具/通道/阶段/skill 的真值各归其模块
+  （plghost、device、skill 等），每个 agent 实例看到的是**按它的 agentID 算定**的虚拟视图
+  （`DeviceFace` / `IOView` / `VirtualStageHost` / 虚拟插件管理器 / 虚拟 skill 视图）。
+  授权、可见性、写门禁都在虚拟视图里，父子之间不传任何全量句柄。
+- **三层记忆（L1 上下文 / L2 冷上下文 / L3 稳定记忆）是同一批记忆块的三层持有关系**：
+  块是唯一载体（文本正文与媒体字节都在块里），层之间的移动是**迁移**而非复制；
+  被裁掉的低相关事件下沉 L2，L2 再蒸馏为三元组进入 L3 图数据库。
+  向量检索以统一多模态空间为主（`FacEmbedder`：chineseclip / qwen3vl / 外接 provider，
+  文本与图片同空间同指纹），TF-IDF 为文本回退；媒体是内容寻址的一等记忆块。
+- **技能（skill）**是给模型的操作说明书（`SKILL.md`，渐进披露：提示词常驻紧凑索引，
+  按需 `skill_info` 读全文或按章节读）。内核 `skill` 模块持有唯一事实表并执行全部文件写入
+  （create / install / export / 卸载 / 落盘 / 启停持久化）；来源分 kernel（内嵌 6 条恒激活）/
+  plugin（随包 `skill/` 目录或 SDK 注册，owner 绑定插件名，卸载自动摘除）/ global（用户池）。
+- **安全由内核统一判定**：全局工具黑白名单与路径/网络沙箱、每实例插件/工具/skill 授权、
+  插件声明的命名安全档位（session > longtime，仅收窄）、凭据防火墙（`@{sec_xxx}` 别名）、
+  事件总线授权、输出通道授权、外部插件 capabilities 能力组，以及 `safemode` 受限根实例。
+- **五种内置 agent 类型**：主 agent（main）/ 驻留子（resident）/ 实时子（rtchild）/
+  工作式子（worker）/ 安全模式（safemode），各自实现自己的上下文管理方法与调度。
 
 ## 它实际做了什么
 
-代码位于项目仓库根目录，Go 语言实现。
-
-**内核** (`internal/agent/core/`)：
-- `eventloop.go` — 消息循环（`eventLoop`），从 IO 层排队接收输入
-- `process.go` / `stages.go` — 处理管道：记忆召回 → 人格注入 → LLM 调用 → 工具执行 → 输出发送，7 阶段钩子
-- `toolcall.go` — 工具调度与执行
-- `context.go` — 上下文管理（预训练词嵌入评分 StaticEmbedder → CosineSimilarity，TF-IDF 回退），自动剪枝低相关性事件
-- LLM 调用通过 Provider 接口抽象，多源自动降级
-
-**记忆系统** (`internal/memory/`)：
-- **GraphDB** (`graph.go`) — SQLite，entities + relations 表，BFS 遍历
-- **Cold Context Store** (`internal/memory/coldcontext/`) — 冷上下文，JSON 文件 + 稠密/TF-IDF 双路检索，两阶段取回
-- **Text Memory** (`text/text.go`) — 原始对话日志，JSONL 文件轮转
-- **Social Store** (`social/social.go`) — 人格特质 + 关系网，包装 GraphDB
-- **Memory Indexer** (`indexer.go`) — 自动将 GraphDB 实体向量化，用户输入时召回注入 system prompt
-
-**知识库** (`internal/knowledge/knowledge.go`)：
-- 文件系统目录 `knowledge/<name>/content.md`
-- TF-IDF 向量搜索，独立于记忆系统的索引实例
-- LLM 通过 `knowledge_search` / `knowledge_create` / `knowledge_list` 三个工具操作
-
-**插件系统** (`internal/plugin/`)：
-- 内置插件：Go `init()` 自注册，编译进内核
-- 外部插件（v1.0.0 起）：编译为普通 Go 二进制 `plugin.bin`，内核 spawn 为**独立子进程**，
-  经 stdio JSON-RPC（控制面）+ 共享内存段（数据面）+ 事件环（通知面）通信；也支持 Lua 脚本插件
-  （C ABI 动态库通道 `-buildmode=c-shared` 已在 v1.0.0 整体删除）
-- PluginSDK (`internal/sdk/`) 定义四通道：RegisterTool / RegisterStage / Subscribe / RegisterOutputChannel
-- 阶段钩子 7 个：on_input → pre_action → post_action → before_toolcall → after_toolcall → before_output → after_output
-
-**LLM Provider** (`internal/agent/api/provider.go`)：
-- Provider 接口：Name / Chat / ChatStream / MaxContextTokens
-- 唯一实现 `LuaAdaptedProvider`：所有源都经 Lua 适配脚本做请求/响应变换；
-  适配器脚本位于 `internal/lua/adapters/`，每类协议一个 `.lua` 脚本
-- 内置 10 个适配器：deepseek / openai / anthropic / gemini / mistral / groq / github / kimicode / ollama / server
-- 源（`core.llm.sources.<name>.*`）由部署时配置，数量不固定，不随内置适配器数绑定
-
-**WebUI** (`internal/plugins/webui/`)：
-- 嵌入式 SPA 仪表盘（`dashboard.html` 通过 `//go:embed` 打包）
-- REST API：状态查询、配置管理、记忆操作、知识库管理、插件管理
-- 兼容 OpenAI API 格式的 `/v1/chat/completions` 端点
-- SSE 事件流 `/api/v1/chat/events`
-
-**ClawHub 适配器** (`internal/plugins/clawhubadapter/`)：
-- 统一加载 OC 插件（Node.js）、Python sidecar、JS sidecar、SKILL 四种插件类型
-- RegistryDispatcher 模式：Tool/Provider/Channel/Stage 注册通知分发
-- ClawHub 市场搜索与安装：`clawhubadapter_search` / `clawhubadapter_npm_install`
-- 9 种 Provider 类型映射为 LLM 可用工具（图片生成、搜索、语音等）
-- OC 通道自动注册为 IO 设备，支持文本/文件/图片/音频能力标志
-
+- **Agent 运行时**（`internal/agent/`）
+  - 基座 `internal/agent/agent`：提示词拼装、阶段调度、工具批次路由、虚拟面挂载；
+  - `mainagent`：主 agent（`ctx/` 上下文裁剪、`coldcontext` 冷上下文、`memory/` 图记忆、
+    `sched/` 调度器、`distill`/`overflow`/`scene` 等）；
+  - `resident` / `rtchild` / `worker` / `safemode`：其余四种类型；
+  - 九个阶段钩子（Input / LLM / Tool / Output 四层），内循环
+    `post_action → [before_toolcall → 执行 → after_toolcall] → post_action`；
+  - `internal/agent/io`：IOManager（入站队列/中断/设备表/通道登记）；
+  - `internal/agent/registry`：实例创建唯一入口、授权参数唯一解析点（`grantarg.go`）。
+- **内核模块**（`internal/kernelmod/`，共 18 个）
+  - `config` / `configsnapshot` / `logging` / `security` / `update` / `skill` /
+    `config` 依赖链，再向上是 `lua` / `migration` / `multimodal` / `onnx` / `supervisor` /
+    `tracker` → `llm` → `pluginhost` → `device` → `agent`；
+  - `internal/kernelmod/device` 是工具数据面的唯一内化层：IOManager、执行链（路由/安全闸/
+    路径与网络闸/超时/取消/脱敏/内容审查）、输出与工具授权表、虚拟视图派生。
+- **技能**（`internal/kernelmod/skill` + `internal/skill`）
+  - 6 条 kernel skill 内嵌并落盘 `<data_dir>/skills/`；plugin skill 由内核在插件加载时拉取
+    （`SkillDeclProvider`）或扫描 `<pluginDir>/skill/`，卸载/停用由 plghost 统一摘除；
+  - 插件通过公开 SDK `PluginSDK.Skills()`（`SkillAPI`）注册与按调用方使用；
+    `grantarg` 的 `allowed_skills` / `add_skills` / `deny_skills` 选择全局 skill；
+  - 技能索引段 `kernel.skills`（Order 100）由本实例虚拟视图生成。
+- **插件系统**（`internal/plugin/` + `internal/plugins/`）
+  - 12 个内置插件（编译进 `homed`）：`agentcli`、`cfgmgr`、`cli`、`healthcheck`、
+    `knowledge`、`multimodal`、`pluginmgr`、`remotedevice`、`seemedia`、`seq`、
+    `skillmgr`、`webui`；
+  - 外部插件：Go 子进程（`plugin.bin`，stdio JSON-RPC + 共享内存段 + 事件环）与 Lua 插件
+    （`main.lua`）；经 `hmapdev` 打包为 `.hmap`；manifest 声明 `capabilities` 能力组；
+  - 插件注册的事实（工具表 / 阶段管道 / 提示词段 / 通道声明 / skill）由 plghost 持有；
+    device 派生每实例视图；SDK 分内部 SDK（`internal/sdk`）与公开 SDK
+    （`third_party/hologramagentsdk`，外部插件使用，含 `ToolDef` / `Skills` / `Security` /
+    `Secrets` / `RawFiles` / `Settings.RegisterConfigWarning` 等契约）。
+- **记忆与向量**（`internal/agent/mainagent/memory`、`coldcontext`、`internal/colddoc`、
+  `internal/kernelmod/multimodal`、`providers/{chineseclip,qwen3vl,ollama}`、`internal/tfidf`）
+  - L1 Context 按相关性裁剪（仅保留 topK + 最近 N 条，N 受 token 预算约束）；
+  - L2 Cold Context 与 L1 同构，`coldcontext_query` 先 Peek 再 Remove；
+  - L3 图记忆为 SQLite 三元组/块；蒸馏把稳定事实从 L2 写入图；
+  - 场面（scene）由通道/对话对象/工具/话题/时段五个特征聚类，重现时增强、久不出现衰减。
+- **安全**（`internal/security` + `internal/authz` + `internal/kernelmod/security`）
+  - 全局策略（`core.security.*` 工具名单 + 沙箱路径/网络）、声明式档位、主体策略
+    （`HardPrivateTools` 等）、凭据防火墙与日志脱敏、事件总线授权、中断优先级夹取；
+  - 授权表运算唯一实现 `internal/authz`（`(全量 ∩ allow) ∪ add − deny`）；
+  - 私有工具与外部插件 RPC 边界都在执行前过安全闸；外部插件 skill 调用的 caller 身份
+    必须来自当前活动工具调用（防伪造）。
+- **LLM 源与适配器**
+  - `internal/agent/provider` 做多源回退与活动源管理；协议变换由 Lua 适配器完成
+    （内置 `internal/lua/adapters/`，用户自定义放 `<data_dir>/adapters/` 同名覆盖），
+    内置适配器：openai / deepseek / anthropic / gemini / mistral / groq / github / kimicode /
+    ollama / server。
+- **通道与设备**（`internal/agent/io` + `internal/kernelmod/device`）
+  - 通道：WebUI、命令行（`cmd/waiter`）、QQ、A2A、IDE ACP、设备网关；
+  - 输出 `output_send__<channel>` 由 device 统一投影；入站通道按 Owner 划归实例，
+    支持划拨/悬空/恢复与落盘；媒体通过内容寻址块在通道间传递。
+- **配置**（`internal/config`）
+  - SQLite 配置库（`config` 表 + 每插件独立表），敏感项加密落盘（`security.key` 派生主密钥，
+    子密钥域隔离）；
+  - 插件声明 `ConfigDef` 与配置警告 handler（`RegisterConfigWarning`，WARN/ERROR 展示并在
+    ERROR 时默认拦截保存）。
 
 ## 项目状态
 
-核心功能已可运行。插件系统和 SDK 已就绪，可独立开发外部插件。
+核心可运行，插件系统与 SDK 已就绪，可独立开发外部插件。
 
-- 内置插件（13 个）：webui / cli / agentcli / cfgmgr / healthcheck / kbtree / multimodal / pluginmgr / clawhubadapter / remotedevice / skillmgr / seemedia / seq
-- 判定标准：**只有必须使用内部 SDK 能力（公开 SDK 没有的接口面）的插件才内置**，其余一律外置为 .hmap 插件（详见 ARCHITECTURE「内置插件的判定标准」）
-- 外部插件示例（[hologramagentsdk](https://github.com/JianFeeeee/hologramagentsdk) 仓库 `example/`，含 Go 和 Lua 两种类型）：qq / files / a2a / ai_image / bili / browser / calendar / editdoc / memo / music / ocr / rss / sanitizer / weather / luademo
-- 打包分发：`.hmap` 插件包格式，通过 WebUI 安装
+- **12 个内置插件**：见上（判定标准：只有必须使用内部 SDK 能力面的插件才内置，其余外置）；
+- **外部插件**：一插件一仓（GitHub 组织 `HologramAgent`），示例保留在 SDK 仓
+  `example/`（`feiyu_voice`、`rtvoice`）；
+- **打包分发**：`.hmap` 插件包，经 WebUI / pluginmgr / `hmapdev` 安装；内核发布包
+  full / server / client 三种变体；
+- **语言与平台**：Go 1.27+、CGO（sqlite3 / gojieba / onnxruntime）、仅 Linux（Windows 需 WSL2）；
+- **许可**：AGPL-3.0-only（随包第三方组件保持各自许可）。
+
+进一步阅读：
+
+- 架构细节：[ARCHITECTURE.md](ARCHITECTURE.md)
+- 插件开发：[PLUGIN_DEV.md](PLUGIN_DEV.md)
+- LLM 适配器：[ADAPTER.md](ADAPTER.md)
+- 插件 SDK 文档站：[jianfeeeee.github.io/hologramagentsdk](https://jianfeeeee.github.io/hologramagentsdk/)
+- 仓库根 `ARCHITECTURE.md`：开发视角的固化架构与取数命令（随源码仓库分发）。

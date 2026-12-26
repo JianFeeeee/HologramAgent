@@ -291,6 +291,34 @@ func NewPlugin(name string, config map[string]interface{}) (sdk.Plugin, error) {
 
 ### PluginSDK 核心 API
 
+> **1.4.0 新增能力速览**（完整签名与示例以 SDK 文档站为准：
+> <https://jianfeeeee.github.io/hologramagentsdk/>）：
+>
+> | 能力 | API | 说明 |
+> |------|-----|------|
+> | 技能 | `Skills()` → `SkillAPI` | 注册/查询/管理 skill；包内放 `skill/<name>/SKILL.md` 由内核加载时自动登记；工具回调里用 `sdk.CallerAgent(args)` 传调用方身份。外部插件在 manifest `capabilities` 声明 `"skills"` 后可用 |
+> | 声明式安全 | `Security()` → `SecurityAPI` | 插件只声明命名安全档位（`AllowTools`/`DenyTools`/`SensitiveWords`/`ToolSensitiveWords`/`DetectInjection`），判定在内核；注入时用 `InjectOptions.SecurityProfile` 选择 |
+> | 变量库 | `Secrets()` → `SecretsAPI` | `@{sec_xxx}` 别名登记/填充/加解密（不提供按名直取明文） |
+> | 随包资源 | `RawFiles()` | 读 `<pluginDir>/rawfile/`，可写 `<pluginDir>/work/` |
+> | 配置警告 | `Settings().RegisterConfigWarning(key, handler)` | handler 返回 `{Level: OK/WARN/ERROR, Message}`；ERROR 时 WebUI/CLI 默认拦截保存 |
+> | 运行态启停 | `PluginMgr().StopPlugin/StartPlugin/IsPluginRuntimeStopped` | 只改运行态，不改持久禁用；`ReloadOne` / `ListLoadedPlugins` / `IsPluginDisabled` 仍是公开面 |
+> | 子 agent 类型 | `AgentTypes()` | 仅内置插件可用（注册载荷携带 Go 函数值） |
+>
+> **外部插件 capabilities 能力组**（`plugin.json` 的 `capabilities` 数组；不声明则按不受限兼容存量）：
+> `core`（默认无需声明）、`io`、`memory`、`doc_memory`、`knowledge`、`text_memory`、`llm`、
+> `social`、`events`、`plugin_mgr`、`settings_cross`、`skills`。
+> `kernel_control` 已登记但桥接未实现；`Selftest`/`Supervisor`/`Tracker`/`Status`/`Adapter`/
+> `Config`/`Tool`/`Indexer`/`OutputChanRaw`/`EventPublish` 刻意不提供给外部插件。
+>
+> ```go
+> // 外部 proc 插件：注册随包 skill（owner 自动绑定插件名）
+> if sk := s.Skills(); sk != nil {
+>     _ = sk.Register("my-skill", "---\nname: my-skill\nversion: 1.0.0\n---\n用法说明……\n")
+> }
+> // 工具回调里按调用方身份使用 skill：
+> // caller := sdk.CallerAgent(args); list := s.Skills().List(caller)
+> ```
+
 #### 工具注册 — 让 LLM 可调用你的能力
 
 ```go
@@ -343,17 +371,22 @@ s.RegisterTool("weather_query", sdk.ToolDef{
 
 #### 阶段钩子 — 干预消息处理流
 
-7 个阶段：
+9 个阶段（分 Input / LLM / Tool / Output 四层）：
 
 | 阶段 | 时机 | 用途 |
 |------|------|------|
 | `on_input` | 消息刚到达 Agent | 黑名单、限流、短路 |
 | `pre_action` | 即将调用 LLM | 注入上下文 |
 | `post_action` | LLM 返回结果 | 修改输出/工具列表 |
-| `before_toolcall` | 工具调用前 | 审计、拒绝、改参 |
-| `after_toolcall` | 工具执行后 | 脱敏、改写结果 |
+| `on_llm_call` | LLM 请求发出前 | 修改请求、审计 |
+| `on_toolcall` | 工具调用被受理 | 拦断、改参 |
+| `before_toolcall` | 单个工具执行前 | 审计、拒绝、改参 |
+| `after_toolcall` | 单个工具执行完 | 脱敏、改写结果 |
 | `before_output` | 输出前 | 格式适配、泄漏清洗 |
 | `after_output` | 输出后 | 统计日志 |
+
+> Tool 层的 `on_toolcall` / `before_toolcall` / `after_toolcall` 由内核执行链驱动，
+> `post_action → [before_toolcall → 执行 → after_toolcall] → post_action` 是工具内循环。
 
 ```go
 // 全局监听：所有插件的阶段事件
@@ -627,9 +660,7 @@ lua main.lua
 
 ### Lua SDK API
 
-Lua 插件的 `sdk.*` API 与外部插件（工具链编译的 `plugin.bin` 子进程）能力对齐至 **SDK 1.3.0**（需内核 **1.4.0+**，也在 `v1.3.11` 的 Lua 对齐补丁中回填）：注册类函数调用即时报错（抛 Lua error），数据类函数统一返回 `(result, err)`，`err` 为 nil 表示成功。核心未装配的子系统（如 SocialAPI）返回空值而非报错。
-
-> 历史提醒：1.1–1.3 的媒体/注入标志位/优先级能力曾长期只在 Go 侧，Lua 侧静默缺失。现已全量对齐，并由 `internal/plugin/lua_surface_test.go` 的契约测试守住「mock 承诺的每个函数都有运行时绑定」。
+Lua 插件的 `sdk.*` API 与外部插件（工具链编译的 `plugin.bin` 子进程）能力对齐至 **SDK 1.4.0**（需内核 **1.4.0+**）：注册类函数调用即时报错（抛 Lua error），数据类函数统一返回 `(result, err)`，`err` 为 nil 表示成功。核心未装配的子系统（如 SocialAPI）返回空值而非报错。
 
 **注册类**
 
@@ -698,11 +729,21 @@ end)
 | `sdk.llm.*` | `list_sources()`、`set_source(name)`、`current_source()` |
 | `sdk.social.*`（只读） | `get_person(name)`、`get_network(name, depth)`、`get_trait(name, trait)`、`get_relations(name)`、`list_persons()` |
 | `sdk.events.*` | `subscribe(event_type, handler)` → 返回取消订阅函数；handler 收到 `{type,source,timestamp,payload}` |
-| `sdk.plugin_mgr.*` | `reload_one(name)`、`list_loaded()`、`is_disabled(name)` |
+| `sdk.plugin_mgr.*` | `reload_one(name)`、`list_loaded()`、`is_disabled(name)`、`stop(name)`、`start(name)`、`is_runtime_stopped(name)` |
+| `sdk.skills.*` | `register(name, content)`、`register_path(name, path)`、`unregister(name)`、`list(caller)`、`get(caller, name)`、`reload(caller, name)`、`unload(caller, name, delete_files)`、`set_enabled(caller, name, enabled)`、`create(caller, req)`、`install(caller, source, overwrite)`、`export(caller, name, output)`、`dir()` |
 | `sdk.json.*` | `encode(val)`、`decode(str)` |
 | `sdk.http.*` | `get(url)`、`post(url, body, content_type)` |
 
 `attachments` 每项：`{ digest=, mime=, name=, data=<base64> }`；带 `data` 是新内容（落进内容寻址存储），只带 `digest` 是引用已有内容。
+
+**技能与配置警告（1.4.0 新增）**
+
+| 函数 | 说明 |
+|------|------|
+| `sdk.caller_agent(args)` | 取本次工具调用的发起实例 id（传给 `sdk.skills.*` 的 `caller` 参数；伪造 caller 会被内核拒绝） |
+| `sdk.skills.register(name, content)` / `sdk.skills.register_path(name, path)` / `sdk.skills.unregister(name)` | 注册/撤销当前插件自带 skill（owner 自动绑定插件名；加载期调用会在 Start 时重放） |
+| `sdk.skills.list/get/reload/unload/set_enabled/create/install/export/dir` | 本实例虚拟视图上的查询与管理（写动作仅根/主 agent 可写） |
+| `sdk.settings.register_warning(key, handler)` | 注册配置警告 handler；handler 收到 `{key, scope, local_key, value, previous, changed, values}`，返回 `{level="OK"|"WARN"|"ERROR", message="..."}` |
 
 > `sdk.events.subscribe` 的回调在内核事件发布 goroutine 上执行，且 Lua 是单状态 + 互斥锁——**回调内只做轻量转发，不可阻塞**，否则会卡死本插件的全部调用。
 
@@ -804,26 +845,27 @@ import (
 
 Dashboard 插件列表的操作列提供「禁用/启用」按钮。禁用 WebUI 自身时会弹出确认对话框，防止误操作。
 
-### 内置插件 API
+### 插件管理 API
 
 ```go
 pmgr := s.PluginMgr()
-pmgr.DisablePlugin("qq", "admin")       // 禁用
-pmgr.EnablePlugin("qq")                  // 启用
-list := pmgr.ListDisabledPlugins()       // 列出已禁用插件
-loaded := pmgr.ListLoadedPlugins()       // 列出已加载插件
-pmgr.IsPluginDisabled("qq")              // 检查是否已禁用
-pmgr.ReloadPlugins()                     // 重载所有插件
+pmgr.ReloadOne("qq")                      // 重载单个插件
+loaded := pmgr.ListLoadedPlugins()        // 已加载插件
+pmgr.IsPluginDisabled("qq")               // 是否被**持久**禁用
+pmgr.StopPlugin("qq")                     // 运行态关闭（不写持久配置）
+pmgr.StartPlugin("qq")                    // 运行态启动（不解除持久禁用）
+pmgr.IsPluginRuntimeStopped("qq")         // 是否处于运行态关闭
 ```
 
-内部机制：禁用记录存储在 SQLite `disabled_plugins` 表（`name`, `disabled_at`, `disabled_by`），禁用立即生效（插件不再接收输入），完全卸载需重启内核。
+内部机制：禁用记录存储在 SQLite `disabled_plugins` 表（`name`, `disabled_at`, `disabled_by`）。
+**持久禁用/启用**（`DisablePlugin` / `EnablePlugin`，经 `plugin_disable`/`plugin_enable` 工具）
+会写配置并影响自启；**运行态启停**（`StopPlugin` / `StartPlugin`）只改本次进程状态、重启复位。
+`pluginmgr` 与 `webui` 在内核层面拒绝被关闭（防自锁/失联）。
 
-> **注意**：`PluginMgr()` 返回的接口**只有 3 个方法**（`ReloadOne` / `ListLoadedPlugins` /
-> `IsPluginDisabled`）。启用/禁用/卸载/重载全部（`EnablePlugin` / `DisablePlugin` /
-> `RemovePlugin` / `ReloadPlugins`）以及内置插件判定（`IsBuiltinPlugin`）只在内核内部
-> 的 `internal/sdk.PluginManager` 上，外部插件拿不到——需重载插件请调 `ReloadOne`。
-> 两个接口叫相似的名字但**不是同一个**：`sdk.PluginMgrAPI`（公开，3 方法）与
-> `internal/sdk.PluginManager`（内部，9 方法）。
+> `PluginMgr()` 返回的公开接口有 6 个方法：`ReloadOne` / `ListLoadedPlugins` /
+> `IsPluginDisabled` / `StopPlugin` / `StartPlugin` / `IsPluginRuntimeStopped`。
+> `EnablePlugin` / `DisablePlugin` / `RemovePlugin` / `ReloadPlugins` / `IsBuiltinPlugin`
+> 等仍只在内核内部 `internal/sdk.PluginManager` 上（内置插件可用）。
 
 ---
 
@@ -833,53 +875,38 @@ pmgr.ReloadPlugins()                     // 重载所有插件
 
 ### SDK 仓库示例（`hologramagentsdk/example/`）
 
+SDK 仓当前保留两个示例（其余插件均迁至 GitHub 组织 `HologramAgent`，一插件一仓）：
+
 | 示例 | 类型 | 特点 |
 |------|------|------|
-| [weather](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/weather) | Go | 天气查询（wttr.in），演示 NoMemory/Cleaner/阶段钩子/通道/文本记忆 |
-| [luademo](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/luademo) | Lua | Lua 全功能示例，覆盖 v0.8.0 Lua SDK 全部 API 面 |
-| [qq](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/qq) | Go | NapCat OneBot 对接，24 个工具，输入/输出通道完整对接 |
-| [memo](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/memo) | Go | 备忘管理，PreAction 注入 + 定时打断双提醒 |
-| [files](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/files) | Go | 文件系统操作，4 种写入模式，沙箱隔离 |
-| [browser](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/browser) | Go | 网络搜索、网页抓取（SSRF）、浏览器渲染（合并自 web/webfetch） |
-| [bili](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/bili) | Go | B 站视频下载（yt-dlp） |
-| [editdoc](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/editdoc) | Go | Office 文档编辑与格式转换 |
-| [a2a](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/a2a) | Go | Agent-to-Agent 协议 |
-| [ocr](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/ocr) | Go | 离线文字识别（Tesseract） |
-| [sanitizer](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/sanitizer) | Go | 输出清洗过滤器 |
-| [calendar](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/calendar) | Go | 日历管理 |
-| [rss](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/rss) | Go | RSS 订阅 |
-| [ai_image](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/ai_image) | Go | AI 图片生成 |
-| [music](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/music) | Go | 音乐播放 |
-| [vikunja](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/vikunja) | Go | Vikunja 任务管理对接（项目/任务/标签 CRUD） |
-| [vanblog](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/vanblog) | Go | VanBlog 博客发布与管理 |
-| [deepsearch](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/deepsearch) | Go | 多轮深度检索（逐层聚焦 + 引用汇总） |
-| [acp](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/acp) | Go | Agent Client Protocol 对接（外部编辑器/IDE 驱动本 agent） |
-| [recoverydiag](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/recoverydiag) | Go | 故障诊断五件套（分诊/sqlite 校验/日志签名/diff/结论排序），failback 模式的核心插件 |
-| [plugindev](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/plugindev) | Go | 插件脚手架：生成工程、构建、安装，供 agent 自助开发插件 |
+| `feiyu_voice` | Go | 肥鱼声库 HTTP 客户端（TTS / 唱歌 / 换声 / 任务查询），含随包 `skill/` |
+| `rtvoice` | Go | 实时语音通道示例（rt 通道 + 流式输出） |
 
-### 内置插件
+完整插件实现请到 [github.com/HologramAgent](https://github.com/HologramAgent) 查找。
 
-| 插件 | 位置 | 特点 |
+### 内置插件（12 个）
+
+`internal/plugins/all.go` 的空白导入是内置清单的权威入口；只有必须使用内部 SDK 能力的插件
+才内置，其余一律外置为 `.hmap` 插件。
+
+| 插件 | 位置 | 职责 |
 |------|------|------|
-| Healthcheck | `internal/plugins/healthcheck/` | 定时自检（30min）＋ 工具面自报状态，最简的工具型内置插件 |
-| CLI | `internal/plugins/cli/` | Unix socket 监听 + 同步请求响应 |
-| WebUI | `internal/plugins/webui/` | HTTP 服务 + 依赖注入 |
+| agentcli | `internal/plugins/agentcli/` | PTY 终端会话（`terminal_*` 工具） |
+| cfgmgr | `internal/plugins/cfgmgr/` | 配置管理工具 |
+| cli | `internal/plugins/cli/` | Unix socket CLI 通道 |
+| healthcheck | `internal/plugins/healthcheck/` | 定时自检 + 工具面状态 |
+| knowledge | `internal/plugins/knowledge/` | 知识库存储与检索 |
+| multimodal | `internal/plugins/multimodal/` | 多模态向量空间装配/状态 |
+| pluginmgr | `internal/plugins/pluginmgr/` | 插件安装/启停/升级、HTTP API |
+| remotedevice | `internal/plugins/remotedevice/` | 远程设备网关（默认 127.0.0.1:9890） |
+| seemedia | `internal/plugins/seemedia/` | 直接查看媒体 |
+| seq | `internal/plugins/seq/` | 序列编排 |
+| skillmgr | `internal/plugins/skillmgr/` | 9 个 `skill_*` 工具（事实与文件写入在 `kernelmod/skill`） |
+| webui | `internal/plugins/webui/` | WebUI HTTP 服务 + 嵌入式 SPA |
 
-> **timer 已移出内置插件**，改为外部 hmap 插件提供（`timer_set` / `timer_list` /
-> `timer_cancel` 三个工具与 `timer` 输入通道均由外部插件注册）。
->
-> ★ **升级顺序**：先安装 timer 插件，再升级内核。反过来会有一段窗口期三个 timer
-> 工具全部不存在——而且**不会报错**，只是工具悄无声息地消失（LLM 看不到它们，
-> 于是表现为「定时提醒这个功能不见了」，日志里没有任何线索）。
->
-> ⚠ **「装上去」不等于「生效」**：在**旧内核**上安装 timer 插件时，插件装载会优先走
-> 内置工厂（`loadOne` 先查 `factories[name]`，命中就不再去看 `plugin.bin`），外部版本
-> 根本不会被加载——`plugin_status("timer")` 依然是 `builtin=true`、`tools=["timer_set"]`。
-> 真正的接管发生在**升级内核并重启之后**（内置工厂已不存在，才会动态加载外部 bin）。
-> 所以正确姿势是「先落盘安装 → 再换二进制重启」，中间那次 `plgreload` 是空动作。
->
-> 顺带说明外部版比原内置版更强：内置版只有 `timer_set`，进程重启即在途倒计时全丢；
-> 外部版额外提供 `timer_list` / `timer_cancel`，且待触发列表跨重启保留。
+> 许多能力（`timer`、`qq`、`files`、`browser`、`calendar`、`memo`、`rss` 等）以外置
+> `.hmap` 插件提供；内置/外置不能并存（`loadOne` 先命中内置工厂），外置一个插件时
+> 必须同步从 `internal/plugins/all.go` 移除。
 
 ---
 

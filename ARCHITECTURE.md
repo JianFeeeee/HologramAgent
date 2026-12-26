@@ -23,12 +23,12 @@ export GOPATH=/var/tmp/gop GOCACHE=/var/tmp/goc ONNXRUNTIME_DIR=/opt/onnxruntime
 
 ---
 
-## 一、装配：17 个模块 / 9 层
+## 一、装配：18 个模块 / 9 层
 
 ```text
 第 0 层（2，可并行）  bootstrap-args · kernel-bus
 第 1 层（1）          config
-第 2 层（3，可并行）  logging · security · update
+第 2 层（4，可并行）  logging · security · skill · update
 第 3 层（1）          config-snapshot
 第 4 层（6，可并行）  lua · migration · multimodal · onnx-parser · supervisor · tracker
 第 5 层（1）          llm
@@ -41,13 +41,13 @@ export GOPATH=/var/tmp/gop GOCACHE=/var/tmp/goc ONNXRUNTIME_DIR=/opt/onnxruntime
 
 ```bash
 go run ./cmd/homed-depgraph -print
-# → 17 个模块，9 层（2026-12-08 实测）
+# → 18 个模块，9 层（2026-12-26 实测；skill 模块加入）
 ```
 
 **与真内核一致**（启动日志实测）：
 
 ```text
-[homed] kernel assembly complete: 9 layers / 17 modules (peak concurrency 4, previously 17 serial steps)
+[homed] kernel assembly complete: 9 layers / 18 modules (peak concurrency 4, previously 17 serial steps)
 ```
 
 
@@ -79,6 +79,7 @@ go run ./cmd/homed-depgraph -print
 | `kernelmod/configsnapshot` | `config-snapshot` | `FacCfg` / `FacConfig` | 配置快照（`*types.Config`） |
 | `kernelmod/logging` | `logging` | `FacLogDir` | 日志目录 |
 | `kernelmod/security` | `security` | `FacSecurity` / **`FacEventBus`** / `FacEventDispatch` | 闸门 + 劫持裸总线后注册**代理面** |
+| `kernelmod/skill` | `skill` | `FacSkills` | skill 真实事实（kernel/plugin/global 三类）+ 全部文件写入（create/install/export/删除/落盘/状态持久化）；插件经 SDK 直注册，卸载点由 plghost 调 RemoveOwner |
 | `kernelmod/update` | `update` | `FacUpdate` / `FacUpdateCapabilities` | 内核/插件升级 |
 | `kernelmod/lua` | `lua` | `FacLua` | Lua VM |
 | `kernelmod/migration` | `migration` | `FacMigrationPreflight` | 启动期数据迁移 |
@@ -630,6 +631,57 @@ rg -n "PluginVisibleAt" internal/            # 判定实现 + 窄询问口
 `skill_list` 问内核 / 索引按来源分段 / 渲染面剔除不可见段）**无自动守护，靠 review**；
 e2e-round7 部分覆盖（授权三档 / skill 归属 / 插件门禁会触发到，但不是逐条断言）。
 
+### 7.2 补三：skill 内核模块化（2026-12-26，取代上面的 skillmgr 全权模型）
+
+**现状归属**（skill 从「skillmgr 插件全权管理」降级为「内核模块持有事实与文件写入，插件经 SDK 使用」）：
+
+```text
+kernelmod/skill（18 个模块之一，第 2 层）   FacSkills
+   ├─ 真实事实：kernel（内嵌 6 条恒激活）/ plugin（owner=插件名）/ global（<data>/skills 可用池）
+   └─ 文件写入：create/install/export/unload 删除/内置落盘/status 持久化（skillmgr 不再写盘）
+
+internal/sdk（公开 SDK 契约在 third_party/hologramagentsdk/sdk/skills.go）
+   PluginSDK.Skills() SkillAPI
+     · Register/RegisterPath/Unregister：owner 自动绑定插件名，直注册内核（不再经 skill_detected 转交）
+     · List/Get/Reload/Unload/SetEnabled/Create/Install/Export：按 callerAgent 走虚拟视图
+
+device（虚拟机制第五个面：SkillViewFor(agentID) → kernelapi.SkillHost）
+   · kernel 恒可见；plugin 看来源插件在 device 统一授权表里是否可见 + deny_skills；
+   · global 按 grantarg 三档（allowed_skills/add_skills/deny_skills）选择（未声明=不裁剪）；
+   · 写动作 spec：根/主 agent 可写（!isChild），目标须在本实例可见范围内；
+   · 提示词技能索引由基座 PromptSections() 从本实例视图合成（kernel.skills，Order 100），
+     不再由 skillmgr 分段声明 SourcePlugins。
+
+plghost 生命周期：loadOne 成功后扫描 <pluginDir>/skill/* 直接 RegisterPluginSkill；
+detachPlugin / StopPlugin / DisablePlugin / StopAll 统一 RemoveOwner（与工具/阶段/通道同一清理点）。
+内置插件（agentcli/seq）实现 `plugin.SkillDeclProvider`（`BuiltinSkills()`），由内核在
+`loadOne` / `LoadSkipping` 成功后**主动拉取**并注册；SDK `Skills().Register(...)` 保留给
+运行时动态注册/撤销。
+
+**外部 SDK 接线（2026-12-26）**：
+- 公开 SDK：`sdk/skills.go` + `sdk/caller.go`（`CallerAgent(args)`）；`PluginSDK.Skills()` / `SetSkillsAPI()`。
+- proc 桥：12 个 `skill.*` method（能力组 `CapSkills="skills"`）；注册面 owner=插件名；
+  调用面的 callerAgent 须来自当前活动工具调用（`proc.Plugin.activeCallers` 校验，防伪造 main）。
+- hmapdev `proc_main.go.tmpl`：`base.SetSkillsAPI(procSkills{})`；
+- Lua：`sdk.lua` 新增 `sdk.skills.*` / `sdk.caller_agent(args)`（三份副本一致），
+  `lua_plugin.go` 的 `registerSkills` 绑定内核 SkillAPI，并重放加载期暂存声明。
+
+skillmgr 插件：只剩 9 个 skill_* 工具（薄壳）+ sections.go（skill_info 章节只读格式化）；
+所有 handler 调 sdk.Skills()。旧 skill_handout / builtin_skill.go / builtin 落盘 / pack 已迁出或删除。
+```
+
+**取数**：
+
+```bash
+go run ./cmd/homed-depgraph -print | grep skill     # 第 2 层含 skill（18 模块 / 9 层）
+rg -n "FacSkills" internal/ third_party/hologramagentsdk/sdk/facilities.go
+```
+
+**接续修复的虚拟化一致性**：`DeviceView.PluginVisible` 与阶段过滤现统一走 device 授权表
+（`pluginAllowed`），不再读 plghost 的 `GrantOf` 快照（此前两表不一致导致执行面插件门禁失效；
+本轮 e2e-round7 [5] 修复复核通过）；`DeclareToolGrant/DeclareOutputs/DeclareSkillGrant`
+写表后补发 `EventDevicesChanged{agent_id}`，修复面算定晚于授权写入的失效窗口。
+
 ### 7.2 补：插件启停必须经虚拟插件管理器（2026-11-28）
 
 改造前的实测缺口：
@@ -807,7 +859,7 @@ kernelmod/pluginhost  FacKernelIO   ← 它现在**自己提供**该设施 ⇒ �
 **取数**：
 
 ```bash
-go run ./cmd/homed-depgraph -print     # → 17 个模块 9 层（第 0 层含 kernel-bus）
+go run ./cmd/homed-depgraph -print     # → 18 个模块 9 层（第 0 层含 kernel-bus）
 ls internal/kernelmod/ | grep -E "iobus|kernelio"   # 应为空
 grep -n "func (r \*Registry) IOManager" internal/plugin/registry.go
 ```
@@ -818,7 +870,7 @@ grep -n "func (r \*Registry) IOManager" internal/plugin/registry.go
 [homed] kernel bus ready: raw EventBus (security will hijack it)
 [device] ready: tool+ch manager (tools=0, secured=true)
 [pluginhost] tools_ready published (12 plugins)
-[homed] kernel assembly complete: 9 layers / 17 modules
+[homed] kernel assembly complete: 9 layers / 18 modules
 ```
 
 ### 7.6 `stagehost` 改插件的包级全局 —— **已消除**（2026-11-28，2026-11-29 重建复核）
@@ -1364,7 +1416,7 @@ python3 scripts/kernel-stress/e2e-mechanism.py <DATA>/cli.sock "$KCLI_KEY" <DATA
 | 套 | 条数 | 覆盖 |
 | --- | --- | --- |
 | e2e-structure | 12（5 类路径） | 执行路径通不通（基座工具 / input_channels / 插件工具 / 建子 / 通道归属） |
-| e2e-round7 | 17 | 授权三档 / skill 归属 / 插件门禁 / 通道划分 |
+| e2e-round7 | 17 | 授权三档 / skill 归属 / 插件门禁 / 通道划分（2026-12-26 复核通过） |
 | e2e-extreme | 10 | 并发与队列（N 子并发上行 / 抢占 / 混批） |
 | e2e-io | 13 | IO 声明链路（建表 / 归属 / 真发出） |
 | e2e-mechanism | 20（8 类机制） | 插件禁启 / 子不能建孙 / 通道摘除与回滚 / 通知定向 / 落盘 |
@@ -1462,7 +1514,24 @@ internal/agent/agent/toolfilter.go  渲染过滤改读 authz.Visible（含 add�
 internal/agent/kit/toolreg.go       ExecuteToolCtx 增 callerAgent 参数（旁路下传）
 internal/agent/agent/promptsec_surface.go  Agent.PromptSections() 按实例裁段（所有类型共用）
 internal/kernelmod/device/toolexec_single.go dispatch 把 h.AgentID() 传给插件工具
-internal/plugins/skillmgr/plugin.go  SkillEntry.plugin；按来源分段；询问内核
+internal/plugins/skillmgr/plugin.go  （2026-11-28 曾：SkillEntry.plugin / 按来源分段 / 询问内核；2026-12-26 已迁出，见 §7.2 补三）
+```
+
+2026-12-26 新增（skill 内核模块化与外部 SDK 接线）：
+
+```text
+internal/kernelmod/skill/mod.go            内核第 18 个模块（FacSkills，第 2 层）
+internal/skill/*                           skill 事实表 + 全部文件写入（builtin/pack/registry/state）
+internal/kernelmod/device/skillview.go     第五个虚拟面 SkillViewFor(agentID) / SkillHost
+internal/kernelapi/skills.go               内核侧接口（DTO 为公开 SDK 别名）
+internal/sdk/skills_impl.go                SDK 适配器（类型别名 + 注入）
+internal/plugins/skillmgr/{plugin,tools}.go skillmgr 降级为 9 个薄工具；builtin/pack 迁出
+internal/plugin/proc/{corehandler_skills.go,protocol.go,capability.go}  proc bridge skill.* + CapSkills + caller 校验
+internal/plugin/lua_plugin.go              Lua 桥 sdk.skills.* + 加载期暂存重放
+internal/lua/sdk/sdk.lua                   sdk.skills.* / sdk.caller_agent（与 SDK 副本一致）
+third_party/hologramagentsdk/sdk/{skills.go,caller.go,plugin.go,facilities.go,lua/sdk.lua}
+                                          公开 SDK 契约 + CallerAgent + FacilitySkills
+third_party/hologramagentsdk/tools/hmapdev/templates/proc_main.go.tmpl  procSkills 实现
 ```
 
 迁入（模块合并）：

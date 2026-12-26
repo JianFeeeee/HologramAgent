@@ -298,6 +298,35 @@ Unix, named kernel objects on Windows). No manual bridge code needed.
 
 ### PluginSDK Core API
 
+> **New in 1.4.0** (full signatures and examples live on the SDK docs site
+> <https://jianfeeeee.github.io/hologramagentsdk/>):
+>
+> | Capability | API | Notes |
+> |------|-----|------|
+> | Skills | `Skills()` → `SkillAPI` | Register/query/manage skills; `skill/<name>/SKILL.md` in the package is auto-registered at plugin load; pass `sdk.CallerAgent(args)` from tool callbacks. External plugins need `"skills"` in manifest `capabilities` |
+> | Declarative security | `Security()` → `SecurityAPI` | Plugins only declare named profiles (`AllowTools`/`DenyTools`/`SensitiveWords`/`ToolSensitiveWords`/`DetectInjection`); the kernel decides. Select per injection with `InjectOptions.SecurityProfile` |
+> | Secrets | `Secrets()` → `SecretsAPI` | `@{sec_xxx}` alias store/fill/encrypt/decrypt (no direct plaintext reveal) |
+> | Raw files | `RawFiles()` | Read `<pluginDir>/rawfile/`, write `<pluginDir>/work/` |
+> | Config warnings | `Settings().RegisterConfigWarning(key, handler)` | Handler returns `{Level: OK/WARN/ERROR, Message}`; ERROR blocks saving in WebUI/CLI unless confirmed |
+> | Runtime plugin control | `PluginMgr().StopPlugin/StartPlugin/IsPluginRuntimeStopped` | Runtime-only, does not change persistent disable state; `ReloadOne` / `ListLoadedPlugins` / `IsPluginDisabled` stay public |
+> | Agent types | `AgentTypes()` | Built-in plugins only (payload carries Go function values) |
+>
+> **External plugin capability groups** (`capabilities` array in `plugin.json`; empty stays
+> unrestricted for legacy plugins): `core` (implicit), `io`, `memory`, `doc_memory`, `knowledge`,
+> `text_memory`, `llm`, `social`, `events`, `plugin_mgr`, `settings_cross`, `skills`.
+> `kernel_control` is registered but has no bridge implementation; `Selftest` / `Supervisor` /
+> `Tracker` / `Status` / `Adapter` / `Config` / `Tool` / `Indexer` / `OutputChanRaw` /
+> `EventPublish` are deliberately withheld from external plugins.
+>
+> ```go
+> // External proc plugin: register an embedded skill (owner bound to plugin name)
+> if sk := s.Skills(); sk != nil {
+>     _ = sk.Register("my-skill", "---\nname: my-skill\nversion: 1.0.0\n---\nusage notes...\n")
+> }
+> // Inside a tool callback, use the caller-scoped view:
+> // caller := sdk.CallerAgent(args); list := s.Skills().List(caller)
+> ```
+
 #### Tool Registration — Make your capabilities callable by LLM
 
 ```go
@@ -350,17 +379,23 @@ Tool output → valuable for LLM attention?
 
 #### Stage Hooks — Intervene in message processing flow
 
-7 stages:
+9 stages (Input / LLM / Tool / Output layers):
 
 | Stage | Timing | Purpose |
 |-------|--------|---------|
 | `on_input` | Message just arrived at Agent | Blacklist, rate-limit, short-circuit |
 | `pre_action` | About to call LLM | Inject context |
 | `post_action` | LLM returned results | Modify output/tool list |
-| `before_toolcall` | Before tool execution | Audit, reject, modify params |
-| `after_toolcall` | After tool execution | Desensitize, rewrite results |
+| `on_llm_call` | Before the LLM request is sent | Modify request, audit |
+| `on_toolcall` | Tool call accepted | Block, change args |
+| `before_toolcall` | Before single tool execution | Audit, reject, modify params |
+| `after_toolcall` | After single tool execution | Desensitize, rewrite results |
 | `before_output` | Before output | Format adaptation, leak cleanup |
 | `after_output` | After output | Statistics/logging |
+
+> Tool-layer stages (`on_toolcall` / `before_toolcall` / `after_toolcall`) are driven by the
+> kernel execution chain; `post_action → [before_toolcall → execute → after_toolcall] →
+> post_action` is the tool inner loop.
 
 ```go
 // Global: receive all stage events
@@ -639,7 +674,7 @@ When running inside the kernel, `sdk.*` global variables are injected by the Go 
 
 ### Lua SDK API
 
-The `sdk.*` API of Lua plugins is aligned with external plugins (toolchain-built `plugin.bin` subprocesses) up to **SDK 1.3.0** (requires kernel **1.4.0+**, also backfilled by the Lua-alignment patch `v1.3.11`): registration functions raise a Lua error on failure; data functions uniformly return `(result, err)` with `err == nil` on success. Subsystems not wired by the core (e.g. SocialAPI) return empty values instead of errors.
+The `sdk.*` API of Lua plugins is aligned with external plugins (toolchain-built `plugin.bin` subprocesses) up to **SDK 1.4.0** (requires kernel **1.4.0+**): registration functions raise a Lua error on failure; data functions uniformly return `(result, err)` with `err == nil` on success. Subsystems not wired by the core (e.g. SocialAPI) return empty values instead of errors.
 
 > Historical note: the 1.1–1.3 media / inject-flags / priority capabilities were long available only on the Go side and were silently missing on the Lua side. They are now fully aligned, guarded by the contract test in `internal/plugin/lua_surface_test.go` (every function promised by the mock has a runtime binding).
 
@@ -711,10 +746,20 @@ Each `blocks` item: `{ type="text", text="..." }`, `{ type="image_url", image_ur
 | `sdk.social.*` (read-only) | `get_person(name)`, `get_network(name, depth)`, `get_trait(name, trait)`, `get_relations(name)`, `list_persons()` |
 | `sdk.events.*` | `subscribe(event_type, handler)` → returns an unsubscribe function; handler receives `{type,source,timestamp,payload}` |
 | `sdk.plugin_mgr.*` | `reload_one(name)`, `list_loaded()`, `is_disabled(name)` |
+| `sdk.skills.*` | `register`, `register_path`, `unregister`, `list`, `get`, `reload`, `unload`, `set_enabled`, `create`, `install`, `export`, `dir` |
 | `sdk.json.*` | `encode(val)`, `decode(str)` |
 | `sdk.http.*` | `get(url)`, `post(url, body, content_type)` |
 
 Each `attachments` item: `{ digest=, mime=, name=, data=<base64> }`; with `data` it is new content (stored in the content-addressed store), with only `digest` it references existing content.
+
+**Skills and config warnings (new in 1.4.0)**
+
+| Function | Notes |
+|------|------|
+| `sdk.caller_agent(args)` | Caller agent id of this tool invocation (pass as `caller` to `sdk.skills.*`; forged callers are rejected) |
+| `sdk.skills.register(name, content)` / `register_path(name, path)` / `unregister(name)` | Register/unregister skills owned by this plugin (owner bound to plugin name; load-time calls replay at Start) |
+| `sdk.skills.list/get/reload/unload/set_enabled/create/install/export/dir` | Query/manage on the instance virtual view (writes require root/main agent) |
+| `sdk.settings.register_warning(key, handler)` | Register a config-warning handler; receives `{key, scope, local_key, value, previous, changed, values}`, returns `{level="OK"|"WARN"|"ERROR", message="..."}` |
 
 > The `sdk.events.subscribe` callback runs on the kernel's event-publishing goroutine, and Lua is single-state + mutex-guarded — **do only lightweight forwarding inside the callback; never block**, or every call of this plugin will stall.
 
@@ -830,14 +875,13 @@ pmgr.ReloadPlugins()                     // Reload all plugins
 
 Internal: records are stored in SQLite `disabled_plugins` table (`name`, `disabled_at`, `disabled_by`). Disabling takes effect immediately (plugin stops receiving input); full removal requires a restart.
 
-> **Note**: `PluginMgr()` returns an interface with **only 3 methods** (`ReloadOne` /
-> `ListLoadedPlugins` / `IsPluginDisabled`). Enable/disable/remove/reload-all
-> (`EnablePlugin` / `DisablePlugin` / `RemovePlugin` / `ReloadPlugins`) and the
-> built-in check (`IsBuiltinPlugin`) exist only on the kernel-internal
-> `internal/sdk.PluginManager` — external plugins cannot reach them. To reload from
-> an external plugin, use `ReloadOne`.
-> The two interfaces have similar names but are **not the same**:
-> `sdk.PluginMgrAPI` (public, 3 methods) vs `internal/sdk.PluginManager` (internal, 9).
+> **Note**: the public `PluginMgr()` interface has six methods: `ReloadOne` /
+> `ListLoadedPlugins` / `IsPluginDisabled` / `StopPlugin` / `StartPlugin` /
+> `IsPluginRuntimeStopped`. Persistent enable/disable (`EnablePlugin` / `DisablePlugin` via
+> `plugin_enable` / `plugin_disable` tools) writes config and affects auto-start; runtime
+> start/stop only changes this process and resets on restart. `pluginmgr` and `webui` are
+> refused by the kernel (anti-self-lock). `RemovePlugin` / `ReloadPlugins` / `IsBuiltinPlugin`
+> etc. remain on the internal `internal/sdk.PluginManager` (available to built-in plugins).
 
 ---
 
@@ -847,58 +891,39 @@ Internal: records are stored in SQLite `disabled_plugins` table (`name`, `disabl
 
 ### SDK Repository Examples (`hologramagentsdk/example/`)
 
+The SDK repo currently keeps two examples (all other plugins moved to the GitHub org
+`HologramAgent`, one repo per plugin):
+
 | Example | Type | Features |
 |---------|------|----------|
-| [weather](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/weather) | Go | Weather queries (wttr.in); demonstrates NoMemory/Cleaner/stage hooks/channels/text memory |
-| [luademo](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/luademo) | Lua | Full-featured Lua example covering the whole v0.8.0 Lua SDK surface |
-| [qq](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/qq) | Go | NapCat OneBot integration, 24 tools, full input/output channel wiring |
-| [memo](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/memo) | Go | Memo management, PreAction injection + timed interrupt dual reminder |
-| [files](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/files) | Go | File system operations, 4 write modes, sandbox isolation |
-| [browser](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/browser) | Go | Web search + HTTP fetch (SSRF) + Chromium render (merged from web/webfetch) |
-| [bili](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/bili) | Go | Bilibili video download (yt-dlp) |
-| [editdoc](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/editdoc) | Go | Office document editing and format conversion |
-| [a2a](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/a2a) | Go | Agent-to-Agent protocol |
-| [ocr](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/ocr) | Go | Offline text recognition (Tesseract) |
-| [sanitizer](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/sanitizer) | Go | Output sanitizer filter |
-| [calendar](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/calendar) | Go | Calendar management |
-| [rss](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/rss) | Go | RSS subscriptions |
-| [ai_image](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/ai_image) | Go | AI image generation |
-| [music](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/music) | Go | Music playback |
-| [vikunja](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/vikunja) | Go | Vikunja task management (projects/tasks/labels CRUD) |
-| [vanblog](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/vanblog) | Go | VanBlog publishing and management |
-| [deepsearch](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/deepsearch) | Go | Multi-round deep search (progressive focus + cited summary) |
-| [acp](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/acp) | Go | Agent Client Protocol (external editors/IDEs drive this agent) |
-| [recoverydiag](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/recoverydiag) | Go | Five-part fault diagnosis (triage / sqlite check / log signatures / diff / ranked conclusions); core plugin of failback mode |
-| [plugindev](https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/plugindev) | Go | Plugin scaffolding: generate, build, install — lets the agent develop plugins itself |
+| `feiyu_voice` | Go | Feiyu voice service HTTP client (TTS / sing / convert / job), ships its own `skill/` |
+| `rtvoice` | Go | Realtime voice channel example (rt channel + streaming output) |
 
-### Built-in Plugins
+Look up full plugin implementations at [github.com/HologramAgent](https://github.com/HologramAgent).
 
-| Plugin | Location | Features |
-|--------|----------|----------|
-| Healthcheck | `internal/plugins/healthcheck/` | Periodic self-check (30min) + tool-surface status, the simplest tool-type built-in |
-| CLI | `internal/plugins/cli/` | Unix socket listener + synchronous request-response |
-| WebUI | `internal/plugins/webui/` | HTTP service + dependency injection |
+### Built-in Plugins (12)
 
-> **timer has been moved out of the built-in plugins** and is now provided as an external
-> hmap plugin (all three tools `timer_set` / `timer_list` / `timer_cancel` and the `timer`
-> input channel are registered by the external plugin).
->
-> ★ **Upgrade order**: install the timer plugin *before* upgrading the kernel. Doing it the
-> other way round leaves a window where none of the three timer tools exist — and it
-> **fails silently**: no error, the tools simply vanish (the LLM cannot see them, which
-> surfaces as "reminders are gone" with nothing in the logs to explain it).
->
-> ⚠ **Installed is not the same as in effect**: on the **old kernel**, installing the timer
-> plugin still goes through the built-in factory (`loadOne` checks `factories[name]` first and
-> never reaches `plugin.bin`), so the external build is not loaded at all —
-> `plugin_status("timer")` keeps reporting `builtin=true`, `tools=["timer_set"]`. The
-> hand-over only happens **after the kernel upgrade restarts** (the factory is gone, so the
-> external bin finally loads). Correct sequence: install to disk first, then swap the binary
-> and restart — the `plgreload` in between is a no-op.
->
-> The external version is also a strict superset: the built-in one only had `timer_set`, and
-> in-flight countdowns were lost on restart; the external one adds `timer_list` / `timer_cancel`
-> and persists pending timers across restarts.
+`internal/plugins/all.go` blank imports are the authoritative built-in list; only plugins
+needing internal-only SDK capability stay built in, everything else is an external `.hmap`.
+
+| Plugin | Location | Role |
+|--------|----------|------|
+| agentcli | `internal/plugins/agentcli/` | PTY terminal sessions (`terminal_*` tools) |
+| cfgmgr | `internal/plugins/cfgmgr/` | Configuration management tools |
+| cli | `internal/plugins/cli/` | Unix socket CLI channel |
+| healthcheck | `internal/plugins/healthcheck/` | Periodic self-check + tool-surface status |
+| knowledge | `internal/plugins/knowledge/` | Knowledge base store and retrieval |
+| multimodal | `internal/plugins/multimodal/` | Multimodal vector space assembly/status |
+| pluginmgr | `internal/plugins/pluginmgr/` | Plugin install/start-stop/update, HTTP API |
+| remotedevice | `internal/plugins/remotedevice/` | Remote device gateway (default 127.0.0.1:9890) |
+| seemedia | `internal/plugins/seemedia/` | Direct media view |
+| seq | `internal/plugins/seq/` | Sequence orchestration |
+| skillmgr | `internal/plugins/skillmgr/` | 9 `skill_*` tools (facts & file writes live in `kernelmod/skill`) |
+| webui | `internal/plugins/webui/` | WebUI HTTP service + embedded SPA |
+
+> Many capabilities (`timer`, `qq`, `files`, `browser`, `calendar`, `memo`, `rss`, …) are
+> external `.hmap` plugins. Built-in and external cannot coexist (`loadOne` checks the factory
+> table first); externalizing a plugin requires removing it from `internal/plugins/all.go`.
 
 ---
 

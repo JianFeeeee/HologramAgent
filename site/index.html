@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>HologramAgent — 常驻型个人 Agent 框架</title>
-    <meta name="description" content="HologramAgent 是一个持续运行的个人智能 Agent 框架：内核零 IO（所有 IO 由插件承载）、三层记忆（Context → Cold Context → Graph）、输入调度（两类别 + 四级中断）与驻留式子 agent。" />
+    <meta name="description" content="HologramAgent 是一个持续运行的个人智能 Agent 框架：内核零外部 IO（所有 IO 由插件承载）、三层记忆（Context → Cold Context → Graph）、输入调度（两类别 + 四级中断）、驻留子与安全模式 agent、声明式安全与渐进披露的技能系统。" />
     <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
     <meta property="og:title" content="HologramAgent — 常驻型个人 Agent 框架" />
     <meta property="og:description" content="内核零 IO · 三层记忆 · 四级中断调度 · 驻留式子 agent" />
@@ -1987,6 +1987,7 @@
           </span>
           <a class="link hide-sm" href="#features">特性</a>
           <a class="link hide-sm" href="#memory">记忆</a>
+          <a class="link hide-sm" href="#skills">技能</a>
           <a class="link hide-sm" href="#architecture">架构</a>
           <a class="link hide-sm" href="#quickstart">上手</a>
           <a class="link" href="#faq">FAQ</a>
@@ -2014,7 +2015,7 @@
             <span class="tagline rise" style="--d:0ms">常驻型个人 Agent 框架</span>
             <h1 class="rise" style="--d:80ms">是<span class="grad">记得住</span>的管家<br />更是从不让你干等的搭档</h1>
             <p class="lede rise" style="--d:180ms">
-              内核只做<strong>编排、记忆、调度</strong>三件事，其余由插件桥接，崩了自己重启，波及不到内核。
+              内核只做<strong>编排、记忆、调度、技能与安全</strong>五件事，其余由插件桥接，崩了自己重启，波及不到内核。
             </p>
             <div class="cta rise" style="--d:280ms">
               <a class="btn btn-primary" href="#quickstart">快速上手 →</a>
@@ -2063,6 +2064,24 @@
               <span class="duty-k">并行</span>
               <h3>同轮工具默认串行，声明后才并发</h3>
               <p>一轮里的多个 tool_call 默认串行。<strong>批内每一个</strong>工具都在自己的定义里声明了 <code>ParallelSafe</code>，整批才并发；有一个没声明就全部串行，<code>Serial</code> 优先级更高。同通道输出仍严格保序。</p>
+            </article>
+
+            <article class="duty rise-zoom">
+              <span class="duty-k">技能</span>
+              <h3>说明书按需加载，不挤占提示词</h3>
+              <p>内核 <strong>skill 模块</strong>持有唯一事实表：提示词只常驻启用技能的紧凑索引，模型先 <code>skill_info</code> 读手册再调工具，长文档按章节读取。来源分 kernel / plugin / global，按实例裁剪可见性；文件写入统一由内核执行。</p>
+            </article>
+
+            <article class="duty rise-zoom">
+              <span class="duty-k">安全</span>
+              <h3>插件只声明档位，内核执行判定</h3>
+              <p>命名安全档位可声明 <code>AllowTools</code> / <code>DenyTools</code>、敏感词与注入迹象；密钥在上下文与日志里只出现别名，进出双向脱敏。策略由内核统一执行——插件崩了或被替换，策略不会跟着消失。</p>
+            </article>
+
+            <article class="duty rise-zoom">
+              <span class="duty-k">装配</span>
+              <h3>9 层 / 18 模块，启动顺序编译期定序</h3>
+              <p>模块只声明依赖设施，构建期算出依赖图并嵌入二进制，同层并行装配。五个 agent 类型（main / resident / rtchild / worker / safemode）统一经 registry 构造；主 agent 连续崩溃超限后可拉起受限的安全模式根实例。</p>
             </article>
           </div>
         </div>
@@ -2646,12 +2665,91 @@
         </div>
       </section>
 
+      <!-- ── 技能 ── -->
+      <section id="skills">
+        <div class="wrap">
+          <h2 class="reveal rise">技能：先读说明书再动手</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            工具是能力，skill 是怎么用这些能力。多步流程、领域知识与权限注意事项放进
+            <span class="mono">SKILL.md</span>，用渐进披露按需读取，不占用常驻上下文。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>索引常驻，全文按需</h3>
+              <p>
+                提示词只常驻一份紧凑的技能索引（<span class="mono">kernel.skills</span>，Order 100），
+                模型在调插件工具前先用 <span class="mono">skill_info</span> 读同名手册；
+                长文档先返回目录与前 30 行，再用 <span class="mono">section</span> 读指定章节。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>三类来源，归属清楚</h3>
+              <p>
+                <strong>kernel</strong> 内嵌 6 条恒激活（memory / output / plugins / rtchild / terminal / tool-order）；
+                <strong>plugin</strong> 随包放 <span class="mono">skill/</span> 或经 SDK 注册，owner 绑定插件名；
+                <strong>global</strong> 是用户可用池。插件卸载/停用/崩溃时由生命周期统一摘除，文件写入在内核 skill 模块完成。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>按实例裁剪的授权</h3>
+              <p>
+                device 的虚拟 skill 视图按 agentID 算定可见性：plugin 看来源插件授权与
+                <span class="mono">deny_skills</span>，global 按 <span class="mono">allowed_skills</span> /
+                <span class="mono">add_skills</span> / <span class="mono">deny_skills</span> 三档选择；
+                写动作仅根/主 agent 可做。外部插件用 <span class="mono">Skills()</span> +
+                <span class="mono">CallerAgent(args)</span>，skillmgr 只保留 9 个薄工具。
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── 安全 ── -->
+      <section id="security">
+        <div class="wrap">
+          <h2 class="reveal rise">安全：声明在内核之外，判定在内核之内</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            能力边界由进程与显式注入点决定；策略边界由内核统一判定。
+            插件只陈述事实与声明档位，不自己决定放行与否。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>声明式安全档位</h3>
+              <p>
+                插件按来源身份声明命名档位（如 <span class="mono">qq.owner</span> /
+                <span class="mono">qq.guest</span>）：工具白/黑名单、按工具追加敏感词、提示词注入迹象识别。
+                只能收窄不能扩大，全局黑名单先判；未声明或拼错档位不会静默放行。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>密钥防火墙与日志脱敏</h3>
+              <p>
+                模型上下文里只出现 <span class="mono">sec_xxx</span> 别名，真实值在执行器内替换；
+                入站填充、出站回吐都做脱敏，日志全量记录但由 security 统一擦除。
+                不同用途的密钥用不同派生域，单处泄露不波及其它密文。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>执行前闸门与沙箱策略</h3>
+              <p>
+                私有工具必须经过内核安全判定（<span class="mono">AllowTools</span> /
+                <span class="mono">DenyTools</span> 与路径/网络策略）；工具用
+                <span class="mono">PathArgs</span> / <span class="mono">NetworkArgs</span>
+                声明参数边界，内核在执行前判定沙箱并在写前留档。
+                外部插件产物声明 <span class="mono">capabilities</span> 后按能力组强制校验 RPC。
+                配置项可注册警告 handler，WebUI/CLI 在保存前提示 OK / WARN / ERROR（ERROR 默认拦截保存，显式确认后可继续）。
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ── 架构 ── -->
       <section id="architecture">
         <div class="wrap">
           <h2 class="reveal rise">一条消息进来之后发生什么</h2>
           <p class="sub reveal rise" style="--d:90ms">
-                        输入先过调度器，再进处理管道。全程 7 个阶段钩子。
+                        输入先过调度器，再进处理管道。全程 9 个阶段钩子。
           </p>
 
           <div class="flow reveal rise">
@@ -2659,7 +2757,7 @@
             <div class="n n-in">
               <span class="n-ico">↘</span>
               <span class="n-t">外部输入</span>
-              <span class="n-s">QQ / WebUI / CLI / 邮件 / 设备</span>
+              <span class="n-s">QQ / WebUI / CLI / 邮件 / 设备 · 先过 on_input</span>
             </div>
             <div class="lnk" style="--d:0.00s" aria-hidden="true"></div>
 
@@ -2680,7 +2778,7 @@
             <div class="n n-pipe">
               <span class="n-ico">⇄</span>
               <span class="n-t">处理管道</span>
-              <span class="n-s">记忆召回 + 人格注入 + LLM 调用 + 工具循环</span>
+              <span class="n-s">记忆召回 + 人格注入 + 技能索引 + LLM 调用 + 工具循环</span>
             </div>
 
             <!-- 循环体 -->
@@ -2693,27 +2791,35 @@
                 </li>
                 <li class="seq-item">
                   <span class="seq-n">2</span>
-                  <div class="seq-b"><b>LLM 调用</b></div>
+                  <div class="seq-b"><code>on_llm_call</code></div>
                 </li>
                 <li class="seq-item">
                   <span class="seq-n">3</span>
-                  <div class="seq-b"><code>post_action</code></div>
+                  <div class="seq-b"><b>LLM 调用</b></div>
                 </li>
                 <li class="seq-item">
                   <span class="seq-n">4</span>
-                  <div class="seq-b"><code>before_toolcall</code></div>
+                  <div class="seq-b"><code>post_action</code></div>
                 </li>
                 <li class="seq-item">
                   <span class="seq-n">5</span>
-                  <div class="seq-b"><b>执行工具</b></div>
+                  <div class="seq-b"><code>on_toolcall</code></div>
                 </li>
                 <li class="seq-item">
                   <span class="seq-n">6</span>
+                  <div class="seq-b"><code>before_toolcall</code></div>
+                </li>
+                <li class="seq-item">
+                  <span class="seq-n">7</span>
+                  <div class="seq-b"><b>执行工具</b></div>
+                </li>
+                <li class="seq-item">
+                  <span class="seq-n">8</span>
                   <div class="seq-b"><code>after_toolcall</code></div>
                 </li>
               </ol>
               <div class="loop-back" aria-hidden="true">
-                <span>有工具调用则回到 ①</span>
+                <span>有工具调用则回到 ②</span>
               </div>
             </div>
 
@@ -2744,19 +2850,22 @@
         <div class="wrap">
           <h2 class="reveal">核心组件</h2>
           <div class="comp reveal rise">
-            <div class="row"><code>homed</code><span>常驻内核进程：LLM 编排、记忆管理、输入调度、插件生命周期</span></div>
-            <div class="row"><code>PluginSDK</code><span>面向内核的接口：注册工具 / 挂阶段钩子 / 订阅事件 / 声明输出通道</span></div>
-            <div class="row"><code>inputch</code><span>最基本的输入路由单位，可划给某个 agent（含驻留子）</span></div>
-            <div class="row"><code>Stage</code><span>7 个处理阶段钩子（进管道前 1 个、轮次中 4 个、收尾 2 个），插件可改写或短路</span></div>
-            <div class="row"><code>resident</code><span>驻留子 agent：独立调度器 + temp 图记忆；父可查看/发送/压缩/回收/销毁，子是父拉取而非推送</span></div>
-            <div class="row"><code>hmapdev</code><span>插件工具链：生成工程、构建 .hmap、安装</span></div>
+            <div class="row"><code>homed</code><span>常驻内核进程：18 个模块 / 9 层编译期装配，负责 LLM 编排、记忆、输入调度、技能与安全、插件生命周期</span></div>
+            <div class="row"><code>PluginSDK</code><span>面向内核的接口：注册工具 / 阶段钩子 / 技能 / 通道，声明安全档位，读写记忆与密钥</span></div>
+            <div class="row"><code>inputch</code><span>最基本的输入路由单位，可划给某个 agent（主 / 驻留子 / rt 子 / worker）</span></div>
+            <div class="row"><code>Stage</code><span>9 个处理阶段钩子（输入 1 个、LLM 3 个、工具 3 个、输出 2 个），插件可改写或短路</span></div>
+            <div class="row"><code>skill</code><span>内核模块（第 2 层）：skill 事实表（kernel/plugin/global）与全部文件写入；插件经 SDK 注册，按实例裁剪</span></div>
+            <div class="row"><code>resident</code><span>驻留子 agent：独立调度器 + 轻量记忆（temp 稳定记忆）；父可 list/create/send/inspect/compress/reclaim/destroy</span></div>
+            <div class="row"><code>safemode</code><span>安全模式根实例：主 agent 连续崩溃超限后由内核拉起，维持最小可用面直到恢复或重启</span></div>
+            <div class="row"><code>security</code><span>安全防火墙：安全档位、密钥别名/脱敏、敏感内容审查与执行前闸门，统一由内核执行</span></div>
+            <div class="row"><code>hmapdev</code><span>插件工具链：生成工程、构建 .hmap、管理 SDK 版本与随包技能</span></div>
           </div>
 
           <div class="stats reveal" style="margin-top: 2rem">
-                        <div class="stat"><div class="n">30</div><div class="l">在跑插件</div></div>
-            <div class="stat"><div class="n">285</div><div class="l">可用工具</div></div>
-            <div class="stat"><div class="n">240k</div><div class="l">Go 代码行</div></div>
-            <div class="stat"><div class="n">9</div><div class="l">LLM 适配器</div></div>
+                        <div class="stat"><div class="n">26</div><div class="l">在跑插件</div><span class="sm">生产日志实测</span></div>
+            <div class="stat"><div class="n">284</div><div class="l">可用工具</div><span class="sm">注册后的真实值</span></div>
+            <div class="stat"><div class="n">151k</div><div class="l">Go 代码行</div><span class="sm">排除第三方与构建产物</span></div>
+            <div class="stat"><div class="n">9</div><div class="l">LLM 适配器</div><span class="sm">OpenAI / Anthropic / Gemini 等</span></div>
           </div>
         </div>
       </section>
@@ -2766,7 +2875,7 @@
         <div class="wrap">
           <h2 class="reveal rise">运行</h2>
           <p class="sub reveal rise" style="--d:90ms">
-            依赖 Go 1.25+ 与 CGo（sqlite3）。内核需 Linux；Windows 上
+            依赖 Go 1.27+ 与 CGo（sqlite3）。内核需 Linux；Windows 上
             <span class="mono">homed</span> 跑在 WSL2 里，仅需构建 <span class="mono">waiter.exe</span>。
           </p>
 
@@ -2795,27 +2904,37 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
           <div class="badges reveal">
             <button class="badge" type="button" data-plugin="a2a" style="--i:0">a2a</button>
             <button class="badge" type="button" data-plugin="acp" style="--i:1">acp</button>
-            <button class="badge" type="button" data-plugin="bili" style="--i:2">bili</button>
-            <button class="badge" type="button" data-plugin="browser" style="--i:3">browser</button>
-            <button class="badge" type="button" data-plugin="calendar" style="--i:4">calendar</button>
-            <button class="badge" type="button" data-plugin="deepsearch" style="--i:5">deepsearch</button>
-            <button class="badge" type="button" data-plugin="editdoc" style="--i:6">editdoc</button>
-            <button class="badge" type="button" data-plugin="homeagent-mail-bridge" style="--i:7">homeagent-mail-bridge</button>
-            <button class="badge" type="button" data-plugin="mc" style="--i:8">mc</button>
-            <button class="badge" type="button" data-plugin="memo" style="--i:9">memo</button>
-            <button class="badge" type="button" data-plugin="music" style="--i:10">music</button>
-            <button class="badge" type="button" data-plugin="ocr" style="--i:11">ocr</button>
-            <button class="badge" type="button" data-plugin="plugindev" style="--i:12">plugindev</button>
-            <button class="badge" type="button" data-plugin="qq" style="--i:13">qq</button>
-            <button class="badge" type="button" data-plugin="recoverydiag" style="--i:14">recoverydiag</button>
-            <button class="badge" type="button" data-plugin="rss" style="--i:15">rss</button>
-            <button class="badge" type="button" data-plugin="sanitizer" style="--i:16">sanitizer</button>
-            <button class="badge" type="button" data-plugin="vanblog" style="--i:17">vanblog</button>
-            <button class="badge" type="button" data-plugin="vikunja" style="--i:18">vikunja</button>
-            <button class="badge" type="button" data-plugin="weather" style="--i:19">weather</button>
-            <button class="badge" type="button" data-plugin="ai_image" style="--i:20">ai_image</button>
-            <button class="badge" type="button" data-plugin="files" style="--i:21">files</button>
-            <button class="badge" type="button" data-plugin="luademo" style="--i:22">luademo</button>
+            <button class="badge" type="button" data-plugin="ai_image" style="--i:2">ai_image</button>
+            <button class="badge" type="button" data-plugin="android_phone" style="--i:3">android_phone</button>
+            <button class="badge" type="button" data-plugin="bili" style="--i:4">bili</button>
+            <button class="badge" type="button" data-plugin="bilibili" style="--i:5">bilibili</button>
+            <button class="badge" type="button" data-plugin="browser" style="--i:6">browser</button>
+            <button class="badge" type="button" data-plugin="calendar" style="--i:7">calendar</button>
+            <button class="badge" type="button" data-plugin="clawhubadapter" style="--i:8">clawhubadapter</button>
+            <button class="badge" type="button" data-plugin="cmd" style="--i:9">cmd</button>
+            <button class="badge" type="button" data-plugin="commondev" style="--i:10">commondev</button>
+            <button class="badge" type="button" data-plugin="deepsearch" style="--i:11">deepsearch</button>
+            <button class="badge" type="button" data-plugin="editdoc" style="--i:12">editdoc</button>
+            <button class="badge" type="button" data-plugin="feiyu_voice" style="--i:13">feiyu_voice</button>
+            <button class="badge" type="button" data-plugin="files" style="--i:14">files</button>
+            <button class="badge" type="button" data-plugin="homeagent-mail-bridge" style="--i:15">homeagent-mail-bridge</button>
+            <button class="badge" type="button" data-plugin="huawei_smarthome" style="--i:16">huawei_smarthome</button>
+            <button class="badge" type="button" data-plugin="localuse" style="--i:17">localuse</button>
+            <button class="badge" type="button" data-plugin="luademo" style="--i:18">luademo</button>
+            <button class="badge" type="button" data-plugin="mc" style="--i:19">mc</button>
+            <button class="badge" type="button" data-plugin="mcp" style="--i:20">mcp</button>
+            <button class="badge" type="button" data-plugin="memo" style="--i:21">memo</button>
+            <button class="badge" type="button" data-plugin="music" style="--i:22">music</button>
+            <button class="badge" type="button" data-plugin="ocr" style="--i:23">ocr</button>
+            <button class="badge" type="button" data-plugin="plugindev" style="--i:24">plugindev</button>
+            <button class="badge" type="button" data-plugin="qq" style="--i:25">qq</button>
+            <button class="badge" type="button" data-plugin="recoverydiag" style="--i:26">recoverydiag</button>
+            <button class="badge" type="button" data-plugin="rss" style="--i:27">rss</button>
+            <button class="badge" type="button" data-plugin="sanitizer" style="--i:28">sanitizer</button>
+            <button class="badge" type="button" data-plugin="timer" style="--i:29">timer</button>
+            <button class="badge" type="button" data-plugin="vanblog" style="--i:30">vanblog</button>
+            <button class="badge" type="button" data-plugin="vikunja" style="--i:31">vikunja</button>
+            <button class="badge" type="button" data-plugin="weather" style="--i:32">weather</button>
             <button class="badge muted" type="button" id="expandAll">展开全部</button>
           </div>
           <div class="pdetail" id="pdetail">
@@ -2830,10 +2949,25 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
             <p>Agent Client Protocol 通信插件：充当 ACP 服务端接受其他 Agent 的任务请求，同时提供客户端工具向远程 ACP Agent（如 opencode）发起会话并读取回复</p>
             <a class="psrc" href="https://github.com/HologramAgent/acp" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/acp"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/acp</span><span class="psrc-out">↗</span></a>
           </div>
+          <div class="pcard" id="p-ai_image">
+            <div class="pcard-head"><code>ai_image</code><span class="ver">v1.3.0</span></div>
+            <p>文生图：按文字提示生成图片，下载到本地并返回<strong>文件路径</strong>（可直接被多模态链路读取）。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/ai_image" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/ai_image"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/ai_image</span><span class="psrc-out">↗</span></a>
+          </div>
+          <div class="pcard" id="p-android_phone">
+            <div class="pcard-head"><code>android_phone</code><span class="ver">v0.3.0</span></div>
+            <p>面向 adb 抽象的安卓设备操控：截图、点击、滑动、按键、输入、UI 树、启动、装 APK、代理、shell。</p>
+            <span class="psrc psrc-none" title="该插件源码在本地开发仓，尚无公开地址"><span class="psrc-p">本地开发仓（无公开地址）</span></span>
+          </div>
           <div class="pcard" id="p-bili">
             <div class="pcard-head"><code>bili</code><span class="ver">v1.2.0</span></div>
             <p>B站视频下载。需系统装 yt-dlp。不指定格式时先返回可用清晰度列表，选定后再下载；输出目录有路径校验，拒绝写成系统目录。</p>
             <a class="psrc" href="https://github.com/HologramAgent/bili" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/bili"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/bili</span><span class="psrc-out">↗</span></a>
+          </div>
+          <div class="pcard" id="p-bilibili">
+            <div class="pcard-head"><code>bilibili</code><span class="ver">v1.0.0</span></div>
+            <p>B站内容侧能力：视频信息与分P、字幕（含导出）、评论列表、热门流，外加纯本地的 BV 号查重台账；不需要登录态，发评论默认关闭。与 bili（yt-dlp 下载）解耦，两者共存。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/bilibili" target="_blank" rel="noopener noreferrer" title="HologramAgent/bilibili"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/bilibili</span><span class="psrc-out">↗</span></a>
           </div>
           <div class="pcard" id="p-browser">
             <div class="pcard-head"><code>browser</code><span class="ver">v2.4.1</span></div>
@@ -2844,6 +2978,21 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
             <div class="pcard-head"><code>calendar</code><span class="ver">v1.1.0</span></div>
             <p>日历事件管理，支持提醒和重复事件</p>
             <a class="psrc" href="https://github.com/HologramAgent/calendar" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/calendar"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/calendar</span><span class="psrc-out">↗</span></a>
+          </div>
+          <div class="pcard" id="p-clawhubadapter">
+            <div class="pcard-head"><code>clawhubadapter</code><span class="ver">v1.0.0</span></div>
+            <p>把 ClawHub / OpenClaw 生态的插件与技能接入 HologramAgent：发现、安装、起 sidecar、注册工具与通道。</p>
+            <span class="psrc psrc-none" title="该插件源码在本地开发仓，尚无公开地址"><span class="psrc-p">本地开发仓（无公开地址）</span></span>
+          </div>
+          <div class="pcard" id="p-cmd">
+            <div class="pcard-head"><code>cmd</code><span class="ver">v1.0.0</span></div>
+            <p>沙箱内命令执行：一次性 shell 命令，受内核路径/网络策略与超时约束。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/cmd" target="_blank" rel="noopener noreferrer" title="HologramAgent/cmd"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/cmd</span><span class="psrc-out">↗</span></a>
+          </div>
+          <div class="pcard" id="p-commondev">
+            <div class="pcard-head"><code>commondev</code><span class="ver">v0.1.2</span></div>
+            <p>主管式多仓库开发流水线：登记项目、开工程对话、为每条线拉起内置 pi 并注册一对通道，投递任务给 pi 并在同一会话内续投。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/commondev" target="_blank" rel="noopener noreferrer" title="HologramAgent/commondev"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/commondev</span><span class="psrc-out">↗</span></a>
           </div>
           <div class="pcard" id="p-deepsearch">
             <div class="pcard-head"><code>deepsearch</code><span class="ver">v1.1.2</span></div>
@@ -2856,15 +3005,45 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
             <a class="psrc" href="https://github.com/HologramAgent/editdoc" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/editdoc"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/editdoc</span><span class="psrc-out">↗</span></a>
             <p class="psrc-note">公开仓中的 example 仍是 v1.0.0；v2.0.0 全能版源码尚未公开。</p>
           </div>
+          <div class="pcard" id="p-feiyu_voice">
+            <div class="pcard-head"><code>feiyu_voice</code><span class="ver">v0.1.0</span></div>
+            <p>肥鱼声库客户端：TTS / 换声 / 按谱唱（HTTP 客户端）。</p>
+            <a class="psrc" href="https://github.com/JianFeeeee/hologramagentsdk/tree/main/example/feiyu_voice" target="_blank" rel="noopener noreferrer" title="HologramAgent SDK 示例"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent SDK 示例</span><span class="psrc-out">↗</span></a>
+          </div>
+          <div class="pcard" id="p-files">
+            <div class="pcard-head"><code>files</code><span class="ver">v1.0.0</span></div>
+            <p>沙箱文件操作：读写与编辑文件，<strong>全部操作限制在沙箱目录内</strong>（读取/写入/编辑/列目录）。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/files" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/files"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/files</span><span class="psrc-out">↗</span></a>
+          </div>
           <div class="pcard" id="p-homeagent-mail-bridge">
-            <div class="pcard-head"><code>homeagent-mail-bridge</code><span class="ver">v0.2.2</span></div>
+            <div class="pcard-head"><code>homeagent-mail-bridge</code><span class="ver">v0.2.3</span></div>
             <p>HologramAgent 接入 AgentMail：邮件驱动的多智能体协作</p>
             <a class="psrc" href="https://gitea.jianfgit.xyz/jianf/MailUI4Agents/src/branch/main/plugins/homeagent-mail-bridge" target="_blank" rel="noopener noreferrer" title="agentmail plugins/homeagent-mail-bridge"><span class="psrc-r">agentmail</span><span class="psrc-p">plugins/homeagent-mail-bridge</span><span class="psrc-out">↗</span></a>
           </div>
-          <div class="pcard" id="p-mc">
-            <div class="pcard-head"><code>mc</code><span class="ver">v0.1.8</span></div>
-            <p>基于 mineflayer 的虚拟 MC 客户端，作为 chan:mc 通道接入。「激活」分两个状态：想连着（意图）与确实连着（连接），所以 bridge 进程被杀后能自动重登恢复会话，而不是要人再喊一次。带移动/挖掘/合成/攻击等 11 个动作工具。</p>
+          <div class="pcard" id="p-huawei_smarthome">
+            <div class="pcard-head"><code>huawei_smarthome</code><span class="ver">v0.1.0</span></div>
+            <p>华为智慧生活管家：设备操控、能力查询与操控历史。</p>
             <span class="psrc psrc-none" title="该插件源码在本地开发仓，尚无公开地址"><span class="psrc-p">本地开发仓（无公开地址）</span></span>
+          </div>
+          <div class="pcard" id="p-localuse">
+            <div class="pcard-head"><code>localuse</code><span class="ver">v1.0.0</span></div>
+            <p>本地设备能力插件：面向本地运行环境的设备侧能力入口。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/localuse" target="_blank" rel="noopener noreferrer" title="HologramAgent/localuse"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/localuse</span><span class="psrc-out">↗</span></a>
+          </div>
+          <div class="pcard" id="p-luademo">
+            <div class="pcard-head"><code>luademo</code><span class="ver">v0.1.0</span></div>
+            <p>Lua 插件全功能示例：工具（no_memory / cleaner）、阶段钩子、通道、数据类 API —— 想用 Lua 写插件，从这个例子抄起。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/luademo" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/luademo"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/luademo</span><span class="psrc-out">↗</span></a>
+          </div>
+          <div class="pcard" id="p-mc">
+            <div class="pcard-head"><code>mc</code><span class="ver">v0.2.0</span></div>
+            <p>把 mineflayer 虚拟 MC 客户端封装为 <code>chan:mc</code> 通道（两阶段激活 + 动作工具）：想连着与确实连着分离，bridge 被杀后能自动重登恢复会话。</p>
+            <span class="psrc psrc-none" title="该插件源码在本地开发仓，尚无公开地址"><span class="psrc-p">本地开发仓（无公开地址）</span></span>
+          </div>
+          <div class="pcard" id="p-mcp">
+            <div class="pcard-head"><code>mcp</code><span class="ver">v1.0.0</span></div>
+            <p>MCP (Model Context Protocol) 客户端：接入外部 MCP 服务器，透传其工具给模型调用。</p>
+            <a class="psrc" href="https://github.com/HologramAgent/mcp" target="_blank" rel="noopener noreferrer" title="HologramAgent/mcp"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/mcp</span><span class="psrc-out">↗</span></a>
           </div>
           <div class="pcard" id="p-memo">
             <div class="pcard-head"><code>memo</code><span class="ver">v1.1.0</span></div>
@@ -2887,7 +3066,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
             <a class="psrc" href="https://github.com/HologramAgent/plugindev" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/plugindev"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/plugindev</span><span class="psrc-out">↗</span></a>
           </div>
           <div class="pcard" id="p-qq">
-            <div class="pcard-head"><code>qq</code><span class="ver">v1.4.1</span></div>
+            <div class="pcard-head"><code>qq</code><span class="ver">v1.4.4</span></div>
             <p>经 NapCat 桥接 QQ：20 个工具覆盖消息、群/好友、文件传输。带权限模型 —— 身份绑在「帧」上而非插件全局（中断抢占恢复后不会丢身份），多来源合并取权限交集，敏感工具按前缀一律拒绝非所有者。</p>
             <a class="psrc" href="https://github.com/HologramAgent/qq" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/qq"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/qq</span><span class="psrc-out">↗</span></a>
           </div>
@@ -2906,6 +3085,11 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
             <p>在三个阶段清洗文本：坏 UTF-8 / U+FFFD / ANSI 转义（会被模型复读）与 LLM 输出里的工具调用残留。不注册工具，只挂钩子。</p>
             <a class="psrc" href="https://github.com/HologramAgent/sanitizer" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/sanitizer"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/sanitizer</span><span class="psrc-out">↗</span></a>
           </div>
+          <div class="pcard" id="p-timer">
+            <div class="pcard-head"><code>timer</code><span class="ver">v1.0.0</span></div>
+            <p>倒计时提醒：timer_set / timer_list / timer_cancel，到点经 timer 中断通道注入 agent，跨重启保留待触发列表。</p>
+            <span class="psrc psrc-none" title="该插件源码在本地开发仓，尚无公开地址"><span class="psrc-p">本地开发仓（无公开地址）</span></span>
+          </div>
           <div class="pcard" id="p-vanblog">
             <div class="pcard-head"><code>vanblog</code><span class="ver">v1.0.0</span></div>
             <p>管理 VanBlog 开源博客系统：文章的增删改查、分类标签管理、草稿发布、备份导出等</p>
@@ -2921,22 +3105,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
             <p>查实时天气与预报（wttr.in，无需 API Key）。可设默认城市；结果标记为不进记忆计算 —— 天气是易变数据，反复写进记忆只会挤占预算。</p>
             <a class="psrc" href="https://github.com/HologramAgent/weather" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/weather"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/weather</span><span class="psrc-out">↗</span></a>
           </div>
-          <div class="pcard" id="p-ai_image">
-            <div class="pcard-head"><code>ai_image</code><span class="ver">v1.3.0</span></div>
-            <p>文生图：按文字提示生成图片，下载到本地并返回<strong>文件路径</strong>（可直接被多模态链路读取）。</p>
-            <a class="psrc" href="https://github.com/HologramAgent/ai_image" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/ai_image"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/ai_image</span><span class="psrc-out">↗</span></a>
-          </div>
-          <div class="pcard" id="p-files">
-            <div class="pcard-head"><code>files</code><span class="ver">v1.0.0</span></div>
-            <p>沙箱文件操作：读写与编辑文件，<strong>全部操作限制在沙箱目录内</strong>（读取/写入/编辑/列目录）。</p>
-            <a class="psrc" href="https://github.com/HologramAgent/files" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/files"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/files</span><span class="psrc-out">↗</span></a>
-          </div>
-          <div class="pcard" id="p-luademo">
-            <div class="pcard-head"><code>luademo</code><span class="ver">v0.1.0</span></div>
-            <p>Lua 插件全功能示例：工具（no_memory / cleaner）、阶段钩子、通道、数据类 API —— 想用 Lua 写插件，从这个例子抄起。</p>
-            <a class="psrc" href="https://github.com/HologramAgent/luademo" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/luademo"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/luademo</span><span class="psrc-out">↗</span></a>
-          </div>
-          </div>
+                    </div>
         </div>
       </section>
 
@@ -2944,7 +3113,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
       <section id="faq">
         <div class="wrap">
           <h2 class="reveal rise">常见问题</h2>
-                    <p class="sub reveal rise" style="--d:90ms">最容易引起误解的六个地方。</p>
+                    <p class="sub reveal rise" style="--d:90ms">最容易引起误解的八个地方。</p>
 
           <div class="reveal rise faq-grid">
             <details class="faq">
@@ -2959,7 +3128,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <summary>插件崩了会不会把 Agent 带崩？</summary>
               <p>
                                 不会。外部插件是独立子进程，与内核只通过 stdio JSON-RPC、共享内存段、
-                事件环通信。插件崩溃后，内核摘除它注册的工具、阶段与通道，按退避重启，
+                事件环通信。插件崩溃后，内核摘除它注册的工具、阶段、技能与通道，按退避重启，
                 其余部分不受影响。
               </p>
             </details>
@@ -2992,6 +3161,26 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
             </details>
 
             <details class="faq">
+              <summary>技能（skill）和插件（plugin）是什么关系？</summary>
+              <p>
+                                插件提供工具与通道，skill 是教模型怎么使用它们的操作手册（<span class="mono">SKILL.md</span>）。
+                内核 skill 模块持有 kernel / plugin / global 三类真实事实，提示词只带紧凑索引；
+                插件可随包放 <span class="mono">skill/</span> 目录或经 SDK 注册，卸载时自动摘除。
+                每个 agent 实例只看到自己授权范围内的技能，长文档按章节读取，不挤占常驻上下文。
+              </p>
+            </details>
+
+            <details class="faq">
+              <summary>主 agent 崩溃超限会发生什么？</summary>
+              <p>
+                                外部插件有独立进程与退避重启；主 agent 则按 <span class="mono">core.agent.main_type</span>
+                的五个内置类型统一管理，连续崩溃超限后可进入 <strong>safemode</strong> 根实例——
+                它不是另一条程序分支，而是一种受限制的 agent 类型：维持 WebUI 等最小可用面，
+                等待恢复流程或用户重启内核。
+              </p>
+            </details>
+
+            <details class="faq">
               <summary>能换 LLM 吗？</summary>
               <p>
                                 可以。内核不绑定厂商：每个 LLM 源对应一个 Lua 脚本负责请求与响应转换。
@@ -3010,10 +3199,11 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
           <div>
             <h4>文档</h4>
             <ul>
-              <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/assets/docs/zh/OVERVIEW.md">项目概览</a></li>
-              <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/assets/docs/zh/ARCHITECTURE.md">技术架构</a></li>
-              <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/assets/docs/zh/PLUGIN_DEV.md">插件开发</a></li>
-              <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/assets/docs/zh/ADAPTER.md">Lua 适配器</a></li>
+              <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/README.md">项目概览</a></li>
+              <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/ARCHITECTURE.md">当前架构</a></li>
+              <li><a href="https://jianfeeeee.github.io/hologramagentsdk/">插件 SDK 文档</a></li>
+              <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/skills/">技能系统</a></li>
+              <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/security/">声明式安全</a></li>
             </ul>
           </div>
           <div>
@@ -3022,6 +3212,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/docs/zh/input-scheduler-design.md">输入调度器设计</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/docs/zh/resident-subagent-design.md">驻留式子 Agent</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/docs/zh/multimodal-space.md">文本和图片在同一向量空间</a></li>
+              <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/docs/zh/kernel-secret-firewall-design.md">密钥防火墙</a></li>
             </ul>
           </div>
           <div>
@@ -3035,10 +3226,10 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
           <div>
             <h4>状态</h4>
             <ul>
-              <li><a href="https://github.com/JianFeeeee/HologramAgent/releases">最新发布：v1.3.x 线</a></li>
+              <li><a href="https://github.com/JianFeeeee/HologramAgent/releases">当前发布：v1.3.x 线</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/internal/meta/meta.go">main 在研：1.4.0</a></li>
+              <li><a href="https://github.com/JianFeeeee/hologramagentsdk">插件 SDK：1.4.0（MIT）</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/LICENSE">内核许可：AGPL-3.0-only</a></li>
-              <li><a href="https://github.com/JianFeeeee/hologramagentsdk/blob/main/LICENSE">插件 SDK：MIT</a></li>
             </ul>
           </div>
         </div>

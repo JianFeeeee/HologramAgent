@@ -134,13 +134,38 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 - **提示词段的插件裁剪在基座**（`Agent.PromptSections()`），所有类型共用同一入口，
   不在各类型里各写一份。
 
+## 技能与安全
+
+**技能（skill）** 是给模型的操作说明书，采用渐进披露：提示词常驻紧凑技能索引，
+模型调插件工具前先 `skill_info("名称")` 读 `SKILL.md`，长文档再按 `section` 按需读章节。
+内核 `skill` 模块（18 个装配模块之一，第 2 层）持有唯一事实表与全部文件写入，来源分三类：
+kernel（内嵌 6 条恒激活）/ plugin（随插件 `skill/` 目录或 SDK 注册，owner 绑定插件名，卸载自动摘除）/
+global（`<data>/skills` 用户池）。每个 agent 实例有按 agentID 算定的虚拟技能视图，
+可见性与写门禁由 device 统一裁剪；插件通过 `PluginSDK.Skills()` 注册与使用。
+
+**安全** 由内核统一判定，插件只陈述事实与声明档位：
+
+- **声明式安全档位**：插件可声明命名档位（`AllowTools` / `DenyTools` / `SensitiveWords` /
+  `ToolSensitiveWords` / `DetectInjection`），按来源身份在注入时选择；权限只能收窄，全局黑名单先判。
+- **密钥防火墙与日志脱敏**：模型上下文只见 `sec_xxx` 别名，真实值在执行器内替换，出入双向擦除。
+- **执行前闸门与沙箱**：私有工具、路径/网络参数（`PathArgs` / `NetworkArgs`）与外部插件
+  `capabilities` 能力组均由内核在执行前校验。
+- **安全模式（safemode）**：五个内置 agent 类型之一；主 agent 连续崩溃超限后拉起受限根实例，
+  维持最小可用面等待恢复或重启。
+- **配置项警告**：插件通过 `Settings().RegisterConfigWarning` 为配置注册警告 handler，内核传入
+  当前值/前值/作用域快照并读取 `OK/WARN/ERROR`；WebUI 与 CLI 展示提示，`ERROR` 默认拦截保存
+  （显式确认或 `/settings set ... --force` 可继续）。
+
+模块装配共 **18 个模块 / 9 层**：构建期由各模块 `Requires/Provides` 算出依赖图并嵌入二进制，
+同层并行启动（`go run ./cmd/homed-depgraph -print` 可复核）。
+
 ## 其余
 
 - **通道**：WebUI、命令行、QQ 群与私聊、A2A、IDE 里的 ACP
 - **工具**：文件、命令、代码、浏览器（真实 Chrome）、日程、备忘、RSS、音乐
 - **模态**：图片、视频、语音、截图、网页
 
-**12 个内置插件**（编译进 `homed`）；其余全部是外部插件，一插件一仓，按需安装 —— 装多少就多出多少工具，因此不在这里钉具体工具数（生产实测 43 个插件 / 209 个工具）。见 [github.com/HologramAgent](https://github.com/HologramAgent)。
+**12 个内置插件**（编译进 `homed`）；其余全部是外部插件，一插件一仓，按需安装 —— 装多少就多出多少工具，因此不在这里钉具体工具数（生产实测 26 个插件 / 284 个工具）。见 [github.com/HologramAgent](https://github.com/HologramAgent)。
 
 ## 下载
 

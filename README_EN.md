@@ -147,13 +147,40 @@ Hard rules, each one written down after being burned in practice:
 - **Plugin trimming of prompt sections happens in the base** (`Agent.PromptSections()`), one entry
   every type shares — not one copy per type.
 
+## Skills and security
+
+**Skills** are on-demand operation manuals with progressive disclosure: the prompt carries a
+compact index; before calling a plugin tool the model reads `SKILL.md` via `skill_info(name)`,
+and long documents are read by section. The kernel `skill` module (one of 18 assembly modules,
+layer 2) owns the single fact table and all file writes: kernel (6 built-in always-on skills),
+plugin (shipped under `skill/` or registered via SDK, owner bound to the plugin name, removed on
+unload) and global (`<data>/skills` pool). Every agent instance gets a virtual skill view derived
+from its agentID; visibility and write gates are enforced in device. Plugins use `PluginSDK.Skills()`.
+
+**Security** is decided by the kernel while plugins only declare facts and profiles:
+
+- **Declarative security profiles**: `AllowTools` / `DenyTools` / `SensitiveWords` /
+  `ToolSensitiveWords` / `DetectInjection`, selected per injection by source; profiles can only
+  narrow, and the global deny list is checked first.
+- **Secret firewall and log scrubbing**: model context only sees `sec_xxx` aliases; real values are
+  substituted inside executors and scrubbed in both directions.
+- **Pre-execution gates and sandbox**: private tools, `PathArgs` / `NetworkArgs` and external
+  plugin `capabilities` groups are validated by the kernel before execution.
+- **Safe mode (`safemode`)**: one of the five built-in agent types; if the main agent crashes too
+  often, the kernel starts a restricted root instance that keeps the minimal surface available
+  until recovery or restart.
+
+Kernel assembly has **18 modules / 9 layers**: the dependency graph is computed at build time from
+each module's `Requires/Provides` and embedded in the binary; modules in the same layer start in
+parallel (`go run ./cmd/homed-depgraph -print` verifies).
+
 ## Everything else
 
 - **Channels**: web UI, CLI, QQ groups and DMs, A2A, ACP in your IDE
 - **Tools**: files, shell, code, browser (real Chrome), calendar, notes, RSS, music
 - **Modalities**: images, video, voice, screenshots, web pages
 
-12 built-in plugins (compiled into `homed`); everything else is an external plugin, one per repo, installed on demand — more plugins means more tools, so the tool count is not pinned here (production: 26 plugins). See [github.com/HologramAgent](https://github.com/HologramAgent).
+12 built-in plugins (compiled into `homed`); everything else is an external plugin, one per repo, installed on demand — more plugins means more tools, so the tool count is not pinned here (production: 26 plugins / 284 tools). See [github.com/HologramAgent](https://github.com/HologramAgent).
 
 ## Downloads
 
@@ -166,7 +193,7 @@ Hard rules, each one written down after being burned in practice:
 | **client** | waiter + desktop GUI | Connecting to a remote HologramAgent |
 
 - Linux: `.deb` (amd64/arm64), `.rpm` (x86_64), `.tar.gz`
-- Windows: `HologramAgent_v1.2.0_{Full,Server,Client}_win64.exe` (NSIS installer, includes the AGPL license page). Since v1.2.0 `homed` no longer supports native Windows (it relies on fd inheritance and in-segment offset dereferencing), so the installer bootstraps **WSL2** and installs the Linux packages inside the distribution the same way a Linux host would.
+- Windows native support was dropped (2026-12-04); use WSL2 for `homed`. Linux packages work inside the WSL2 distribution, and `waiter.exe` is built for Windows clients.
 - Portable: `hologramagent_<version>_linux_<arch>.tar.gz` (homed/waiter/initconfig)
 - Verification: `SHA256SUMS`
 
@@ -176,8 +203,8 @@ The macOS `homed` requires a native macOS build (CGO + sqlite3), so release pack
 
 ```bash
 make build build-cli    # Build daemon + CLI
-make test               # go test ./...
 make install            # Install to system
+# Verification uses mock-LLM black-box e2e under scripts/kernel-stress/ (zero in-process tests)
 ```
 
 Dependencies: Go 1.27+, CGo (go-sqlite3), Linux.

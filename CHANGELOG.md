@@ -5,8 +5,16 @@
 入口文档：[README](README.md) · [架构](assets/docs/zh/ARCHITECTURE.md) · [未来计划](docs/zh/future-plan.md)
 
 
-**v1.4.x 线**（进行中，`main`）—— **声明式并发安全** + **序列编排（seq）** + **工具结果诚实化**。
+**v1.4.x 线**（进行中，`main`）—— **内核 skill 模块化** + **声明式安全** + **安全模式 agent 类型** + **声明式并发安全** + **序列编排（seq）** + **工具结果诚实化**。
 
+- **内核 skill 模块化**：skill 从 `skillmgr` 插件全权管理收进 `kernelmod/skill`（第 18 个装配模块，第 2 层，`FacSkills`）；
+  三类来源（kernel 6 条恒激活 / plugin 随包 `skill/` 或 SDK 注册且 owner 绑定插件名 / global 用户池）+
+  全部文件写入（create/install/export/卸载/落盘/状态持久化）归内核。SDK 新增 `Skills()`（`SkillAPI`）与
+  `CallerAgent(args)`；device 增加第五个虚拟面 `SkillViewFor(agentID)` 做按实例可见性与写门禁；
+  `skillmgr` 只保留 9 个薄工具。
+- **声明式安全与安全模式**：插件声明命名安全档位（`AllowTools`/`DenyTools`/敏感词/注入迹象），
+  判定在内核；`safemode` 成为与 main / resident / rtchild / worker 同构的第五个内置 agent 类型；
+  私有工具执行前补安全闸，外部插件 `capabilities` 能力组在 RPC 边界强制校验。
 - **同轮工具并行执行**：同一轮里的多个 `tool_call` 默认并发执行，**但以「安全」为前置**——
   工具必须在自己的 `ToolDef` 里显式声明 `ParallelSafe`（内置工具用 `toolDefOptions`），
   未声明的一律串行；`Serial` 优先级更高。**批内只要有一个不安全，整批降级为串行**。
