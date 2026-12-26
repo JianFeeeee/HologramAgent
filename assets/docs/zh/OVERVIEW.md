@@ -8,7 +8,7 @@ HologramAgent 是一个自托管的持续运行 Agent 内核。一个长期运�
 护进程 `homed` 负责 LLM 编排、上下文与记忆、检索、调度、安全闸门与插件生命周期；
 HTTP/QQ/命令行/文件/设备/浏览器等外围能力由**独立进程插件**接入（内置插件编译进内核）。
 
-内核不是「从上到下 init 一遍」的单体：它由 **18 个模块 / 9 层**在编译期依赖图上并行装配
+内核不是「从上到下 init 一遍」的单体：它由 **19 个模块 / 9 层**在编译期依赖图上并行装配
 （`go run ./cmd/homed-depgraph -print` 可复核），启动顺序是构建产物（`depgraph.bin` +
 `EmbeddedGraphHash`），不是运行期猜出来的。
 
@@ -46,7 +46,7 @@ HTTP/QQ/命令行/文件/设备/浏览器等外围能力由**独立进程插件*
     `post_action → [before_toolcall → 执行 → after_toolcall] → post_action`；
   - `internal/agent/io`：IOManager（入站队列/中断/设备表/通道登记）；
   - `internal/agent/registry`：实例创建唯一入口、授权参数唯一解析点（`grantarg.go`）。
-- **内核模块**（`internal/kernelmod/`，共 18 个）
+- **内核模块**（`internal/kernelmod/`，共 19 个）
   - `config` / `configsnapshot` / `logging` / `security` / `update` / `skill` /
     `config` 依赖链，再向上是 `lua` / `migration` / `multimodal` / `onnx` / `supervisor` /
     `tracker` → `llm` → `pluginhost` → `device` → `agent`；

@@ -23,7 +23,7 @@ export GOPATH=/var/tmp/gop GOCACHE=/var/tmp/goc ONNXRUNTIME_DIR=/opt/onnxruntime
 
 ---
 
-## 一、装配：18 个模块 / 9 层
+## 一、装配：19 个模块 / 9 层
 
 ```text
 第 0 层（2，可并行）  bootstrap-args · kernel-bus
@@ -41,13 +41,13 @@ export GOPATH=/var/tmp/gop GOCACHE=/var/tmp/goc ONNXRUNTIME_DIR=/opt/onnxruntime
 
 ```bash
 go run ./cmd/homed-depgraph -print
-# → 18 个模块，9 层（2026-12-26 实测；skill 模块加入）
+# → 19 个模块，9 层（2026-12-27 实测；sudo 模块加入）
 ```
 
 **与真内核一致**（启动日志实测）：
 
 ```text
-[homed] kernel assembly complete: 9 layers / 18 modules (peak concurrency 4, previously 17 serial steps)
+[homed] kernel assembly complete: 9 layers / 19 modules (peak concurrency 4, previously 17 serial steps)
 ```
 
 
@@ -80,6 +80,7 @@ go run ./cmd/homed-depgraph -print
 | `kernelmod/logging` | `logging` | `FacLogDir` | 日志目录 |
 | `kernelmod/security` | `security` | `FacSecurity` / **`FacEventBus`** / `FacEventDispatch` | 闸门 + 劫持裸总线后注册**代理面** |
 | `kernelmod/skill` | `skill` | `FacSkills` | skill 真实事实（kernel/plugin/global 三类）+ 全部文件写入（create/install/export/删除/落盘/状态持久化）；插件经 SDK 直注册，卸载点由 plghost 调 RemoveOwner |
+| `kernelmod/sudo` | `sudo` | `FacSudo` | sudo_require 触发项注册、每 agent sudo 栈、授权请求幂等/超时/批量验证/票据/审计；插件经 SDK 注册触发项与授权请求途径工具 |
 | `kernelmod/update` | `update` | `FacUpdate` / `FacUpdateCapabilities` | 内核/插件升级 |
 | `kernelmod/lua` | `lua` | `FacLua` | Lua VM |
 | `kernelmod/migration` | `migration` | `FacMigrationPreflight` | 启动期数据迁移 |
@@ -636,7 +637,7 @@ e2e-round7 部分覆盖（授权三档 / skill 归属 / 插件门禁会触发到
 **现状归属**（skill 从「skillmgr 插件全权管理」降级为「内核模块持有事实与文件写入，插件经 SDK 使用」）：
 
 ```text
-kernelmod/skill（18 个模块之一，第 2 层）   FacSkills
+kernelmod/skill（19 个模块之一，第 2 层）   FacSkills
    ├─ 真实事实：kernel（内嵌 6 条恒激活）/ plugin（owner=插件名）/ global（<data>/skills 可用池）
    └─ 文件写入：create/install/export/unload 删除/内置落盘/status 持久化（skillmgr 不再写盘）
 
@@ -673,7 +674,7 @@ skillmgr 插件：只剩 9 个 skill_* 工具（薄壳）+ sections.go（skill_i
 **取数**：
 
 ```bash
-go run ./cmd/homed-depgraph -print | grep skill     # 第 2 层含 skill（18 模块 / 9 层）
+go run ./cmd/homed-depgraph -print | grep -E "skill|sudo"     # 第 2 层含 skill/sudo（19 模块 / 9 层）
 rg -n "FacSkills" internal/ third_party/hologramagentsdk/sdk/facilities.go
 ```
 
@@ -681,6 +682,54 @@ rg -n "FacSkills" internal/ third_party/hologramagentsdk/sdk/facilities.go
 （`pluginAllowed`），不再读 plghost 的 `GrantOf` 快照（此前两表不一致导致执行面插件门禁失效；
 本轮 e2e-round7 [5] 修复复核通过）；`DeclareToolGrant/DeclareOutputs/DeclareSkillGrant`
 写表后补发 `EventDevicesChanged{agent_id}`，修复面算定晚于授权写入的失效窗口。
+
+### 7.2 补四：sudo 授权模块（2026-12-27）
+
+**归属**：
+
+```text
+kernelmod/sudo（第 19 个模块，第 2 层）  FacSudo → internal/sudo.Runtime
+  ├─ 触发项注册：RegisterRequire(plugin,item,def)；完整键 <plugin>.<item>；Timeout 缺省用 core.sudo.timeout=10s
+  ├─ 配置：core.sudo.mode=full/observe/auth（默认 full）、core.sudo.enabled_items（逗号+尾部*，默认空不启用）
+  ├─ 每 agent state：模式覆盖、sudo 栈（Frame）、请求表（pending/approved/denied/canceled）、changed 通知
+  └─ 状态/审计：sections.sudo（mode/stack_len/stack/pending_requests/observe_hits）+ 审计环（log.Printf [sudo]）
+
+公开 SDK（third_party/hologramagentsdk/sdk/sudo.go）
+  PluginSDK.RegisterSudoRequire(item, def)          # 插件注册触发项
+  PluginSDK.RegisterSudoProvider(name, def, handler) # 生成 sudo_request_<name> 普通工具，ToolDef.SudoProvider=name
+  PluginSDK.Sudo()：Require(args,item,reason) / Requests(args) / Resolve(reqID, decision)
+  旁路键：SudoGrantArgKey（full/重跑放行）、SudoRequestArgKey（本批待验证请求）
+  proc 桥：sudo.registerRequire / sudo.resolve（CapCore）；模板 + mocksdk 已对齐
+
+基座（agent/sudo.go / agent/toolbatch.go）
+  RunToolBatch：
+    full   注入通配 grant 旁路，插件 Require 直接放行
+    observe 命中已启用项 → RecordObserve → 带 grant 重跑原调用（不压栈）
+    auth   命中已启用项 → PushFrame（记录原 ToolCall/args/reason/超时）→ 返回 sudo_require 文本+可用 provider
+            未启用项/未注册项处理：未启用直接带 grant 重跑；未注册明确报错
+  栈活跃：工具表只保留 SudoProvider 工具（PublicToolDefs + mainagent 早返回；provider 空栈时隐藏）
+          普通工具被拒；provider 工具 EnsureRequests（幂等复用同 provider/frame 请求）
+          多 provider 并发请求：首个 Resolve(approved) 置帧 approved、取消同帧其他 pending；迟到结果忽略
+          多帧顺序配对；provider handler 用 Requests(args) 取整批请求，可一次验证 n 条
+          WaitFrames 超时（默认 10s）→ 取消在途请求、返回超时错误、帧保留重新选择
+          approved 帧 PopFrame → 带 grant 旁路自动重跑原工具调用 → 结果回填 provider 工具结果
+          嵌套重跑再触发 require → 继续压栈；LLM 源错误（base complete/stream + mainagent/resident）ClearStack
+  工具面追踪：mountSudoFromKernel 在 MountSurface；tools_ready 也重挂设备面（无通道插件加载后工具才进面）
+  生命周期：Stop ReleaseAgent；插件 detachPlugin 调 CancelProvider + UnregisterPluginRequires
+  同批顺序：mainagent/resident auth/observe 禁并行；provider 全批例外并发发请求；BeginSudoBatch 允许原批次
+           多个工具调用依次压栈（后续 LLM 轮不沿用该豁免）
+```
+
+**取数**：
+
+```bash
+go run ./cmd/homed-depgraph -print | grep -E "sudo|plugin-host|device"  # sudo 第 2 层；19 模块 / 9 层
+rg -n "RegisterSudoRequire|RegisterSudoProvider|SudoAPI" internal/sdk third_party/hologramagentsdk/sdk/sudo.go
+rg -n "RunToolBatch|runSudoStackBatch|handleSudoRequireResult" internal/agent/agent/
+```
+
+**测试现状**：真内核自定义 mock 验证 full/observe/auth、未启用项、多帧批量、多 provider 并发首过幂等、
+10s 超时重选、LLM 错误清栈、自动重跑；正式 e2e 全量回归按 scripts/kernel-stress 套件另行跑。
 
 ### 7.2 补：插件启停必须经虚拟插件管理器（2026-11-28）
 
@@ -859,7 +908,7 @@ kernelmod/pluginhost  FacKernelIO   ← 它现在**自己提供**该设施 ⇒ �
 **取数**：
 
 ```bash
-go run ./cmd/homed-depgraph -print     # → 18 个模块 9 层（第 0 层含 kernel-bus）
+go run ./cmd/homed-depgraph -print     # → 19 个模块 9 层（第 0 层含 kernel-bus）
 ls internal/kernelmod/ | grep -E "iobus|kernelio"   # 应为空
 grep -n "func (r \*Registry) IOManager" internal/plugin/registry.go
 ```
@@ -870,7 +919,7 @@ grep -n "func (r \*Registry) IOManager" internal/plugin/registry.go
 [homed] kernel bus ready: raw EventBus (security will hijack it)
 [device] ready: tool+ch manager (tools=0, secured=true)
 [pluginhost] tools_ready published (12 plugins)
-[homed] kernel assembly complete: 9 layers / 18 modules
+[homed] kernel assembly complete: 9 layers / 19 modules
 ```
 
 ### 7.6 `stagehost` 改插件的包级全局 —— **已消除**（2026-11-28，2026-11-29 重建复核）
@@ -1521,6 +1570,7 @@ internal/plugins/skillmgr/plugin.go  （2026-11-28 曾：SkillEntry.plugin / 按
 
 ```text
 internal/kernelmod/skill/mod.go            内核第 18 个模块（FacSkills，第 2 层）
+internal/kernelmod/sudo/mod.go             内核第 19 个模块（FacSudo，第 2 层）
 internal/skill/*                           skill 事实表 + 全部文件写入（builtin/pack/registry/state）
 internal/kernelmod/device/skillview.go     第五个虚拟面 SkillViewFor(agentID) / SkillHost
 internal/kernelapi/skills.go               内核侧接口（DTO 为公开 SDK 别名）
