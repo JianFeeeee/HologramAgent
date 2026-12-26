@@ -9,7 +9,7 @@ HologramAgent is a self-hosted, continuously running agent kernel. A long-lived 
 gate and plugin lifecycle. Peripheral capabilities (web UI, QQ, CLI, files, devices,
 browser, …) attach as **separate-process plugins** (built-in plugins compile into the kernel).
 
-The kernel is not a monolithic "init top to bottom" sequence: **18 modules in 9 layers**
+The kernel is not a monolithic "init top to bottom" sequence: **19 modules in 9 layers**
 assemble in parallel from a build-time dependency graph (`go run ./cmd/homed-depgraph -print`).
 Startup order is a build artifact (`depgraph.bin` + `EmbeddedGraphHash`), not a runtime guess.
 
@@ -57,7 +57,7 @@ Startup order is a build artifact (`depgraph.bin` + `EmbeddedGraphHash`), not a 
   - `internal/agent/io`: IOManager (input queues / interrupts / device and channel registry);
   - `internal/agent/registry`: the single instantiation entry and the single grant-arg parser
     (`grantarg.go`).
-- **Kernel modules** (`internal/kernelmod/`, 18 modules)
+- **Kernel modules** (`internal/kernelmod/`, 19 modules)
   - `config` → `configsnapshot` / `logging` / `security` / `update` / `skill`; then
     `lua` / `migration` / `multimodal` / `onnx` / `supervisor` / `tracker` → `llm` →
     `pluginhost` → `device` → `agent`;

@@ -138,7 +138,7 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 
 **技能（skill）** 是给模型的操作说明书，采用渐进披露：提示词常驻紧凑技能索引，
 模型调插件工具前先 `skill_info("名称")` 读 `SKILL.md`，长文档再按 `section` 按需读章节。
-内核 `skill` 模块（18 个装配模块之一，第 2 层）持有唯一事实表与全部文件写入，来源分三类：
+内核 `skill` 模块（19 个装配模块之一，第 2 层）持有唯一事实表与全部文件写入，来源分三类：
 kernel（内嵌 6 条恒激活）/ plugin（随插件 `skill/` 目录或 SDK 注册，owner 绑定插件名，卸载自动摘除）/
 global（`<data>/skills` 用户池）。每个 agent 实例有按 agentID 算定的虚拟技能视图（`DeviceFace.SkillView()` / `Agent.SkillView()`）；skill 管理工具（`skillmgr`）仍走实例工具/插件授权，子实例默认不渲染写工具。
 可见性与写门禁由 device 统一裁剪；插件通过 `PluginSDK.Skills()` 注册与使用。
@@ -152,11 +152,14 @@ global（`<data>/skills` 用户池）。每个 agent 实例有按 agentID 算定
   `capabilities` 能力组均由内核在执行前校验。
 - **安全模式（safemode）**：五个内置 agent 类型之一；主 agent 连续崩溃超限后拉起受限根实例，
   维持最小可用面等待恢复或重启。
+- **sudo 授权**：内核内置 `sudo` 模块，支持 `full` / `observe` / `auth` 三档状态；插件注册自己的
+  `sudo_require` 触发项与授权请求途径（`RegisterSudoProvider`，像 outputch 一样），每 agent 实例持有
+  sudo 栈，支持单项启停、多途径幂等、超时重选、批量验证、验证通过后自动重跑与审计。
 - **配置项警告**：插件通过 `Settings().RegisterConfigWarning` 为配置注册警告 handler，内核传入
   当前值/前值/作用域快照并读取 `OK/WARN/ERROR`；WebUI 与 CLI 展示提示，`ERROR` 默认拦截保存
   （显式确认或 `/settings set ... --force` 可继续）。
 
-模块装配共 **18 个模块 / 9 层**：构建期由各模块 `Requires/Provides` 算出依赖图并嵌入二进制，
+模块装配共 **19 个模块 / 9 层**：构建期由各模块 `Requires/Provides` 算出依赖图并嵌入二进制，
 同层并行启动（`go run ./cmd/homed-depgraph -print` 可复核）。
 
 ## 其余

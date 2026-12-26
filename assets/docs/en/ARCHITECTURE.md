@@ -7,7 +7,7 @@
 > repository root `ARCHITECTURE.md`; design intent and historical decisions live in
 > `docs/zh/` (code paths there mostly reflect the time of writing).
 
-## 1. Kernel assembly: 18 modules / 9 layers
+## 1. Kernel assembly: 19 modules / 9 layers
 
 The kernel is not a monolithic "init top to bottom" sequence, but a **declarative dependency
 graph**:
@@ -15,7 +15,7 @@ graph**:
 ```text
 internal/kernelmod/          module registry (core.go) + facility names (facilities.go)
   agent/ bootstrapargs/ config/ configsnapshot/ device/ kernelbus/ llm/
-  logging/ lua/ migration/ multimodal/ onnx/ pluginhost/ security/ skill/
+  logging/ lua/ migration/ multimodal/ onnx/ pluginhost/ security/ skill/ sudo/
   supervisor/ tracker/ update/   ← one folder per module
 internal/kernelmod/all/      the single blank-import list (adding a module = one line)
 ```
@@ -27,7 +27,7 @@ facilities they produce); order is derived from the build-time graph. **Actual l
 ```text
 layer 0  bootstrap-args · kernel-bus
 layer 1  config
-layer 2  logging · security · skill · update
+layer 2  logging · security · skill · sudo · update
 layer 3  config-snapshot
 layer 4  lua · migration · multimodal · onnx-parser · supervisor · tracker
 layer 5  llm
@@ -42,7 +42,7 @@ layer 8  agent              ← base + five types + instance record table
 - `Provides` without an actual `ks.Provide` is caught by an AST check at build time; every
   `Facility*` declared by the public SDK must exist as a kernel facility (CI gate).
 - Facility names (`config` / `kernel-io` / `memory.embedder` / `llm` / `onnx` / `stagehost` /
-  `tool.reg` / `promptsec` / `plugin.registry` / `agent` / `security` / `device` / `skill` …)
+  `tool.reg` / `promptsec` / `plugin.registry` / `agent` / `security` / `device` / `skill` / `sudo` …)
   are the plugin `requires_facilities` contract; a typo makes a plugin never start, so they
   ship as SDK constants.
 
@@ -55,6 +55,7 @@ layer 8  agent              ← base + five types + instance record table
 | plugin table / tool table / stage pipeline / prompt sections / plugin grants | `plugin.Registry` (plghost) | `plugins/grants.json` |
 | device table / inbound channel registry / execution chain / output & tool grant tables / IOManager | `kernelmod/device` | `channels/registry.json` |
 | skill fact table + all file writes | `kernelmod/skill` (`internal/skill`) | `<data_dir>/skills/`, `skill_state.json` |
+| sudo require items / per-agent sudo stack / requests & tickets / audit | `kernelmod/sudo` (`internal/sudo`) | in-process state + audit log (mode/items/timeout in config DB) |
 | agent instance records (identity/parent/arg/workdir) | `agent` module record table | `agents/instances.json` |
 | security baseline / profiles / principal policies / per-agent scope | `security.Runtime` | `variables.json`, config DB |
 
@@ -187,6 +188,29 @@ read-only `skill_list` / `skill_info` subset.
   instance's virtual skill view; plugins no longer declare `SourcePlugins` segments for skills.
 - Parsing reuses `internal/plugin.LoadSKILL` / `ParseSKILLContent`; state persisted in
   `<data_dir>/skill_state.json` (disabled list).
+
+## 5b. sudo authorization
+
+The built-in `sudo` module (`kernelmod/sudo` + `internal/sudo`, `FacSudo`, layer 2) manages
+high-risk operations that need extra authorization; plugins never mint permissions themselves:
+
+- **Config**: `core.sudo.mode` (`full` / `observe` record-only / `auth`, default `full`);
+  `core.sudo.enabled_items` per `<plugin>.<item>` (trailing `*`), empty = none enabled;
+  `core.sudo.timeout` default `10s`.
+- **Plugin registration**: capability plugins call `RegisterSudoRequire` and return
+  `sudo_require` from tool handlers via `Sudo().Require`; any plugin can register an
+  authorization request provider like an output channel via `RegisterSudoProvider`
+  (`ToolDef.SudoProvider` marker), read the pending batch with `Sudo().Requests(args)`, and
+  submit verification with `Sudo().Resolve`.
+- **Execution**: in `auth` mode a `sudo_require` pushes a frame onto the per-agent-instance sudo
+  stack and suspends the original call; only provider tools are exposed while the stack is active.
+  Requests are idempotent with first-approved-wins, default 10s timeout keeps the frame for
+  re-selection, multiple frames pair in order and can be verified in one batch; approval pops the
+  frame and **automatically re-runs the original call**. `observe` records without intercepting;
+  `full` allows directly. LLM source errors clear the whole stack.
+- **Security**: sudo never bypasses static security profiles/grants/deny; a provider may only
+  resolve requests it owns and cannot sign tickets; plugin disable/unload/reload cancels pending
+  requests and removes require items; the stack is isolated per agent and not inherited by children.
 
 ## 6. Security and permission model
 
