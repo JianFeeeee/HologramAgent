@@ -140,7 +140,7 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 模型调插件工具前先 `skill_info("名称")` 读 `SKILL.md`，长文档再按 `section` 按需读章节。
 内核 `skill` 模块（18 个装配模块之一，第 2 层）持有唯一事实表与全部文件写入，来源分三类：
 kernel（内嵌 6 条恒激活）/ plugin（随插件 `skill/` 目录或 SDK 注册，owner 绑定插件名，卸载自动摘除）/
-global（`<data>/skills` 用户池）。每个 agent 实例有按 agentID 算定的虚拟技能视图，
+global（`<data>/skills` 用户池）。每个 agent 实例有按 agentID 算定的虚拟技能视图（`DeviceFace.SkillView()` / `Agent.SkillView()`）；skill 管理工具（`skillmgr`）仍走实例工具/插件授权，子实例默认不渲染写工具。
 可见性与写门禁由 device 统一裁剪；插件通过 `PluginSDK.Skills()` 注册与使用。
 
 **安全** 由内核统一判定，插件只陈述事实与声明档位：
