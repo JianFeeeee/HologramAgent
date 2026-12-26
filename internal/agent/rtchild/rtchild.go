@@ -913,7 +913,7 @@ func (m *M) rtRunOnce(rc *rtChild, evt *agentIO.InputEvent, seq uint64) {
 	}
 	// ★ 公有面由基座给 —— 与其余类型**同一个函数、同一张表**。
 	// 这里**不剥离任何工具**：「rt 类型的特点是**异步**，什么时候说过 rt 不主动调用了？
-	tools := m.A.PublicToolDefs()
+	// tools 每轮刷新（sudo 栈活跃时只暴露授权途径工具）。
 
 	// ★ roundCtx 作用域是**整轮**（含工具执行），不是单次 LLM 调用。
 	// 现在：cancel 挂在整轮上、只有轮次结束才清 ⇒ 工具期间 curCancel 仍非 nil，
@@ -937,7 +937,7 @@ func (m *M) rtRunOnce(rc *rtChild, evt *agentIO.InputEvent, seq uint64) {
 			return
 		}
 
-		tools = m.A.PublicToolDefs()
+		tools := m.A.PublicToolDefs()
 		resp, ok := m.rtStream(roundCtx, rc, round, msgs, tools)
 		if !ok {
 			// 被打断或被父停：就地截断，不重试（契约 1/2）。
