@@ -68,12 +68,8 @@ type Store struct {
 	vec    *vector.Store
 	veczer *vector.TFIDFVectorizer
 
-	// lex 是**词法路**索引（TF-IDF），与 vec（稀疏语义路）同为
-	// **退化路径**的组成部分。
-	// ★ 主路径已改为纯稠密向量检索：注入多模态空间时
-	//   SearchIn 直接用 denseHits，**不碰这两路**。它们只在未注入空间
-	//   的部署里生效（见 SearchIn 的退化路径注释）。
-	lex *vector.Store
+	// lex 是词法路 BM25 索引（内容词 + 标识符整词/部件）。
+	lex *bm25Index
 
 	mu    sync.RWMutex
 	items map[string]*Knowledge
@@ -131,21 +127,13 @@ func NewStore(root string) *Store {
 		indexPath:      filepath.Join(root, ".index.json"),
 		denseCachePath: filepath.Join(root, ".dense.json"),
 		vec:            vector.NewStore(),
-		lex:            newLexicalStore(),
+		lex:            newBM25Index(),
 		// 词法路用**标识符感知**分词器（见 identtoken.go），不是朴素分词：
 		// jieba 会把 `PruneOldBackups` 切成单字符，词法路对标识符因此完全失效。
 		// 只改知识库这一条路，内存索引/关键词提取仍用原分词器（行为不变）。
 		veczer: vector.NewTFIDFVectorizer(identifierTokenizer),
 		items:  make(map[string]*Knowledge),
 	}
-}
-
-// newLexicalStore 造词法路存储。阈值设为 0：TF-IDF 余弦量级只有 0.0~0.2，
-// 沿用稠密路的 0.05 会把大量有效候选静默砍掉。
-func newLexicalStore() *vector.Store {
-	st := vector.NewStore()
-	st.SetMinScore(0)
-	return st
 }
 
 // SetDenseSpace 注入多模态统一向量空间（text ↔ image 共享坐标系）。
@@ -331,42 +319,34 @@ func (s *Store) reindexWithVectorizer(v vector.Vectorizer) {
 			"name": k.Name, "path": k.Path,
 		})
 	}
-	log.Printf("[knowledge] reindex complete (dense=%d lex=%d)", s.vec.Size(), s.lex.Size())
+	log.Printf("[knowledge] reindex complete (dense=%d lex=%d)", s.vec.Size(), s.lex.size())
 }
 
-// lexText 是一条知识参与**词法路**（TF-IDF）统计的文本。
-// 为何用规范名而不是原始入参名：DF 统计必须与 lex 里实际插入的文档
-// **逐字一致**，否则重启后重新 Train 的 DF 与运行时增量维护的 DF 会对不上，
-// IDF 悄悄漂移。取名一律以 items 里的规范名为准。
+// lexText is the document text used by the lexical BM25 index.
 func lexText(id, content string) string { return id + " " + content }
 
-// indexDocLocked 把一条知识登记进词法路索引并更新 IDF 统计。
-// IDF 与索引必须**同步**维护：只插索引不更新 DF，新引入的词 df=0 会被
-// Vectorize 当作未知词跳过，于是「新增的知识当场搜不到，重启后才恢复」。
-// 同一个词的 DF 也不能重复计：覆盖写同名条目时先 RemoveDoc 旧文本。
-// 调用方必须已持写锁。
-func (s *Store) indexDocLocked(id string, k *Knowledge) {
-	text := lexText(id, k.Content)
-	if old, ok := s.items[id]; ok && old != nil {
+// indexDocLocked updates both vectorizer DF stats and the BM25 lexical index.
+// Callers must hold s.mu for writing.
+func (s *Store) indexDocLocked(id string, old, k *Knowledge) {
+	if old != nil {
 		s.veczer.RemoveDoc(lexText(id, old.Content))
 	}
+	text := lexText(id, k.Content)
 	s.veczer.AddDoc(text)
-	s.lex.Remove(id)
-	s.lex.Insert(id, id+": "+k.Content, s.veczer.Vectorize(text), nil)
+	s.lex.add(id, text)
 }
 
-// unindexDocLocked 把一条知识从词法路索引与 IDF 统计里同时摘掉。
-// 调用方必须已持写锁。
+// unindexDocLocked removes one item from DF stats and the lexical index.
+// Callers must hold s.mu for writing.
 func (s *Store) unindexDocLocked(id string, k *Knowledge) {
 	if k != nil {
 		s.veczer.RemoveDoc(lexText(id, k.Content))
 	}
-	s.lex.Remove(id)
+	s.lex.remove(id)
 }
 
-// retrainLexLocked 从当前 items 全量重建词法路索引与 IDF。
-// 启动与全量重建时走这条（比逐条增量更简单也更一致）。
-// 调用方必须已持写锁。
+// retrainLexLocked rebuilds DF stats and the BM25 index from all items.
+// Callers must hold s.mu for writing.
 func (s *Store) retrainLexLocked() {
 	texts := make([]string, 0, len(s.items))
 	for id, k := range s.items {
@@ -377,11 +357,7 @@ func (s *Store) retrainLexLocked() {
 	} else {
 		s.veczer.Train(nil)
 	}
-	s.lex = newLexicalStore()
-	for id, k := range s.items {
-		text := lexText(id, k.Content)
-		s.lex.Insert(id, id+": "+k.Content, s.veczer.Vectorize(text), nil)
-	}
+	s.lex.rebuild(s.items, lexText)
 }
 
 // vectorize 优先使用词嵌入向量化器，不可用时回退到 TF-IDF
@@ -426,23 +402,8 @@ var sparseSemWeight = 0.5
 
 // denseSpaceWeight 已随「稠密路成为唯一召回路径」退场：既然不再融合，就不存在「稠密路占多少预算」的问题。
 
-// Search 检索知识库：**词法路为主、稠密路为辅**。
-// # 现行为
-// 两路各自打分，由 fuseLexPrimary 合并（见 fusion.go）：
-//
-//	· 词法路（标识符感知 TF-IDF）给主序，**保留分数差距**
-//	· 稠密路用于同分裁决、补位，以及词法无信号时接管
-//
-// 词法路的分词器不是朴素分词，而是 identifierTokenizer
-// （见 identtoken.go）：jieba 会把 `PruneOldBackups` 切成单字符，词法路
-// 对英文标识符因此完全失效。
-// # 为什么词法为主（与「稠密更先进」的直觉相反）
-// 原因是本项目记录过的已知代价：chineseclip 双塔的**纯文本语义弱于
-// MLLM 型嵌入器**。而这里 154/196 条是同一种文档（cangjie），在 512 维里
-// 挤成一团，稠密打分对「哪个才对」几乎没有分辨力。
-// 换嵌入器（比如换成语义更强的 MLLM 型）后必须重测：那时稠密路名次可能
-// 反超，权重需要跟着改。（无自动守护，靠 review）。 与
-// （无自动守护，靠 review）。
+// Search queries the knowledge base with BM25 lexical retrieval as primary
+// and dense vectors only as a fallback when no lexical token matches.
 func (s *Store) Search(query string, topK int) []*Knowledge {
 	return s.SearchIn(query, "", topK)
 }
@@ -481,8 +442,7 @@ func (s *Store) SearchIn(query, category string, topK int) []*Knowledge {
 		return nil // 该分类下没有任何条目，省掉全库打分
 	}
 
-	// ★ 稠密路 + 词法路按 **RRF（倒数排名融合）** 合并。
-	// 两路权重：稠密 1.0、词法 0.5 —— 语义仍是主线，词法只做精确命名的救助。
+	// Lexical BM25 is primary; dense is used only when no lexical token matches.
 	if s.denseEnabled() {
 		qv, err := s.dense.VectorizeDense(query)
 		if err != nil || len(qv) == 0 {
@@ -513,7 +473,7 @@ func (s *Store) SearchIn(query, category string, topK int) []*Knowledge {
 	// 部署仍需可检索，否则知识库直接变成「完全不能用」——那是比排序差
 	// 更严重的失败。此路径的排序质量与接入稠密路之前逐字一致
 	// （无自动守护，靠 review）。
-	if s.vec.Size() == 0 && s.lex.Size() == 0 {
+	if s.vec.Size() == 0 && s.lex.size() == 0 {
 		return nil
 	}
 
@@ -541,11 +501,11 @@ func (s *Store) SearchIn(query, category string, topK int) []*Knowledge {
 		}
 	}
 
-	// 稀疏语义路 + 词法路（仅退化路径使用）。
-	denseHits := s.vec.SearchScored(s.vectorize(query), s.vec.Size())
-	lexHits := s.lex.SearchScored(s.veczer.Vectorize(query), s.lex.Size())
-	addPath(toHits(denseHits), sparseSemWeight)
-	addPath(toHits(lexHits), 1-sparseSemWeight)
+	// 稀疏语义路 + BM25 词法路（未启用稠密空间时的退化路径）。
+	sparseHits := s.vec.SearchScored(s.vectorize(query), s.vec.Size())
+	lexHits := s.lexHits(query)
+	addPath(toHits(sparseHits), sparseSemWeight)
+	addPath(lexHits, 1-sparseSemWeight)
 
 	if len(scores) == 0 {
 		return nil
@@ -640,6 +600,7 @@ func (s *Store) Write(in KnowledgeEntryInput) error {
 		UpdatedAt: now,
 		Media:     in.Media,
 	}
+	oldItem := s.items[id]
 	s.items[id] = k
 
 	// 覆盖同名条目时必须先摘掉旧向量。
@@ -652,7 +613,7 @@ func (s *Store) Write(in KnowledgeEntryInput) error {
 		"name": in.Name, "path": path,
 	})
 	// 词法路：重建本条索引 + 增量维护 IDF（覆盖写时先摘掉旧文本的贡献）
-	s.indexDocLocked(id, k)
+	s.indexDocLocked(id, oldItem, k)
 
 	// 媒体引用是作者数据，必须落盘（放条目目录内，随条目生灭）。
 	if err := writeMediaSidecar(dir, in.Media); err != nil {
