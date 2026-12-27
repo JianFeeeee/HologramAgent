@@ -20,6 +20,7 @@ import (
 	"github.com/JianFeeeee/HologramAgent/internal/agent/mainagent/memory/social"
 	internalConfig "github.com/JianFeeeee/HologramAgent/internal/config"
 	"github.com/JianFeeeee/HologramAgent/internal/ipc"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelboot"
 	logpkg "github.com/JianFeeeee/HologramAgent/internal/log"
 	"github.com/JianFeeeee/HologramAgent/internal/meta"
 	"github.com/JianFeeeee/HologramAgent/internal/plugin"
@@ -357,8 +358,8 @@ func parseFlags() options {
 	showVersion := flag.Bool("version", false, "打印版本信息后退出（不启动内核）")
 	flag.Parse()
 	if *showVersion {
-		fmt.Printf("version=%s\ncommit=%s\nbuild_time=%s\nsdk=%s\n",
-			meta.Version, meta.Commit, meta.BuildTime, meta.SDKCompatibleVersion)
+		fmt.Printf("version=%s\ncommit=%s\nbuild_time=%s\nsdk=%s\ngraph=%s\n",
+			meta.Version, meta.Commit, meta.BuildTime, meta.SDKCompatibleVersion, kernelboot.EmbeddedGraphHash)
 		os.Exit(0)
 	}
 	return options{dataDir: *dataDir, httpAddr: *httpAddr, cliSocket: *cliSocket, role: *role, boot: *boot, startupGrace: *startupGrace}
