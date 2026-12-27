@@ -159,7 +159,11 @@ func main() {
 	// ── 4. depgraph 必须与新二进制同批 ──
 	newDG := update.FindFile(root, "depgraph.bin")
 	if newDG == "" {
-		fmt.Println("⚠️ 包内缺 depgraph.bin —— 内核启动会因依赖图不匹配拒绝启动")
+		if nv.GraphDigest != "" {
+			fmt.Printf("⚠️ 包内缺 depgraph.bin —— 新内核需要启动图 %s，Apply 将拒绝升级\n", update.ShortGraph(nv.GraphDigest))
+		} else {
+			fmt.Println("⚠️ 包内缺 depgraph.bin —— 旧内核可能不需要启动图，但新内核若要求图将在启动时拒绝")
+		}
 	} else {
 		fmt.Printf("depgraph.bin: 包内已带（%d 字节），将与 homed 同批替换\n", update.FileSize(newDG))
 	}

@@ -22,14 +22,16 @@ import (
 	"time"
 
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/kernelboot"
 )
 
 // binVersion 是 homed --version 的输出。
 type BinVersion struct {
-	Version    string
-	Commit     string
-	BuildTime  string
-	SDKVersion string
+	Version     string
+	Commit      string
+	BuildTime   string
+	SDKVersion  string
+	GraphDigest string
 }
 
 // ReadBinVersion 跑 `<bin> --version` 并解析（含老版本回退，用于**探测**）。
@@ -82,6 +84,8 @@ func readBinVersionStrict(bin string) (*BinVersion, error) {
 			v.BuildTime = val
 		case "sdk":
 			v.SDKVersion = val
+		case "graph":
+			v.GraphDigest = val
 		}
 	}
 	if v.Version == "" {
@@ -254,6 +258,13 @@ func FindFile(root, name string) string {
 	return found
 }
 
+func ShortGraph(d string) string {
+	if len(d) > 12 {
+		return d[:12] + "…"
+	}
+	return d
+}
+
 func FileSize(p string) int64 {
 	if st, err := os.Stat(p); err == nil {
 		return st.Size()
@@ -309,6 +320,30 @@ func Apply(root, binPath, newDG, dataDir string, bus kernelapi.EventBus) (*Outco
 	if err != nil {
 		return nil, fmt.Errorf("预检失败，新二进制不可执行: %w", err)
 	}
+	// ── 预检：启动依赖图必须与内核二进制配套 ──
+	// 内核在装配前就校验图 digest；图错/缺失会让内核在 update 模块运行前
+	// 直接拒绝启动，pending 回滚来不及执行，因此必须在替换前拒绝。
+	newGraphDigest := ""
+	if newDG == "" {
+		if nv.GraphDigest != "" {
+			return nil, fmt.Errorf("预检失败：包内缺少 depgraph.bin（新内核需要启动图 %s）", ShortGraph(nv.GraphDigest))
+		}
+	} else {
+		b, rerr := os.ReadFile(newDG)
+		if rerr != nil {
+			return nil, fmt.Errorf("预检失败：读取新 depgraph.bin: %w", rerr)
+		}
+		gf, derr := kernelboot.DecodeGraph(b)
+		if derr != nil {
+			return nil, fmt.Errorf("预检失败：新 depgraph.bin 无效: %w", derr)
+		}
+		newGraphDigest = gf.Digest
+		if nv.GraphDigest != "" && !strings.EqualFold(newGraphDigest, nv.GraphDigest) {
+			return nil, fmt.Errorf("预检失败：depgraph.bin 与新内核不配套（图 %s ≠ 内核内嵌 %s）",
+				ShortGraph(newGraphDigest), ShortGraph(nv.GraphDigest))
+		}
+	}
+	_ = newGraphDigest
 	publishProgress(bus, "kernel", "", "verify", "新内核可执行，版本 "+nv.Version)
 	fmt.Printf("\n== 预检通过 ==\n新内核 %s 可执行\n", nv.Version)
 
