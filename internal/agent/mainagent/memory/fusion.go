@@ -388,9 +388,13 @@ func (g *GraphDB) RecallBlocksFused(q BlockRecallQuery, query string) (
 	[]FusedHit, ArbitrationResult, error) {
 	q2 := q
 	q2.TopK = largeTopK
-	vecHits, err := g.RecallBlocks(q2)
-	if err != nil {
-		return nil, ArbitrationResult{}, err
+	var vecHits []BlockHit
+	if len(q2.Vector) > 0 {
+		var err error
+		vecHits, err = g.RecallBlocks(q2)
+		if err != nil {
+			return nil, ArbitrationResult{}, err
+		}
 	}
 	// 全量块（供符号路扫描）—— 只取有文本的（图像块无符号可匹配）
 	all, err := g.MemoryBlocks()

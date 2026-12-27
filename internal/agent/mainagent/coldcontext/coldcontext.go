@@ -519,9 +519,10 @@ func (s *Store) denseSearchScored(queryVec []float64, topK int) []ColdHit {
 		did   string
 		score float64
 	}
+	fp := s.vectorFingerprint()
 	var results []scored
 	for _, doc := range s.docs {
-		if len(doc.DenseVec) != len(queryVec) {
+		if len(doc.DenseVec) != len(queryVec) || doc.DenseFP != fp {
 			continue
 		}
 		score := denseCosine(queryVec, doc.DenseVec)

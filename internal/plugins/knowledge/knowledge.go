@@ -1134,6 +1134,10 @@ func (s *Store) maybeLoadDenseCacheLocked() {
 		return
 	}
 	s.denseCacheLoaded = true
+	cacheInfo, statErr := os.Stat(s.denseCachePath)
+	if statErr != nil {
+		return
+	}
 	data, err := os.ReadFile(s.denseCachePath)
 	if err != nil {
 		return
@@ -1151,6 +1155,10 @@ func (s *Store) maybeLoadDenseCacheLocked() {
 	for id, e := range c.Entries {
 		k, ok := s.items[id]
 		if !ok || len(e.Dense) != dim {
+			continue
+		}
+		// 内容在缓存生成后被修改过 ⇒ 向量已过期，留给 ReindexDense 重算。
+		if info, err := os.Stat(k.Path); err == nil && cacheInfo.ModTime().Before(info.ModTime()) {
 			continue
 		}
 		k.Dense, k.DenseFP = e.Dense, e.FP
