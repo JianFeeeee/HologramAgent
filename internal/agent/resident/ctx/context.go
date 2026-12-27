@@ -235,36 +235,30 @@ func (c *RelevanceContext) EvictPagesLocked(e *ContextEvent, budgetTokens int, q
 
 // 召回期的「先估算、再剔除」
 
-// estimateColdEventTokens 估算一条 coldcontext（L2）记录回灌成事件后占多少 token。
-// ★ 为什么按"渲染后"算而不是按 JSON 体积：
-// 回灌进 L1 的是**渲染出来的消息**（用户行 + 助手字 + 展开的工具行），
-// 而 L2 的存储形态（块、字段）与它并不等长。
-// 按存储体积估算会系统性偏离 —— 归档压缩过的文档会被低估，
-// 于是"以为装得下、实际装不下"。
 func EstimateColdEventTokens(d *model.ColdDoc) int {
 	if d == nil {
 		return 0
 	}
 	if len(d.Events) == 0 {
-		// 存量文档（无 Events）回灌成一条降级事件
 		return kit.EstimateTokens(d.Content) + 40
 	}
 	total := 0
 	for i := range d.Events {
 		ev := &d.Events[i]
-		input, response, _ := colddoc.InOut(ev)
-		// 与 eventTokens 同构：input + response + 工具输出
-		n := kit.EstimateTokens(input) + kit.EstimateTokens(response) + 40
+		input, response, reasoning, _ := colddoc.InOutWithReasoning(ev)
+		n := kit.EstimateTokens(input) + kit.EstimateTokens(response) +
+			kit.EstimateTokens(reasoning) + 40
 		for _, tr := range ev.ToolResults {
 			n += kit.EstimateTokens(tr.Output)
 		}
-		// 工具页的 call 侧（参数）也要渲染
 		for _, tc := range ev.ToolCalls {
 			n += kit.EstimateTokens(tc.Name)
 			if len(tc.Arguments) > 0 {
 				if b, err := json.Marshal(tc.Arguments); err == nil {
 					n += kit.EstimateTokens(string(b))
 				}
+			} else if tc.RawArguments != "" {
+				n += kit.EstimateTokens(tc.RawArguments)
 			}
 		}
 		total += n
@@ -272,38 +266,47 @@ func EstimateColdEventTokens(d *model.ColdDoc) int {
 	return total
 }
 
-// planColdRecall 估算整批 coldcontext 召回的 token，超预算则按页相似度剔除。
+// PlanColdRecall estimates the batch recall cost and trims it to budget:
+//  1. evict the globally least similar tool pages first (per event);
+//  2. if every tool page is evicted and the batch is still over budget,
+//     skip whole least-relevant documents (they remain in L2, never partially
+//     restored) until the planned recall fits.
 //
-//	召回过程中要先估算召回后的 token，如果整段召回不超预算，则直接召回，
-//	若超了则对段内每一页算相似度，将最不相似的几个页标记为 inactive，
-//	直到不超预算
-//
-// ## 三个要害
-//  1. **先估算再动手**：装得下就一个字都不剔。剔除是有代价的
-//     （模型看到的是残缺上下文），不该在有余量时发生。
-//  2. **跨帧剔除，全局取舍**：不是"每篇自己管自己装不装得下"，
-//     而是把整批候选放在一个池子里，每次剔**全局最不相似**的那一页。
-//     否则会出现「A 篇剔得只剩骨架、B 篇一字未动」的荒谬结果。
-//  3. **第 1 页（llm_round）不参与剔除**：那是"用户说了什么+模型答了什么"，
-//     剔掉这一帧就只剩工具流水，模型无法理解它在讲什么。
-//
-// 返回的计划由调用方执行（本函数**不改任何状态**，纯计算）。
+// Inactive pages are a render-time mark, not a deletion. Page 1 (llm_round)
+// is never evicted: a frame with only tool traffic loses its meaning.
 func (c *RelevanceContext) PlanColdRecall(docs []*model.ColdDoc, query string, budget int) ColdRecallPlan {
-	plan := ColdRecallPlan{Docs: docs, Budget: budget, Evict: map[string][]int{}}
-
-	if len(docs) == 0 || budget <= 0 {
+	plan := ColdRecallPlan{
+		Docs:   docs,
+		Evict:  map[string]map[int][]int{},
+		Skip:   map[string]bool{},
+		Budget: budget,
+	}
+	if len(docs) == 0 {
 		return plan
 	}
-	// ① 估算整批
-	for _, d := range docs {
-		plan.Need += EstimateColdEventTokens(d)
+
+	docNeed := make([]int, len(docs))
+	for i, d := range docs {
+		docNeed[i] = EstimateColdEventTokens(d)
+		plan.Need += docNeed[i]
 	}
 	plan.OriginalNeed = plan.Need
+	if budget <= 0 {
+		if plan.Need > 0 {
+			plan.Over = true
+			for _, d := range docs {
+				if d != nil {
+					plan.Skip[d.ID] = true
+				}
+			}
+		}
+		plan.Need = 0
+		return plan
+	}
 	if plan.Need <= budget {
-		return plan // 装得下：一个字都不剔
+		return plan
 	}
 
-	// ② 超预算：把所有「可剔的页」摊到一个池子里
 	type pageCand struct {
 		docIdx   int
 		eventIdx int
@@ -317,11 +320,10 @@ func (c *RelevanceContext) PlanColdRecall(docs []*model.ColdDoc, query string, b
 	var pool []pageCand
 	for di, d := range docs {
 		if d == nil || len(d.Events) == 0 {
-			continue // 存量文档没有页结构，无法剔
+			continue
 		}
 		for ei := range d.Events {
 			ev := &d.Events[ei]
-			// 第 1 页（llm_round）永不可剔
 			for page := 2; page <= 1+len(ev.ToolCalls); page++ {
 				pool = append(pool, pageCand{
 					docIdx:   di,
@@ -332,28 +334,67 @@ func (c *RelevanceContext) PlanColdRecall(docs []*model.ColdDoc, query string, b
 			}
 		}
 	}
-	if len(pool) == 0 {
-		return plan // 没有可剔的页：交给上层（提示超限或整篇放弃）
-	}
-
-	// ③ 算相似度（只算一次，避免循环里重复向量化）
 	for i := range pool {
 		d := docs[pool[i].docIdx]
 		pool[i].score = ColdPageSimilarity(c, d, pool[i].eventIdx, pool[i].page,
 			queryDense, queryFP, queryVec)
 	}
+	sort.Slice(pool, func(i, j int) bool {
+		if pool[i].score != pool[j].score {
+			return pool[i].score < pool[j].score
+		}
+		if pool[i].docIdx != pool[j].docIdx {
+			return pool[i].docIdx < pool[j].docIdx
+		}
+		if pool[i].eventIdx != pool[j].eventIdx {
+			return pool[i].eventIdx < pool[j].eventIdx
+		}
+		return pool[i].page < pool[j].page
+	})
 
-	// ④ 从最不相似开始剔，直到装得下
-	sort.Slice(pool, func(i, j int) bool { return pool[i].score < pool[j].score })
 	need := plan.Need
 	for _, p := range pool {
 		if need <= budget {
 			break
 		}
 		d := docs[p.docIdx]
-		plan.Evict[d.ID] = append(plan.Evict[d.ID], p.page)
+		byEvent := plan.Evict[d.ID]
+		if byEvent == nil {
+			byEvent = map[int][]int{}
+			plan.Evict[d.ID] = byEvent
+		}
+		byEvent[p.eventIdx] = append(byEvent[p.eventIdx], p.page)
 		need -= p.tokens
+		docNeed[p.docIdx] -= p.tokens
+		if docNeed[p.docIdx] < 0 {
+			docNeed[p.docIdx] = 0
+		}
+		if need < 0 {
+			need = 0
+		}
 		plan.Over = true
+	}
+
+	// Still over budget after every token page is gone: drop whole documents
+	// from the lowest relevance end and leave them untouched in L2.
+	for di := len(docs) - 1; di >= 0 && need > budget; di-- {
+		d := docs[di]
+		if d == nil || plan.Skip[d.ID] || docNeed[di] <= 0 {
+			continue
+		}
+		plan.Skip[d.ID] = true
+		delete(plan.Evict, d.ID)
+		need -= docNeed[di]
+		if need < 0 {
+			need = 0
+		}
+		plan.Over = true
+	}
+
+	for _, byEvent := range plan.Evict {
+		for ei := range byEvent {
+			sort.Ints(byEvent[ei])
+		}
 	}
 	plan.Need = need
 	return plan
@@ -367,11 +408,12 @@ func (c *RelevanceContext) PlanColdRecall(docs []*model.ColdDoc, query string, b
 // 否则时间线已接近满窗时，预算变成 0 或负数 ——
 // 那样**任何**召回都会被判超预算而全部剔空，等于召不回来。
 
-// countPlanPages 统计计划里被剔除的页数。
-func CountPlanPages(evict map[string][]int) int {
+func CountPlanPages(evict map[string]map[int][]int) int {
 	n := 0
-	for _, pages := range evict {
-		n += len(pages)
+	for _, byEvent := range evict {
+		for _, pages := range byEvent {
+			n += len(pages)
+		}
 	}
 	return n
 }
@@ -379,8 +421,9 @@ func CountPlanPages(evict map[string][]int) int {
 // pageTokens 估算一页渲染后的 token（call 侧 + result 侧）。
 func PageTokens(ev *model.ColdEvent, page int) int {
 	if page == 1 {
-		in, resp, _ := colddoc.InOut(ev)
-		return kit.EstimateTokens(in) + kit.EstimateTokens(resp)
+		in, resp, reasoning, _ := colddoc.InOutWithReasoning(ev)
+		return kit.EstimateTokens(in) + kit.EstimateTokens(resp) +
+			kit.EstimateTokens(reasoning)
 	}
 	idx := page - 2
 	if idx < 0 || idx >= len(ev.ToolCalls) {
@@ -392,6 +435,8 @@ func PageTokens(ev *model.ColdEvent, page int) int {
 		if b, err := json.Marshal(tc.Arguments); err == nil {
 			n += kit.EstimateTokens(string(b))
 		}
+	} else if tc.RawArguments != "" {
+		n += kit.EstimateTokens(tc.RawArguments)
 	}
 	if res, ok := ColdToolResult(ev, tc); ok {
 		n += kit.EstimateTokens(res)

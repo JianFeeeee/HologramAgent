@@ -93,16 +93,19 @@ type CompactPlan struct {
 type ColdRecallPlan struct {
 	// Docs 是本次要回灌的文档（按相关度降序）。
 	Docs []*model.ColdDoc
-	// Evict 记录每篇要剔除的页序号（key = 文档 ID）。
-	// 空 map 表示无需剔除（整批装得下）。
-	Evict map[string][]int
-	// OriginalNeed 是剔除**前**整批估算需要的 token（用于日志对比）。
+	// Evict maps document ID -> event index -> inactive page numbers.
+	// Pages are numbered per event: 1 = llm_round, 2..n+1 = tool rounds.
+	Evict map[string]map[int][]int
+	// Skip lists documents left in L2 because evicting every tool page still
+	// exceeds the budget. Skipped documents are never partially restored.
+	Skip map[string]bool
+	// OriginalNeed is the estimated token cost before trimming.
 	OriginalNeed int
-	// Need 是剔除后（或无需剔除时）的 token 需求。
+	// Need is the estimated token cost after trimming and skipping.
 	Need int
-	// Budget 是可用预算。
+	// Budget is the available token budget.
 	Budget int
-	// Over 表示是否发生了剔除。
+	// Over reports that the recall needed trimming or skipping.
 	Over bool
 }
 
