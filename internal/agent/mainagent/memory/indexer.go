@@ -397,7 +397,7 @@ func (idx *Indexer) FormatContext(ctx *InjectedContext) string {
 		}
 	}
 
-	b.WriteString(" | 需更多细节请用 memory_recall 查询")
+	b.WriteString(" | 需更多细节请用 stablemem_recall 查询")
 	return b.String()
 }
 

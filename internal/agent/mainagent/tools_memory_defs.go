@@ -50,7 +50,7 @@ func memoryToolDefs() []interface{} {
 							},
 							"media_digests": map[string]interface{}{
 								"type":        "array",
-								"description": "可选：这条记忆关联的媒体 digest（对话或 memory_recall 的「关联媒体」里显示的十六进制串，短的即可）。填了以后从这条记忆能取回原图/音频。",
+								"description": "可选：这条记忆关联的媒体 digest（对话或 stablemem_recall 的「关联媒体」里显示的十六进制串，短的即可）。填了以后从这条记忆能取回原图/音频。",
 								"items":       map[string]interface{}{"type": "string"},
 							},
 							"scene": map[string]interface{}{
