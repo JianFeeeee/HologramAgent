@@ -1989,6 +1989,7 @@
           <a class="link hide-sm" href="#memory">记忆</a>
           <a class="link hide-sm" href="#skills">技能</a>
           <a class="link hide-sm" href="#internal">内部机制</a>
+          <a class="link hide-sm" href="#sudo">sudo</a>
           <a class="link hide-sm" href="#architecture">架构</a>
           <a class="link hide-sm" href="#quickstart">上手</a>
           <a class="link" href="#faq">FAQ</a>
@@ -2788,6 +2789,43 @@ s.AgentTypes().Register(sdk.AgentTypeDef{
     },
     Loop: myLoop, Admin: myAdmin, Help: myHelp,
 })</pre>
+        </div>
+      </section>
+
+      <!-- ── sudo 授权 ── -->
+      <section id="sudo">
+        <div class="wrap">
+          <h2 class="reveal rise">sudo 授权：插件定义入口，内核管栈</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            高危工具不靠插件自己放行：能力插件声明何时需要授权，任意插件注册授权请求途径，
+            内核统一维护每实例 sudo 栈、幂等、超时与验证后的自动重跑。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>能力插件声明触发项</h3>
+              <p>
+                用 <span class="mono">RegisterSudoRequire</span> 注册自己的触发项；工具检测到需要 sudo 时调用
+                <span class="mono">Sudo().Require(...)</span> 返回 <span class="mono">sudo_require</span>，不执行原操作。
+                可按 <span class="mono">&lt;plugin&gt;.&lt;item&gt;</span> 单项启用/禁用。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>授权途径由插件注册</h3>
+              <p>
+                任意插件都能像注册 outputch 一样用 <span class="mono">RegisterSudoProvider</span> 注册请求工具
+                （WebUI 确认、QQ 管理员验证、设备按键、邮件链接等）。provider 读取待验证请求并提交结果，
+                不能自行签发票据。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>每实例 sudo 栈与自动重跑</h3>
+              <p>
+                Full / Observe / Auth 三档（默认 Full），默认 10s 超时；并发工具返回的 require 由内核互斥压栈，
+                帧用 FrameID 配对、不要求模型顺序。多途径幂等首过、支持批量验证；超时保留帧重选，
+                验证通过后自动重跑原调用，LLM 源错误清栈。
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
