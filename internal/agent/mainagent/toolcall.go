@@ -782,25 +782,40 @@ func (m *Module) executeDocTool(tc agentAPI.ToolCall) string {
 		// 要一起渲染，只看整窗会在"加上原有内容"后才发现爆了。
 		budget := m.recallBudget()
 		plan := m.ctx.PlanColdRecall(docs, query, budget)
+		plannedDocs := len(docs) - len(plan.Skip)
 		if plan.Over {
 			log.Printf("[coldcontext] recall over budget: need %d tokens, budget %d — "+
-				"evicted %d page(s) across %d doc(s) by lowest similarity (now %d tokens)",
-				plan.OriginalNeed, plan.Budget, countPlanPages(plan.Evict),
-				len(plan.Evict), plan.Need)
+				"evicted %d page(s) across %d doc(s), skipped %d doc(s) (now %d tokens)",
+				plan.OriginalNeed, plan.Budget, mainctx.CountPlanPages(plan.Evict),
+				len(plan.Evict), len(plan.Skip), plan.Need)
 		}
 
 		var b strings.Builder
 		if plan.Over {
-			b.WriteString(fmt.Sprintf("Recalled %d cold-context documents; their original text is re-inserted into your timeline at its own original timestamps (not the current turn). "+
-				"The recall was over the context budget, so the least relevant pages were marked inactive (not rendered): %d page(s) across %d document(s).\n",
-				len(docs), countPlanPages(plan.Evict), len(plan.Evict)))
+			b.WriteString(fmt.Sprintf("Recalled %d cold-context document(s); their original text is re-inserted into your timeline at its own original timestamps (not the current turn). "+
+				"Over the context budget: %d page(s) across %d document(s) were marked inactive (not rendered), and %d document(s) were skipped and left in cold storage.\n",
+				plannedDocs, mainctx.CountPlanPages(plan.Evict), len(plan.Evict), len(plan.Skip)))
 		} else {
 			b.WriteString(fmt.Sprintf("Recalled %d cold-context documents; their original text is re-inserted into your timeline at its own original timestamps (not the current turn):\n", len(docs)))
 		}
 
 		totalEvents := 0
-		kept := 0 // 回灌失败、保留在 L2 的篇数
+		kept := 0 // 回灌失败/超预算跳过、保留在 L2 的篇数
 		for i, d := range docs {
+			if d == nil {
+				continue
+			}
+			if plan.Skip[d.ID] {
+				kept++
+				log.Printf("[coldcontext] doc %s skipped (over budget), keeping L2 copy", d.ID)
+				eventCount := len(d.Events)
+				if eventCount == 0 {
+					eventCount = 1
+				}
+				b.WriteString(fmt.Sprintf("\n[%d] %s\n", i+1, coldcontextRecallHeadline(d, eventCount)))
+				b.WriteString("    (skipped: over context budget; kept in cold storage for retry)\n")
+				continue
+			}
 			// 召回 = 把事件（连同它持有的块）迁回 L1，不是造一条新事件。
 			n := m.restoreDocEvents(d, plan.Evict[d.ID])
 			restored := n > 0 // 是否真的落进了 L1
@@ -1026,13 +1041,13 @@ func (m *Module) currentFingerprint() string {
 // inactivePages 是本篇要**剔除**（标注不渲染）的页序号。
 // 传 nil 表示整篇完整回灌。剔除是标注而非删除：数据全在，
 // 清空 InactivePages 即可恢复渲染。
-func (m *Module) restoreDocEvents(d *model.ColdDoc, inactivePages []int) int {
+func (m *Module) restoreDocEvents(d *model.ColdDoc, inactiveByEvent map[int][]int) int {
 	if m == nil || m.a == nil || m.ctx == nil || d == nil || !colddoc.HasEvents(d) {
 		return 0
 	}
 
 	n, blocks := 0, 0
-	for _, ev := range d.Events {
+	for ei, ev := range d.Events {
 		// ★ 用 InOutWithReasoning：回灌要完整还原事件，包括思考内容。
 		// 只用 InOut 会让回填出的 mainctx.ContextEvent 缺 ReasoningContent，
 		// 于是再次被裁下时思维链就永久丢了（而且 L1 里那份已经是唯一副本）。
@@ -1072,9 +1087,8 @@ func (m *Module) restoreDocEvents(d *model.ColdDoc, inactivePages []int) int {
 				}
 				return out
 			}(),
-			Blocks: append([]model.MemoryBlock(nil), held...),
-			// 召回期剔除的页（裁剪预算用）：标注但数据保留
-			InactivePages: inactivePages,
+			Blocks:        append([]model.MemoryBlock(nil), held...),
+			InactivePages: append([]int(nil), inactiveByEvent[ei]...),
 		})
 		n++
 		blocks += len(held)

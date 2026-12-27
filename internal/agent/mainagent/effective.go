@@ -7,15 +7,6 @@ package mainagent
 // protectedCountDefault 是未配置时的保护条数（与 kit.DefaultProtectedCount 一致）。
 const protectedCountDefault = 6
 
-// countPlanPages 统计计划里被剔除的页数。
-func countPlanPages(evict map[string][]int) int {
-	n := 0
-	for _, pages := range evict {
-		n += len(pages)
-	}
-	return n
-}
-
 // recallBudget 是召回内容的可用 token（下限 = ContextTokens 的 1/4）。
 // ★ 下限的由来：时间线接近满窗时预算会变成 0 或负数，那样**任何**召回
 //
