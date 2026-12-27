@@ -325,11 +325,9 @@ func (m *Module) executeMemoryTool(tc agentAPI.ToolCall, turnScenes []string) st
 		if query == "" {
 			return "query is required"
 		}
-		// 关键词提取：支持逗号分隔和自然语言
-		keywords := strings.Split(query, ",")
-		if len(keywords) == 1 {
-			keywords = m.a.ExtractKeywords(query)
-		}
+		// 关键词提取：支持逗号分隔和自然语言。逗号分隔的短语也要拆词，
+		// 否则带空格的多词短语在 SQL LIKE 中会整串失配。
+		keywords := splitRecallKeywords(query, m.a.ExtractKeywords)
 		// 排序模式：默认相关性；显式要"最近/最新"时用 recent。
 		// ★ 为什么要分两种：overwrite 组考的是"新值覆盖旧值"，
 		// 相关性排序下新旧同名实体的命中层级完全相同，只能靠时间分胜负；
@@ -915,40 +913,22 @@ func sortLabel(m model.SortMode) string {
 // 返回空串让调用方无缝退回符号路 —— 这保证了「向量侧没配好」不会让
 // memory_recall 整体失败（那会让模型完全失去记忆，比召回差得多）。
 func (m *Module) recallByBlocks(query string) string {
-	if m == nil || m.a == nil || m.graphDB() == nil || m.DenseCall() == nil {
+	if m == nil || m.a == nil || m.graphDB() == nil {
 		return ""
 	}
-	if !m.DenseCall().Loaded() {
-		return ""
+	// Dense retrieval is optional here: symbol/fusion recall must still run
+	// when the multimodal space is disabled or a query cannot be vectorized.
+	q := model.BlockRecallQuery{
+		TopK:     blockRecallTopK,
+		MinScore: blockRecallMinScore,
 	}
-	vec, err := m.DenseCall().VectorizeDense(query)
-	if err != nil || len(vec) == 0 {
-		// 向量化失败不报错到工具层：符号路仍可用，而这条失败通常意味着
-		// 模型未加载/超时，报给模型只会让它以为"记忆不存在"。
-		return ""
+	if m.DenseCall() != nil && m.DenseCall().Loaded() {
+		if vec, err := m.DenseCall().VectorizeDense(query); err == nil && len(vec) > 0 {
+			q.Vector = vec
+			q.Fingerprint = m.DenseCall().Fingerprint()
+		}
 	}
-	// ★ 走**融合**入口（向量 + 符号），而不是纯向量或仲裁-only
-	// 三层根因：
-	// ★ MinScore 传 0 而不是 blockRecallMinScore(0.5)：
-	//   融合分数的**量纲变了** —— 精确串命中是 1.0（布尔置顶），
-	//   而向量加权只有 0.7×余弦。用 0.5 筛会把「精确串命中 1.0」
-	//   留下，却把所有纯向量候选（0.35~0.45）全筛掉 ——
-	//   反而丢掉向量侧的有效召回。筛选改由融合内部按路处理。
-	// ★ 走**带拒答的**入口 RecallBlocksGuarded。
-	// 拒答为什么必须在召回之前：编造的成因正是「查询符号在库里零出现」
-	// ⇒ 向量却仍给 0.84+ 的高分（grafana/kafka/容灾演练 三类都是）。
-	// 先召回再判断的话，看到的是一堆高分块 ——
-	// 而「分数高」本身不能证明相关。
-	hits, abstain, arb, err := m.graphDB().RecallBlocksGuarded(
-		model.BlockRecallQuery{
-			Vector:      vec,
-			Fingerprint: m.DenseCall().Fingerprint(),
-			TopK:        blockRecallTopK,
-			// ★ MinScore 保留：融合内部按路应用（只约束纯向量那一路，
-			//   精确串/纯符号命中不受它约束）。曾误传 0 让噪声过滤失效，
-			//   （无自动守护，靠 review） 的两条判定标准立刻红了。
-			MinScore: blockRecallMinScore,
-		}, query)
+	hits, abstain, arb, err := m.graphDB().RecallBlocksGuarded(q, query)
 	if abstain != nil {
 		log.Printf("[memory] abstain: zero symbol hits, refusing to answer %q", query)
 		return abstain.Notice
@@ -999,6 +979,41 @@ func (m *Module) recallByBlocks(query string) string {
 			tag, score, agent.TruncateStr(text, 160)))
 	}
 	return strings.Join(parts, "\n")
+}
+
+// splitRecallKeywords 归一化逗号分隔的召回词，并补充每段内部的实词。
+func splitRecallKeywords(query string, extract func(string) []string) []string {
+	parts := strings.Split(query, ",")
+	seen := make(map[string]bool)
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	if len(parts) == 1 {
+		if extract != nil {
+			for _, k := range extract(query) {
+				add(k)
+			}
+		}
+		if len(out) == 0 {
+			add(query)
+		}
+		return out
+	}
+	for _, phrase := range parts {
+		add(phrase)
+		if extract != nil {
+			for _, k := range extract(phrase) {
+				add(k)
+			}
+		}
+	}
+	return out
 }
 
 const (

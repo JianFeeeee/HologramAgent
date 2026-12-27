@@ -87,24 +87,34 @@ func recallMemory(dataDir string, keywords []string, depth int) ([]memEntityRow,
 		return nil, nil, fmt.Errorf("需要关键词")
 	}
 	like := "%" + keywords[0] + "%"
+
+	// Canonical graph storage is memory_blocks; fall back to legacy entities.
+	if entities, ok := memoryEntitiesFromBlocks(db, like); ok && len(entities) > 0 {
+		relations, _ := memoryRelationsFromBlocks(db, like)
+		_ = depth
+		return entities, relations, nil
+	}
+
 	rows, err := db.Query(
 		`SELECT name, COALESCE(type,''), COALESCE(mention_count,0)
-		   FROM entities WHERE name LIKE ? ORDER BY mention_count DESC LIMIT 80`, like)
+		   FROM entities WHERE name LIKE ? ORDER BY mention_count DESC LIMIT 50`, like)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer rows.Close()
 	var entities []memEntityRow
 	for rows.Next() {
 		var e memEntityRow
 		if err := rows.Scan(&e.Name, &e.Type, &e.MentionCount); err != nil {
-			rows.Close()
 			return nil, nil, err
 		}
 		entities = append(entities, e)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
+	}
+	if len(entities) == 0 {
+		return nil, nil, nil
 	}
 
 	rels, err := db.Query(
@@ -112,7 +122,7 @@ func recallMemory(dataDir string, keywords []string, depth int) ([]memEntityRow,
 		   FROM relations r
 		   LEFT JOIN entities se ON se.id = r.source_id
 		   LEFT JOIN entities te ON te.id = r.target_id
-		  WHERE se.name LIKE ? OR te.name LIKE ? LIMIT 200`, like, like)
+		  WHERE se.name LIKE ? OR te.name LIKE ? LIMIT 100`, like, like)
 	if err != nil {
 		return entities, nil, nil
 	}
@@ -127,6 +137,50 @@ func recallMemory(dataDir string, keywords []string, depth int) ([]memEntityRow,
 	}
 	_ = depth
 	return entities, relations, nil
+}
+
+func memoryEntitiesFromBlocks(db *sql.DB, like string) ([]memEntityRow, bool) {
+	rows, err := db.Query(`SELECT substr(COALESCE(text_content,''),1,200), COALESCE(semantic_type,''), 0
+		FROM memory_blocks
+		WHERE modality = 'text' AND text_content != '' AND text_content LIKE ?
+		ORDER BY updated_at DESC LIMIT 50`, like)
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	var out []memEntityRow
+	for rows.Next() {
+		var e memEntityRow
+		if err := rows.Scan(&e.Name, &e.Type, &e.MentionCount); err != nil {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, true
+}
+
+func memoryRelationsFromBlocks(db *sql.DB, like string) ([]memRelationRow, bool) {
+	rows, err := db.Query(`SELECT substr(COALESCE(sb.text_content,''),1,160), substr(COALESCE(tb.text_content,''),1,160),
+		       COALESCE(e.edge_type,''), COALESCE(e.confidence,0)
+		FROM memory_block_edges e
+		JOIN memory_blocks sb ON sb.id = e.source_id
+		JOIN memory_blocks tb ON tb.id = e.target_id
+		WHERE COALESCE(e.status,'') = 'active' AND e.edge_type != 'contains'
+		  AND (sb.text_content LIKE ? OR tb.text_content LIKE ?)
+		LIMIT 100`, like, like)
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	var out []memRelationRow
+	for rows.Next() {
+		var r memRelationRow
+		if err := rows.Scan(&r.SourceName, &r.TargetName, &r.RelationType, &r.Confidence); err != nil {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, true
 }
 
 // graphOverview 返回图库规模（面板总览）。

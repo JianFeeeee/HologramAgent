@@ -748,12 +748,47 @@ func (r *ConfigRegistry) SeedDefaults(dataDir string) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// 老安装按旧键名保存过配置，改名后必须迁到新键，否则新名读不到值。
+	r.migrateLegacyKeysLocked()
 	fresh := r.seedDBValues(dataDir)
 	// ★ fresh 必须传下去：seedCoreDefs 的 reg() 会落库，必须受同一个
 	// 「老安装只补标记、不播种」的守卫约束。
 	r.seedCoreDefs(dataDir, fresh)
 	// 扫描 config DB 中已有的 core.llm.sources.<name> 并注册 defs
 	r.scanAndRegisterSourceDefsLocked()
+}
+
+// migrateLegacyKeysLocked 把改名后的旧配置键复制到新键（不动新键已有值）。
+func (r *ConfigRegistry) migrateLegacyKeysLocked() {
+	const legacyPrefix = "core.memory.multimodal_space."
+	const newPrefix = "core.multimodal."
+	rows, err := r.db.Query(`SELECT key, value FROM config WHERE key LIKE ?`, legacyPrefix+"%")
+	if err != nil {
+		return
+	}
+	type pair struct{ oldKey, value string }
+	var pairs []pair
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err == nil && strings.HasPrefix(k, legacyPrefix) {
+			pairs = append(pairs, pair{k, v})
+		}
+	}
+	rows.Close()
+	migrated := 0
+	for _, p := range pairs {
+		newKey := newPrefix + strings.TrimPrefix(p.oldKey, legacyPrefix)
+		res, err := r.db.Exec(`INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)`, newKey, p.value)
+		if err != nil {
+			continue
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			migrated++
+		}
+	}
+	if migrated > 0 {
+		log.Printf("[config] migrated %d legacy multimodal setting(s) to %s*", migrated, newPrefix)
+	}
 }
 
 // seedDBValues 播种「有独立默认值语义」的键，并返回**本次是否全新安装**。

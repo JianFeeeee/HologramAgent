@@ -106,6 +106,19 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	// 传实现对象会让本类型持有内核资产 —— 传适配器则只是一次转发。
 	if m.sv != nil && m.sv.Distiller != nil {
 		m.sv.Distiller.SetEmbedder(embedderFaceOf(m.a))
+		if m.a.DenseFingerprint() != "" {
+			dense := m.DenseCall()
+			m.sv.Distiller.SetEmbedFunc(func(text string) ([]float64, string) {
+				if dense == nil || !dense.Loaded() {
+					return nil, ""
+				}
+				vec, err := dense.VectorizeDense(text)
+				if err != nil || len(vec) == 0 {
+					return nil, ""
+				}
+				return vec, dense.Fingerprint()
+			})
+		}
 	}
 	st.startTime = time.Now()
 	st.pluginHealth = kit.NewPluginHealthTracker()
