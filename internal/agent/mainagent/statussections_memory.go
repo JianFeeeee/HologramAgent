@@ -55,7 +55,9 @@ func documentsStatusOf(store kernelapi.DocStore) sdk.DocumentStatus {
 	if v, ok := stats["doc_count"].(int); ok {
 		st.DocCount = v
 	}
-	if v, ok := stats["index_count"].(int); ok {
+	if v, ok := stats["vector_count"].(int); ok {
+		st.VectorCount = v
+	} else if v, ok := stats["index_count"].(int); ok {
 		st.VectorCount = v
 	}
 	return st
