@@ -13,9 +13,11 @@
 set -uo pipefail
 
 BIN=/usr/local/bin/homed
+GRAPH=$(dirname "$BIN")/depgraph.bin
 DATA=${HA_DATA}
 BAK=/var/tmp/homed-backup-$(date +%Y%m%d-%H%M%S)
 NEW=${NEW_BIN:-/tmp/homed-ort}
+NEW_GRAPH=${NEW_GRAPH:-$(dirname "$NEW")/depgraph.bin}
 ADAPTERS=$DATA/adapters
 SVC=hologramagent.service
 
@@ -33,6 +35,11 @@ do_check() {
     return 1
   fi
   info "新二进制: $NEW ($(stat -c %s $NEW) 字节)"
+  if [ ! -f "$NEW_GRAPH" ]; then
+    info "★ 配套依赖图不存在: $NEW_GRAPH（内核启动会因 图/二进制 hash 不匹配拒绝启动）"
+    return 1
+  fi
+  info "新依赖图: $NEW_GRAPH ($(stat -c %s $NEW_GRAPH) 字节)"
 
   # ★ 最关键的一条：必须是 onnxruntime 构建，否则依存句法/多模态失效
   if ! go version -m "$NEW" 2>/dev/null | grep -Eq 'build[[:space:]]+-tags=.*onnxruntime'; then
@@ -69,10 +76,11 @@ do_backup() {
   say "备份"
   mkdir -p "$BAK"
   cp -a "$BIN" "$BAK/homed.bin"
+  [ -f "$GRAPH" ] && cp -a "$GRAPH" "$BAK/depgraph.bin"
   [ -d "$ADAPTERS" ] && cp -a "$ADAPTERS" "$BAK/adapters"
   cp -a /etc/systemd/system/$SVC "$BAK/" 2>/dev/null || true
   info "已备份到: $BAK"
-  info "  homed.bin / adapters / unit 文件"
+  info "  homed.bin / depgraph.bin / adapters / unit 文件"
 
   # ★ E-2：数据备份必须**连密钥一起**，否则恢复到别的机器时解不开。
   #
@@ -99,6 +107,7 @@ do_backup() {
 set -e
 systemctl stop $SVC
 cp -a $BAK/homed.bin $BIN
+[ -f $BAK/depgraph.bin ] && install -m 0644 $BAK/depgraph.bin $GRAPH
 [ -d $BAK/adapters ] && rm -rf $ADAPTERS && cp -a $BAK/adapters $ADAPTERS
 systemctl start $SVC
 systemctl is-active $SVC
@@ -120,7 +129,9 @@ do_deploy() {
   systemctl stop "$SVC"
   # ★ install 而非 cp：保留 setuid/权限语义，且原子替换
   install -m 0755 "$NEW" "$BIN"
+  install -m 0644 "$NEW_GRAPH" "$GRAPH"
   info "已安装: $BIN ($(stat -c %s $BIN) 字节)"
+  info "已安装: $GRAPH ($(stat -c %s $GRAPH) 字节)"
   systemctl start "$SVC"
   sleep 8
   if systemctl is-active --quiet "$SVC"; then
@@ -175,6 +186,7 @@ do_rollback() {
   info "使用备份: $latest"
   systemctl stop "$SVC"
   cp -a "$latest/homed.bin" "$BIN"
+  [ -f "$latest/depgraph.bin" ] && install -m 0644 "$latest/depgraph.bin" "$GRAPH"
   [ -d "$latest/adapters" ] && { rm -rf "$ADAPTERS"; cp -a "$latest/adapters" "$ADAPTERS"; }
   systemctl start "$SVC"
   sleep 5
