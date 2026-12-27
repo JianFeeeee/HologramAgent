@@ -14,6 +14,7 @@ package mainagent
 // 启动期媒体整理）。**只有主 agent 注册它**：rtchild 不吃队列，
 // 驻留子有自己的一份（见各自类型模块）。
 func (m *Module) StartMainRuntime() {
+	m.wireDenseAfterMount()
 	// （工具表每轮重建），不需要重启内核。
 
 	// ★ **恢复子 agent 不在这里**。
@@ -33,6 +34,42 @@ func (m *Module) StartMainRuntime() {
 	m.a.StartPeriodic()
 	m.ReembedStaleMedia()
 	m.MigrateLegacyGraphMedia()
+}
+
+// wireDenseAfterMount connects semantic facilities mounted after Initialize
+// to the main agent's dense consumers (context, indexer, cold context, distiller).
+func (m *Module) wireDenseAfterMount() {
+	if m == nil || m.a == nil || m.a.DenseFingerprint() == "" {
+		return
+	}
+	dense := m.DenseCall()
+	if dense == nil || !dense.Loaded() {
+		return
+	}
+	if m.ctx != nil {
+		m.ctx.SetDenseSpace(dense)
+	}
+	if m.st != nil {
+		if m.st.indexer != nil {
+			m.st.indexer.SetDenseSpace(dense)
+		}
+		if m.st.coldcontextStore != nil {
+			m.st.coldcontextStore.SetDenseSpace(dense)
+			m.st.coldcontextStore.BuildDenseIndex(dense)
+		}
+	}
+	if m.sv != nil && m.sv.Distiller != nil {
+		m.sv.Distiller.SetEmbedFunc(func(text string) ([]float64, string) {
+			if dense == nil || !dense.Loaded() {
+				return nil, ""
+			}
+			vec, err := dense.VectorizeDense(text)
+			if err != nil || len(vec) == 0 {
+				return nil, ""
+			}
+			return vec, dense.Fingerprint()
+		})
+	}
 }
 
 // StopMainRuntime 停主 agent 的运行期。

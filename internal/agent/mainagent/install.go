@@ -75,19 +75,6 @@ func installState(m *Module, cfg agent.AgentConfig) {
 			}
 		}
 	}
-	// 三处都要接，缺一个就是一类静默降级：
-	//   ctx         L1 事件裁剪/页剔除/冷召回估算的余弦
-	//   indexer     场景召回的相关性排序（缺它退回"时间倒序"，rt 标签霸榜）
-	//   coldcontext  L2 文档检索 + 跨模态视觉路（缺它整条视觉路死）
-	// ★ 必须用**基座 syscall**而不是直接拿空间对象（docs §1 结论 5）：
-	// 类型不持内核对象。所以这里传的是包一层 syscall 的适配器。
-	if m.a.DenseFingerprint() != "" && st.indexer != nil {
-		st.indexer.SetDenseSpace(m.DenseCall())
-	}
-	if m.a.DenseFingerprint() != "" && st.coldcontextStore != nil {
-		st.coldcontextStore.SetDenseSpace(m.DenseCall())
-		st.coldcontextStore.BuildDenseIndex(m.DenseCall())
-	}
 
 	// ★ 基座的面：直接问基座要（它是挂载点，不是配置字段）。
 	st.pluginReg = m.a.PluginHost()
@@ -106,19 +93,6 @@ func installState(m *Module, cfg agent.AgentConfig) {
 	// 传实现对象会让本类型持有内核资产 —— 传适配器则只是一次转发。
 	if m.sv != nil && m.sv.Distiller != nil {
 		m.sv.Distiller.SetEmbedder(embedderFaceOf(m.a))
-		if m.a.DenseFingerprint() != "" {
-			dense := m.DenseCall()
-			m.sv.Distiller.SetEmbedFunc(func(text string) ([]float64, string) {
-				if dense == nil || !dense.Loaded() {
-					return nil, ""
-				}
-				vec, err := dense.VectorizeDense(text)
-				if err != nil || len(vec) == 0 {
-					return nil, ""
-				}
-				return vec, dense.Fingerprint()
-			})
-		}
 	}
 	st.startTime = time.Now()
 	st.pluginHealth = kit.NewPluginHealthTracker()
