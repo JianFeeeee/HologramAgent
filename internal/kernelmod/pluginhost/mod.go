@@ -150,6 +150,11 @@ func (Module) Init(ks *kstate.State) error {
 	os.MkdirAll(dir, 0o755)
 	catalog, noManifest := scanCatalog(dir, cfgReg.IsPluginDisabled)
 	ks.Provide(kernelapi.FacPluginCatalog, catalog)
+	// Pre-register plugin skills even when their plugins are manual-start/stopped,
+	// so the skill index can tell the model to plugin_start the owner plugin.
+	if n := pluginReg.RegisterInstalledPluginSkills(dir, cfgReg.IsPluginDisabled); n > 0 {
+		log.Printf("[pluginhost] pre-registered %d plugin skill(s) from installed plugins", n)
+	}
 	// ★ 措辞必须准确：
 	// 那些目录大多是**内置插件**（编译期工厂，本就没有 plugin.json，
 	// 由下面的 LoadSkipping 从工厂表加载）。只有既无 manifest
