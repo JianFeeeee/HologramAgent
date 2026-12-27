@@ -564,10 +564,20 @@ func (s *Store) Stats() map[string]interface{} {
 	if s.tfidfIdx != nil {
 		idxSize = s.tfidfIdx.Size()
 	}
+	vecCount := 0
+	if s.denseSpace != nil && s.denseSpace.Loaded() {
+		fp, dim := s.vectorFingerprint(), s.denseSpace.Dim()
+		for _, d := range s.docs {
+			if d != nil && len(d.DenseVec) == dim && d.DenseFP == fp {
+				vecCount++
+			}
+		}
+	}
 	return map[string]interface{}{
-		"doc_count":   len(s.docs),
-		"index_count": idxSize,
-		"dir":         s.dir,
+		"doc_count":    len(s.docs),
+		"index_count":  idxSize,
+		"vector_count": vecCount,
+		"dir":          s.dir,
 	}
 }
 
