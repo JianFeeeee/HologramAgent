@@ -1988,6 +1988,7 @@
           <a class="link hide-sm" href="#features">特性</a>
           <a class="link hide-sm" href="#memory">记忆</a>
           <a class="link hide-sm" href="#skills">技能</a>
+          <a class="link hide-sm" href="#internal">内部机制</a>
           <a class="link hide-sm" href="#architecture">架构</a>
           <a class="link hide-sm" href="#quickstart">上手</a>
           <a class="link" href="#faq">FAQ</a>
@@ -2080,8 +2081,8 @@
 
             <article class="duty rise-zoom">
               <span class="duty-k">装配</span>
-              <h3>9 层 / 18 模块，启动顺序编译期定序</h3>
-              <p>模块只声明依赖设施，构建期算出依赖图并嵌入二进制，同层并行装配。五个 agent 类型（main / resident / rtchild / worker / safemode）统一经 registry 构造；主 agent 连续崩溃超限后可拉起受限的安全模式根实例。</p>
+              <h3>9 层 / 19 模块，启动顺序编译期定序</h3>
+              <p>模块只声明依赖设施，构建期算出依赖图并嵌入二进制，同层并行装配。五个内置 agent 类型（main / resident / rtchild / worker / safemode）统一经 registry 构造；新增 sudo 授权模块分别管理触发项/请求途径与每实例栈。主 agent 连续崩溃超限后可拉起受限的安全模式根实例。</p>
             </article>
           </div>
         </div>
@@ -2744,6 +2745,64 @@
         </div>
       </section>
 
+      <!-- ── 内部机制 ── -->
+      <section id="internal">
+        <div class="wrap">
+          <h2 class="reveal rise">内部插件：自定义 agent 类型与按实例虚拟化</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            外部插件使用公开 SDK；内置 Go 插件与内核同进程，除公开面外还可注册自己的子 agent 类型。
+            所有实例共享同一套由内核按 <span class="mono">agentID</span> 算定的虚拟视图：看得见的插件、工具、通道、技能与授权栈各自独立。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>内置插件可注册子 agent 类型</h3>
+              <p>
+                内置插件通过 <span class="mono">s.AgentTypes().Register(sdk.AgentTypeDef)</span> 声明类型名、说明、管理动作与回调
+                （<span class="mono">Loop</span> / <span class="mono">Admin</span> / <span class="mono">Help</span>），并用
+                <span class="mono">AgentTypeSpec</span> 选择调度器（none/standard）、上下文（none/window/relevance）、记忆（none/light/full）、
+                通道能力与固有禁用工具。实例构造/生命周期/持久化由内核按声明组装，<span class="mono">admin_child(type=…)</span> 直接用类型名创建。
+                外部子进程插件无法携带 Go 函数值，不能注册类型；撤销类型时若仍有存活实例会被拒。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>每个 agentID 一份虚拟插件与工具面</h3>
+              <p>
+                实例授权按插件/工具三档（allow/add/deny）+ skill 三档 + 输出白名单写入内核表；
+                每个实例拿到的虚拟插件管理器只暴露可见插件（子实例写操作另有过门禁）；
+                工具表、内核族工具、槽内工具、provider 工具都在派生实例面时裁剪。
+                插件工具执行仍走同一张授权表，模型点名调用被裁掉的工具会被实例授权拒绝，不只是渲染不可见。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>虚拟 IO、技能视图与 sudo 栈</h3>
+              <p>
+                inputch 归属在某条输入进入内核前完成路由（划给子就只流向子，未归属归根兜底）；
+                输出通道按授权过闸，插件读写按 caller 身份裁剪。技能事实只有一份，每个实例经
+                <span class="mono">SkillViewFor(agentID)</span> 看不同的索引与写门禁。
+                sudo 授权同理：插件注册 <span class="mono">sudo_require</span> 触发项与授权请求途径，内核为每个实例维护可并发压栈的
+                sudo 栈（Full / Observe / Auth 三档，FrameID 配对，首过生效、超时重选、验证后自动重跑），栈不跨实例、不继承给子 agent。
+              </p>
+            </div>
+          </div>
+          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// 内置 Go 插件：注册一个自定义子 agent 类型（外部插件仅可用公开 SDK，不能注册类型）</span>
+s.AgentTypes().Register(sdk.AgentTypeDef{
+    Type:        "watcher",
+    Description: "事件值守子 agent",
+    Actions:     []sdk.AgentTypeAction{{Name: "snapshot", Description: "读取当前值守摘要"}},
+    Spec: sdk.AgentTypeSpec{
+        Scheduler:    sdk.SchedulerStandard,
+        Context:      sdk.ContextWindow,
+        Memory:       sdk.MemoryLight,
+        DenyTools:    []string{"admin_child", "output_send__*"},
+        Capabilities: []string{"text"},
+    },
+    Loop:  myLoop,   <span class="c">// 驱动一帧任务直到 Done / Continue / Suspended / Failed</span>
+    Admin: myAdmin,  <span class="c">// 仅类型独有管理动作；通用动作由内核处理</span>
+    Help:  myHelp,
+})</pre>
+        </div>
+      </section>
+
       <!-- ── 架构 ── -->
       <section id="architecture">
         <div class="wrap">
@@ -2850,7 +2909,7 @@
         <div class="wrap">
           <h2 class="reveal">核心组件</h2>
           <div class="comp reveal rise">
-            <div class="row"><code>homed</code><span>常驻内核进程：18 个模块 / 9 层编译期装配，负责 LLM 编排、记忆、输入调度、技能与安全、插件生命周期</span></div>
+            <div class="row"><code>homed</code><span>常驻内核进程：19 个模块 / 9 层编译期装配，负责 LLM 编排、记忆、输入调度、技能与安全、sudo 授权、插件生命周期</span></div>
             <div class="row"><code>PluginSDK</code><span>面向内核的接口：注册工具 / 阶段钩子 / 技能 / 通道，声明安全档位，读写记忆与密钥</span></div>
             <div class="row"><code>inputch</code><span>最基本的输入路由单位，可划给某个 agent（主 / 驻留子 / rt 子 / worker）</span></div>
             <div class="row"><code>Stage</code><span>9 个处理阶段钩子（输入 1 个、LLM 3 个、工具 3 个、输出 2 个），插件可改写或短路</span></div>
