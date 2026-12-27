@@ -2750,55 +2750,43 @@
         <div class="wrap">
           <h2 class="reveal rise">内部插件：自定义 agent 类型与按实例虚拟化</h2>
           <p class="sub reveal rise" style="--d:90ms">
-            外部插件使用公开 SDK；内置 Go 插件与内核同进程，除公开面外还可注册自己的子 agent 类型。
-            所有实例共享同一套由内核按 <span class="mono">agentID</span> 算定的虚拟视图：看得见的插件、工具、通道、技能与授权栈各自独立。
+            外部插件走公开 SDK；内置 Go 插件与内核同进程，还能注册自己的子 agent 类型。
+            内核按 <span class="mono">agentID</span> 给每个实例算定独立的虚拟视图。
           </p>
           <div class="grid-3" style="margin-top: 1.4rem">
             <div class="card reveal rise" style="--d:160ms">
-              <h3>内置插件可注册子 agent 类型</h3>
+              <h3>内置插件可定义子 agent 类型</h3>
               <p>
-                内置插件通过 <span class="mono">s.AgentTypes().Register(sdk.AgentTypeDef)</span> 声明类型名、说明、管理动作与回调
-                （<span class="mono">Loop</span> / <span class="mono">Admin</span> / <span class="mono">Help</span>），并用
-                <span class="mono">AgentTypeSpec</span> 选择调度器（none/standard）、上下文（none/window/relevance）、记忆（none/light/full）、
-                通道能力与固有禁用工具。实例构造/生命周期/持久化由内核按声明组装，<span class="mono">admin_child(type=…)</span> 直接用类型名创建。
-                外部子进程插件无法携带 Go 函数值，不能注册类型；撤销类型时若仍有存活实例会被拒。
+                用 <span class="mono">s.AgentTypes().Register(...)</span> 声明类型名、调度器 / 上下文 / 记忆 / 通道能力与
+                <span class="mono">Loop</span> / <span class="mono">Admin</span> / <span class="mono">Help</span> 回调；
+                内核按声明组装实例，<span class="mono">admin_child(type=…)</span> 直接创建。
+                外部子进程插件无法注册类型。
               </p>
             </div>
             <div class="card reveal rise" style="--d:250ms">
-              <h3>每个 agentID 一份虚拟插件与工具面</h3>
+              <h3>每个实例一份虚拟插件与工具面</h3>
               <p>
-                实例授权按插件/工具三档（allow/add/deny）+ skill 三档 + 输出白名单写入内核表；
-                每个实例拿到的虚拟插件管理器只暴露可见插件（子实例写操作另有过门禁）；
-                工具表、内核族工具、槽内工具、provider 工具都在派生实例面时裁剪。
-                插件工具执行仍走同一张授权表，模型点名调用被裁掉的工具会被实例授权拒绝，不只是渲染不可见。
+                插件、工具、输出与 skill 授权都按 <span class="mono">agentID</span> 裁剪，渲染和执行共用同一张表；
+                点名调用未授权工具同样会被拒。子实例默认只读，不能操作其他 agent。
               </p>
             </div>
             <div class="card reveal rise" style="--d:340ms">
               <h3>虚拟 IO、技能视图与 sudo 栈</h3>
               <p>
-                inputch 归属在某条输入进入内核前完成路由（划给子就只流向子，未归属归根兜底）；
-                输出通道按授权过闸，插件读写按 caller 身份裁剪。技能事实只有一份，每个实例经
-                <span class="mono">SkillViewFor(agentID)</span> 看不同的索引与写门禁。
-                sudo 授权同理：插件注册 <span class="mono">sudo_require</span> 触发项与授权请求途径，内核为每个实例维护可并发压栈的
-                sudo 栈（Full / Observe / Auth 三档，FrameID 配对，首过生效、超时重选、验证后自动重跑），栈不跨实例、不继承给子 agent。
+                inputch 在进入内核前按归属路由；skill 索引与写门禁按实例裁剪；
+                sudo 栈也由每个实例持有，支持 Full / Observe / Auth、并发互斥压栈、首过生效、超时重选与验证后自动重跑。
               </p>
             </div>
           </div>
-          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// 内置 Go 插件：注册一个自定义子 agent 类型（外部插件仅可用公开 SDK，不能注册类型）</span>
+          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// 内置 Go 插件注册自定义子 agent 类型（外部插件不可用）</span>
 s.AgentTypes().Register(sdk.AgentTypeDef{
-    Type:        "watcher",
-    Description: "事件值守子 agent",
-    Actions:     []sdk.AgentTypeAction{{Name: "snapshot", Description: "读取当前值守摘要"}},
+    Type: "watcher", Description: "事件值守子 agent",
     Spec: sdk.AgentTypeSpec{
-        Scheduler:    sdk.SchedulerStandard,
-        Context:      sdk.ContextWindow,
-        Memory:       sdk.MemoryLight,
-        DenyTools:    []string{"admin_child", "output_send__*"},
-        Capabilities: []string{"text"},
+        Scheduler: sdk.SchedulerStandard,
+        Context:   sdk.ContextWindow,
+        Memory:    sdk.MemoryLight,
     },
-    Loop:  myLoop,   <span class="c">// 驱动一帧任务直到 Done / Continue / Suspended / Failed</span>
-    Admin: myAdmin,  <span class="c">// 仅类型独有管理动作；通用动作由内核处理</span>
-    Help:  myHelp,
+    Loop: myLoop, Admin: myAdmin, Help: myHelp,
 })</pre>
         </div>
       </section>
