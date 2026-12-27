@@ -145,7 +145,7 @@ print(d.get('name'), d.get('version'), d.get('description','')[:60])"; done
 ## 改内容前请核对事实
 
 页面上的数字都是**实测值**，不是估算。**「在跑插件」是加载总数，不是外部插件数**。
-最近核对：2026-12-26（架构 18 模块 / 9 层；站点统计取自最新生产日志与当前源码树）：
+最近核对：2026-12-27（架构 19 模块 / 9 层；站点统计取自最新生产日志与当前源码树）：
 
 | 页面项 | 实测 | 说明 |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ print(d.get('name'), d.get('version'), d.get('description','')[:60])"; done
 | 可用工具 | **284** | 同一日志注册后的真实值（tail 命中 `[plugin] tools_ready` 之后的注册计数） |
 | Go 代码行 | **151k** | 排除 third_party / 鸿蒙工程 / build / dist / site_build / package |
 | LLM 适配器 | **9** | `internal/lua/adapters/*.lua` 排除网关脚本 `server.lua` |
-| 内核装配 | **18 模块 / 9 层** | `go run ./cmd/homed-depgraph -print`（skill 模块加入后） |
+| 内核装配 | **19 模块 / 9 层** | `go run ./cmd/homed-depgraph -print`（sudo 模块加入后） |
 | 阶段钩子 | **9** | 输入 1、LLM 3、工具 3、输出 2 |
 | 内置插件 | **12** | 编译进 homed；其余为外部插件，一插件一仓 |
 
