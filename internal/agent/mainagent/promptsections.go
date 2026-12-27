@@ -99,7 +99,8 @@ func (m *Module) kernelSections(memContext string) []kernelSection {
 	//   而不是返回摘要 —— 这与模型对"检索工具"的默认预期相反，不说就误用。
 	out = append(out, kernelSection{
 		order: orderKernelMemory, section: "kernel.memory",
-		content: "[Memory] Recent turns are above. For older conversations use `coldcontext_query` - it **re-inserts them into your timeline at their original timestamps**, so read them there, not in the return value. " +
+		content: "[Memory] Recent turns are above. Automatic prefill only injects a memory index and short excerpts — not full old episodes or relation details. " +
+			"For older conversations use `coldcontext_query`: it **re-inserts the full matching turns into your timeline at their original timestamps**, so read them there, not in the return value. " +
 			"Facts and relations: `stablemem_recall`. Written knowledge: `knowledge_search`.",
 	})
 

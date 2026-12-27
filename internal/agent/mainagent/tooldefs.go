@@ -494,7 +494,7 @@ func (m *Module) buildToolDefs() []interface{} {
 		// uses "cold context" so the model does not mistake replayable conversation
 		// history for a user-authored document.
 		tools = append(tools, toolDefWith("coldcontext_query",
-			"Retrieve earlier conversation turns that are no longer in the current context. Use this when the user refers to a past episode, asks what was said or done, or you remember an event but need its exact details. For current facts or entity relations, use `stablemem_recall` instead.\n\n"+
+			"Retrieve the **full** earlier conversation turns that are no longer in the current context. Automatic context prefill only shows short excerpts; call this tool when the user refers to a past episode, asks what was said or done, needs exact details/quotes, or you need the complete original process. For current facts or entity relations, use `stablemem_recall` instead.\n\n"+
 				"The full matching turns are restored into your conversation timeline at their original timestamps (they are inserted back into the timeline, not returned as a summary); read them there. This is consuming: retrieved material leaves cold context.",
 			map[string]interface{}{
 				"query": map[string]interface{}{"type": "string", "description": "查询内容，用当时可能出现的词描述"},
