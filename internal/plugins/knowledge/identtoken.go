@@ -3,77 +3,67 @@ package knowledgeplugin
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
-// asciiRunRe 匹配一段连续的 ASCII 标识符/单词（允许 . _ - / 作分隔符）。
-// 为什么用正则扫原文而不是复用 jieba 的结果：jieba 对英文标识符是**按字符切**的
-// 词法路因此对标识符完全失效 —— 任意两篇含英文字母的文档 token 重叠率都能到 50%。
+// asciiRunRe matches an ASCII identifier/word (separators may be . _ - /).
 var asciiRunRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.\-/]*`)
 
-// identSepRe 是标识符内的分隔符集合（不含空格：空格是词边界，不是标识符内部分隔）。
+// identSepRe splits an identifier into its parts.
 var identSepRe = regexp.MustCompile(`[_.\-/]+`)
 
-// identifierTokenizer 是知识库**词法路专用**的分词器。
-// # 它解决的问题
-// 因为查询被切成单字符，而 `hologramagent_kernel_assembly_upgrade` 里
-// 那个唯一的 `PruneOldBackups` 在单字符空间里与其他文档没有区别。
-// # 做法
-// 在 jieba 词之外，**额外**补两类 token：
-//
-//	· 标识符整词：`PruneOldBackups` → `pruneoldbackups`、`strip_path` → `strip_path`
-//	· 分隔符部件：`strip_path` → `strip`、`path`（仅当下划线/点/斜杠存在时）
-//
-// 刻意**不拆 camelCase**：拆了会把 `PruneOldBackups` 拆出 `old`/`backups`，
-// 而 `old` 在 `cangjie/tools/cmd-tools/cjcompat_manual` 里是 CLI 参数名 `--old`，
-// 出现 31 次 —— 拆 camelCase 反而让无关文档拿到高分。
-// 同时丢掉**单个 ASCII 字母**的 token：那是 jieba 字符切分的残渣，只制造噪声。
-// 中文部分完全沿用 jieba，行为不变。
+// numRunRe matches version strings and multi-digit numbers.
+var numRunRe = regexp.MustCompile(`\d+(?:\.\d+)+|\d{3,}`)
+
+// identifierTokenizer produces lexical tokens for BM25.
+// Chinese content words come from jieba POS tagging; ASCII identifiers are
+// kept whole and also split on . _ - /; pure-ASCII single-character fragments
+// and stop words are dropped. Multiplicity is preserved so term frequency is
+// visible to the scorer (the old deduplicating path always produced tf=1).
 func identifierTokenizer(text string) []string {
-	base := TokenizeWords(text)
-
-	out := make([]string, 0, len(base)+8)
-	seen := make(map[string]bool, len(base)+8)
-	add := func(tok string) {
-		if tok == "" || seen[tok] {
-			return
+	out := make([]string, 0, 64)
+	if x := kbJiebaInstance(); x != nil {
+		for _, tagged := range x.Tag(CleanText(text)) {
+			idx := strings.LastIndex(tagged, "/")
+			if idx < 0 {
+				continue
+			}
+			word, tag := strings.TrimSpace(tagged[:idx]), tagged[idx+1:]
+			if word == "" || stopWords[word] || utf8.RuneCountInString(word) < 2 || !contentPOS[tag] {
+				continue
+			}
+			if isPureASCII(word) {
+				continue // ASCII identifiers are handled by asciiRunRe below
+			}
+			out = append(out, strings.ToLower(word))
 		}
-		seen[tok] = true
-		out = append(out, tok)
 	}
-
-	for _, t := range base {
-		if isSingleASCIILetter(t) {
-			continue // jieba 把标识符切碎的残渣
-		}
-		add(t)
-	}
-
 	for _, run := range asciiRunRe.FindAllString(text, -1) {
 		lower := strings.ToLower(run)
-		// 整词：长度 >= 3 才收（`go`/`io` 这类太泛，收进来只增噪声）。
 		if len(lower) >= 3 {
-			add(lower)
+			out = append(out, lower)
 		}
-		// 部件：只有真的带分隔符才拆；`PruneOldBackups` 这种无分隔符的整词
-		// 已经由上一行覆盖，拆 camelCase 反而有害（见函数注释）。
 		parts := identSepRe.Split(lower, -1)
 		if len(parts) < 2 {
 			continue
 		}
 		for _, p := range parts {
 			if len(p) >= 3 {
-				add(p)
+				out = append(out, p)
 			}
 		}
+	}
+	for _, n := range numRunRe.FindAllString(text, -1) {
+		out = append(out, n)
 	}
 	return out
 }
 
-// isSingleASCIILetter 报告 token 是不是「单个 ASCII 字母」。
-func isSingleASCIILetter(t string) bool {
-	if len(t) != 1 {
-		return false
+func isPureASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
 	}
-	c := t[0]
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	return true
 }
