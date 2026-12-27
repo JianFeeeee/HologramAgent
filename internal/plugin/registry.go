@@ -1404,6 +1404,48 @@ func (r *Registry) registerPluginSkills(name, plgDir string, plg sdk.Plugin) {
 	}
 }
 
+// RegisterInstalledPluginSkills pre-registers skill/ directories of installed
+// (non-disabled) plugin packages, independent of whether the plugin is loaded.
+// Skill text itself can tell the model to call plugin_start first.
+func (r *Registry) RegisterInstalledPluginSkills(dir string, isDisabled func(string) bool) int {
+	if r == nil || strings.TrimSpace(dir) == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	before := 0
+	if sk := r.skillRegistryNow(); sk != nil {
+		before = len(sk.ListAll())
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		name := e.Name()
+		if isDisabled != nil && isDisabled(name) {
+			continue
+		}
+		r.registerPluginSkills(name, filepath.Join(dir, name), nil)
+	}
+	after := 0
+	if sk := r.skillRegistryNow(); sk != nil {
+		after = len(sk.ListAll())
+	}
+	return after - before
+}
+
+// removePluginSkills removes skills owned by a permanently disabled/uninstalled plugin.
+func (r *Registry) removePluginSkills(name string) {
+	if r == nil || name == "" {
+		return
+	}
+	if sk := r.skillRegistryNow(); sk != nil {
+		sk.RemoveOwner(name)
+	}
+}
+
 // dirLooksLikeSkill 粗判目录是否含 SKILL.md / skill.json（与 skill 模块口径一致，
 // 但不复制它的排除逻辑：sidecar / OC plugin 由 skill 模块的判定器精判）。
 func dirLooksLikeSkill(dir string) bool {
@@ -1659,10 +1701,9 @@ func (r *Registry) detachPlugin(name string) {
 		sudoRT.CancelProvider(name)
 		sudoRT.UnregisterPluginRequires(name)
 	}
-	// ★ skill 随插件生命周期：与工具/阶段/通道同一个清理点。
-	if sk := r.skillRegistryNow(); sk != nil {
-		sk.RemoveOwner(name)
-	}
+	// Skills stay registered while the plugin is merely stopped/unloaded so the
+	// skill index can tell the model to plugin_start it. Disable/remove paths call
+	// removePluginSkills explicitly.
 }
 
 // runOnRemoveHandlers 执行插件注册的删除清理回调（SDK 层），插件 Stop() 之后、从注册表移除前执行。
@@ -1700,12 +1741,6 @@ func (r *Registry) StopAll() {
 			continue
 		}
 		stoppers = append(stoppers, stopTarget{plugin: p, sdkRef: r.sdkRefs[p.Name()]})
-	}
-	// 关停时摘掉所有随包 skill（与工具/阶段/通道清理同源）。
-	if r.skillReg != nil {
-		for _, st := range stoppers {
-			r.skillReg.RemoveOwner(st.plugin.Name())
-		}
 	}
 	r.plugins = make(map[string]sdk.Plugin)
 	r.instances = nil
@@ -2010,6 +2045,7 @@ func (r *Registry) Disable(name string) error {
 	r.mu.Unlock()
 
 	r.detachPlugin(name)
+	r.removePluginSkills(name)
 
 	if cfgReg := r.cfgRegistryOrNil(); cfgReg != nil {
 		cfgReg.AddDisabledPlugin(name, "system")
@@ -2125,6 +2161,7 @@ func (r *Registry) DisablePlugin(name, by string) error {
 	r.mu.Unlock()
 
 	r.detachPlugin(name)
+	r.removePluginSkills(name)
 
 	if cfgReg := r.cfgRegistryOrNil(); cfgReg != nil {
 		cfgReg.AddDisabledPlugin(name, by)
@@ -2176,13 +2213,6 @@ func (r *Registry) StopPlugin(name string) error {
 		r.mu.Unlock()
 		return fmt.Errorf("plugin %s 未在运行（已标记为运行态关闭）", name)
 	}
-	// 先摘 skill 再停插件：停用后模型若仍看到 skill，会照做并拿到
-	// 一连串"工具不存在"，且无从知道原因是插件被关了。
-	// RemoveOwner 走 skill 模块自己的锁，不取 r.mu；无自死锁风险。
-	if r.skillReg != nil {
-		r.skillReg.RemoveOwner(name)
-	}
-
 	r.runStopHandlers(name)
 	stopErr := p.Stop()
 	delete(r.plugins, name)
@@ -2338,6 +2368,7 @@ func (r *Registry) RemovePlugin(name string) error {
 	r.mu.Unlock()
 
 	r.detachPlugin(name)
+	r.removePluginSkills(name)
 	if cfgReg := r.cfgRegistryOrNil(); cfgReg != nil {
 		cfgReg.RemoveDisabledPlugin(name)
 		cfgReg.RemovePlugin(name)
