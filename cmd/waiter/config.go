@@ -120,7 +120,7 @@ func (c *Config) Save() {
 	if err != nil {
 		return
 	}
-	os.WriteFile(p, data, 0644)
+	os.WriteFile(p, data, 0600)
 }
 
 func (c *Config) MergeCLI(socket, remote, apiKey string) {
