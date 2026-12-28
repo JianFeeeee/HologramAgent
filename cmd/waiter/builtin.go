@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 )
 
@@ -104,8 +105,10 @@ Any other text is sent to the agent directly.`)
 		return true
 
 	case cmd == "/local":
-		cfg.Remote = ""
-		cfg.Socket = discoverSocket("")
+		if !cfg.SwitchConnection("local") {
+			cfg.Remote = ""
+			cfg.Socket = discoverSocket("")
+		}
 		reconnect()
 		return true
 
@@ -176,9 +179,13 @@ Any other text is sent to the agent directly.`)
 			return true
 		}
 		if rc := state.RemoteConn(); rc != nil {
-			body := fmt.Sprintf(`{"%s":%q}`, parts[0], parts[1])
-			rc.DoAPI("PUT", "/api/v1/settings", body)
-			fmt.Fprintln(out, "ok")
+			body := fmt.Sprintf(`{"key":%q,"value":%q}`, parts[0], parts[1])
+			d, err := rc.DoAPI("PUT", "/api/v1/settings", body)
+			if err != nil {
+				fmt.Fprintf(out, "settings failed: %v\n", err)
+			} else {
+				printJSON(out, d)
+			}
 		} else {
 			state.Send(cmd)
 		}
@@ -259,7 +266,7 @@ Any other text is sent to the agent directly.`)
 			switch {
 			case strings.HasPrefix(sub, "query "):
 				q := strings.TrimSpace(strings.TrimPrefix(sub, "query "))
-				d, _ := rc.DoAPI("GET", "/api/v1/memory?query="+q, "")
+				d, _ := rc.DoAPI("GET", "/api/v1/memory?q="+url.QueryEscape(q), "")
 				printJSON(out, d)
 			case sub == "graph":
 				d, _ := rc.DoAPI("GET", "/api/v1/memory/graph", "")
@@ -269,7 +276,7 @@ Any other text is sent to the agent directly.`)
 				printJSON(out, d)
 			case sub == "context" || strings.HasPrefix(sub, "context "):
 				q := strings.TrimSpace(strings.TrimPrefix(sub, "context"))
-				d, _ := rc.DoAPI("GET", "/api/v1/memory/context?q="+q, "")
+				d, _ := rc.DoAPI("GET", "/api/v1/memory/context?q="+url.QueryEscape(q), "")
 				printJSON(out, d)
 			case sub == "tools":
 				d, _ := rc.DoAPI("GET", "/api/v1/memory/tools", "")
@@ -285,7 +292,7 @@ Any other text is sent to the agent directly.`)
 	case strings.HasPrefix(cmd, "/knowledge delete "):
 		name := strings.TrimSpace(cmd[18:])
 		if rc := state.RemoteConn(); rc != nil {
-			d, _ := rc.DoAPI("DELETE", "/api/v1/knowledge/"+name, "")
+			d, _ := rc.DoAPI("DELETE", "/api/v1/knowledge?name="+url.QueryEscape(name), "")
 			printJSON(out, d)
 		} else {
 			state.Send(cmd)
