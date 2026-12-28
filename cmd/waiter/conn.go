@@ -145,8 +145,12 @@ func (c *remoteConn) Send(line string) error {
 	defer resp.Body.Close()
 
 	var result map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return err
+	_ = json.NewDecoder(resp.Body).Decode(&result)
+	if msg, _ := result["error"].(string); msg != "" {
+		return fmt.Errorf("remote: %s", msg)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("remote HTTP %d", resp.StatusCode)
 	}
 	content, _ := result["response"].(string)
 

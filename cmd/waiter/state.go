@@ -81,6 +81,8 @@ func (s *State) SendChatStream(msg string, onEvent func(respLine)) (string, erro
 		switch rl.Type {
 		case "response":
 			return rl.Content, nil
+		case "ui_agents", "ui_history":
+			return rl.Content, nil
 		case "error":
 			if rl.Error == "" {
 				rl.Error = line

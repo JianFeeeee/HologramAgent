@@ -98,6 +98,26 @@ func (h *daemonHandler) connectHome(cfg *Config) error {
 	}
 	h.homeConn = c
 	h.homeR = bufio.NewReader(c)
+	if key := strings.TrimSpace(cfg.APIKey); key != "" {
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := fmt.Fprintf(c, "/auth %s\n", key); err != nil {
+			c.Close()
+			h.homeConn = nil
+			return fmt.Errorf("daemon: auth send: %w", err)
+		}
+		line, err := h.homeR.ReadString('\n')
+		if err != nil {
+			c.Close()
+			h.homeConn = nil
+			return fmt.Errorf("daemon: auth read: %w", err)
+		}
+		if strings.Contains(line, "unauthorized") {
+			c.Close()
+			h.homeConn = nil
+			return fmt.Errorf("daemon: auth rejected")
+		}
+		_ = c.SetReadDeadline(time.Time{})
+	}
 	log.Printf("[daemon] connected to home %s", cfg.Socket)
 	return nil
 }

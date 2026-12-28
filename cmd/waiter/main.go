@@ -106,11 +106,16 @@ func discoverSocket(configured string) string {
 	}
 	home, _ := os.UserHomeDir()
 	candidates := []string{
+		filepath.Join(home, ".hologramagent", "cli.sock"),
 		filepath.Join(home, ".homeagent", "cli.sock"),
+		"/home/hologramagent/cli.sock",
 		"/var/lib/homeagent/cli.sock",
 	}
+	if d := strings.TrimSpace(os.Getenv("HOMEAGENT_DATA_DIR")); d != "" {
+		candidates = append([]string{filepath.Join(d, "cli.sock")}, candidates...)
+	}
 	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
-		candidates = append([]string{filepath.Join(xdg, "homeagent", "cli.sock")}, candidates...)
+		candidates = append([]string{filepath.Join(xdg, "hologramagent", "cli.sock"), filepath.Join(xdg, "homeagent", "cli.sock")}, candidates...)
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
