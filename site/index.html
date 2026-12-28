@@ -1988,6 +1988,7 @@
           <a class="link hide-sm" href="#features">特性</a>
           <a class="link hide-sm" href="#memory">记忆</a>
           <a class="link hide-sm" href="#skills">技能</a>
+          <a class="link hide-sm" href="#knowledge">知识库</a>
           <a class="link hide-sm" href="#internal">内部机制</a>
           <a class="link hide-sm" href="#sudo">sudo</a>
           <a class="link hide-sm" href="#architecture">架构</a>
@@ -2059,7 +2060,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">资源</span>
               <h3>记忆会下沉，不会无限堆积</h3>
-              <p>上下文按当前输入给每条历史事件打分，保留高分。最近 N 条不参与打分，但 N 受预算约束：不超过「窗口 token ÷ 单条平均 token」。低分事件下沉到冷上下文层，冷到阈值再蒸馏成三元组。</p>
+              <p>上下文按当前输入给每条历史事件打分，保留高分。最近 N 条不参与打分，但 N 受预算约束：不超过「窗口 token ÷ 单条平均 token」。低分事件下沉到冷上下文层，冷到阈值再蒸馏成三元组；冷上下文召回有硬预算，先跨文档剔除低相似页，剔无可剔整篇跳过保留摘要，不把超预算内容硬灌回 L1。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2071,7 +2072,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">技能</span>
               <h3>说明书按需加载，不挤占提示词</h3>
-              <p>内核 <strong>skill 模块</strong>持有唯一事实表：提示词只常驻启用技能的紧凑索引，模型先 <code>skill_info</code> 读手册再调工具，长文档按章节读取。来源分 kernel / plugin / global，按实例裁剪可见性；文件写入统一由内核执行。</p>
+              <p>内核 <strong>skill 模块</strong>持有唯一事实表：提示词只常驻启用技能的紧凑索引，模型先 <code>skill_info</code> 读手册再调工具，长文档按章节读取。来源分 kernel / plugin / global，按实例裁剪可见性；插件 skill 在扫描安装目录时预注册，插件未启动也能发现，运行态停止/崩溃保留，仅永久禁用或卸载时摘除；文件写入统一由内核执行。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2590,7 +2591,9 @@
                 <h3><span class="mark">②</span> Cold Context<span class="en">冷上下文</span></h3>
                 <p>
                                     与 L1 结构同构的冷层：同样的事件、同样的块，只是不直接进模型视野。
-                  稠密向量与 TF-IDF 双路检索，取回走「先确认再删」两阶段。
+                  稠密向量与 TF-IDF 双路检索，取回走「先确认再删」两阶段。召回先估算 token 预算：
+                  跨文档按页相似度全局剔除（首轮事件页不可剔、计入 reasoning 与原始参数），
+                  剔无可剔则整篇跳过并保留摘要，不部分硬灌；按原时间戳插回完整事件。
                 </p>
               </div>
             </div>
@@ -2628,6 +2631,31 @@
               <p>
                                 文本与图像落在同一向量空间（默认 Chinese-CLIP）：
                 可以用一句话搜图，也可以用图找记忆。
+              </p>
+            </div>
+          </div>
+
+          <div class="grid-3" style="margin-top: 1.2rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>自动预填充只带索引和摘录</h3>
+              <p>
+                稳定记忆预填充只给实体名与短摘要，关系按需用 <span class="mono">stablemem_recall</span>；
+                跨模态预填充只给 top3 文档摘录，完整旧对话用 <span class="mono">coldcontext_query</span> 按原时间戳回填。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>召回有硬预算，不硬灌 L1</h3>
+              <p>
+                冷上下文召回按页相似度跨文档全局剔除，估算纳入 reasoning 与原始参数；
+                首轮事件页不可剔，剔无可剔时整篇跳过并保留摘要行，不把超预算内容部分塞回当前窗口。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>多模态配置平滑迁移</h3>
+              <p>
+                旧 <span class="mono">core.memory.multimodal_space.*</span> 自动迁移到
+                <span class="mono">core.multimodal.*</span>（<span class="mono">INSERT OR IGNORE</span> 不覆盖新值）；
+                主 agent 在语义空间挂载后接线稠密索引与蒸馏嵌入，向量空间恢复可用。
               </p>
             </div>
           </div>
@@ -2689,7 +2717,9 @@
               <p>
                 <strong>kernel</strong> 内嵌 6 条恒激活（memory / output / plugins / rtchild / terminal / tool-order）；
                 <strong>plugin</strong> 随包放 <span class="mono">skill/</span> 或经 SDK 注册，owner 绑定插件名；
-                <strong>global</strong> 是用户可用池。插件卸载/停用/崩溃时由生命周期统一摘除，文件写入在内核 skill 模块完成。
+                <strong>global</strong> 是用户可用池。启动扫描安装目录时预注册插件 skill，插件未加载也能在索引中看到；
+                运行态停止/崩溃保留 skill，永久禁用或卸载时统一摘除；<span class="mono">SKILL.md</span> 写明用 <span class="mono">plugin_start</span> 手动拉起插件。
+                文件写入在内核 skill 模块完成。
               </p>
             </div>
             <div class="card reveal rise" style="--d:340ms">
@@ -2700,6 +2730,42 @@
                 <span class="mono">add_skills</span> / <span class="mono">deny_skills</span> 三档选择；
                 写动作仅根/主 agent 可做。外部插件用 <span class="mono">Skills()</span> +
                 <span class="mono">CallerAgent(args)</span>，skillmgr 只保留 9 个薄工具。
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── 知识库 ── -->
+      <section id="knowledge">
+        <div class="wrap">
+          <h2 class="reveal rise">知识库：词法为主，稠密兜底</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            知识库和 skill、图记忆分开：<span class="mono">knowledge_search</span> 只查知识文档；
+            skill 走 <span class="mono">skill_list</span> / <span class="mono">skill_info</span>；
+            图记忆与冷上下文是主 agent 的私有工具族。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>BM25 + 内容词分词</h3>
+              <p>
+                jieba 词性过滤内容词并保留词频，过滤单字与停用词；标识符按整词与部件切分，数字/版本串保留。
+                <span class="mono">k1=1.2</span>、<span class="mono">b=0.75</span> 做长度归一化，覆盖与删除同步维护 DF。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>词法命中优先，稠密只兜底</h3>
+              <p>
+                有词法命中时直接返回 BM25 结果，不用弱文本向量补尾；只有完全无词法命中才回退统一多模态空间的稠密候选，
+                避免短文档或聚类文档压过长文。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>边界清楚，按需组合</h3>
+              <p>
+                知识、技能、记忆分开检索：<span class="mono">knowledge_search</span> 只查知识库，
+                <span class="mono">skill_list</span> / <span class="mono">skill_info</span> 读说明书，
+                完整旧对话由 <span class="mono">coldcontext_query</span> 回填。
               </p>
             </div>
           </div>
@@ -2940,6 +3006,7 @@ s.AgentTypes().Register(sdk.AgentTypeDef{
             <div class="row"><code>inputch</code><span>最基本的输入路由单位，可划给某个 agent（主 / 驻留子 / rt 子 / worker）</span></div>
             <div class="row"><code>Stage</code><span>9 个处理阶段钩子（输入 1 个、LLM 3 个、工具 3 个、输出 2 个），插件可改写或短路</span></div>
             <div class="row"><code>skill</code><span>内核模块（第 2 层）：skill 事实表（kernel/plugin/global）与全部文件写入；插件经 SDK 注册，按实例裁剪</span></div>
+            <div class="row"><code>knowledge</code><span>知识库插件：BM25 词法为主、稠密兜底；文档索引与向量缓存独立于 skill 与图记忆</span></div>
             <div class="row"><code>resident</code><span>驻留子 agent：独立调度器 + 轻量记忆（temp 稳定记忆）；父可 list/create/send/inspect/compress/reclaim/destroy</span></div>
             <div class="row"><code>safemode</code><span>安全模式根实例：主 agent 连续崩溃超限后由内核拉起，维持最小可用面直到恢复或重启</span></div>
             <div class="row"><code>security</code><span>安全防火墙：安全档位、密钥别名/脱敏、敏感内容审查与执行前闸门，统一由内核执行</span></div>
@@ -2975,7 +3042,9 @@ make build build-cli
 echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter</div>
 
           <p class="sub reveal rise" style="--d:90ms; margin-top: 1.2rem">
-                        WebUI 与 API 密钥在 <span class="mono">http://localhost:8080</span> 配置，持久化到 SQLite。
+            WebUI 与 API 密钥在 <span class="mono">http://localhost:8080</span> 配置，持久化到 SQLite。
+            <span class="mono">waiter</span> 默认读 <span class="mono">~/.config/hologramagent/waiter.yaml</span>，本地走 Unix socket，远程走 WebUI API；
+            桌面 GUI 的 WebUI 管理连接与设备桥（WebSocket）分开配置，设备桥可自动发现网关，但 token 仍需显式配置。
           </p>
 
         </div>
@@ -3067,7 +3136,8 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
           <div class="pcard" id="p-clawhubadapter">
             <div class="pcard-head"><code>clawhubadapter</code><span class="ver">v1.0.0</span></div>
             <p>把 ClawHub / OpenClaw 生态的插件与技能接入 HologramAgent：发现、安装、起 sidecar、注册工具与通道。</p>
-            <span class="psrc psrc-none" title="该插件源码在本地开发仓，尚无公开地址"><span class="psrc-p">本地开发仓（无公开地址）</span></span>
+            <a class="psrc" href="https://github.com/JianFeeeee/clawhubadapter" target="_blank" rel="noopener noreferrer" title="github.com/JianFeeeee/clawhubadapter"><span class="psrc-r">GitHub</span><span class="psrc-p">JianFeeeee/clawhubadapter</span><span class="psrc-out">↗</span></a>
+            <p class="psrc-note">仓库暂在个人账号下，待迁入 HologramAgent 组织。</p>
           </div>
           <div class="pcard" id="p-cmd">
             <div class="pcard-head"><code>cmd</code><span class="ver">v1.0.0</span></div>
@@ -3173,7 +3243,8 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
           <div class="pcard" id="p-timer">
             <div class="pcard-head"><code>timer</code><span class="ver">v1.0.0</span></div>
             <p>倒计时提醒：timer_set / timer_list / timer_cancel，到点经 timer 中断通道注入 agent，跨重启保留待触发列表。</p>
-            <span class="psrc psrc-none" title="该插件源码在本地开发仓，尚无公开地址"><span class="psrc-p">本地开发仓（无公开地址）</span></span>
+            <a class="psrc" href="https://github.com/JianFeeeee/hologramagent-timer" target="_blank" rel="noopener noreferrer" title="github.com/JianFeeeee/hologramagent-timer"><span class="psrc-r">GitHub</span><span class="psrc-p">JianFeeeee/hologramagent-timer</span><span class="psrc-out">↗</span></a>
+            <p class="psrc-note">仓库暂在个人账号下，待迁入并改名为 HologramAgent/timer。</p>
           </div>
           <div class="pcard" id="p-vanblog">
             <div class="pcard-head"><code>vanblog</code><span class="ver">v1.0.0</span></div>
@@ -3250,7 +3321,8 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <p>
                                 插件提供工具与通道，skill 是教模型怎么使用它们的操作手册（<span class="mono">SKILL.md</span>）。
                 内核 skill 模块持有 kernel / plugin / global 三类真实事实，提示词只带紧凑索引；
-                插件可随包放 <span class="mono">skill/</span> 目录或经 SDK 注册，卸载时自动摘除。
+                插件可随包放 <span class="mono">skill/</span> 目录或经 SDK 注册，安装扫描时预注册，插件未启动也能发现；
+                运行态停止/崩溃保留，永久禁用或卸载时摘除。
                 每个 agent 实例只看到自己授权范围内的技能，长文档按章节读取，不挤占常驻上下文。
               </p>
             </details>
