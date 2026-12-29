@@ -211,6 +211,7 @@
         .hero-grid { gap: 2rem; text-align: center; }
         .hero-copy { margin: 0 auto; }
         .hero .cta { justify-content: center; }
+        .hero h1 { font-size: clamp(1.75rem, 7.2vw, 2.6rem); }
       }
 
       .tagline {
@@ -2019,8 +2020,8 @@
           <div class="hero-copy">
             <span class="tagline rise" style="--d:0ms">常驻、自托管的 Agent 内核与插件生态</span>
             <h1 class="rise" style="--d:80ms">是<span class="grad">记得住</span>的管家<br />更是从不让你干等的搭档</h1>
-            <p class="lede rise" style="--d:180ms">
-              内核管<strong>装配、共享事实与执行边界</strong>，mainagent 等 agent 类型在基座槽位上实现上下文、记忆、调度与循环，IO 与能力由插件承载；插件崩了自己重启，波及不到内核。
+              <p class="lede rise" style="--d:180ms">
+              内核管<strong>装配、事实与执行边界</strong>；mainagent 在基座上实现记忆、调度与循环；插件承载能力，崩了自己重启。
             </p>
             <div class="cta rise" style="--d:280ms">
               <a class="btn btn-primary" href="#quickstart">快速上手 →</a>
@@ -2051,7 +2052,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">调度</span>
               <h3>中断可以抢占，也能恢复现场</h3>
-              <p>类型自己的调度器把输入分能等与不能等；不能等的可抢占，被打断的现场压栈，稍后<strong>原样恢复</strong>。L4 中断由内核独占，外部插件声明 L4 会被夹到 L3。</p>
+              <p>mainagent 的调度器把输入分能等与不能等；不能等的可抢占，被打断的现场压栈，稍后<strong>原样恢复</strong>。L4 中断由内核独占，外部插件声明 L4 会被夹到 L3。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2063,7 +2064,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">资源</span>
               <h3>记忆会下沉，不会无限堆积</h3>
-              <p>mainagent 的上下文策略按当前输入给每条历史事件打分，保留高分。最近 N 条不参与打分，但 N 受预算约束：不超过「窗口 token ÷ 单条平均 token」。低分事件下沉到冷上下文层，冷到阈值再蒸馏成三元组；冷上下文召回有硬预算，先跨文档剔除低相似页，剔无可剔整篇跳过保留摘要，不把超预算内容硬灌回 L1。</p>
+              <p>mainagent 按当前输入给每条历史事件打分，保留高分。最近 N 条不参与打分，但 N 受预算约束：不超过「窗口 token ÷ 单条平均 token」。低分事件下沉到冷上下文层，冷到阈值再蒸馏成三元组。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2075,7 +2076,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">技能</span>
               <h3>说明书按需加载，不挤占提示词</h3>
-              <p>内核 <strong>skill 模块</strong>持有唯一事实表：提示词只常驻启用技能的紧凑索引，模型先 <code>skill_info</code> 读手册再调工具，长文档按章节读取。来源分 kernel / plugin / global，按实例裁剪可见性；插件 skill 在扫描安装目录时预注册，插件未启动也能发现，运行态停止/崩溃保留，仅永久禁用或卸载时摘除；文件写入统一由内核执行。</p>
+              <p>内核 <strong>skill 模块</strong>持有唯一事实表：提示词只常驻启用技能的紧凑索引，模型先 <code>skill_info</code> 读手册再调工具，长文档按章节读取。来源分 kernel / plugin / global，按实例裁剪；插件 skill 扫描安装目录时预注册，插件未启动也能发现，运行态停止/崩溃保留，永久禁用或卸载才摘除。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2139,7 +2140,7 @@
 
                 <rect class="dv-box dv-accent" x="120" y="100" width="120" height="60" rx="10" />
                 <text class="dv-t" x="180" y="126">内核</text>
-                <text class="dv-s" x="180" y="144">编排 · 记忆 · 调度</text>
+                <text class="dv-s" x="180" y="144">装配 · 事实 · 边界</text>
                 <g class="dv-plug">
                   <rect class="dv-box" x="36" y="52" width="76" height="38" rx="8" />
                   <text class="dv-ts" x="74" y="76">插件</text>
@@ -2483,7 +2484,7 @@
               <span class="alt-n">05</span>
               <h3>积压的消息由驻留子 agent 接手</h3>
               <p>
-                主 agent 被长任务占住、积压又够多时，内核把这些消息转给一个<strong>驻留子 agent</strong>。能当场办的就办了；
+                主 agent 被长任务占住、积压又够多时，mainagent 把这些消息转给一个<strong>驻留子 agent</strong>。能当场办的就办了；
                 非等主 agent 不可的，立刻回一句「忙碌中，请稍候」。
                 你不必对着对话框猜它还在不在。
               </p>
@@ -2570,10 +2571,9 @@
       <section id="memory">
         <div class="wrap">
           <h2 class="reveal rise">三层记忆：上下文、冷上下文、图数据库</h2>
-          <p class="sub reveal rise" style="--d:90ms">
+            <p class="sub reveal rise" style="--d:90ms">
                         不是一个大向量库包打天下，而是三层各司其职、逐层下沉。
-            蓝 / 青 / 金三色对应的就是这三层。<br />
-            实现属于 <span class="mono">mainagent</span> 类型（基于基座的策略），不是内核模块；内核只提供向量/LLM 设施与基座挂载面。
+            蓝 / 青 / 金三色对应的就是这三层。三层记忆由 <span class="mono">mainagent</span> 在基座上实现；内核只提供向量与模型设施。
           </p>
 
           <div class="layers">
@@ -2595,9 +2595,8 @@
                 <h3><span class="mark">②</span> Cold Context<span class="en">冷上下文</span></h3>
                 <p>
                                     与 L1 结构同构的冷层：同样的事件、同样的块，只是不直接进模型视野。
-                  稠密向量与 TF-IDF 双路检索，取回走「先确认再删」两阶段。召回先估算 token 预算：
-                  跨文档按页相似度全局剔除（首轮事件页不可剔、计入 reasoning 与原始参数），
-                  剔无可剔则整篇跳过并保留摘要，不部分硬灌；按原时间戳插回完整事件。
+                  稠密向量与 TF-IDF 双路检索，取回走「先确认再删」两阶段；
+                  超预算时先剔除低相似页，剔无可剔则整篇跳过保留摘要，不部分硬灌，按原时间戳插回完整事件。
                 </p>
               </div>
             </div>
@@ -2655,11 +2654,10 @@
               </p>
             </div>
             <div class="card reveal rise" style="--d:340ms">
-              <h3>多模态配置平滑迁移</h3>
+              <h3>升级不丢旧配置</h3>
               <p>
-                旧 <span class="mono">core.memory.multimodal_space.*</span> 自动迁移到
-                <span class="mono">core.multimodal.*</span>（<span class="mono">INSERT OR IGNORE</span> 不覆盖新值）；
-                主 agent 在语义空间挂载后接线稠密索引与蒸馏嵌入，向量空间恢复可用。
+                旧版多模态配置会自动迁到 <span class="mono">core.multimodal.*</span>，
+                已有部署无需重配；旧的记忆与索引继续沿用原来的向量空间与模型配置。
               </p>
             </div>
           </div>
@@ -2722,7 +2720,7 @@
                 <strong>kernel</strong> 内嵌 6 条恒激活（memory / output / plugins / rtchild / terminal / tool-order）；
                 <strong>plugin</strong> 随包放 <span class="mono">skill/</span> 或经 SDK 注册，owner 绑定插件名；
                 <strong>global</strong> 是用户可用池。启动扫描安装目录时预注册插件 skill，插件未加载也能在索引中看到；
-                运行态停止/崩溃保留 skill，永久禁用或卸载时统一摘除；<span class="mono">SKILL.md</span> 写明用 <span class="mono">plugin_start</span> 手动拉起插件。
+                运行态停止/崩溃保留 skill，永久禁用或卸载才摘除；<span class="mono">SKILL.md</span> 写明用 <span class="mono">plugin_start</span> 手动拉起插件。
                 文件写入在内核 skill 模块完成。
               </p>
             </div>
@@ -2745,7 +2743,7 @@
         <div class="wrap">
           <h2 class="reveal rise">知识库：词法为主，稠密兜底</h2>
           <p class="sub reveal rise" style="--d:90ms">
-            知识库和 skill、图记忆分开：<span class="mono">knowledge_search</span> 只查知识文档；
+            知识库与 skill、图记忆各管一层：<span class="mono">knowledge_search</span> 只查知识文档；
             skill 走 <span class="mono">skill_list</span> / <span class="mono">skill_info</span>；
             图记忆与冷上下文是主 agent 的私有工具族。
           </p>
@@ -2753,8 +2751,8 @@
             <div class="card reveal rise" style="--d:160ms">
               <h3>BM25 + 内容词分词</h3>
               <p>
-                jieba 词性过滤内容词并保留词频，过滤单字与停用词；标识符按整词与部件切分，数字/版本串保留。
-                <span class="mono">k1=1.2</span>、<span class="mono">b=0.75</span> 做长度归一化，覆盖与删除同步维护 DF。
+                中文按内容词分词并保留词频，过滤单字与停用词；标识符、数字和版本号按整词保留，
+                再按 BM25 做长度归一化；文档增删改都会同步更新索引。
               </p>
             </div>
             <div class="card reveal rise" style="--d:250ms">
@@ -2903,8 +2901,8 @@ s.AgentTypes().Register(sdk.AgentTypeDef{
       <section id="architecture">
         <div class="wrap">
           <h2 class="reveal rise">一条消息进来之后发生什么</h2>
-          <p class="sub reveal rise" style="--d:90ms">
-                        输入先过调度器，再进处理管道。全程 9 个阶段钩子。
+            <p class="sub reveal rise" style="--d:90ms">
+                        以 mainagent 为例：输入先过它自己的调度器，再进处理管道；工具执行、阶段与输出由基座/内核边界统一驱动。全程 9 个阶段钩子。
           </p>
 
           <div class="flow reveal rise">
@@ -3006,7 +3004,7 @@ s.AgentTypes().Register(sdk.AgentTypeDef{
           <h2 class="reveal rise">Agent 基座与 mainagent：内核给骨架，类型做管家</h2>
           <p class="sub reveal rise" style="--d:90ms">
             内核负责装配、共享事实、虚拟视图与执行边界；真正“记得住、会调度、能裁剪上下文”的
-            <strong>mainagent</strong> 不是内核里的特例，而是注册在类型表里的一个 agent 类型，
+            <strong>mainagent</strong> 不在内核里另写一套特例，而是注册在类型表里的一个 agent 类型，
             在基座提供的槽位上实现自己的策略。
           </p>
           <pre class="code reveal rise" style="--d:180ms">内核模块   config · security · skill · sudo · llm · multimodal · pluginhost · device
@@ -3019,53 +3017,29 @@ mainagent  RelevanceContext（L1） · Cold Context（L2） · Graph/Stable memo
 resident · rtchild · worker · safemode（以及内置插件注册的自定义类型）</pre>
           <div class="grid-3" style="margin-top: 1.2rem">
             <div class="card reveal rise" style="--d:160ms">
-              <h3>mainagent 不是内核特例</h3>
+              <h3>同一张类型表，不是内核特例</h3>
               <p>
-                内核按 <span class="mono">core.agent.main_type</span> 在唯一类型表里选中它，
-                走与 resident / worker 相同的 <span class="mono">Construct → Initialize</span> 路径；
-                failback 时只把根类型切到 safemode，装配点一行不用改。
+                mainagent 由 <span class="mono">core.agent.main_type</span> 选中，
+                走与 resident / rtchild / worker / safemode 相同的 <span class="mono">Construct → Initialize</span> 路径，
+                由各自注册的钩子与 <span class="mono">Descriptor</span> 决定差异；基座里没有按类型名分叉。
               </p>
             </div>
             <div class="card reveal rise" style="--d:250ms">
-              <h3>上下文与三层记忆在类型侧</h3>
+              <h3>上下文、记忆与调度在类型侧</h3>
               <p>
-                <span class="mono">RelevanceContext</span> 做 L1 相关度打分与按预算保留；
-                <span class="mono">coldcontext</span> 管 L2 召回硬预算与整篇跳过；
-                <span class="mono">memory/graph</span> 管 L3 实体关系与蒸馏。
-                基座只提供 <span class="mono">ContextBudget</span> / <span class="mono">OverflowHandler</span> 槽位和语义、LLM 设施。
+                L1 的 <span class="mono">RelevanceContext</span>、L2 的冷上下文、L3 的图记忆，以及
+                <span class="mono">Scheduler</span> / <span class="mono">TaskFrame</span> 循环和
+                <span class="mono">stablemem_*</span> / <span class="mono">coldcontext_*</span> 私有工具都在 mainagent 里。
+                基座只给槽位与向量/LLM 设施。
               </p>
             </div>
             <div class="card reveal rise" style="--d:340ms">
-              <h3>调度、循环与私有工具也在类型侧</h3>
+              <h3>基座负责公共运行机制</h3>
               <p>
-                mainagent 持有自己的 <span class="mono">Scheduler</span>、
-                <span class="mono">TaskFrame</span> 状态机和私有工具族（
-                <span class="mono">stablemem_*</span> / <span class="mono">coldcontext_*</span> /
-                <span class="mono">social_*</span> / <span class="mono">persona_set</span>）；
-                基座只保存调度器句柄用于 L4 中断、停机终态与统计，不驱动也不决策。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:160ms">
-              <h3>基座负责公共机械</h3>
-              <p>
-                每实例只挂一个按 agentID 裁的 <span class="mono">DeviceFace</span>；
-                生命周期/恢复、子实例登记、<span class="mono">admin_child</span> / <span class="mono">callparent</span>、
-                工具批分层路由、阶段顺序、提示词段裁剪、安全轮次与 LLM 转发由基座统一。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:250ms">
-              <h3>其他类型证明不是主 agent 专有</h3>
-              <p>
-                resident 整窗不裁、rt 滑窗异步、worker 折叠中段一次性退役、safemode 是受限根类型；
-                基座里没有按类型名分支，差异全部由各自注册的钩子与 <span class="mono">Descriptor</span> 承担。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:340ms">
-              <h3>边界清楚，才好换类型</h3>
-              <p>
-                内核不解析上下文、记忆、调度语义；类型不直接摸 kstate 设施，只经基座挂载面使用。
-                内置插件还能用内部 SDK 注册自定义 agent 类型，见 <a href="#internal">内部插件</a>，
-                细节在 <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/agent-types/">SDK 指南</a>。
+                每实例一个按 agentID 裁好的 <span class="mono">DeviceFace</span>；生命周期、子实例、
+                <span class="mono">admin_child</span> / <span class="mono">callparent</span>、工具批路由、阶段顺序、
+                提示词段、安全轮次与 LLM 转发由基座统一。内置插件还可用内部 SDK 注册自定义类型，
+                见 <a href="#internal">内部插件</a>与 <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/agent-types/">SDK 指南</a>。
               </p>
             </div>
           </div>
@@ -3078,7 +3052,7 @@ resident · rtchild · worker · safemode（以及内置插件注册的自定义
           <h2 class="reveal">核心组件</h2>
           <div class="comp reveal rise">
             <div class="row"><code>homed</code><span>内核进程：19 个模块 / 9 层编译期装配，负责配置/安全/技能/sudo/LLM/多模态/插件与设备数据面、根 agent 装配；具体记忆与调度在类型侧</span></div>
-            <div class="row"><code>基座</code><span>通用运行车身：生命周期、DeviceFace、子实例骨架、工具批与阶段、提示词段、安全轮次、LLM 转发；不含任何具体类型语义</span></div>
+            <div class="row"><code>基座</code><span>通用运行时骨架：生命周期、DeviceFace、子实例骨架、工具批与阶段、提示词段、安全轮次、LLM 转发；不含任何具体类型语义</span></div>
             <div class="row"><code>mainagent</code><span>主 agent 类型（基于基座）：RelevanceContext、冷上下文、图记忆、调度器/TaskFrame loop、人格与私有工具族</span></div>
             <div class="row"><code>PluginSDK</code><span>面向插件的接口：注册工具 / 阶段钩子 / 技能 / 通道，声明安全档位，读写记忆与密钥</span></div>
             <div class="row"><code>inputch</code><span>最基本的输入路由单位，可划给某个 agent（主 / 驻留子 / rt 子 / worker）</span></div>
@@ -3374,11 +3348,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               </p>
             </div>
           </div>
-          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// plugin.go：最小外部插件 —— 注册一个工具</span>
-type Plugin struct{ sdk *sdk.PluginSDK }
-
-func (p *Plugin) Name() string { return "myplugin" }
-
+          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// plugin.go 节选：在 Start 里注册一个工具（完整工程见 SDK《第一个 Go 插件》）</span>
 func (p *Plugin) Start(s *sdk.PluginSDK) error {
     p.sdk = s
     s.RegisterTool("myplugin_hello", sdk.ToolDef{
@@ -3393,26 +3363,15 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
         },
     }, p.handleHello)
     return nil
-}
-
-func (p *Plugin) Stop() error { return nil }
-
-func (p *Plugin) handleHello(args map[string]interface{}) (interface{}, error) {
-    who, _ := args["who"].(string)
-    return map[string]interface{}{"content": "hello, " + who + "!"}, nil
-}
-
-func NewPluginFactory(name string, config map[string]interface{}) (sdk.Plugin, error) {
-    return &Plugin{}, nil
 }</pre>
           <div class="cta reveal rise" style="margin-top: 1.3rem">
             <a class="btn btn-primary" href="https://jianfeeeee.github.io/hologramagentsdk/">插件 SDK 文档 ↗</a>
-            <a class="btn btn-ghost" href="https://jianfeeeee.github.io/hologramagentsdk/guide/getting-started/">环境与工具链 ↗</a>
             <a class="btn btn-ghost" href="https://jianfeeeee.github.io/hologramagentsdk/guide/first-plugin/">第一个 Go 插件 ↗</a>
-            <a class="btn btn-ghost" href="https://jianfeeeee.github.io/hologramagentsdk/guide/first-lua-plugin/">第一个 Lua 插件 ↗</a>
           </div>
           <p class="sub reveal rise" style="--d:90ms; margin-top: 0.9rem">
-            更多入口：<a href="https://jianfeeeee.github.io/hologramagentsdk/api/">API 参考</a> ·
+            更多入口：<a href="https://jianfeeeee.github.io/hologramagentsdk/guide/getting-started/">环境与工具链</a> ·
+            <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/first-lua-plugin/">第一个 Lua 插件</a> ·
+            <a href="https://jianfeeeee.github.io/hologramagentsdk/api/">API 参考</a> ·
             <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/capability-boundary/">能力边界</a> ·
             <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/agent-types/">内部插件与虚拟机制</a> ·
             <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/sudo/">sudo 授权</a> ·
@@ -3463,8 +3422,8 @@ func NewPluginFactory(name string, config map[string]interface{}) (sdk.Plugin, e
               <summary>长任务会不会让用户等很久？</summary>
               <p>
                                 这正是驻留子 agent 的用途。主 agent 忙超阈值（默认 5 分钟）且积压够多（默认 3 条）
-                时，内核可拉起临时驻留子接手：能办的直接办，需要主 agent 的立刻回「忙碌中，请稍候」。
-                这个自动转投<strong>默认关闭</strong>，由部署方显式打开 —— 它属于「内核替父做决策」，与
+                时，mainagent 可拉起临时驻留子接手：能办的直接办，需要主 agent 的立刻回「忙碌中，请稍候」。
+                这个自动转投<strong>默认关闭</strong>，由部署方显式打开 —— 它属于「替父做决策」的例外，与
                 「显式才是特权」同一条理由。
               </p>
             </details>
