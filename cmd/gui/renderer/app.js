@@ -23,21 +23,31 @@ const state = {
   kernel: null,
   settings: {},
   meta: {},
+  settingsWarnings: {},
+  pluginCfgWarnings: {},
   pluginMeta: {},
   settingsPlugins: ["core"],
   disabledPlugins: [],
   currentView: "chat",
   selectedSection: "core",
   messages: [],
+  chatAgent: "",
+  _chatHistoryEpoch: 0,
   chatLoading: false,
   chatStage: "",
   _turnWatchdog: null,
   healthResult: null,
+  // agentStages：按 agentID 分桶的阶段进度（虚拟化的多 agent 现场）。
+  //   buckets[id] = { phase: "...", trail: [...], timer: null }
+  //   SSE stage 帧带 agent_id 时进对应桶；无 agent_id 时落根/默认桶。
+  //   见 rtAgentBucket / rtAgentPipelinesHtml。
+  agentStages: {},
   starmapInit: false,
   starmapLoading: false,
   starmapData: null,
   chatHistory: [],
   terminals: [],
+  terminalsLoaded: false, // 终端/命令列表是否已拉过一次（区分“加载中”与“真的没有”）
   cmdHistory: [],
   termScreens: {},
   chatStick: true,
@@ -47,6 +57,10 @@ const state = {
   chatOffset: 0, // 分段历史：当前已加载消息在服务端全量中的起始下标
   chatTotal: 0, // 服务端历史总条数
   chatHasMore: false, // 是否还有更早历史可向上加载
+  // chatLastSeq 是增量轮询游标（服务端消息的单调 seq）。
+  // 用 seq 而不是下标：chatHistory 有上限（200），超了从头丢，下标会整体
+  // 前移；seq 只增不减且随记录落盘，重启后编号不重置。
+  chatLastSeq: 0,
   sseLastEventID: "", // 最近一次 SSE 事件 id，断线重连时随 Last-Event-ID 头回传
   lang: localStorage.getItem("ha-lang") || "zh",
   connections: [],
@@ -56,7 +70,7 @@ const state = {
   selfDeviceId: "",
   selfGateway: "",
   deviceBridgeToken: "", // 设备接入令牌明文（来自 device-bridge:get），用于 /device/* 的 requireToken
-  _notifyState: null,      // 本轮通知去重状态 { turnSig, notified }
+  _notifyState: null, // 本轮通知去重状态 { turnSig, notified }
   _notifySupported: null, // 系统通知是否可用（null=未探测）
   // ---- 星图活动数据源（对齐服务端 /memory/graph/pulse + /runtime）----
   starmapPulses: [], // { mesh, until, kind } 活动脉冲队列
@@ -76,6 +90,10 @@ window._i18n = {
   navSettings: ["设置", "Settings"],
   navAdapters: ["适配器", "Adapters"],
   navKernel: ["内核", "Kernel"],
+  navDevices: ["设备", "Devices"],
+  navPersona: ["人设", "Persona"],
+  navProxy: ["反代", "Proxy"],
+  navOps: ["运维", "Ops"],
   navLogout: ["退出登录", "Logout"],
   themeToggle: ["切换亮色/暗色模式", "Toggle theme"],
   clickManage: ["点击管理连接", "Click to manage connections"],
@@ -146,35 +164,100 @@ function toggleLang() {
 
 function applyI18n() {
   var lang = state.lang;
-  var btn = document.getElementById("lang-btn");
-  if (btn) btn.textContent = lang === "zh" ? "EN" : "中";
+  // 语言按钮内层有一个 <span class="lang-text">：侧栏图标栏的按钮宽度有限，
+  // 直接写 textContent 会把 span 抹掉（下一次切语言就找不到它了）。
+  var txt = document.querySelector("#lang-btn .lang-text");
+  if (txt) txt.textContent = lang === "zh" ? "EN" : "中";
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     var k = el.getAttribute("data-i18n");
     var m = window._i18n && window._i18n[k];
     if (m) el.textContent = lang === "en" ? m[1] : m[0];
   });
+  // 面包屑里的「当前页」也要跟着切（它不是 data-i18n，而是按 currentView 写的）。
+  updateBreadcrumb();
 }
 
+// ===== 窗口拖拽（自实现，替代 -webkit-app-region）=====
+//
+// ## 为什么自己做
+//
+// -webkit-app-region: drag 会让该区域吞掉鼠标命中：子元素即使显式
+// no-drag + pointer-events:auto，**真实鼠标**也点不到（CDP 派发能通）。
+// 实测三层 app-region 值都正确仍无效，于是放弃这套机制。
+//
+// ## 做法
+//
+// 给可拖区域标 data-drag，这里监听 pointerdown：
+//   按下 → 上报主进程 dragStart（主进程轮询光标并移动窗口）
+//   抬起/失焦 → dragEnd
+//
+// 按钮等交互元素在按下时**不启动拖拽**（判断 closest("button")），
+// 所以它们走普通点击路径，完全不受影响。
+(function bindWindowDrag() {
+  var dragging = false;
+
+  function isInteractive(el) {
+    // 按钮 / 链接 / 输入控件不参与拖拽
+    return !!(
+      el &&
+      el.closest &&
+      el.closest("button, a, input, select, textarea, [data-no-drag]")
+    );
+  }
+
+  function beginDrag(e) {
+    if (e.button !== 0) return; // 只处理左键
+    var zone = e.target.closest && e.target.closest("[data-drag]");
+    if (!zone) return;
+    if (isInteractive(e.target)) return; // 按钮：交给 click
+    if (!window.homeagent || !window.homeagent.win) return;
+    if (!window.homeagent.win.dragStart) return;
+    if (dragging) return;
+    dragging = true;
+    e.preventDefault();
+    window.homeagent.win.dragStart().catch(() => {});
+  }
+
+  // ★ 同时监听 pointerdown 与 mousedown：
+  //
+  //   某些环境下真实鼠标只产生 mousedown 而不合成 pointerdown
+  //   （实测：只绑 pointerdown 时拖拽完全不响应）。两个都绑，
+  //   dragging 标志保证只启动一次。
+  document.addEventListener("pointerdown", beginDrag, true);
+  document.addEventListener("mousedown", beginDrag, true);
+
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    if (
+      window.homeagent &&
+      window.homeagent.win &&
+      window.homeagent.win.dragEnd
+    ) {
+      window.homeagent.win.dragEnd().catch(() => {});
+    }
+  }
+
+  document.addEventListener("pointerup", endDrag, true);
+  document.addEventListener("pointercancel", endDrag, true);
+  document.addEventListener("mouseup", endDrag, true);
+  // 窗口失焦也要停：否则鼠标在窗外抬起时拖拽永不停。
+  window.addEventListener("blur", endDrag);
+  document.addEventListener("mouseleave", endDrag);
+})();
+
 // ===== Theme =====
-var ICON_SUN_GUI =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg>';
-var ICON_MOON_GUI =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
 function setTheme(name) {
   document.documentElement.setAttribute("data-theme", name);
   localStorage.setItem("ha-theme", name);
-  var btn = document.getElementById("theme-btn");
-  if (btn) btn.innerHTML = name === "light" ? ICON_SUN_GUI : ICON_MOON_GUI;
-}
-
-function toggleTheme() {
-  var cur = document.documentElement.getAttribute("data-theme");
-  setTheme(cur === "light" ? "dark" : "light");
+  // 侧栏的主题按钮已移除（对齐 WebUI），主题入口只在设置页外观段。
 }
 
 // ===== Appearance: 主题色 / 背景图 =====
 var PALETTES_GUI = {
+  // mono 放第一位：它是现在的默认配色（黑白灰），对齐 WebUI 76e6309f。
+  mono: "#c2c7d0",
   sakura: "#ff7fac",
   cyan: "#2dd4bf",
   violet: "#a78bfa",
@@ -186,13 +269,7 @@ var PALETTES_GUI = {
 function setColor(name) {
   document.documentElement.setAttribute("data-color", name);
   localStorage.setItem("ha-color", name);
-  var pop = document.getElementById("palette-pop");
-  if (!pop) return;
-  var btns = pop.querySelectorAll("button.cdot");
-  for (var i = 0; i < btns.length; i++) {
-    btns[i].className =
-      btns[i].getAttribute("data-c") === name ? "cdot on" : "cdot";
-  }
+  // 侧栏的调色盘弹层已移除，配色入口只在设置页外观段。
 }
 
 async function applyBgImg(input) {
@@ -233,29 +310,6 @@ function setBgImgVar(finalSrc) {
   );
 }
 
-function pickBgFile() {
-  var fi = document.getElementById("bg-file-input");
-  if (!fi) {
-    fi = document.createElement("input");
-    fi.type = "file";
-    fi.id = "bg-file-input";
-    fi.accept = "image/*";
-    fi.style.display = "none";
-    fi.onchange = () => {
-      var f = fi.files && fi.files[0];
-      if (!f) return;
-      var rd = new FileReader();
-      rd.onload = () => {
-        applyBgImg(rd.result);
-      };
-      rd.readAsDataURL(f);
-      fi.value = "";
-    };
-    document.body.appendChild(fi);
-  }
-  fi.click();
-}
-
 function applyBgBlur(n) {
   n = Math.max(0, Math.min(30, Number(n) || 0));
   document.documentElement.style.setProperty("--bg-blur", String(n));
@@ -266,70 +320,13 @@ function applyBgBlur(n) {
   if (r) r.value = String(n);
 }
 
-function toggleAppearance() {
-  var pop = document.getElementById("palette-pop");
-  if (!pop) return;
-  var on = pop.classList.contains("on");
-  if (!pop.querySelector("button.cdot")) {
-    var cur = localStorage.getItem("ha-color") || "sakura";
-    var img = localStorage.getItem("ha-bg-img") || "";
-    var blur = localStorage.getItem("ha-bg-blur") || "0";
-    var dots = "";
-    Object.keys(PALETTES_GUI).forEach((k) => {
-      dots +=
-        '<button class="cdot" data-c="' +
-        k +
-        '" title="' +
-        k +
-        '" style="background:' +
-        PALETTES_GUI[k] +
-        '" onclick="setColor(\'' +
-        k +
-        "')\"></button>";
-    });
-    pop.innerHTML =
-      "<h4>" +
-      __("主题色", "Theme color") +
-      "</h4><div>" +
-      dots +
-      "</div>" +
-      '<h4 style="margin-top:8px">' +
-      __("背景图片 URL", "Background image URL") +
-      "</h4>" +
-      '<input type="text" id="bg-img-input" placeholder="https://...jpg / png" value="' +
-      escHtml(img) +
-      '">' +
-      '<div class="pp-row"><button class="btn btn-ghost btn-sm" onclick="applyBgImg(document.getElementById(\'bg-img-input\').value)">' +
-      __("应用", "Apply") +
-      "</button>" +
-      '<button class="btn btn-ghost btn-sm" onclick="pickBgFile()">' +
-      __("本地图片…", "Local image…") +
-      "</button>" +
-      '<button class="btn btn-ghost btn-sm" onclick="applyBgImg(\'\')">' +
-      __("清除", "Clear") +
-      "</button>" +
-      '<span class="pp-val">' +
-      __("模糊", "Blur") +
-      ' <input type="range" id="bg-blur-range" min="0" max="30" value="' +
-      blur +
-      '" oninput="applyBgBlur(this.value)">' +
-      '<span id="bg-blur-val">' +
-      blur +
-      "px</span></span></div>";
-    setColor(cur);
-    var rr = document.getElementById("bg-blur-range");
-    if (rr) rr.value = blur;
-    var vv = document.getElementById("bg-blur-val");
-    if (vv) vv.textContent = blur + "px";
-  }
-  pop.classList.toggle("on", !on);
-}
-
 (() => {
   var saved = localStorage.getItem("ha-theme");
   setTheme(saved || "light");
-  var savedColor = localStorage.getItem("ha-color");
-  if (savedColor) setColor(savedColor);
+  // ★ 默认配色 = 黑白：必须**主动** setColor 一次。
+  //   只设 data-theme 时 base 主题仍是樱粉（:root 的 --accent 就是粉色），
+  //   不写 data-color 就会默认花。用户选过别的颜色时以 localStorage 为准。
+  setColor(localStorage.getItem("ha-color") || "mono");
   var finalSrc = localStorage.getItem("ha-bg-final");
   var img = localStorage.getItem("ha-bg-img");
   var blur = localStorage.getItem("ha-bg-blur");
@@ -353,17 +350,26 @@ function toggleAppearance() {
 function renderMd(text) {
   if (typeof text !== "string") text = String(text || "");
   var html;
-  if (typeof marked !== "undefined") {
-    try { html = marked.parse(text); }
-    catch (e) { html = "<pre>" + escHtml(text) + "</pre>"; }
-  } else {
+  if (typeof marked === "undefined") {
     html = "<pre>" + escHtml(text) + "</pre>";
+  } else {
+    try {
+      html = marked.parse(text);
+    } catch (e) {
+      html = "<pre>" + escHtml(text) + "</pre>";
+    }
   }
-  if (typeof DOMPurify === "undefined" || typeof DOMPurify.sanitize !== "function") {
+  if (
+    typeof DOMPurify === "undefined" ||
+    typeof DOMPurify.sanitize !== "function"
+  ) {
     return "<pre>" + escHtml(text) + "</pre>";
   }
-  try { return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } }); }
-  catch (e) { return "<pre>" + escHtml(text) + "</pre>"; }
+  try {
+    return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
+  } catch (e) {
+    return "<pre>" + escHtml(text) + "</pre>";
+  }
 }
 
 function escHtml(s) {
@@ -372,14 +378,6 @@ function escHtml(s) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-}
-
-function timeAgo(t) {
-  var s = Math.floor((Date.now() - new Date(t).getTime()) / 1000);
-  if (s < 60) return s + __("秒前", "s ago");
-  var m = Math.floor(s / 60);
-  if (m < 60) return m + __("分钟前", "min ago");
-  return Math.floor(m / 60) + __("小时前", "h ago");
 }
 
 // 生成客户端唯一消息 ID（服务端据此去重，避免断线/重试重放）
@@ -552,7 +550,7 @@ function ApiError(message, status, statusText, body) {
   this.status = status;
   this.statusText = statusText || "";
   this.body = body || null;
-  this.stack = (new Error()).stack;
+  this.stack = new Error().stack;
 }
 ApiError.prototype = Object.create(Error.prototype);
 
@@ -566,11 +564,12 @@ ApiError.prototype = Object.create(Error.prototype);
 //   · GUI：两者都没做 ⇒ 设备页永远空白（本次修复的内容）
 function isDeviceTokenPath(p) {
   return (
-    p === "/device/online" ||
-    p === "/device" ||
-    p === "/device/push" ||
-    p.indexOf("/device/") === 0
-  ) && p !== "/device/gateway";
+    (p === "/device/online" ||
+      p === "/device" ||
+      p === "/device/push" ||
+      p.indexOf("/device/") === 0) &&
+    p !== "/device/gateway"
+  );
 }
 
 // deviceApiKey 取设备接入令牌。
@@ -580,19 +579,57 @@ function isDeviceTokenPath(p) {
 // 两者都没有时返回空：此时发出去的请求会被服务端 401，属预期，
 // 调用方负责给用户可读提示（见 deviceAuthHint）。
 function deviceApiKey() {
-  if (state.currentConn && state.currentConn.apiKey)
-    return state.currentConn.apiKey;
-  return state.deviceBridgeToken || "";
+  // 设备接入面（requireToken）只认设备网关令牌（ws_token）。连接上的
+  // apiKey 是门户/WebUI 管理员凭据，两者不是同一个东西：优先发管理员
+  // key 会让 /device/online 永远 401，设备页就只剩前端合成的本机空条目。
+  if (state.deviceBridgeToken) return state.deviceBridgeToken;
+  // 兼容极老部署：确实存在把网关 token 填在连接 apiKey 里的用法。
+  return (state.currentConn && state.currentConn.apiKey) || "";
 }
 
 // deviceAuthHint 在设备接口 401 时拼一句可读原因。
 function deviceAuthHint() {
-  if (state.currentConn && state.currentConn.apiKey) return "";
   if (state.deviceBridgeToken) return "";
   return __(
-    "设备接口需要设备接入令牌：请在「设置 → 设备」里配置设备桥网关与令牌，或给该连接填 API Key。",
-    "Device endpoints require a device token: configure the device bridge gateway and token in Settings → Devices, or set an API Key on this connection.",
+    "设备接口需要设备接入令牌：请在「设置 → 设备」里配置设备桥令牌（ws_token），且需与服务端设备网关令牌一致。",
+    "Device endpoints require the device gateway token: set ws_token in Settings → Devices and make sure it matches the server's device gateway token.",
   );
+}
+
+// flattenKernel 把 /kernel 的 sections 平铺到顶层（兼容层）。
+//
+// ★ 为什么需要它（对齐 WebUI 2026-11-18 的同一处修复）：
+//
+// 内核在「状态面注册表化」重构后，把 runtime / llm / memory / documents /
+// text_memory / knowledge 从 KernelStatus 的**顶层字段**改成了
+// 「持有者注册段」：ks.sections[key]。/kernel 原样返回快照，于是
+// 前端读 k.llm / k.runtime 全是 undefined ⇒ 页面显示「未配置 / 0 / 未初始化」。
+//
+// 这里只做「顶层缺失时用 sections 补」，不改 /kernel 契约、也不必把
+// 几十处读取逐条改写。
+// knowledgeCount 取知识库条目数（兼容两种 section 形状）。
+//
+// 知识库现在是个**内置插件**，section 形状是
+//   {available, stats:{knowledge_count, vector_count, ...}}
+// 不再是内核组件那种顶层 item_count。两种都认。
+function knowledgeCount(kn) {
+  if (!kn) return null;
+  if (kn.item_count != null) return kn.item_count;
+  if (kn.stats) {
+    if (kn.stats.knowledge_count != null) return kn.stats.knowledge_count;
+    if (kn.stats.vector_count != null) return kn.stats.vector_count;
+  }
+  return null;
+}
+
+function flattenKernel(k) {
+  if (!k || !k.sections) return k;
+  for (var key in k.sections) {
+    if (Object.hasOwn(k.sections, key) && k[key] === undefined) {
+      k[key] = k.sections[key];
+    }
+  }
+  return k;
 }
 
 async function api(p, o) {
@@ -603,12 +640,19 @@ async function api(p, o) {
   }
   var opts = o || {};
   var to = opts.timeout || 8000;
-  var headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
-  if (state.currentConn.apiKey) headers["X-API-Key"] = state.currentConn.apiKey;
-  // 设备接入面需要设备令牌而非管理员会话 cookie（见 isDeviceTokenPath 注释）。
-  if (!headers["X-API-Key"] && isDeviceTokenPath(p)) {
-    var devKey = deviceApiKey();
-    if (devKey) headers["X-API-Key"] = devKey;
+  var isForm = typeof FormData !== "undefined" && opts.body instanceof FormData;
+  var headers = isForm
+    ? { ...(opts.headers || {}) }
+    : { "Content-Type": "application/json", ...(opts.headers || {}) };
+  // 设备接入面与门户 API 是两套凭据：设备端点必须用设备令牌，
+  // 不能被连接上的管理员 apiKey 抢占（否则 /device/online 必 401）。
+  if (!headers["X-API-Key"]) {
+    if (isDeviceTokenPath(p)) {
+      var devKey = deviceApiKey();
+      if (devKey) headers["X-API-Key"] = devKey;
+    } else if (state.currentConn.apiKey) {
+      headers["X-API-Key"] = state.currentConn.apiKey;
+    }
   }
   var ctl = new AbortController();
   var timer = setTimeout(() => {
@@ -628,7 +672,13 @@ async function api(p, o) {
   clearTimeout(timer);
   if (r.status === 401) {
     // 认证失败：尝试自动重新登录一次（避免 cookie 过期后界面持续报错）
-    if (window._haReloginLock) throw new ApiError(__("认证失败", "unauthorized"), 401, r.statusText, null);
+    if (window._haReloginLock)
+      throw new ApiError(
+        __("认证失败", "unauthorized"),
+        401,
+        r.statusText,
+        null,
+      );
     window._haReloginLock = true;
     try {
       await syncConnAuth();
@@ -646,7 +696,12 @@ async function api(p, o) {
   }
   if (r.status === 408 || r.status === 504) {
     // 网关超时：API 层直接抛错，调用方可选择提示用户重试或自动降级
-    throw new ApiError(__("请求超时", "Request timeout"), r.status, r.statusText, null);
+    throw new ApiError(
+      __("请求超时", "Request timeout"),
+      r.status,
+      r.statusText,
+      null,
+    );
   }
   if (r.status === 429) {
     // 限流：抛错 + 建议调用方退避
@@ -666,7 +721,13 @@ async function api(p, o) {
     body.indexOf("统一门户登录") !== -1 ||
     (body.indexOf("<title>") !== -1 && body.indexOf("login") !== -1)
   ) {
-    if (window._haReloginLock) throw new ApiError(__("认证失败", "unauthorized"), r.status, r.statusText, body);
+    if (window._haReloginLock)
+      throw new ApiError(
+        __("认证失败", "unauthorized"),
+        r.status,
+        r.statusText,
+        body,
+      );
     window._haReloginLock = true;
     try {
       await syncConnAuth();
@@ -722,7 +783,9 @@ async function loadDiscoveredGateway() {
     state.discoveredGateway =
       (d && d.available && (d.url_portal || d.url)) || "";
     if (state.discoveredGateway) {
-      console.log("[device-bridge] discovered gateway: " + state.discoveredGateway);
+      console.log(
+        "[device-bridge] discovered gateway: " + state.discoveredGateway,
+      );
       // ★ 回写到主进程，让设备桥**真的**用上发现结果。
       // 仅当本地未配置 gateway 时才写：手填的值优先（用户可能故意指向
       // 内网直连或灰度实例），发现只做**缺省补全**。
@@ -731,7 +794,10 @@ async function loadDiscoveredGateway() {
           var cur = await window.homeagent.deviceBridge.get();
           // 回写决策抽在 gateway-backfill.js（纯函数，判据直接调它）。
           // 语义：本地已配置则手填优先；只 set gateway，不碰 token。
-          var backfillGw = GatewayBackfill.decideBackfill(cur, state.discoveredGateway);
+          var backfillGw = GatewayBackfill.decideBackfill(
+            cur,
+            state.discoveredGateway,
+          );
           if (backfillGw) {
             await window.homeagent.deviceBridge.set({ gateway: backfillGw });
             console.log(
@@ -750,6 +816,24 @@ async function loadDiscoveredGateway() {
 }
 
 // ===== Navigation =====
+// updateBreadcrumb 把「当前页」写进顶栏面包屑。
+//
+// 为何要有（对齐 WebUI 顶栏形态）：顶栏原来的最大字号给了**固定不变**的
+// 应用名 —— 那等于把标题位置浪费在一个不告知任何信息的字符串上。
+// 面包屑的品牌部分是常数（用户已经知道自己在用哪个应用），真正需要
+// 标题字号的是「我现在在哪一页」。
+//
+// 标签从 i18n 表取（navChat / navOps / …），找不到就回退到视图 id，
+// 这样新增页面不写 i18n 也不会显示空白。
+function updateBreadcrumb() {
+  var el = document.getElementById("crumb-current");
+  if (!el) return;
+  var n = state.currentView || "chat";
+  var key = "nav" + n.charAt(0).toUpperCase() + n.slice(1);
+  var m = window._i18n && window._i18n[key];
+  el.textContent = m ? __(m[0], m[1]) : n;
+}
+
 function switchView(n) {
   document.querySelectorAll(".view").forEach((e) => {
     e.classList.remove("active");
@@ -762,6 +846,7 @@ function switchView(n) {
   var rb = document.getElementById("rail-" + n);
   if (rb) rb.classList.add("active");
   state.currentView = n;
+  updateBreadcrumb();
   if (n === "chat") {
     state.chatStick = true;
     var scrollToBottom = () => {
@@ -822,6 +907,11 @@ function renderAll() {
     console.error("renderKernel", e);
   }
   try {
+    renderOps();
+  } catch (e) {
+    console.error("renderOps", e);
+  }
+  try {
     renderOneSettings();
   } catch (e) {
     console.error("renderOneSettings", e);
@@ -867,11 +957,13 @@ async function refreshDataOnly() {
   try {
     var s = await api("/status");
     state.status = s;
-    state.startedAt = s.startedAt ? new Date(s.startedAt).getTime() : null;
     updateConnIndicator();
   } catch (e) {}
   try {
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
+    // ★ 运行时长口径改成**内核**的启动时刻（/kernel.start_time），
+    //   不再用 /status.startedAt（那是 webui 插件进程的存活时间）。见 kernelStartedAt。
+    state.startedAt = kernelStartedAt() || null;
   } catch (e) {}
   try {
     // 运行态快照：只给指标与队列/阶段展示用，不影响其他卡片。
@@ -881,6 +973,10 @@ async function refreshDataOnly() {
     var s = await api("/settings");
     state.settings = s.settings || {};
     state.meta = s.meta || {};
+    state.settingsWarnings = {};
+    (s.warnings || []).forEach((w) => {
+      if (w && w.key) state.settingsWarnings[w.key] = w;
+    });
     state.settingsPlugins = s.plugins || ["core"];
     state.pluginMeta = s.plugin_meta || {};
     state.disabledPlugins = s.disabled_plugins || [];
@@ -909,9 +1005,18 @@ async function refreshDataOnly() {
       state.devices = [];
     }
   } catch (e) {
-    // 静默置空会把「没鉴权」显示成「没设备」，两者界面上无法区分。
+    // 静默置空会把「没鉴权/接口失败」显示成「没设备」，两者界面上无法区分。
     state.devices = [];
-    state.deviceAuthError = e && e.status === 401 ? deviceAuthHint() : "";
+    state.deviceAuthError =
+      e && e.status === 401
+        ? deviceAuthHint() ||
+          __(
+            "设备令牌被服务端拒绝，请检查设备桥令牌是否与网关一致。",
+            "Device token rejected; check that it matches the gateway token.",
+          )
+        : e && e.message
+          ? e.message
+          : __("设备列表请求失败", "Device list request failed");
   }
   try {
     try {
@@ -955,11 +1060,13 @@ async function refreshAll() {
   try {
     var s = await api("/status");
     state.status = s;
-    state.startedAt = s.startedAt ? new Date(s.startedAt).getTime() : null;
     updateConnIndicator();
   } catch (e) {}
   try {
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
+    // ★ 运行时长口径改成**内核**的启动时刻（/kernel.start_time），
+    //   不再用 /status.startedAt（那是 webui 插件进程的存活时间）。见 kernelStartedAt。
+    state.startedAt = kernelStartedAt() || null;
   } catch (e) {}
   try {
     // 运行态快照（调度器/驻留子/通道），供总览的运行态面板使用。
@@ -969,6 +1076,10 @@ async function refreshAll() {
     var s = await api("/settings");
     state.settings = s.settings || {};
     state.meta = s.meta || {};
+    state.settingsWarnings = {};
+    (s.warnings || []).forEach((w) => {
+      if (w && w.key) state.settingsWarnings[w.key] = w;
+    });
     state.settingsPlugins = s.plugins || ["core"];
     state.pluginMeta = s.plugin_meta || {};
     state.disabledPlugins = s.disabled_plugins || [];
@@ -1002,7 +1113,16 @@ async function refreshAll() {
     }
   } catch (e) {
     state.devices = [];
-    state.deviceAuthError = e && e.status === 401 ? deviceAuthHint() : "";
+    state.deviceAuthError =
+      e && e.status === 401
+        ? deviceAuthHint() ||
+          __(
+            "设备令牌被服务端拒绝，请检查设备桥令牌是否与网关一致。",
+            "Device token rejected; check that it matches the gateway token.",
+          )
+        : e && e.message
+          ? e.message
+          : __("设备列表请求失败", "Device list request failed");
   }
   try {
     // 本机显示器列表（screensue 默认屏幕配置用）
@@ -1089,6 +1209,11 @@ async function refreshAll() {
     renderKernel();
   } catch (e) {
     console.error("renderKernel", e);
+  }
+  try {
+    renderOps();
+  } catch (e) {
+    console.error("renderOps", e);
   }
   try {
     renderOneSettings();
@@ -1203,35 +1328,146 @@ function fmtUptime(ms) {
   return h + "h " + m + "m " + s + "s";
 }
 
+// parseDurationMs 把服务端给的 Go time.Duration 字符串（"1h2m3.5s" / "45s" /
+// "1.5ms"）转成毫秒。解析失败返回 0。
+//
+// 为何需要：/kernel.uptime 是 Go 的 `time.Since(...).Round(time.Second).String()`，
+// 而 ticker 要自己走秒就必须有毫秒基准。
+function parseDurationMs(s) {
+  var txt = String(s || "").trim();
+  if (!txt) return 0;
+  var re = /([0-9]+(?:\.[0-9]+)?)(h|ms|us|µs|ns|m|s)/g;
+  var total = 0;
+  var m;
+  var hit = false;
+  while ((m = re.exec(txt)) !== null) {
+    hit = true;
+    var v = parseFloat(m[1]);
+    switch (m[2]) {
+      case "h":
+        total += v * 3600000;
+        break;
+      case "m":
+        total += v * 60000;
+        break;
+      case "s":
+        total += v * 1000;
+        break;
+      case "ms":
+        total += v;
+        break;
+      case "us":
+      case "µs":
+        total += v / 1000;
+        break;
+      case "ns":
+        total += v / 1e6;
+        break;
+    }
+  }
+  return hit ? total : 0;
+}
+
+// kernelStartedAt 返回**内核**的启动时刻（毫秒时间戳），0 表示未知。
+//
+// ★ 唯一权威源是 /kernel.start_time（内核实例真实构造时刻）。
+//
+// 此前一直用 /status.startedAt —— 那是 **webui 插件进程**自己的 startTime
+// （internal/plugins/webui/handler.go 的 h.startTime），不是内核的。
+// 插件被重启过、或连接的是别人的内核时，两个数就分叉，界面上「运行时间」
+// 显示的是插件的存活时间。
+//
+// /kernel 顶层还有 uptime（Go duration 字符串），作为 start_time 缺失时的
+// 兜底：换算成 startedAt = now - uptime。
+function kernelStartedAt() {
+  var k = state.kernel || {};
+  var t = k.start_time ? Date.parse(k.start_time) : NaN;
+  if (!isNaN(t)) return t;
+  var ms = parseDurationMs(k.uptime);
+  if (ms > 0) return Date.now() - ms;
+  return 0;
+}
+
+// uptimeText 渲染当前运行时长。
+//
+// 优先用 ticker 的毫秒基准自走；基准还没建立时退回服务端字符串 ——
+// **不要回退成 "-"**，那会被误读成「没数据」。
+function uptimeText() {
+  var at = state.startedAt || 0;
+  if (at) return fmtUptime(Date.now() - at);
+  var k = state.kernel || {};
+  return k.uptime ? String(k.uptime) : "-";
+}
+
 var uptimeTick = null;
 var _chatSyncTick = null;
 function startUptimeTicker() {
   if (uptimeTick) clearInterval(uptimeTick);
   uptimeTick = setInterval(() => {
     var el = document.querySelector("#uptime-val");
-    if (el && state.startedAt) {
-      var now = Date.now();
-      el.textContent = fmtUptime(now - state.startedAt);
-    } else if (!state.startedAt) {
-      var el2 = document.querySelector("#uptime-val");
-      if (el2) el2.textContent = "-";
-    }
+    if (!el) return;
+    el.textContent = uptimeText();
   }, 1000);
-  // 消息同步轮询兜底：每30秒增量同步 chatHistory，补偿 SSE 断连窗口期
-  // 丢失的事件（尤其是非 GUI 触发的跨渠道消息，如 CLI/QQ/设备桥输出）。
-  // syncChatFromHistory 增量同步，不重建已有消息 DOM，无闪烁。
+  // 消息同步轮询兜底：每 3s 增量同步 chatHistory。
+  //
+  // ★ 为何从 30s 降到 3s（对齐 WebUI startChatTicker）：
+  //   服务端才是工具卡事实的权威持有者（on_toolcall 建卡 / after_toolcall
+  //   按 call_id 回填 result 与终态，并维护 blocks 时序块），而 SSE 的 stage
+  //   帧只带 {phase, tool}，不带 call_id/args/result。
+  //   30s 一次的代价是：工具卡要卡「调用中」最长 30 秒、正文要等 30 秒
+  //   才能从服务端对齐 —— 用户看到的就是「跑完不动」。
+  //   3s 与 WebUI 同节奏，且后端支持 after 游标增量（几十字节），开销可忽。
   if (_chatSyncTick) clearInterval(_chatSyncTick);
   _chatSyncTick = setInterval(() => {
-    if (state.currentConn && state.currentConn.type !== "cli") {
-      syncChatFromHistory().catch(() => {});
+    if (
+      state.currentConn &&
+      state.currentConn.type !== "cli" &&
+      state.currentView === "chat"
+    ) {
+      syncChatFromHistory();
+      api("/runtime")
+        .then((rt) => {
+          state.runtime = rt;
+          renderChatAgentSidebar();
+          updateChatOwner();
+          updateChatInputState();
+        })
+        .catch(() => {});
     }
-  }, 30000);
+  }, 3000);
 }
 
 // ===== Overview =====
 function statCard(l, v) {
+  // ★ 长文本（域名 / 模式 / 主机名之类）不该用 26px 粗体强调色。
+  //
+  //   statCard 最初是给「运行状态 / 插件数 / 版本」这类**短值**设计的：
+  //   它们扮演的是 KPI，大字好认。但反代页把 base_domain（"localhost"）
+  //   和 mode（"host"）也往里塞 —— 于是一个域名比页面标题还大。
+  //
+  //   判据是「长度」而不是「页面」：同一页里也可能一半是数字一半是名字，
+  //   按页面切样式会得到不一致的同类卡。
+  //   判据改成「是不是短 KPI 值」，而不是「长度 > N」：
+  //   “localhost”(9) / “host”(4) 都很短，但它们是**名字**不是**计数**，
+  //   用 26px 强调色就像把一个域名当成成绩单。
+  //
+  //   短 KPI 值的形状很固定：纯数字（含 / . 与 %）、或者单个 ASCII 词
+  //   （running / unknown）、或者 v1.4.0 这类版本串。带中文/带空格/带点的一律当文本。
+  var plain = String(v == null ? "" : v)
+    .replace(/<[^>]*>/g, "")
+    .trim();
+  var isShortKpi =
+    /^[d.,%x/+-]+$/i.test(plain) ||
+    /^v?[d][w.+-]*$/i.test(plain) ||
+    /^(running|stopped|unknown|ok|error|idle|active)$/i.test(plain);
+  var long = plain.length > 0 && !isShortKpi;
+  // 占位符 "-"（数据未就绪）也不该用 26px 强调色 ——
+  // 一条粗横杠比真实数值还显眼，而它代表的是“没数据”。
+  var isPlaceholder = plain === "-" || plain === "—";
   return (
-    '<div class="card stat-card"><div class="stat-value">' +
+    '<div class="card stat-card"><div class="stat-value' +
+    (long || isPlaceholder ? " stat-value-text" : "") +
+    '">' +
     v +
     '</div><div class="stat-label">' +
     l +
@@ -1239,14 +1475,11 @@ function statCard(l, v) {
   );
 }
 
-// ===== 运行态面板：阶段管道 + 中断队列 =====
-// 与 WebUI 总览**同一套设计语言：等大表框**。
-var RT_LEVELS = [
-  { lv: 4, name: "L4", zh: "内核独占", en: "kernel only", cls: "rt-lv-4" },
-  { lv: 3, name: "L3", zh: "交互", en: "interactive", cls: "rt-lv-3" },
-  { lv: 2, name: "L2", zh: "消息", en: "message", cls: "rt-lv-2" },
-  { lv: 1, name: "L1", zh: "后台", en: "background", cls: "rt-lv-1" },
-];
+// ===== 运行态面板：按 agent 分组的阶段管道 =====
+//
+// 数据来自 /api/v1/runtime（KernelStatus 的运行态子集）与 SSE stage 帧；
+// 面板与 WebUI 总览**同一套设计语言：等大表框**（对齐 d66d32eb）。
+//
 // 七阶段归并成五格（与内核 sdk.Stage 的顺序一致）：
 // 一轮里工具调用会反复回到「行动后」，线性滑块本身就是错的表述，
 // 所以画成 输入 → 行动 ⇄(工具) → 输出 → 结束，工具那格带循环标记。
@@ -1290,22 +1523,39 @@ function rtShortTool(name) {
   if (i >= 0) n = n.slice(i + 2);
   return n.length > 14 ? n.slice(0, 13) + "…" : n;
 }
-// rtSlots 画一组「车位」式格槽：槽位数量固定可见，被占用的点亮。
-// 为什么不用进度条：队列为 0 时进度条宽度就是 0，整行只剩文字，看上去就是「这块空着」。
-function rtSlots(depth, slots, cls) {
-  var n = Math.max(5, Math.min(16, slots || 5));
-  var d = depth || 0;
-  var out = '<span class="rt-slots ' + (cls || "") + '">';
-  for (var i = 0; i < n; i++) out += '<i class="' + (i < d ? "on" : "") + '"></i>';
-  // 溢出计数必须留在 .rt-slots 内：格槽是 flex 行，多一个兄弟节点会被挤出去
-  if (d > n) out += '<b class="rt-slots-more">+' + (d - n) + "</b>";
-  return out + "</span>";
+// ## 为什么删掉「排队 / 中断 / 栈 / L1–L4 队列」
+//
+// 那四个数字块与五条队列**假设了一种具体的调度模型**（四级中断 + 可抢占栈，
+// 有全局栈顶、有全局就绪队列）。重构后的内核是**虚拟化、按 agentID 划分**的：
+// 每个 agent 各有自己的现场与进度，不存在一个全局的「栈顶」或「四级队列」。
+//
+// 强行画全局调度图会把多 agent 的并发现场抹成一个不存在的单线程 —— 用户看到的
+// 「6 个子 agent 在并行」会被画成「一个 agent 在排队」。所以运行态只回答一件事：
+// **每个 agent 走到哪一步**。
+//
+// （对齐 WebUI 09123e3b，那是同一裁定在服务端前端的落地。）
+//
+// ## 数据从哪来
+//
+// SSE stage 帧按 payload.agent_id 分桶到 state.agentStages：
+//     buckets[agentID] = { phase: "...", trail: [...] }
+// 没有 agent_id 的帧落空 key 桶，展示时归到根 agent 名下（与 WebUI 同口径）。
+
+// rtAgentBucket 取/建某个 agent 的阶段桶。空 key = 根/默认桶。
+function rtAgentBucket(agentID) {
+  if (!state.agentStages) state.agentStages = {};
+  var k = agentID || "";
+  var b = state.agentStages[k];
+  if (!b) b = state.agentStages[k] = { phase: "", trail: [], timer: null };
+  if (!b.trail) b.trail = [];
+  return b;
 }
-// rtTrailPush 把一条「本轮发生过的事」落到它实际发生的阶段列里；
-// 同一阶段重复的同一条（如同一工具连调 3 次）只累加计数，不刷屏。
-function rtTrailPush(g, kind, label, short) {
-  if (!state.stageTrail) state.stageTrail = [];
-  var arr = state.stageTrail;
+
+// rtTrailPushTo 往指定桶的阶段轨迹里落一条；同阶段同项只累加计数，不刷屏。
+function rtTrailPushTo(bucket, g, kind, label, short) {
+  if (!bucket) return;
+  if (!bucket.trail) bucket.trail = [];
+  var arr = bucket.trail;
   var last = arr.length ? arr[arr.length - 1] : null;
   if (last && last.g === g && last.kind === kind && last.short === short) {
     last.n = (last.n || 1) + 1;
@@ -1315,72 +1565,57 @@ function rtTrailPush(g, kind, label, short) {
   if (arr.length > 24) arr.shift();
 }
 
-function renderRuntimePanel() {
-  var title = __("运行态", "Runtime");
-  var rt = state.runtime;
-  // 工具格的滑入动画只在「新到一条工具调用」那一次播放：overview 是整块
-  // innerHTML 重建，节点每次都是新的；若无条件带动画类，任何重渲染都会闪一下。
+// rtPipelineHtml 渲染一条 5 段管道（输入 → 行动 ⇄工具 → 输出 → 结束）。
+//
+// hideTitle：卡内渲染时不要在每条管道上方重复「阶段管道」标题。
+function rtPipelineHtml(phase, trail, hideTitle) {
+  var g = rtPhaseGroup(phase || "");
   var toolFlash = !!state.toolFlash;
-  state.toolFlash = false;
-  if (!rt) {
-    return (
-      '<div class="card"><h2>' + title + '</h2><p class="rt-empty">' +
-      __("运行态数据不可用", "runtime unavailable") + "</p></div>"
-    );
+  var html = "";
+  if (!hideTitle) {
+    html +=
+      '<div class="rt-section-title">' +
+      __("阶段管道", "Stage pipeline") +
+      (g < 0 ? "　" + __("（空闲）", "(idle)") : "") +
+      "</div>";
   }
-  var sc = rt.scheduler || {};
-  var q = sc.interrupt_queues || [0, 0, 0, 0, 0];
-  var pending = sc.pending_interrupts || 0;
-  var ready = sc.ready_queue_depth || 0;
-  var stack = sc.suspend_stack || 0;
-  var maxStack = sc.max_suspend_depth || 4;
-  var residents = rt.residents || [];
-  var byLv = sc.interrupts_by_level || [];
-  var preLv = sc.preempts_by_level || [];
-  var maxQ = Math.max(1, ready, q[1] || 0, q[2] || 0, q[3] || 0, q[4] || 0);
-  // 至少 5 格：0 时也有可见形状
-  var qSlots = Math.max(5, Math.min(16, maxQ));
-
-  var html = '<div class="card"><h2>' + title + "</h2>";
-  // 四个数字块（沿用本 app 的 statCard 风格）
-  html +=
-    '<div class="grid-4">' +
-    statCard(__("排队", "Ready"), ready, "") +
-    statCard(__("中断", "Pending"), pending, "") +
-    statCard(__("栈", "Stack"), stack + "/" + maxStack, "") +
-    statCard(__("子代理", "Subagents"), residents.length, "") +
-    "</div>";
-
-  // ---- 阶段管道：五个等大表框 ----
-  var g = rtPhaseGroup(state.pipelinePhase || "");
-  html +=
-    '<div class="rt-section-title">' + __("阶段管道", "Stage pipeline") +
-    (g < 0 ? "　" + __("（空闲）", "(idle)") : "") + "</div>";
   html += '<div class="rt-pipe-row' + (g < 0 ? " rt-pipe-idle" : "") + '">';
   html += RT_PIPE_GROUPS.map((s, i) => {
-    var items = (state.stageTrail || []).filter((t) => (t.g | 0) === i);
+    var items = (trail || []).filter((t) => (t.g | 0) === i);
     // 「工具」是循环格：一轮里可能调几十次工具/输出通道，全部追加会把这一格
     // 撑成长条，反而看不出「现在在调什么」。只留**最新一条**，右侧给本轮累计
-    // 次数（与 WebUI 同一口径，见 internal/plugins/webui/dashboard.js）。
+    // 次数（与 WebUI 同一口径）。
     var cls = "rt-pipe-events";
     var body;
     if (!items.length) {
-      body = '<span class="rt-chip rt-chip-none">' + __("无", "none") + "</span>";
+      body =
+        '<span class="rt-chip rt-chip-none">' + __("无", "none") + "</span>";
     } else if (s.loop) {
       cls += " rt-pipe-scroll";
       var total = 0;
       for (var k = 0; k < items.length; k++) total += items[k].n || 1;
       var latest = items[items.length - 1];
       var lkind = latest.kind || "stage";
-      var lico = lkind === "output" ? RT_ICO.out : lkind === "tool" ? RT_ICO.tool : "";
+      var lico =
+        lkind === "output" ? RT_ICO.out : lkind === "tool" ? RT_ICO.tool : "";
       body =
-        '<span class="rt-chip rt-chip-' + lkind + (toolFlash ? " rt-chip-enter" : "") +
-        '" title="' + escHtml(latest.label) + '">' + lico +
-        '<b class="rt-chip-t">' + escHtml(latest.short || latest.label) + "</b>" +
+        '<span class="rt-chip rt-chip-' +
+        lkind +
+        (toolFlash ? " rt-chip-enter" : "") +
+        '" title="' +
+        escHtml(latest.label) +
+        '">' +
+        lico +
+        '<b class="rt-chip-t">' +
+        escHtml(latest.short || latest.label) +
+        "</b>" +
         (latest.n > 1 ? '<i class="rt-chip-n">x' + latest.n + "</i>" : "") +
         "</span>" +
         '<i class="rt-scroll-count" title="' +
-        __("本轮工具调用累计次数", "tool calls this turn") + '">x' + total + "</i>";
+        __("本轮工具调用累计次数", "tool calls this turn") +
+        '">x' +
+        total +
+        "</i>";
     } else {
       body = items
         .map((t) => {
@@ -1388,9 +1623,15 @@ function renderRuntimePanel() {
           var ico =
             kind === "output" ? RT_ICO.out : kind === "tool" ? RT_ICO.tool : "";
           return (
-            '<span class="rt-chip rt-chip-' + kind + '" title="' +
-            escHtml(t.label) + '">' + ico +
-            '<b class="rt-chip-t">' + escHtml(t.short || t.label) + "</b>" +
+            '<span class="rt-chip rt-chip-' +
+            kind +
+            '" title="' +
+            escHtml(t.label) +
+            '">' +
+            ico +
+            '<b class="rt-chip-t">' +
+            escHtml(t.short || t.label) +
+            "</b>" +
             (t.n > 1 ? '<i class="rt-chip-n">x' + t.n + "</i>" : "") +
             "</span>"
           );
@@ -1398,45 +1639,636 @@ function renderRuntimePanel() {
         .join("");
     }
     return (
-      '<div class="rt-pipe-cell' + (i === g ? " active" : "") + '">' +
-      '<div class="rt-pipe-head">' + RT_ICO[s.ico] +
-      "<b>" + __(s.zh, s.en) + "</b>" +
+      '<div class="rt-pipe-cell' +
+      (i === g ? " active" : "") +
+      '">' +
+      '<div class="rt-pipe-head">' +
+      RT_ICO[s.ico] +
+      "<b>" +
+      __(s.zh, s.en) +
+      "</b>" +
       (s.loop
         ? '<em class="rt-loop" title="' +
-          __("工具调用会回到行动后，可多次", "tool calls loop back; may repeat") +
-          '">' + RT_ICO.loop + "</em>"
+          __(
+            "工具调用会回到行动后，可多次",
+            "tool calls loop back; may repeat",
+          ) +
+          '">' +
+          RT_ICO.loop +
+          "</em>"
         : "") +
-      '</div><div class="' + cls + '">' + body + "</div></div>"
+      '</div><div class="' +
+      cls +
+      '">' +
+      body +
+      "</div></div>"
     );
   }).join("");
   html += "</div>";
+  return html;
+}
 
-  // ---- 中断队列：五个等大表框（L4/L3/L2/L1 + 排队）----
-  html += '<div class="rt-section-title">' + __("队列", "Queues") + "</div>";
-  html += '<div class="rt-queues">';
-  RT_LEVELS.forEach((L) => {
-    var depth = q[L.lv] || 0;
-    var reg = byLv[L.lv] || 0;
-    var pre = preLv[L.lv] || 0;
-    var desc = __(L.zh, L.en);
-    html +=
-      '<div class="rt-qcell ' + L.cls + (depth ? " rt-active" : "") +
-      '" title="' + escHtml(desc) + '">' +
-      '<div class="rt-qhead"><b>' + L.name + "</b><span>" + escHtml(desc) + "</span></div>" +
-      '<div class="rt-qnum">' + depth + "</div>" +
-      rtSlots(depth, qSlots, L.cls) +
-      '<div class="rt-qmeta">' + reg + " " + __("登记", "reg") + " · " +
-      pre + " " + __("抢占", "pre") + "</div></div>";
+// rtAgentPipelinesHtml 按 agentID 分组渲染阶段管道。
+//
+// 每个 agent 一张卡（id + 类型/根徽标），里面是它自己那份 5 段管道与轨迹。
+// 没有阶段数据的 agent 也显示空管道 —— 读者能看到「它还没动」而不是「它不存在」。
+function rtAgentPipelinesHtml(rt) {
+  var agents = (rt && rt.agents && rt.agents.agents) || [];
+  var rootID = (rt && rt.agent_id) || "";
+  var buckets = state.agentStages || {};
+  // 无 agent_id 的 stage 帧落空 key 桶；展示时归到根 agent 名下。
+  var rootBucket = buckets[rootID] || buckets[""] || null;
+
+  var order = [];
+  var seen = {};
+  function push(id) {
+    if (!id || seen[id]) return;
+    seen[id] = true;
+    order.push(id);
+  }
+  if (rootID) push(rootID);
+  agents.forEach((a) => push(a.id));
+  Object.keys(buckets).forEach((id) => {
+    if (id === "") return; // 空 key 桶归根，不单列
+    push(id);
   });
-  // 排队队列无级别：用虚线框与四级中断区分（另一**类别**，不是另一优先级）
-  html +=
-    '<div class="rt-qcell rt-qcell-queued rt-lv-q' + (ready ? " rt-active" : "") +
-    '" title="' + __("排队（无级别，纯 FIFO）", "queued (no priority, FIFO)") + '">' +
-    '<div class="rt-qhead"><b>' + __("排队", "queued") + "</b><span>FIFO</span></div>" +
-    '<div class="rt-qnum">' + ready + "</div>" +
-    rtSlots(ready, qSlots, "rt-lv-q") +
-    '<div class="rt-qmeta">' + __("无级别", "no priority") + "</div></div>";
-  html += "</div></div>";
+
+  if (!order.length) {
+    return (
+      '<div class="rt-section-title">' +
+      __("阶段管道", "Stage pipeline") +
+      "</div>" +
+      '<div class="rt-empty">' +
+      __("暂无 agent", "no agents") +
+      "</div>"
+    );
+  }
+
+  var meta = {};
+  agents.forEach((a) => (meta[a.id] = a));
+
+  var cards = order
+    .map((id) => {
+      var b = id === rootID && rootBucket ? rootBucket : buckets[id] || {};
+      var a = meta[id] || {};
+      var type = a.type || "";
+      var isRoot = id === rootID || a.child === false;
+      var badges =
+        (type && type !== id
+          ? '<span class="rt-agent-type">' + escHtml(type) + "</span>"
+          : "") +
+        (isRoot
+          ? '<span class="rt-agent-type rt-agent-root">' +
+            __("根", "root") +
+            "</span>"
+          : "");
+      return (
+        '<div class="rt-agent-pipe">' +
+        '<div class="rt-agent-pipe-head"><b>' +
+        escHtml(id) +
+        "</b>" +
+        badges +
+        "</div>" +
+        rtPipelineHtml(b.phase || "", b.trail || [], true) +
+        "</div>"
+      );
+    })
+    .join("");
+
+  return (
+    '<div class="rt-section-title">' +
+    __("阶段管道", "Stage pipeline") +
+    "</div>" +
+    '<div class="rt-agent-pipes">' +
+    cards +
+    "</div>"
+  );
+}
+
+// ===== 通道拓扑（正方形网格布局，对齐 WebUI 7620f240）=====
+// 每个 agent 一个方块：左输入、中卡片、右输出；块边长按 k·ln(通道数+b)
+// 定，整体按正方形网格满铺（空格由填充块补上）。
+var RT_OWNER_COLORS = [
+  "#88c0d0",
+  "#b48ead",
+  "#a3be8c",
+  "#ebcb8b",
+  "#d08770",
+  "#8fbcbb",
+];
+var RT_OWNER_COLORS_MONO = [
+  "#e6e9ef",
+  "#c2c7d0",
+  "#9aa0ad",
+  "#7b818d",
+  "#5f6570",
+  "#454a55",
+];
+function rtOwnerColors() {
+  return document.documentElement.getAttribute("data-color") === "mono"
+    ? RT_OWNER_COLORS_MONO
+    : RT_OWNER_COLORS;
+}
+function rtLoadPct(sc, ctxFull) {
+  sc = sc || {};
+  var q = sc.interrupt_queues || [0, 0, 0, 0, 0];
+  var backlog =
+    (sc.ready_queue_depth || 0) +
+    (sc.pending_interrupts || 0) * 1.5 +
+    (sc.suspend_stack || 0) * 2 +
+    (q[1] || 0) * 1 +
+    (q[2] || 0) * 1.2 +
+    (q[3] || 0) * 1.5 +
+    (q[4] || 0) * 2;
+  var pct = 100 * (backlog / (backlog + 8));
+  if (ctxFull) pct += 15;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
+function rtAgentIndex(runtimeSnapshot) {
+  var rootID = runtimeSnapshot.agent_id || "";
+  var list = (runtimeSnapshot.agents && runtimeSnapshot.agents.agents) || [];
+  var residents = runtimeSnapshot.residents || [];
+  var resMap = {};
+  residents.forEach((r) => {
+    if (r && r.id) resMap[r.id] = r;
+  });
+  var inputs = runtimeSnapshot.input_channels || [];
+  var outChans = (runtimeSnapshot.channels || []).filter(
+    (c) => c.direction === "out" || c.direction === "io",
+  );
+  var result = [];
+  var byId = {};
+  var colors = rtOwnerColors();
+  function ensure(id, type, state, child, channelsArr) {
+    if (byId[id]) return byId[id];
+    var a = {
+      id: id,
+      type: type || "",
+      state: state || "",
+      child: !!child,
+      inputs: [],
+      outputs: [],
+      load: 0,
+      color: colors[result.length % colors.length],
+      res: resMap[id] || null,
+      ownCh: Array.isArray(channelsArr) ? channelsArr.slice() : [],
+    };
+    byId[id] = a;
+    result.push(a);
+    return a;
+  }
+  list.forEach((x) => {
+    ensure(x.id, x.type, x.state, x.child, x.channels);
+  });
+  if (rootID && !byId[rootID]) ensure(rootID, "", "running", false, null);
+
+  // 输入归属优先级：owner 明确指向 → 归它；owner 空/指向 root → 归 root；
+  // 都没有时仅唯一声明者才认。
+  var claimed = {};
+  function claim(a, c) {
+    if (!a) return false;
+    a.inputs.push(c);
+    claimed[c.name] = true;
+    return true;
+  }
+  inputs.forEach((c) => {
+    var o = c.owner || "";
+    if (o === rootID) o = "";
+    if (o && byId[o]) {
+      claim(byId[o], c);
+      return;
+    }
+    if (!o && byId[rootID]) {
+      claim(byId[rootID], c);
+      return;
+    }
+  });
+  inputs.forEach((c) => {
+    if (claimed[c.name]) return;
+    var hits = result.filter((a) => a.ownCh.indexOf(c.name) !== -1);
+    if (hits.length === 1) claim(hits[0], c);
+  });
+  var orphans = inputs.filter((c) => !claimed[c.name]);
+
+  // 输出 + 繁忙。
+  result.forEach((a) => {
+    if (a.child) {
+      var allowed = a.res && a.res.allowed_outputs;
+      if (allowed && allowed.length) {
+        allowed.forEach((n) => a.outputs.push(n));
+      } else {
+        a.inputs.forEach((c) => {
+          if (c.output) a.outputs.push(c.output);
+        });
+      }
+    } else {
+      outChans.forEach((c) => a.outputs.push(c.name));
+    }
+    a.outputs = a.outputs.filter((v, i, s) => v && s.indexOf(v) === i);
+    if (!a.child) a.load = rtLoadPct(runtimeSnapshot.scheduler || {}, false);
+    else if (a.res) {
+      a.load = rtLoadPct(
+        {
+          ready_queue_depth: a.res.ready_queue_depth,
+          pending_interrupts: a.res.pending_interrupts,
+          suspend_stack: a.res.suspend_stack,
+          interrupt_queues: a.res.interrupt_queues || [],
+        },
+        a.res.context_full,
+      );
+    }
+  });
+  return { agents: result, orphans: orphans, rootID: rootID };
+}
+
+// rtSquareGrid：每块严格正方形、整图严格正方形且满铺（对齐 WebUI 7620f240）。
+function rtSquareGrid(items, W) {
+  var B = 2;
+  var MIN_BLOCK_PX = 190;
+  var L = items.map((it) => Math.log((it.w > 0 ? it.w : 1) + B));
+  var sumL2 = L.reduce((a, v) => a + v * v, 0) || 1;
+  var root = Math.sqrt(sumL2);
+  var ratios = L.map((v) => v / root);
+  var minRatio = Math.min.apply(null, ratios);
+  var S = Math.max(W, MIN_BLOCK_PX / Math.max(minRatio, 0.0001));
+  if (S > W * 1.35) S = W * 1.35;
+
+  var cell = Math.max(56, Math.round(S / Math.max(2, Math.round(S / 150))));
+  var gridN = Math.max(1, Math.round(S / cell));
+  var sides = ratios.map((r) => Math.max(1, Math.round(r * gridN)));
+  var guard = 0;
+  while (
+    sides.reduce((a, d) => a + d * d, 0) > gridN * gridN &&
+    guard++ < 200
+  ) {
+    var mi = 0;
+    for (var i = 1; i < sides.length; i++) {
+      if (sides[i] > sides[mi]) mi = i;
+    }
+    if (sides[mi] <= 1) break;
+    sides[mi]--;
+  }
+
+  var occ = [];
+  for (var y = 0; y < gridN; y++) occ.push(new Array(gridN).fill(false));
+  function fits(x, y, d) {
+    if (x + d > gridN || y + d > gridN) return false;
+    for (var yy = y; yy < y + d; yy++) {
+      for (var xx = x; xx < x + d; xx++) {
+        if (occ[yy][xx]) return false;
+      }
+    }
+    return true;
+  }
+  function mark(x, y, d) {
+    for (var yy = y; yy < y + d; yy++) {
+      for (var xx = x; xx < x + d; xx++) occ[yy][xx] = true;
+    }
+  }
+
+  var out = [];
+  var order = items
+    .map((it, i) => ({ i: i, d: sides[i] }))
+    .sort((a, b) => b.d - a.d);
+  var placed = {};
+  order.forEach((o) => {
+    var d = o.d;
+    var pos = null;
+    for (var y = 0; y < gridN && !pos; y++) {
+      for (var x = 0; x < gridN; x++) {
+        if (fits(x, y, d)) {
+          pos = { x: x, y: y };
+          break;
+        }
+      }
+    }
+    if (!pos) {
+      d = 1;
+      for (var y2 = 0; y2 < gridN && !pos; y2++) {
+        for (var x2 = 0; x2 < gridN; x2++) {
+          if (fits(x2, y2, 1)) {
+            pos = { x: x2, y: y2 };
+            break;
+          }
+        }
+      }
+      if (!pos) return;
+    }
+    mark(pos.x, pos.y, d);
+    placed[o.i] = {
+      x: pos.x * cell,
+      y: pos.y * cell,
+      w: d * cell,
+      h: d * cell,
+    };
+  });
+  items.forEach((it, i) => {
+    if (placed[i]) {
+      out.push({
+        i: i,
+        x: placed[i].x,
+        y: placed[i].y,
+        w: placed[i].w,
+        h: placed[i].h,
+      });
+    }
+  });
+  for (var y = 0; y < gridN; y++) {
+    for (var x = 0; x < gridN; x++) {
+      if (occ[y][x]) continue;
+      var maxd = 1;
+      while (x + maxd <= gridN && y + maxd <= gridN && fits(x, y, maxd)) {
+        maxd++;
+      }
+      maxd--;
+      if (maxd < 1) maxd = 1;
+      mark(x, y, maxd);
+      out.push({
+        fill: true,
+        x: x * cell,
+        y: y * cell,
+        w: maxd * cell,
+        h: maxd * cell,
+      });
+    }
+  }
+  out.gridN = gridN;
+  out.cell = cell;
+  out.size = gridN * cell;
+  return out;
+}
+
+// rtTileInner：一个方块内部（左输入 / 中卡片 / 右输出）。
+function rtTileInner(b, w, h) {
+  var isOrphan = !!b.orphan;
+  var nin = (b.inputs || []).length;
+  var nout = (b.outputs || []).length;
+  var hasIn = nin > 0;
+  var hasOut = nout > 0;
+  var sidesN = (hasIn ? 1 : 0) + (hasOut ? 1 : 0);
+  var fontPx = 13;
+  function needPx(list, isIn) {
+    var mx = 0;
+    (list || []).forEach((ch) => {
+      var nm = isIn
+        ? ch && ch.name != null
+          ? ch.name
+          : ch
+        : ch == null
+          ? ""
+          : ch;
+      var txt = String(nm == null ? "" : nm);
+      var wpx = 0;
+      for (var i = 0; i < txt.length; i++) {
+        wpx += txt.charCodeAt(i) > 0x2e80 ? fontPx : fontPx * 0.56;
+      }
+      if (wpx > mx) mx = wpx;
+    });
+    return mx;
+  }
+  var sideW = 0;
+  if (sidesN > 0) {
+    var needIn = hasIn ? needPx(b.inputs, true) + 10 : 0;
+    var needOut = hasOut ? needPx(b.outputs, false) + 10 : 0;
+    var need = Math.max(needIn, needOut);
+    var maxSide = Math.round(w * 0.5);
+    var minSide = 48;
+    sideW = Math.max(minSide, Math.min(maxSide, need));
+    if (sidesN === 2) {
+      var s1 = Math.max(minSide, Math.min(maxSide, needIn));
+      var s2 = Math.max(minSide, Math.min(maxSide, needOut));
+      if (s1 + s2 > w - 60) {
+        var scale = (w - 60) / (s1 + s2);
+        s1 = Math.round(s1 * scale);
+        s2 = Math.round(s2 * scale);
+      }
+      sideW = Math.max(s1, s2);
+    }
+  }
+  if (sideW < 0) sideW = 0;
+  var midW = w - sideW * sidesN;
+  if (midW < 60 && sidesN > 0) {
+    var give = Math.max(0, sideW - Math.max(0, (w - 60) / sidesN));
+    sideW -= give;
+    midW = w - sideW * sidesN;
+  }
+
+  function pickK(n) {
+    var best = { k: 1, score: Infinity };
+    var maxK = Math.max(1, Math.min(n, 4));
+    for (var k = 1; k <= maxK; k++) {
+      var rows = Math.ceil(n / k);
+      var cw = sideW / k;
+      var ch = h / rows;
+      var score = Math.abs(cw / ch - 1);
+      if (score < best.score) best = { k: k, score: score };
+    }
+    return best.k;
+  }
+  function grid(list, isIn) {
+    if (!list || !list.length) return "";
+    var k = pickK(list.length);
+    var rows = Math.ceil(list.length / k);
+    var cells = list
+      .map((ch) => {
+        var nm = isIn
+          ? ch && ch.name != null
+            ? ch.name
+            : ch
+          : ch == null
+            ? ""
+            : ch;
+        var cap = isIn && ch && ch.capacity ? ch.capacity : "";
+        var tt = escHtml(nm) + (cap ? " · " + escHtml(cap) : "");
+        var accent = isIn
+          ? "background:color-mix(in srgb, " +
+            b.color +
+            " 16%, var(--bg-input));border-color:color-mix(in srgb, " +
+            b.color +
+            " 45%, var(--border-color))"
+          : "background:var(--bg-input);border-color:var(--border-color)";
+        return (
+          '<div class="tp-sq ' +
+          (isIn ? "tp-sq-in" : "tp-sq-out") +
+          '" data-ch="' +
+          escHtml(nm) +
+          '" title="' +
+          tt +
+          '" style="' +
+          accent +
+          '"><span class="tp-sq-lb">' +
+          escHtml(nm) +
+          "</span></div>"
+        );
+      })
+      .join("");
+    return (
+      '<div class="tp-grid ' +
+      (isIn ? "tp-grid-in" : "tp-grid-out") +
+      '" style="flex:0 0 ' +
+      sideW +
+      "px;grid-template-columns:repeat(" +
+      k +
+      ",1fr);grid-template-rows:repeat(" +
+      rows +
+      ',1fr)">' +
+      cells +
+      "</div>"
+    );
+  }
+  var inGrid = hasIn ? grid(b.inputs, true) : "";
+  var outGrid = hasOut ? grid(b.outputs, false) : "";
+  var mid;
+  if (isOrphan) {
+    mid =
+      '<div class="tp-card tp-card-orphan">' +
+      escHtml(__("悬空", "orphan")) +
+      "</div>";
+  } else {
+    var showType = b.type && b.type !== b.id;
+    mid =
+      '<div class="tp-card" data-agent="' +
+      escHtml(b.id) +
+      '" style="--card-accent:' +
+      b.color +
+      '">' +
+      '<div class="tp-card-id" title="' +
+      escHtml(b.id) +
+      '"><i class="tp-dot"></i>' +
+      escHtml(b.id || "—") +
+      "</div>" +
+      (showType
+        ? '<div class="tp-card-type">' + escHtml(b.type) + "</div>"
+        : "") +
+      '<div class="tp-card-bar"><i style="width:' +
+      Math.max(2, b.load || 0) +
+      '%"></i></div>' +
+      '<div class="tp-card-load">' +
+      (b.load || 0) +
+      "% " +
+      escHtml(__("繁忙", "busy")) +
+      "</div></div>";
+  }
+  var midStyle =
+    midW > 0 ? ' style="flex:0 0 ' + midW + 'px"' : ' style="flex:1"';
+  return (
+    inGrid + '<div class="tp-mid"' + midStyle + ">" + mid + "</div>" + outGrid
+  );
+}
+
+function rtTopologyHtml(runtimeSnapshot, W) {
+  var idx = rtAgentIndex(runtimeSnapshot);
+  var boxes = idx.agents.slice();
+  if (idx.orphans.length) {
+    boxes.push({
+      id: "__orphan__",
+      orphan: true,
+      inputs: idx.orphans,
+      outputs: [],
+      color: "#6b7280",
+      load: 0,
+    });
+  }
+  var title =
+    '<div class="rt-section-title">' +
+    __("通道拓扑", "Channel topology") +
+    "</div>";
+  if (!boxes.length) {
+    return (
+      title +
+      '<div class="tp-treemap"><div class="rt-empty">' +
+      __("暂无通道 / agent", "no channels / agents") +
+      "</div></div>"
+    );
+  }
+  var items = boxes.map((b) => {
+    var w;
+    if (b.orphan) w = 1.2;
+    else {
+      var n =
+        (b.inputs ? b.inputs.length : 0) + (b.outputs ? b.outputs.length : 0);
+      w = n > 0 ? n : 1;
+    }
+    return { b: b, w: w };
+  });
+  var rects = rtSquareGrid(items, W);
+  var gridSize = rects.size || W;
+  var GAP = 8;
+  var html = "";
+  rects.forEach((rc) => {
+    var pos =
+      "left:" +
+      (rc.x + GAP / 2) +
+      "px;top:" +
+      (rc.y + GAP / 2) +
+      "px;width:" +
+      Math.max(0, rc.w - GAP) +
+      "px;height:" +
+      Math.max(0, rc.h - GAP) +
+      "px;";
+    if (rc.fill) {
+      html += '<div class="tp-tile tp-fill" style="' + pos + '"></div>';
+      return;
+    }
+    var b = items[rc.i].b;
+    var pw = Math.max(0, rc.w - GAP - 18);
+    var ph = Math.max(0, rc.h - GAP - 18);
+    var inner = rtTileInner(b, pw, ph);
+    var shortSide = Math.min(rc.w, rc.h);
+    var tpScale = Math.max(1, Math.min(2.6, shortSide / 190));
+    var tpSq = Math.max(1, Math.min(1.35, shortSide / 260));
+    html +=
+      '<div class="tp-tile' +
+      (b.orphan ? " tp-box-orphan" : "") +
+      '" style="' +
+      pos +
+      "--box-accent:" +
+      (b.orphan ? "#6b7280" : b.color) +
+      ";--tp-scale:" +
+      tpScale.toFixed(2) +
+      ";--tp-sq:" +
+      tpSq.toFixed(2) +
+      '">' +
+      inner +
+      "</div>";
+  });
+  return (
+    title +
+    '<div id="rt-topo-dom" class="tp-treemap" style="width:' +
+    gridSize +
+    "px;height:" +
+    gridSize +
+    'px">' +
+    html +
+    "</div>"
+  );
+}
+
+function renderRuntimePanel() {
+  var title = __("运行态", "Runtime");
+  var rt = state.runtime;
+  // 工具格的滑入动画只在「新到一条工具调用」那一次播放：overview 是整块
+  // innerHTML 重建，节点每次都是新的；若无条件带动画类，任何重渲染都会闪一下。
+  if (!rt) {
+    state.toolFlash = false;
+    return (
+      '<div class="card"><h2>' +
+      title +
+      '</h2><p class="rt-empty">' +
+      __("运行态数据不可用", "runtime unavailable") +
+      "</p></div>"
+    );
+  }
+  var html = '<div class="card"><h2>' + title + "</h2>";
+  html += rtAgentPipelinesHtml(rt);
+  // 拓扑按可用宽度布局；view-overview 已有上一轮节点，可直接量。
+  var ovWrap = document.getElementById("view-overview");
+  var availW =
+    ovWrap && ovWrap.clientWidth ? Math.max(240, ovWrap.clientWidth - 28) : 720;
+  html += rtTopologyHtml(rt, availW);
+  html += "</div>";
+  state.toolFlash = false;
   return html;
 }
 
@@ -1444,25 +2276,35 @@ function renderRuntimePanel() {
 // AGPL-3.0 §13 的义务是「向网络使用者提供取得 Corresponding Source 的机会」——
 // 只给一个仓库链接、不写协议名，使用者看不出这受什么许可约束。
 function renderLegalCard() {
-  var b = ((state.kernel || {}).build) || {};
+  var b = (state.kernel || {}).build || {};
   var src = b.source_url || "";
   var lic = b.license || "";
   var licURL = b.license_url || "";
   if (!lic && !src) return "";
   function row(key, val) {
     return (
-      '<div class="kv-row"><span class="key">' + escHtml(key) +
-      '</span><span class="val">' + val + "</span></div>"
+      '<div class="kv-row"><span class="key">' +
+      escHtml(key) +
+      '</span><span class="val">' +
+      val +
+      "</span></div>"
     );
   }
   function a(href, text) {
     return (
-      '<a href="' + escHtml(href) +
-      '" target="_blank" rel="noopener noreferrer">' + escHtml(text) + "</a>"
+      '<a href="' +
+      escHtml(href) +
+      '" target="_blank" rel="noopener noreferrer">' +
+      escHtml(text) +
+      "</a>"
     );
   }
   var rows = "";
-  if (lic) rows += row(__("许可协议", "License"), licURL ? a(licURL, lic) : escHtml(lic));
+  if (lic)
+    rows += row(
+      __("许可协议", "License"),
+      licURL ? a(licURL, lic) : escHtml(lic),
+    );
   if (src) rows += row(__("源码仓库", "Source"), a(src, src));
   // 网络条款只在 AGPL 系的许可下才成立，所以按标识判断，不硬写协议名。
   var note =
@@ -1474,7 +2316,14 @@ function renderLegalCard() {
         ) +
         "</p>"
       : "";
-  return '<div class="card"><h2>' + __("开源许可", "License") + "</h2>" + rows + note + "</div>";
+  return (
+    '<div class="card"><h2>' +
+    __("开源许可", "License") +
+    "</h2>" +
+    rows +
+    note +
+    "</div>"
+  );
 }
 
 function renderOverview() {
@@ -1499,11 +2348,16 @@ function renderOverview() {
         var v = b.version || s.version || "";
         if (!v) return "-";
         var sha =
-          b.commit && b.commit !== "unknown" ? String(b.commit).slice(0, 7) : "";
+          b.commit && b.commit !== "unknown"
+            ? String(b.commit).slice(0, 7)
+            : "";
         return (
-          "v" + escHtml(v) +
-          '<div class="stat-sub">' + escHtml(b.kernel_name || "HologramAgent") +
-          (sha ? " · " + escHtml(sha) : "") + "</div>"
+          "v" +
+          escHtml(v) +
+          '<div class="stat-sub">' +
+          escHtml(b.kernel_name || "HologramAgent") +
+          (sha ? " · " + escHtml(sha) : "") +
+          "</div>"
         );
       })(),
       "version",
@@ -1566,7 +2420,9 @@ function renderOverview() {
       __("知识库", "Knowledge") +
       '</span><span class="val">' +
       (k.knowledge?.available
-        ? k.knowledge.item_count + __(" 项", " items")
+        ? knowledgeCount(k.knowledge) == null
+          ? __("0 项", "0 items")
+          : knowledgeCount(k.knowledge) + __(" 项", " items")
         : __("未初始化", "Uninitialized")) +
       "</span></div>" +
       "</div></div>";
@@ -1616,11 +2472,7 @@ function renderDiagPanel() {
     ) +
     statCard(
       __("LLM 可达", "LLM reachable"),
-      llmOk === true
-        ? __("是", "yes")
-        : llmOk === false
-          ? __("否", "no")
-          : "-",
+      llmOk === true ? __("是", "yes") : llmOk === false ? __("否", "no") : "-",
       llmOk === false ? "denied" : "",
     ) +
     statCard(
@@ -1630,17 +2482,17 @@ function renderDiagPanel() {
     ) +
     statCard(
       __("文件变更集", "Changesets"),
-      tk.changesets !== undefined ? String(tk.changesets) : "-",
+      tk.changesets === undefined ? "-" : String(tk.changesets),
       tk.has_changes ? "warn" : "",
     ) +
     "</div>" +
     '<div class="grid-2" style="margin-top:10px">' +
-    '<div><b>' +
+    "<div><b>" +
     __("数据目录", "Data dir") +
     "</b>: " +
     escHtml(cfg?.daemon?.data_dir || "-") +
     "</div>" +
-    '<div><b>' +
+    "<div><b>" +
     __("心跳间隔", "Heartbeat") +
     "</b>: " +
     (cfg?.daemon?.heartbeat_interval
@@ -1675,9 +2527,9 @@ function renderPersona() {
     ) +
     statCard(__("提示词长度", "Prompt length"), String(prompt.length), "") +
     "</div>" +
-    '<h2 style="margin-top:12px">' +
+    '<h2 class="mt-12">' +
     __("当前提示词", "Current prompt") +
-    '</h2><pre style="white-space:pre-wrap;word-break:break-word">' +
+    '</h2><pre class="pre-wrap">' +
     escHtml(prompt || __("（空）", "(empty)")) +
     "</pre></div>";
 }
@@ -1688,42 +2540,217 @@ function renderProxy() {
   if (!el) return;
   var px = state.proxy || {};
   var svc = state.proxyServices || null;
+  var list = svc && Array.isArray(svc.services) ? svc.services : null;
+
+  // 顶部只留**有用的三条**：基础域名、模式、服务数。
+  // 原来还有「手动」一项 —— 它回答的是"配置来源"，而用户来这一页是为了
+  // "打开某个插件 UI"，那个数字不改变任何操作。
   var head =
     '<div class="card"><h2>' +
     __("反代", "Reverse Proxy") +
-    '</h2><div class="grid-4">' +
+    '</h2><div class="grid-3">' +
     statCard(__("基础域名", "Base domain"), px.base_domain || "-", "") +
     statCard(__("模式", "Mode"), px.mode || "-", "") +
-    statCard(__("总数", "Total"), px.total !== undefined ? String(px.total) : "-", "") +
-    statCard(__("手动", "Manual"), px.manual !== undefined ? String(px.manual) : "-", "") +
+    statCard(__("服务", "Services"), list ? String(list.length) : "-", "") +
     "</div>";
-  var body = "";
-  var list = svc && Array.isArray(svc.services) ? svc.services : null;  // 实测：services 是数组
-  if (list) {
-    body =
-      '<div class="card"><h2>' +
-      __("服务", "Services") +
-      "</h2><pre style=\"white-space:pre-wrap;word-break:break-word\">" +
-      escHtml(
-        list
-          .map((s) => {
-            // ★ 实测字段：{name, host, path, url, target, ok, auth, websocket}
-            return (
-              (s.ok === false ? "✗ " : "✓ ") +
-              (s.name || "?") +
-              " → " +
-              (s.target || s.url || "?")
-            );
-          })
-          .join("\n"),
-      ) +
-      "</pre></div>";
+
+  if (!list) {
+    el.innerHTML =
+      head +
+      '<p class="muted";font-size:13px">' +
+      __("反代服务不可用", "Proxy services unavailable") +
+      "</p></div>";
+    return;
   }
-  el.innerHTML = head + body;
+
+  if (!list.length) {
+    el.innerHTML =
+      head +
+      '<p class="muted";font-size:13px">' +
+      __(
+        "暂无被反代的插件服务。插件在 plugin.json 的 proxies 字段里声明后会自动出现在这里。",
+        "No proxied plugin services yet. Declare them in plugin.json's proxies field.",
+      ) +
+      "</p></div>";
+    return;
+  }
+
+  // ★ 不带 token 拼到链接里：GUI 与浏览器同源策略不同，
+  //   __token 是 WebUI 给浏览器子域场景用的；GUI 直接开系统浏览器，
+  //   用户在那里有自己的会话。硬塞 token 反而把凭据写进了 URL 历史。
+  var rows = list
+    .map((s) => {
+      var ok = s.ok !== false;
+      var dot =
+        '<span class="svc-dot" style="background:' +
+        (ok ? "var(--ok, #22c55e)" : "var(--danger, #d1383d)") +
+        '"></span>';
+      var tags =
+        (s.websocket ? '<span class="svc-tag">WS</span>' : "") +
+        (s.auth === "none"
+          ? '<span class="svc-tag svc-tag-warn">' +
+            __("未保护", "unprotected") +
+            "</span>"
+          : "");
+      // 主入口优先 url_portal（路径形态）：无 DNS 依赖，单端口穿透/子域无
+      // 证书时都能用。子域形态要求 DNS 能解析 <host>.<基域名>，外部常常不可达。
+      //
+      // ★ 带上 ?__token=<api_key>（对齐 WebUI renderProxyServicesCard）。
+      //
+      //   服务端 proxy.go 的 authorizeProxy 接受三种凭证：
+      //     ① 门户会话 cookie（同站子域导航时自带）
+      //     ② X-API-Key / Bearer（脚本与非浏览器客户端）
+      //     ③ ?__token=（与 X-API-Key 同一把密钥，专为「点一下直接打开」）
+      //
+      //   不带 token 时，反代入口与当前连接**不同域**就必迒 401：
+      //   cookie 按域名隔离（正确的安全行为），而 GUI 的会话建在连接的 host 上。
+      //   实测：连接是 192.168.2.60，打开 homeagent.jianfgit.xyz/qq/ → 直接返回
+      //   “需要先登录门户或用 X-API-Key 访问”。
+      //
+      //   ★ token 只加在**主入口**，不加在子域备选上：子域形态
+      //     本来就靠同站 cookie 工作，往里塞密钥会让凭据进入 URL 历史与日志。
+      var apiKey = (state.currentConn && state.currentConn.apiKey) || "";
+      function withToken(u) {
+        if (!u || !apiKey) return u;
+        return (
+          u +
+          (u.indexOf("?") >= 0 ? "&" : "?") +
+          "__token=" +
+          encodeURIComponent(apiKey)
+        );
+      }
+      var primary = withToken(s.url_portal || s.url || "");
+      var secondary =
+        s.url && s.url_portal && s.url !== s.url_portal ? s.url : "";
+      var action;
+      if (ok && primary) {
+        action =
+          '<button class="btn btn-primary btn-sm" onclick="openServiceUi(' +
+          JSON.stringify(primary).replace(/"/g, "&quot;") +
+          ')">' +
+          __("打开", "Open") +
+          "</button>";
+        if (secondary) {
+          action +=
+            '<button class="btn btn-ghost btn-sm" title="' +
+            escHtml(secondary) +
+            '" onclick="openServiceUi(' +
+            JSON.stringify(secondary).replace(/"/g, "&quot;") +
+            ')">' +
+            __("子域", "subdomain") +
+            "</button>";
+        }
+      } else {
+        action =
+          '<span class="svc-err" title="' +
+          escHtml(s.error || "") +
+          '">' +
+          escHtml(s.error || __("不可用", "unavailable")) +
+          "</span>";
+      }
+      return (
+        '<div class="svc-row">' +
+        dot +
+        '<span class="svc-name">' +
+        escHtml(s.plugin_name || s.plugin || "?") +
+        "</span>" +
+        '<span class="svc-sub">' +
+        escHtml(s.name || "") +
+        "</span>" +
+        tags +
+        '<span class="svc-actions">' +
+        action +
+        "</span>" +
+        "</div>"
+      );
+    })
+    .join("");
+
+  el.innerHTML =
+    head +
+    '<div class="card"><div class="svc-list">' +
+    rows +
+    "</div></div></div>";
+}
+
+// openServiceUi 在应用内新窗口打开反代入口（带 ?__token= 或门户会话）。
+//
+// 为什么不在**主窗口**直接跳转：主窗口是应用本体，被导航走就回不来了。
+// 开新窗口则既保留会话（同 session），又能随时关掉。
+// 主进程侧只放行 http/https（见 main.js 的 setWindowOpenHandler）。
+// openServiceUi 在**应用内新窗口**打开插件 UI（带 ?__token=）。
+//
+// 为什么不是"openExternal 到系统浏览器"：反代页的用途就是打开插件 UI，
+// 甩到系统浏览器用户要在两个应用之间切换、且浏览器里没有本应用的门户会话。
+// （主进程侧仍有 openExternal IPC，留给确实需要离开应用的场景。）
+function openServiceUi(url) {
+  if (!url) return;
+  // ★ 应用内新窗口打开，不抽系统浏览器。
+  //
+  //   反代页的用途就是打开插件 UI。甩到系统浏览器意味着用户要在两个
+  //   应用之间切换、而且浏览器里没有本应用已建立的登录态。
+  //   WebUI 用 target="_blank"，在浏览器里天然就是“同上下文开新标签”——
+  //   桌面端要还原的是**这个语义**。
+  //
+  //   安全边界在主进程侧（main.js 的 setWindowOpenHandler）：
+  //   只放行 http/https、新窗口不给 preload/node、用独立 session 分区。
+  window.open(url, "_blank", "noopener");
 }
 
 // ===== Chat =====
 var _chatLayoutBuilt = false;
+
+// 字节数人性化显示（附件卡片用，对齐 WebUI formatBytes）。
+function formatBytes(n) {
+  if (!n || n <= 0) return "";
+  var units = ["B", "KB", "MB", "GB"];
+  var i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return (i === 0 ? n : n.toFixed(1)) + " " + units[i];
+}
+
+// resolveAttUrl 把服务端相对上传路径解析到当前后端地址。
+// WebUI 与后端同源，相对路径可直接用；GUI 是独立渲染进程，必须补
+// currentConn.url，否则 <img>/<a> 会指向 Electron 本地文件而不是服务器。
+function resolveAttUrl(u) {
+  if (!u) return "";
+  var s = String(u);
+  if (s.startsWith("/uploads/") || s.startsWith("/files/")) {
+    var base = (state.currentConn && state.currentConn.url) || "";
+    return base.replace(/\/+$/, "") + s;
+  }
+  return s;
+}
+
+// openImgViewer：在聊天里点图片时开一个全屏放大层（避免直接跳新页）。
+function openImgViewer(src) {
+  if (!src) return;
+  var old = document.getElementById("img-viewer");
+  if (old) old.remove();
+  var ov = document.createElement("div");
+  ov.id = "img-viewer";
+  ov.style.cssText =
+    "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.82);" +
+    "display:flex;align-items:center;justify-content:center;cursor:zoom-out";
+  var im = document.createElement("img");
+  im.src = src;
+  im.style.cssText =
+    "max-width:94vw;max-height:92vh;border-radius:8px;box-shadow:0 8px 40px rgba(0,0,0,0.5)";
+  ov.appendChild(im);
+  ov.addEventListener("click", () => {
+    ov.remove();
+  });
+  document.addEventListener("keydown", function esc(e) {
+    if (e.key === "Escape") {
+      ov.remove();
+      document.removeEventListener("keydown", esc);
+    }
+  });
+  document.body.appendChild(ov);
+}
 
 function buildChatLayout() {
   // 布局模板已抽到 renderer/chat-layout.js（纯函数，输入状态 → 返回 HTML）。
@@ -1734,11 +2761,36 @@ function buildChatLayout() {
     chatStage: state.chatStage,
     messages: state.messages,
     currentConn: state.currentConn,
+    agentId: activeChatAgent(),
+    isMainAgent: isMainChatAgent(),
+    placeholder: chatInputPlaceholder(canInputChatAgent()),
     t: __,
     esc: escHtml,
   });
   cont.innerHTML = html;
   _chatLayoutBuilt = true;
+  initChatDragDrop();
+  renderChatAgentSidebar();
+  updateChatInputState();
+}
+
+// autoGrowChatInput 让输入框跟着内容长高（上限 40vh，超过则内部滚动）。
+//
+// 为何需要：<textarea rows=1> 默认高度固定，多行内容只能靠内部滚动条看 ——
+// 用户无法一眼看到自己写了多少，粘贴长文本时尤其难受。
+//
+// 做法：先置 height=auto 让浏览器按内容算出 scrollHeight，再夹到上限。
+// 必须先置 auto：否则 height 已定死，scrollHeight 恒等于当前高度，
+// 永远长不大（这是这类写法最常见的 bug）。
+//
+// 对齐 WebUI 的 autoGrowChatInput。
+function autoGrowChatInput(el) {
+  if (!el) return;
+  el.style.height = "auto";
+  var max = Math.round(window.innerHeight * 0.4);
+  var next = Math.min(el.scrollHeight, max);
+  el.style.height = next + "px";
+  el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
 }
 
 var CHAN_COLORS = [
@@ -1830,12 +2882,9 @@ function renderToolCard(tc, drip) {
 // renderToolGroupOrSingle 按数量决定形态：1 个走单卡，多个折成组卡。
 // ★ 分组策略参考 PiDeck 的 tool-group-card。
 function renderToolGroupOrSingle(tcs, newlyDone) {
-  var cards = tcs.map(function (tc) {
-    return renderToolCard(
-      tc,
-      newlyDone.indexOf(tc.tool || tc.name || "") !== -1,
-    );
-  });
+  var cards = tcs.map((tc) =>
+    renderToolCard(tc, newlyDone.indexOf(tc.tool || tc.name || "") !== -1),
+  );
   if (cards.length === 1) return cards[0];
   return renderToolGroup(tcs, cards);
 }
@@ -1844,9 +2893,9 @@ function renderToolGroupOrSingle(tcs, newlyDone) {
 function renderToolGroup(tcs, cards) {
   var runningN = 0;
   var errN = 0;
-  tcs.forEach(function (tc) {
+  tcs.forEach((tc) => {
     if (!tc.result && tc.status !== "denied") runningN++;
-    if (tc.status === "error" || tc.status === "denied" || !!tc.error) errN++;
+    if (tc.status === "error" || tc.status === "denied" || tc.error) errN++;
   });
   var tone =
     errN > 0 ? "tone-error" : runningN > 0 ? "tone-running" : "tone-done";
@@ -1857,12 +2906,20 @@ function renderToolGroup(tcs, cards) {
         ? __("进行中", "running")
         : __("完成", "done");
   return (
-    '<div class="tool-group-card ' + tone + '">' +
+    '<div class="tool-group-card ' +
+    tone +
+    '">' +
     '<div class="tool-group-head" onclick="toggleToolGroup(this)">' +
     '<span class="tool-group-dot"></span>' +
-    '<span class="tool-group-count">' + cards.length + "</span>" +
-    '<span class="tool-group-label">' + __("个工具调用", "tool calls") + "</span>" +
-    '<span class="tc-state">' + escHtml(summary) + "</span>" +
+    '<span class="tool-group-count">' +
+    cards.length +
+    "</span>" +
+    '<span class="tool-group-label">' +
+    __("个工具调用", "tool calls") +
+    "</span>" +
+    '<span class="tc-state">' +
+    escHtml(summary) +
+    "</span>" +
     '<span class="tc-caret"></span>' +
     "</div>" +
     '<div class="tool-group-body" style="display:none">' +
@@ -1904,6 +2961,381 @@ function renderReasoningCard(text, isStreaming, idx) {
   );
 }
 
+// 拖拽文件到聊天区、粘贴截图/文件直接发送（对齐 WebUI initChatDragDrop）。
+function initChatDragDrop() {
+  var panel = document.getElementById("chat-panel-chat");
+  if (panel && !panel.__dnd) {
+    panel.__dnd = true;
+    panel.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      panel.style.outline = "2px dashed var(--accent, #4a90d9)";
+    });
+    panel.addEventListener("dragleave", () => {
+      panel.style.outline = "";
+    });
+    panel.addEventListener("drop", (e) => {
+      e.preventDefault();
+      panel.style.outline = "";
+      if (!canInputChatAgent()) return;
+      if (e.dataTransfer.files && e.dataTransfer.files.length) {
+        sendChatFile(e.dataTransfer.files[0]);
+      }
+    });
+  }
+  if (window.__chatPasteBound) return;
+  window.__chatPasteBound = true;
+  document.addEventListener("paste", (e) => {
+    var pnl = document.getElementById("chat-panel-chat");
+    var inp = document.getElementById("chat-input");
+    if (!pnl || !inp || !pnl.classList.contains("active")) return;
+    if (!canInputChatAgent()) return;
+    var files = e.clipboardData && e.clipboardData.files;
+    if (files && files.length) sendChatFile(files[0]);
+  });
+}
+
+// 上传文件并注入 agent：multipart POST /api/v1/chat/file。
+async function sendChatFile(fileObj, extraText) {
+  if (!fileObj || state.chatLoading) return;
+  if (!canInputChatAgent()) return;
+  if (state.currentConn && state.currentConn.type === "cli") {
+    toast(
+      __(
+        "设备网关连接不支持聊天文件上传",
+        "Device gateway does not support file upload",
+      ),
+      true,
+    );
+    return;
+  }
+  var inp = document.getElementById("chat-input");
+  var message = (extraText || (inp && inp.value) || "").trim();
+  if (inp) {
+    inp.value = "";
+    autoGrowChatInput(inp);
+  }
+  var fd = new FormData();
+  fd.append("file", fileObj);
+  if (message) fd.append("message", message);
+  fd.append("client_msg_id", clientMsgId());
+  state.chatStick = true;
+  state.chatFinalIdx = -1;
+  state.messages.push({
+    role: "user",
+    content: message,
+    attachment: {
+      type: /^image\//.test(fileObj.type)
+        ? "image"
+        : /^audio\//.test(fileObj.type)
+          ? "audio"
+          : "file",
+      url: URL.createObjectURL(fileObj),
+      name: fileObj.name,
+      size: fileObj.size,
+    },
+  });
+  rerenderChat(true);
+  state.chatLoading = true;
+  state._chatLoadingSince = Date.now();
+  state.chatStage = __("等待AI回复...", "Waiting for AI...");
+  var btn = document.getElementById("chat-send-btn");
+  var stopBtn = document.getElementById("chat-stop-btn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "";
+  }
+  if (stopBtn) stopBtn.style.display = "";
+  updateChatInputState();
+  rerenderChat(true);
+  try {
+    // 无附言时服务端同步等回复（最长 300s）；有附言则受理即返回，
+    // 回复经 SSE 流式到达。
+    var r = await api("/chat/file", {
+      method: "POST",
+      body: fd,
+      timeout: 330000,
+    });
+    if (r && r.response && state.chatLoading) {
+      var last = state.messages[state.messages.length - 1];
+      if (last && last.role === "assistant" && last._streaming) {
+        last.content = r.response || __("(无响应)", "(no response)");
+        last._grow = true;
+        if (!last.reasoning_content)
+          last.reasoning_content = r.reasoning_content || "";
+        last._final = true;
+        delete last._streaming;
+      } else {
+        state.messages.push({
+          role: "assistant",
+          content: r.response || __("(无响应)", "(no response)"),
+          reasoning_content: r.reasoning_content,
+          _final: true,
+          _grow: true,
+        });
+      }
+      state.chatFinalIdx = state.messages.length - 1;
+      rerenderChat(true);
+      endChatTurn();
+    } else if (state.chatLoading) {
+      armTurnWatchdog();
+    }
+  } catch (e) {
+    toast(
+      __("文件发送失败：" + e.message, "File send failed: " + e.message),
+      true,
+    );
+    endChatTurn();
+  }
+}
+
+// ===== 聊天视图内部 agent 侧栏 / 输入归属（对齐 WebUI cb735413/84f5222e）=====
+function chatRootAgent() {
+  return (state.runtime && state.runtime.agent_id) || "main";
+}
+// sseChatActiveFor：只让属于当前查看 agent 的聊天事件进入聊天视图。
+// 未带 agent_id 的帧视为根/全局帧，仅查看主 agent 时生效。
+function sseChatActiveFor(ev, p) {
+  var aid = "";
+  if (p && typeof p.agent_id === "string") aid = p.agent_id;
+  if (!aid && ev && typeof ev.agent_id === "string") aid = ev.agent_id;
+  var active = activeChatAgent();
+  if (!aid) return active === chatRootAgent();
+  return aid === active;
+}
+function activeChatAgent() {
+  return state.chatAgent || chatRootAgent();
+}
+function isMainChatAgent() {
+  return activeChatAgent() === chatRootAgent();
+}
+// chatInputAgent 返回当前可输入消息的 agent：
+// webui 输入通道已分配给某实例时由它接收，未分配（00000000）由根 agent 兜底。
+function chatInputAgent() {
+  var rt = state.runtime || {};
+  var ics =
+    rt.input_channels || (state.status && state.status.input_channels) || [];
+  for (var i = 0; i < ics.length; i++) {
+    if (ics[i].name === "webui") {
+      var owner = ics[i].owner || "";
+      if (owner && owner !== "00000000") return owner;
+      break;
+    }
+  }
+  return chatRootAgent();
+}
+function canInputChatAgent() {
+  return activeChatAgent() === chatInputAgent();
+}
+
+function chatAgentList() {
+  var root = chatRootAgent();
+  var rt = state.runtime || {};
+  var raw = (rt.agents && rt.agents.agents) || [];
+  var map = {};
+  raw.forEach((a) => {
+    if (a && a.id && !map[a.id]) map[a.id] = a;
+  });
+  if (!map[root])
+    map[root] = { id: root, type: "main", state: "running", child: false };
+  var cur = activeChatAgent();
+  if (cur && !map[cur])
+    map[cur] = {
+      id: cur,
+      type: "",
+      state: "running",
+      child: true,
+      stale: true,
+    };
+  var list = Object.keys(map).map((k) => map[k]);
+  list.sort((a, b) => {
+    if (a.id === root) return -1;
+    if (b.id === root) return 1;
+    return String(a.id).localeCompare(String(b.id));
+  });
+  return list;
+}
+
+function chatAgentTypeLabel(a, root) {
+  if (!a) return __("agent", "agent");
+  if (a.id === root) return __("主 agent", "main agent");
+  switch (a.type) {
+    case "resident":
+      return __("驻留子", "resident");
+    case "worker":
+      return __("工作式子", "worker");
+    case "rt":
+    case "rtchild":
+      return __("实时子", "rt");
+    case "safemode":
+      return __("安全模式", "safemode");
+    default:
+      return a.type || __("子 agent", "child agent");
+  }
+}
+
+function renderChatAgentSidebar() {
+  var el = document.getElementById("chat-agent-sidebar");
+  if (!el) return;
+  var agents = chatAgentList();
+  var cur = activeChatAgent();
+  var root = chatRootAgent();
+  var sig =
+    cur +
+    "|" +
+    chatInputAgent() +
+    "|" +
+    agents
+      .map(
+        (a) =>
+          a.id +
+          ":" +
+          (a.type || "") +
+          ":" +
+          (a.state || "") +
+          ":" +
+          (a.channels || []).join(","),
+      )
+      .join("|");
+  if (el.__sig === sig) return;
+  el.__sig = sig;
+  var html =
+    '<div class="chat-agent-side-head">' + __("智能体", "Agents") + "</div>";
+  agents.forEach((a) => {
+    var active = a.id === cur;
+    var isRoot = a.id === root;
+    var running =
+      isRoot ||
+      a.state === "running" ||
+      a.state === "active" ||
+      a.state === "ready";
+    var chCount = (a.channels || []).length;
+    html +=
+      '<button type="button" class="chat-agent-item' +
+      (active ? " active" : "") +
+      '" data-agent-id="' +
+      escHtml(a.id) +
+      '"><span class="chat-agent-dot ' +
+      (running ? "run" : "stop") +
+      '"></span><span class="chat-agent-meta"><span class="chat-agent-name">' +
+      escHtml(isRoot ? __("主 agent", "main agent") : a.id) +
+      '</span><span class="chat-agent-sub">' +
+      escHtml(chatAgentTypeLabel(a, root)) +
+      (chCount ? " · " + chCount + " ch" : "") +
+      (a.id === chatInputAgent() ? " · " + __("可输入", "input") : "") +
+      "</span></span></button>";
+  });
+  el.innerHTML = html;
+  el.querySelectorAll(".chat-agent-item").forEach((btn) => {
+    btn.onclick = function () {
+      selectChatAgent(this.getAttribute("data-agent-id"));
+    };
+  });
+}
+
+function selectChatAgent(id) {
+  if (!id || id === activeChatAgent()) return;
+  state.chatAgent = id;
+  state._chatHistoryEpoch = (state._chatHistoryEpoch || 0) + 1;
+  state.messages = [];
+  state.chatLoading = false;
+  state._chatLoadingSince = 0;
+  if (state._turnWatchdog) {
+    clearTimeout(state._turnWatchdog);
+    state._turnWatchdog = null;
+  }
+  state.chatOffset = 0;
+  state.chatTotal = 0;
+  state.chatHasMore = false;
+  state.chatLastSeq = 0;
+  state.chatFinalIdx = -1;
+  state.pendingTools = [];
+  state.chatStage = "";
+  state.chatStick = true;
+  renderChatAgentSidebar();
+  updateChatInputState();
+  rerenderChat(true);
+  loadChatHistory()
+    .then(() => {
+      renderChatAgentSidebar();
+      updateChatInputState();
+      rerenderChat(true);
+    })
+    .catch(() => {});
+}
+
+// chatInputPlaceholder 按可用宽度给输入框占位文案：窄屏去掉键盘操作提示，避免裁切。
+function chatInputPlaceholder(canInput) {
+  var narrow = window.innerWidth <= 600;
+  if (!canInput) {
+    if (narrow) return __("只读：当前 agent 不可输入", "Read-only agent");
+    return __(
+      "当前查看的 agent 只读；仅持有 webui 输入通道的 agent 可输入消息",
+      "Read-only agent view; only the agent holding the webui input channel accepts input",
+    );
+  }
+  if (narrow) return __("输入消息...", "Type a message...");
+  return __(
+    "输入消息...（Enter 发送，Shift+Enter 换行）",
+    "Type a message... (Enter to send, Shift+Enter for newline)",
+  );
+}
+
+function updateChatInputState() {
+  var inp = document.getElementById("chat-input");
+  if (!inp) return;
+  var row = inp.closest ? inp.closest(".chat-input-row") : inp.parentElement;
+  var send = document.getElementById("chat-send-btn");
+  var file = document.getElementById("chat-file-btn");
+  var stop = document.getElementById("chat-stop-btn");
+  if (canInputChatAgent()) {
+    inp.disabled = false;
+    inp.placeholder = chatInputPlaceholder(true);
+    if (send) send.disabled = !!state.chatLoading;
+    if (file) file.disabled = false;
+    if (stop) stop.disabled = false;
+    if (row) row.classList.remove("chat-readonly");
+  } else {
+    inp.disabled = true;
+    inp.placeholder = chatInputPlaceholder(false);
+    if (send) send.disabled = true;
+    if (file) file.disabled = true;
+    if (stop) stop.disabled = true;
+    if (row) row.classList.add("chat-readonly");
+  }
+}
+
+// updateChatOwner 显示 webui 输入通道当前归属（只读展示，不做定向注入）。
+function updateChatOwner() {
+  var el = document.getElementById("chat-owner-badge");
+  if (!el) return;
+  var s = state.status || {};
+  var ics =
+    (state.runtime && state.runtime.input_channels) || s.input_channels || [];
+  var owner = "";
+  for (var i = 0; i < ics.length; i++) {
+    if (ics[i].name === "webui") {
+      owner = ics[i].owner || "";
+      break;
+    }
+  }
+  var root = chatRootAgent();
+  var unassigned = !owner || owner === "00000000" || owner === root;
+  var label = unassigned
+    ? owner === "00000000" || !owner
+      ? __("主 agent（未分配兜底）", "main agent (unassigned fallback)")
+      : __("主 agent", "main agent")
+    : owner;
+  el.textContent = __("归属: ", "Owner: ") + label;
+  el.style.display = "";
+}
+
+window.addEventListener("resize", () => {
+  var inp = document.getElementById("chat-input");
+  if (!inp) return;
+  updateChatInputState();
+  autoGrowChatInput(inp);
+});
+
 function renderChat() {
   if (!_chatLayoutBuilt) {
     buildChatLayout();
@@ -1928,6 +3360,31 @@ function renderChat() {
       { passive: true },
     );
   }
+  // 附件图片加载失败时用捕获阶段兜底替换为提示节点（error 不冒泡）。
+  if (!msgsEl._attErrBound) {
+    msgsEl._attErrBound = true;
+    msgsEl.addEventListener(
+      "error",
+      (e) => {
+        var t = e.target;
+        if (
+          !t ||
+          t.tagName !== "IMG" ||
+          !t.classList ||
+          !t.classList.contains("chat-attachment-img")
+        ) {
+          return;
+        }
+        var box = t.parentElement;
+        if (!box) return;
+        var span = document.createElement("span");
+        span.className = "att-err";
+        span.textContent = __("图片加载失败", "Image failed to load");
+        box.replaceChildren(span);
+      },
+      true,
+    );
+  }
   var msgs = state.messages;
   var sig =
     msgs
@@ -1939,6 +3396,15 @@ function renderChat() {
           c.length +
           ":" +
           c.slice(-40) +
+          ":" +
+          ":" +
+          (m.attachment
+            ? m.attachment.type +
+              ":" +
+              (m.attachment.url || "") +
+              ":" +
+              (m.attachment.size || 0)
+            : "") +
           ":" +
           (m.tool_calls || [])
             .map((t) => (t.tool || t.name || "") + "/" + (t.status || ""))
@@ -1959,8 +3425,7 @@ function renderChat() {
   var lastM = msgs.length ? msgs[msgs.length - 1] : null;
   // 同上：不依赖 chatLoading。
   if (
-    (state.chatLoading ||
-      (lastM && lastM._streaming && !lastM._final)) &&
+    (state.chatLoading || (lastM && lastM._streaming && !lastM._final)) &&
     lastM &&
     lastM.role === "assistant"
   ) {
@@ -2007,7 +3472,10 @@ function renderChat() {
   if (msgs.length === 0) {
     html =
       '<div class="empty-state" style="flex:1;display:flex;align-items:center;justify-content:center"><p>' +
-      __("开始与您的 HologramAgent 聊天吧", "Start chatting with your HologramAgent") +
+      __(
+        "开始与您的 HologramAgent 聊天吧",
+        "Start chatting with your HologramAgent",
+      ) +
       "</p></div>";
   } else {
     msgs.forEach((m, i) => {
@@ -2018,7 +3486,80 @@ function renderChat() {
       //   内容片段参与是为了让「同一条消息内容变了」能被识别出来。
       //   增量渲染靠它定位可复用的 DOM 节点（**不能靠下标** ——
       //   loadOlderChat 会 unshift 前插消息，下标整体位移）。
-      var mkey = role + ":" + i + ":" + c.length + ":" + c.slice(0, 24) + ":" + c.slice(-24);
+      var mkey =
+        role +
+        ":" +
+        i +
+        ":" +
+        c.length +
+        ":" +
+        c.slice(0, 24) +
+        ":" +
+        c.slice(-24);
+      // 附件消息：agent 经输出通道发送或用户上传。与普通消息同一套
+      // 头像 + msg-content + 气泡布局，区别仅是 att-bubble 贴合内容宽度。
+      if (m.attachment) {
+        var att = m.attachment;
+        var isUserAtt = role === "user";
+        var srcLabel = isUserAtt
+          ? __("你发送的", "You sent")
+          : __("小宅发送的", "Sent by agent");
+        var attUrl = resolveAttUrl(att.url || "");
+        var attHtml = "";
+        if (att.type === "image") {
+          attHtml =
+            '<img class="chat-attachment-img" src="' +
+            escHtml(attUrl) +
+            '" alt="image" loading="lazy" onclick="openImgViewer(this.src)"/>';
+        } else if (att.type === "audio") {
+          attHtml =
+            '<audio class="chat-attachment-audio" controls preload="metadata" src="' +
+            escHtml(attUrl) +
+            '" style="max-width:320px;display:block"></audio>' +
+            '<a href="' +
+            escHtml(attUrl) +
+            '" download style="font-size:12px;color:var(--text-muted,#888);text-decoration:none">' +
+            escHtml(att.name || "audio") +
+            (att.size ? " (" + formatBytes(att.size) + ")" : "") +
+            "</a>";
+        } else {
+          var sizeStr = att.size ? formatBytes(att.size) : "";
+          attHtml =
+            '<a class="chat-attachment-file" href="' +
+            escHtml(attUrl) +
+            '" download style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;background:' +
+            (isUserAtt
+              ? "var(--accent-weak, rgba(74,144,217,0.12))"
+              : "var(--bg-sec,#f0f2f5)") +
+            ';text-decoration:none;color:inherit">' +
+            '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>' +
+            "<span>" +
+            escHtml(att.name || "附件") +
+            (sizeStr ? " <small>(" + sizeStr + ")</small>" : "") +
+            "</span></a>";
+        }
+        var attUserAvatar =
+          '<svg viewBox="0 0 24 24" style="width:16px;height:16px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>';
+        var attAiAvatar =
+          '<img src="mascot.webp" style="width:28px;height:28px;border-radius:50%;object-fit:cover" alt="' +
+          __("小宅", "Agent") +
+          '">';
+        html +=
+          '<div class="msg msg-' +
+          (isUserAtt ? "user" : "assistant") +
+          '" data-msgkey="' +
+          escHtml(mkey) +
+          '"><div class="msg-avatar">' +
+          (isUserAtt ? attUserAvatar : attAiAvatar) +
+          '</div><div class="msg-content"><div class="msg-bubble att-bubble">' +
+          '<div class="att-src">' +
+          srcLabel +
+          "</div>" +
+          attHtml +
+          (c ? '<div class="text">' + renderMd(c) + "</div>" : "") +
+          "</div></div></div>";
+        return;
+      }
       if (role === "assistant") {
         if (typeof marked === "undefined") {
           c = "<pre>" + escHtml(c) + "</pre>";
@@ -2035,82 +3576,65 @@ function renderChat() {
       if (m.reasoning_content) {
         rc = renderReasoningCard(m.reasoning_content, isStreamingLast, i);
       }
+      // ===== 工具卡与时序块 =====
+      //
+      // ★ 为何要按时序（对齐 WebUI ada07f05）：
+      //   旧渲染是固定顺序「推理卡 → 全部工具卡 → 正文」，于是工具调用
+      //   永远堆在正文之上、彼此聚成一坨。而 agent 的真实执行顺序是
+      //   思考 → 调工具 → 看结果 → 再思考 → … → 生成回复。
+      //   服务端为此维护了 ChatMsg.Blocks（kind=text/tool 的有序块序列），
+      //   有了它就能还原先后。
+      //
+      // ★ 为什么 TSX 不能靠本地积累：blocks 由服务端在 on_toolcall 与
+      //   output 阶段追加并随消息落盘，客户端只负责按序渲染。没有 blocks
+      //   （旧记录 / 流式中的本地消息）时回退到「工具卡聚在一起」。
+      var tcMap = {};
+      (m.tool_calls || []).forEach((tc) => {
+        if (tc.call_id) tcMap[tc.call_id] = tc;
+        else if (tc.callID) tcMap[tc.callID] = tc;
+      });
       var tcs = "";
-      if (m.tool_calls && m.tool_calls.length > 0) {
+      var hasBlocks = !!(m.blocks && m.blocks.length);
+      if (hasBlocks) {
+        // 没有 call_id 的旧记录（或服务端未填）时，按**出现顺序**取工具卡。
+        //
+        // 对齐 WebUI：
+        //     var tc = blk.call_id ? tcMap[blk.call_id] : null;
+        //     if (!tc) tc = tcOrder[_toolSeq] || null;
+        //     _toolSeq++;
+        //
+        // 为什么需要这个兜底：tool 块与 tool_calls 数组本应一一对应，
+        // 但旧历史记录里 call_id 可能为空。那时若直接 skip，
+        // 工具卡会**整批消失**（消息里只剩正文）—— 用户以为
+        // agent 没调工具。按顺序取虽然不太精确，但至少不丢。
+        var tcSeq = 0;
+        m.blocks.forEach((blk) => {
+          if (!blk) return;
+          if (blk.kind === "tool") {
+            // 单卡渲染：时序块里每个工具是独立的一段，不再折成组卡
+            // （折成组就丢失了它与正文之间的先后关系）。
+            var tc = blk.call_id ? tcMap[blk.call_id] : null;
+            if (!tc) tc = (m.tool_calls || [])[tcSeq] || null;
+            tcSeq++;
+            if (tc) {
+              tcs += renderToolCard(
+                tc,
+                newlyDone.indexOf(tc.tool || tc.name || "") !== -1,
+              );
+            }
+          } else if (blk.kind === "text" && blk.text) {
+            tcs +=
+              '<div class="msg-bubble blk-text"><div class="text">' +
+              renderMd(blk.text) +
+              "</div></div>";
+          }
+        });
+      } else if (m.tool_calls && m.tool_calls.length > 0) {
         tcs = renderToolGroupOrSingle(m.tool_calls, newlyDone);
       }
-      if (false) {
-        m.tool_calls.forEach((tc) => {
-          var argsStr =
-            typeof tc.args === "object"
-              ? JSON.stringify(tc.args, null, 1)
-              : tc.args || "";
-          var resultStr = tc.result
-            ? typeof tc.result === "object"
-              ? JSON.stringify(tc.result, null, 1)
-              : String(tc.result)
-            : "";
-          var running = !resultStr && tc.status !== "denied";
-          var error =
-            tc.status === "error" || tc.status === "denied" || !!tc.error;
-          var drip =
-            newlyDone.indexOf(tc.tool || tc.name || "") === -1
-              ? ""
-              : " tool-drip-in";
-          var iconSvg = error
-            ? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>'
-            : running
-              ? '<span class="tc-spinner"></span>'
-              : '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.9 2.9-2.5-.6-.6-2.5z"/></svg>';
-          var statusHtml =
-            tc.status === "denied"
-              ? '<span class="tc-state tc-deny">' +
-                __("已拒绝", "Denied") +
-                "</span>"
-              : running
-                ? '<span class="tc-state tc-run">' +
-                  __("调用中", "Running") +
-                  "</span>"
-                : '<span class="tc-state tc-done">' +
-                  __("完成", "Done") +
-                  "</span>";
-          var pluginHtml = tc.plugin
-            ? '<span class="tc-plugin">' + escHtml(tc.plugin) + "</span>"
-            : "";
-          tcs +=
-            '<div class="tool-card' +
-            (error ? " tc-error" : running ? " tc-running" : " tc-done") +
-            drip +
-            '" data-tool="' +
-            escHtml(tc.tool || tc.name || "") +
-            '" onclick="toggleToolCall(this)">' +
-            '<div class="tc-line"><span class="tc-ico">' +
-            iconSvg +
-            '</span><span class="tc-name">' +
-            escHtml(tc.tool || tc.name || "") +
-            "</span>" +
-            pluginHtml +
-            statusHtml +
-            '<span class="tc-caret">▾</span></div>' +
-            '<div class="tc-detail" style="display:none">' +
-            (argsStr && argsStr !== "{}"
-              ? '<div class="tc-args"><div class="tc-detail-label">' +
-                __("参数", "Args") +
-                "</div>" +
-                escHtml(argsStr) +
-                "</div>"
-              : "") +
-            (resultStr
-              ? '<div class="tc-result"><div class="tc-detail-label">' +
-                __("结果", "Result") +
-                "</div>" +
-                escHtml(resultStr) +
-                "</div>"
-              : "") +
-            "</div></div>";
-        });
-      }
+      // 有时序块时，正文已经作为 text 块渲染在 tcs 里了 —— 清空 c 避免重复。
       var body = rc + tcs;
+      if (hasBlocks) c = "";
       var growCls = m._grow ? " grow-in" : "";
       if (m._grow) m._grow = false;
       var isStreamingLast = i === msgs.length - 1 && streamingLast;
@@ -2149,12 +3673,16 @@ function renderChat() {
       }
       if (role === "system") {
         html +=
-          '<div class="msg msg-system" data-msgkey="' + escHtml(mkey) + '"><div class="msg-bubble">' +
+          '<div class="msg msg-system" data-msgkey="' +
+          escHtml(mkey) +
+          '"><div class="msg-bubble">' +
           (c || "") +
           "</div></div>";
       } else if (isChan) {
         html +=
-          '<div class="msg msg-channel" data-msgkey="' + escHtml(mkey) + '">' +
+          '<div class="msg msg-channel" data-msgkey="' +
+          escHtml(mkey) +
+          '">' +
           '<div class="msg-avatar chan-avatar" style="background:' +
           chanColor(m.source) +
           '">' +
@@ -2214,6 +3742,9 @@ function renderChat() {
     msgsEl.scrollTop = msgsEl.scrollHeight;
   }
   updateChatBadge();
+  updateChatOwner();
+  renderChatAgentSidebar();
+  updateChatInputState();
   if (window.homeagent && window.homeagent.log) {
     window.homeagent.log(
       "render: msgs=" +
@@ -2292,7 +3823,10 @@ function applyIncrementalChatRender(msgsEl, html) {
     var off = want.length - have.length;
     var isPrepend = true;
     for (var p = 0; p < have.length; p++) {
-      if (want[p + off] !== have[p]) { isPrepend = false; break; }
+      if (want[p + off] !== have[p]) {
+        isPrepend = false;
+        break;
+      }
     }
     if (isPrepend) {
       var prevH = msgsEl.scrollHeight;
@@ -2416,7 +3950,7 @@ function renderChatStarmap() {
     (!window.THREE && window._THREE_FAILED !== undefined)
   ) {
     cont.innerHTML =
-      '<p style="color:var(--text-muted);padding:20px;text-align:center;font-size:13px">' +
+      '<p class="muted";padding:20px;text-align:center;font-size:13px">' +
       __(
         "3D 星图不可用（本地 three.js 缺失）",
         "Star map unavailable (local three.js missing)",
@@ -2489,33 +4023,114 @@ async function starmapRefreshFull() {
   }
 }
 
+// smAdaptGraph 把 /memory/graph 的**块视图**归一化成星图的节点/边。
+//
+// ★ 为什么要它（对齐 WebUI 2026-10-08 的同一处修复）：
+//
+// 服务端 /memory/graph 现在返回的是
+//   { entities, relations, memory_blocks, memory_block_edges }
+// 而不再是旧格式的 { nodes, edges }。旧字段 nodes 读的是 entities 表，
+// 自 2026-10-04 停双写后不再增长；真实记忆全在 memory_blocks 里。
+//
+// 旧代码判空看 resp.data.nodes ⇒ 永远为空 ⇒ 星图显示「暂无记忆数据」。
+function smAdaptGraph(d) {
+  var blocks = d.memory_blocks || [];
+  var bEdges = d.memory_block_edges || [];
+  if (!blocks.length) {
+    // 后端仍是旧格式（或块表空）：照旧渲染，不报错。
+    return { nodes: d.nodes || [], edges: d.edges || [] };
+  }
+  // 1) 节点：块 → 星图节点
+  var nodes = blocks.map((b) => {
+    var text = String(b.text || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    // 媒体块没有正文（只有 digest/描述）—— 用模态拼一个可读名，
+    // 否则它们全叫「」在图上无法区分。
+    var name = text;
+    if (!name) {
+      var mod = b.modality || "block";
+      name =
+        mod === "image"
+          ? __("图像", "image")
+          : mod === "audio"
+            ? __("音频", "audio")
+            : __("记录", "record");
+      if (b.tool) name += " · " + b.tool;
+    }
+    return {
+      id: b.id,
+      name: name,
+      // type 用于配色/图例：媒体块按 modality 归类，文本块按语义类型，
+      // 都没给就用 source。比全填 "Concept" 更能看出图里长什么。
+      type: b.semantic_type || b.modality || b.source || "block",
+      mention_count: 0, // 稍后按度数回填
+      source: b.source || "",
+      modality: b.modality || "",
+      scene: b.scene || "",
+      created_at: b.created_at,
+      updated_at: b.updated_at,
+      _block: true,
+    };
+  });
+  // 2) 边：只保留两端都在节点集里的边（端点缺失的边画不出来）。
+  var byID = {};
+  nodes.forEach((n) => {
+    byID[n.id] = n;
+  });
+  var edges = [];
+  for (var i = 0; i < bEdges.length; i++) {
+    var e = bEdges[i];
+    if (!byID[e.source_id] || !byID[e.target_id]) continue;
+    // 只画活跃边：deleted/merged 的边留着会让已失效的关系看着还在。
+    if (e.status && e.status !== "active" && e.status !== "") continue;
+    edges.push({
+      source_id: e.source_id,
+      target_id: e.target_id,
+      relation_type: e.type || "",
+    });
+  }
+  // 3) mention_count 回填为**度数**。
+  //
+  // 块体系里没有 mention_count 这一列（那是旧实体表的概念），而星图的
+  // 节点大小/布局/标签优先级都靠它。度数是最好的替代：被引用越多的块
+  // 越大 —— 与「越常被提起的实体越大」是同一个直觉。
+  edges.forEach((e) => {
+    byID[e.source_id].mention_count++;
+    byID[e.target_id].mention_count++;
+  });
+  return { nodes: nodes, edges: edges };
+}
+
 async function loadChatStarmapData() {
   try {
     var resp = await api("/memory/graph");
+    // 空图判据取 memory_blocks（不是旧字段 nodes）。
+    var blocks = (resp && resp.data && resp.data.memory_blocks) || [];
+    var oldNodes = (resp && resp.data && resp.data.nodes) || [];
     if (
       !resp ||
       !resp.success ||
       !resp.data ||
-      !resp.data.nodes ||
-      resp.data.nodes.length === 0
+      (blocks.length === 0 && oldNodes.length === 0)
     ) {
       document.getElementById("sm-container-chat").innerHTML =
-        '<p style="color:var(--text-muted);padding:20px;text-align:center">' +
+        '<p class="muted";padding:20px;text-align:center">' +
         __("暂无记忆数据", "No memory data") +
         "</p>";
       state.starmapInit = true;
       state.starmapLoading = false;
       return;
     }
-    var d = resp.data;
-    starmapNodes = d.nodes || [];
-    starmapEdges = d.edges || [];
+    var norm = smAdaptGraph(resp.data);
+    starmapNodes = norm.nodes;
+    starmapEdges = norm.edges;
     state.starmapInit = true;
     state.starmapLoading = false;
     initChatStarmap();
   } catch (e) {
     document.getElementById("sm-container-chat").innerHTML =
-      '<p style="color:var(--text-muted);padding:20px;text-align:center">' +
+      '<p class="muted";padding:20px;text-align:center">' +
       __("加载失败", "Load failed") +
       "</p>";
     state.starmapInit = true;
@@ -2558,11 +4173,7 @@ function starmapPullActivity() {
   if (!s || !s.scheduler) return;
   var prev = state._smPrevSched;
   if (prev) {
-    var sum = function (a) {
-      return (a || []).reduce(function (x, y) {
-        return x + y;
-      }, 0);
-    };
+    var sum = (a) => (a || []).reduce((x, y) => x + y, 0);
     // 队列变深 ⇒ 图整体「绷紧」；中断/抢占上升 ⇒ 强脉冲。
     // 判定用差值而不是绝对值：绝对值在长会话里会一直触发，脉冲退化成常亮。
     if ((s.ready_queue_depth || 0) > (prev.ready_queue_depth || 0)) {
@@ -2583,7 +4194,7 @@ function starmapPullPulse() {
   if (!starmapScene) return;
   var since = state.starmapPulseSince || 0;
   api("/memory/graph/pulse?since=" + since)
-    .then(function (r) {
+    .then((r) => {
       if (!r || !r.success || !r.data) return;
       var now = Math.floor(Date.now() / 1000);
       // 30s 重叠窗口：宁可重复点亮几个，也不漏掉刚好卡在边界上的节点。
@@ -2591,10 +4202,8 @@ function starmapPullPulse() {
       var nodes = r.data.nodes || [];
       if (!nodes.length) return;
       var known = 0;
-      nodes.forEach(function (n) {
-        var m = starmapNodeMeshes.find(function (x) {
-          return x.userData.nodeId === n.id;
-        });
+      nodes.forEach((n) => {
+        var m = starmapNodeMeshes.find((x) => x.userData.nodeId === n.id);
         // 全量图里没有（可能刚创建）⇒ 本拍忽略，等下次全量重拉。
         if (!m) return;
         known++;
@@ -2610,7 +4219,7 @@ function starmapPullPulse() {
       // renderChatStarmap 消费。
       if (known === 0 && nodes.length > 2) starmapDirty = true;
     })
-    .catch(function () {});
+    .catch(() => {});
 }
 
 // starmapPulse 发出一次活动脉冲。kind: "tool" | "stage" | "output" | "grow"
@@ -2621,7 +4230,7 @@ function starmapPulse(kind, hint) {
   var targets = starmapPickPulseTargets(hint);
   if (!targets.length) return;
   var life = kind === "grow" ? SM_PULSE_MS * 1.6 : SM_PULSE_MS;
-  targets.forEach(function (m) {
+  targets.forEach((m) => {
     // 去重：同一个节点已在队列里就只延长到期时间，不再 push 新项。
     // 否则「stage 事件 + tool_call 事件」会点亮两次同一个节点，
     // 队列里出现重复项，脉冲结束时要复位两次。
@@ -2674,15 +4283,12 @@ function starmapPickPulseTargets(hint) {
   // 用它们代表「整体活动」合理。
   if (out.length < 8) {
     var cand = starmapNodeMeshes
-      .filter(function (m) {
-        return out.indexOf(m) === -1;
-      })
-      .sort(function (a, b) {
-        return (
+      .filter((m) => out.indexOf(m) === -1)
+      .sort(
+        (a, b) =>
           (b.userData.nodeData.mention_count || 0) -
-          (a.userData.nodeData.mention_count || 0)
-        );
-      });
+          (a.userData.nodeData.mention_count || 0),
+      );
     for (var c = 0; c < cand.length && out.length < 8; c++) out.push(cand[c]);
   }
   return out;
@@ -2721,7 +4327,8 @@ function starmapTickActivity() {
       var k = 1 - left; // 0→1
       var wave = Math.sin(Math.min(1, k) * Math.PI);
       var amp = p.kind === "output" ? 1.8 : 1.2;
-      p.mesh.material.emissiveIntensity = p.mesh.userData.baseEmissive + wave * amp;
+      p.mesh.material.emissiveIntensity =
+        p.mesh.userData.baseEmissive + wave * amp;
       // hover 期间不覆写 scale（会打断 hover 的 1.2 倍高亮）
       if (p.mesh !== starmapHovered)
         p.mesh.scale.setScalar(p.mesh.userData.baseScale * (1 + wave * 0.28));
@@ -2740,9 +4347,7 @@ function starmapTickActivity() {
         delete state.starmapGrown[gid];
         continue;
       }
-      var gm = starmapNodeMeshes.find(function (x) {
-        return String(x.userData.nodeId) === gid;
-      });
+      var gm = starmapNodeMeshes.find((x) => String(x.userData.nodeId) === gid);
       if (gm)
         gm.material.emissiveIntensity = Math.max(
           gm.material.emissiveIntensity,
@@ -2760,14 +4365,9 @@ function starmapTickActivity() {
       var m2 = starmapNodeMeshes[b];
       if (m2.userData.baseEmissive === undefined) continue;
       if (m2 === starmapHovered) continue;
-      m2.material.emissiveIntensity =
-        m2.userData.baseEmissive + breathe * 0.25;
+      m2.material.emissiveIntensity = m2.userData.baseEmissive + breathe * 0.25;
     }
   }
-}
-
-function getStarmapBg() {
-  return 0x0a0a1a;
 }
 
 function initChatStarmap() {
@@ -3039,12 +4639,12 @@ function starmapBuildGlowInstances(items, pos) {
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     var p = pos[it.id];
-    if (!p) {
-      dummy.position.set(0, 0, 0);
-      dummy.scale.setScalar(0);
-    } else {
+    if (p) {
       dummy.position.set(p.x, p.y, p.z);
       dummy.scale.setScalar(it.worldRadius / 0.5);
+    } else {
+      dummy.position.set(0, 0, 0);
+      dummy.scale.setScalar(0);
     }
     dummy.updateMatrix();
     inst.setMatrixAt(i, dummy.matrix);
@@ -3059,7 +4659,8 @@ function starmapBuildGlowInstances(items, pos) {
 }
 
 function starmapSphereGeometry() {
-  if (!starmapUnitSphere) starmapUnitSphere = new THREE.SphereGeometry(0.5, 16, 12);
+  if (!starmapUnitSphere)
+    starmapUnitSphere = new THREE.SphereGeometry(0.5, 16, 12);
   return starmapUnitSphere;
 }
 
@@ -3073,22 +4674,22 @@ function disposeStarmapObject(root) {
   // 这里只负责执行副作用（THREE 的 dispose()）与场景移除。
   if (starmapScene) starmapScene.remove(root);
   var plan = DisposePlan.planDispose(root, starmapUnitSphere);
-  plan.geometries.forEach(function (g) {
+  plan.geometries.forEach((g) => {
     if (g.dispose) g.dispose();
   });
-  plan.textures.forEach(function (t) {
+  plan.textures.forEach((t) => {
     if (t.dispose) t.dispose();
   });
-  plan.materials.forEach(function (m) {
+  plan.materials.forEach((m) => {
     if (m.dispose) m.dispose();
   });
 }
 
 function buildChatStarmapGraph() {
-  starmapNodeMeshes.forEach(function (m) {
+  starmapNodeMeshes.forEach((m) => {
     disposeStarmapObject(m);
   });
-  starmapEdgeLines.forEach(function (l) {
+  starmapEdgeLines.forEach((l) => {
     disposeStarmapObject(l);
   });
   starmapNodeMeshes = [];
@@ -3246,6 +4847,9 @@ function buildChatStarmapGraph() {
     var sprite = new THREE.Sprite(spMat);
     sprite.scale.set(8, 2, 1);
     sprite.position.y = rad + 2;
+    // ★ 记下引用：标签由 starmapUpdateLabels 按屏幕碰撞统一显隐。
+    //   原来 800 个节点 = 800 个精灵全显示 ⇒ 糊成一片看不清。见该函数。
+    mesh.userData.labelSprite = sprite;
     mesh.add(sprite);
     starmapScene.add(mesh);
     starmapNodeMeshes.push(mesh);
@@ -3282,6 +4886,7 @@ function buildChatStarmapGraph() {
 // POST 结束 ≠ 回合结束：agent 可能还在生成（排队+长生成），提前复位
 // chatLoading 会让后续 delta 走全量重建、停止按钮消失、用户误发重复消息。
 function endChatTurn() {
+  state._chatLoadingSince = 0;
   if (!state.chatLoading) return;
   state.chatLoading = false;
   state.chatStage = "";
@@ -3296,6 +4901,7 @@ function endChatTurn() {
   }
   var sb = document.getElementById("chat-stop-btn");
   if (sb) sb.style.display = "none";
+  updateChatInputState();
   rerenderChatIfActive();
 }
 
@@ -3319,10 +4925,19 @@ function armTurnWatchdog() {
 }
 
 async function sendChat() {
+  if (!canInputChatAgent()) return;
   var inp = document.getElementById("chat-input");
   var btn = document.getElementById("chat-send-btn");
   var stopBtn = document.getElementById("chat-stop-btn");
   var text = inp.value.trim();
+  // chatLoading 硬看门狗：任何异常路径导致卡死超过 150s 强制复位。
+  if (
+    state.chatLoading &&
+    state._chatLoadingSince &&
+    Date.now() - state._chatLoadingSince > 150000
+  ) {
+    endChatTurn();
+  }
   if (!text || state.chatLoading) return;
   if (state.currentConn && state.currentConn.type === "cli") {
     toast(
@@ -3334,12 +4949,24 @@ async function sendChat() {
     );
     return;
   }
+  if (!canInputChatAgent()) {
+    toast(
+      __(
+        "当前查看的 agent 只读；仅持有 webui 输入通道的 agent 可输入消息",
+        "Read-only agent view; only the agent holding the webui input channel accepts input",
+      ),
+      true,
+    );
+    return;
+  }
   state.chatStick = true;
   state.chatFinalIdx = -1;
   state.messages.push({ role: "user", content: text });
   inp.value = "";
+  autoGrowChatInput(inp);
   rerenderChat();
   state.chatLoading = true;
+  state._chatLoadingSince = Date.now();
   state.chatStage = __("等待AI回复...", "Waiting for AI...");
   btn.disabled = true;
   btn.textContent = "";
@@ -3355,8 +4982,12 @@ async function sendChat() {
     try {
       r = await api("/chat", {
         method: "POST",
-        body: JSON.stringify({ message: text, client_msg_id: cid }),
-        timeout: 120000,
+        body: JSON.stringify({
+          message: text,
+          client_msg_id: cid,
+          async: true,
+        }),
+        timeout: 600000,
       });
     } catch (e) {
       // 同步超时/失败：不阻塞 UI，等 SSE 兜底；若 SSE 也无响应则报错。
@@ -3364,10 +4995,10 @@ async function sendChat() {
       console.warn("[sendChat] trigger failed: " + e.message);
       toast(
         __(
-          "请求超时（可能已发送，请稍候或在收到回复前勿重复发送）",
-          "Request timeout (may have been sent; wait for reply before resending)",
+          "已发出，AI 正在处理（复杂任务可能要一两分钟）。请等待回复，不要重复发送。",
+          "Sent — the AI is working (complex tasks may take a minute or two). Please wait; do not resend.",
         ),
-        true,
+        false,
       );
       r = null;
     }
@@ -3421,6 +5052,7 @@ async function sendChat() {
 // 停止生成 / 发送中断消息。核心拦截语义：有 LLM 在跑则取消当前请求并以
 // [中断消息] 重启轮次；无则在跑则作为普通消息处理。
 async function interruptChat() {
+  if (!canInputChatAgent()) return;
   try {
     await api("/chat/interrupt", {
       method: "POST",
@@ -3432,112 +5064,385 @@ async function interruptChat() {
   }
 }
 
-async function queryMemoryChat() {
-  var q = document.getElementById("mem-query")?.value;
-  var r = document.getElementById("mem-result-chat");
-  if (!r || !q) return;
-  r.innerHTML = '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
+// ===== 知识库：左分类树 | 右搜索/结果（对齐 WebUI d66d32eb/566492c1）=====
+// 数据来自 /knowledge/tree（只读树接口）与 /knowledge（搜索/增删）。
+// 当前分类存 state，搜索时自动带上 —— 先定位分类再检索这个用法只需点两下，
+// 不必手打分类路径。
+var _knowCat = "";
+var _knowCollapsed = {};
+
+function knowEsc(v) {
+  return escHtml(v == null ? "" : v);
+}
+
+async function refreshKnowledgeCount() {
   try {
-    var data = await api("/memory?q=" + encodeURIComponent(q) + "&depth=2");
-    r.innerHTML =
-      '<pre style="font-size:13px">' +
-      escHtml(JSON.stringify(data, null, 2)) +
-      "</pre>";
+    var d = await api("/knowledge");
+    var el = document.getElementById("know-count");
+    if (el && d && d.names) el.textContent = d.names.length;
+    // 稠密路（多模态）状态提示
+    var hint = document.getElementById("know-media-hint");
+    if (hint && d && d.dense) {
+      if (d.dense.enabled) {
+        hint.textContent =
+          __("多模态已就绪 ", "Multimodal ready ") +
+          (d.dense.ready || 0) +
+          "/" +
+          ((d.dense.ready || 0) + (d.dense.stale || 0));
+      } else {
+        hint.textContent = __(
+          "未接入多模态：图片只记录不参与召回",
+          "Multimodal off: images recorded but not searchable",
+        );
+      }
+    }
   } catch (e) {
-    r.innerHTML =
-      '<p style="color:#fca5a5">' +
-      __("查询失败: ", "Query failed: ") +
-      escHtml(e.message) +
+    /* 计数刷新失败不该打断用户操作 */
+  }
+}
+
+function renderKnowledgeResults(views) {
+  if (!views || !views.length) {
+    return (
+      '<p style="opacity:.7;font-size:12px">' +
+      __("未找到相关知识", "No matching knowledge") +
+      "</p>"
+    );
+  }
+  var html = "";
+  views.forEach((v) => {
+    html +=
+      '<div class="know-item" style="padding:6px 0;border-bottom:1px solid var(--border-color)">';
+    html += '<div style="display:flex;gap:6px;align-items:baseline">';
+    // ★ 名称可点开看完整正文（与分类树条目一致）。
+    html +=
+      '<strong class="know-result-name" onclick="openKnowledgeContent(' +
+      JSON.stringify(v.name).replace(/"/g, "&quot;") +
+      ')" title="' +
+      knowEsc(v.name) +
+      '">' +
+      knowEsc(v.name) +
+      "</strong>";
+    if (v.size) {
+      html += '<span style="font-size:10px;opacity:.6">' + v.size + " B</span>";
+    }
+    html +=
+      '<button class="btn btn-sm" style="font-size:10px" onclick="deleteKnowledge(' +
+      JSON.stringify(v.name).replace(/"/g, "&quot;") +
+      ')">' +
+      __("删除", "Delete") +
+      "</button>";
+    html += "</div>";
+    if (v.media && v.media.length) {
+      html += '<div style="font-size:10px;opacity:.7;margin-top:2px">';
+      v.media.forEach((m) => {
+        var kind = m.kind || "file";
+        html +=
+          '<span style="margin-right:6px">[' +
+          knowEsc(kind) +
+          "] " +
+          knowEsc(m.digest.slice(0, 8)) +
+          "…</span>";
+      });
+      html += "</div>";
+    }
+    if (v.preview) {
+      // 预览区同样可点开看全文
+      html +=
+        '<div class="know-result-preview" onclick="openKnowledgeContent(' +
+        JSON.stringify(v.name).replace(/"/g, "&quot;") +
+        ')">' +
+        knowEsc(v.preview) +
+        "</div>";
+    }
+    html += "</div>";
+  });
+  return html;
+}
+
+function toggleKnowCat(path) {
+  if (_knowCollapsed[path]) delete _knowCollapsed[path];
+  else _knowCollapsed[path] = true;
+  // 只重画树，不重新拉数据
+  var box = document.getElementById("know-tree");
+  if (box && box.__tree) box.innerHTML = renderKnowTree(box.__tree, 0);
+}
+
+// renderKnowTree：分类可折叠展开，条目可点开看正文。
+function renderKnowTree(node, depth) {
+  var html = "";
+  // 本节点的条目：点开看正文
+  (node.items || []).forEach((it) => {
+    html +=
+      '<div class="know-item" style="padding-left:' +
+      (depth * 12 + 16) +
+      'px">' +
+      '<span class="know-item-name" onclick="openKnowledgeContent(\'' +
+      knowEsc(it.name).replace(/'/g, "&#39;") +
+      '\')" title="' +
+      knowEsc(it.name) +
+      '">' +
+      knowEsc(it.name.split("/").pop()) +
+      "</span>" +
+      (it.size ? '<span class="know-item-size">' + it.size + "B</span>" : "") +
+      (it.media && it.media.length
+        ? '<span class="know-item-media">[' +
+          it.media.length +
+          __(" 媒体", " media") +
+          "]</span>"
+        : "") +
+      "</div>";
+  });
+  // 子分类：可折叠
+  (node.children || []).forEach((c) => {
+    var isCur = _knowCat === c.path;
+    var folded = !!_knowCollapsed[c.path];
+    var hasKids =
+      (c.children && c.children.length) || (c.items && c.items.length);
+    html +=
+      '<div class="know-cat' +
+      (isCur ? " on" : "") +
+      '" style="padding-left:' +
+      depth * 12 +
+      'px">' +
+      '<span class="know-cat-caret" onclick="toggleKnowCat(\'' +
+      knowEsc(c.path).replace(/'/g, "&#39;") +
+      "')\">" +
+      (hasKids ? (folded ? "▸" : "▾") : "·") +
+      "</span>" +
+      '<span class="know-cat-name" onclick="selectKnowledgeCategory(\'' +
+      knowEsc(c.path).replace(/'/g, "&#39;") +
+      "')\">" +
+      knowEsc(c.name) +
+      "</span>" +
+      '<span class="know-cat-count">' +
+      c.item_count +
+      "/" +
+      c.total_count +
+      "</span>" +
+      "</div>";
+    if (!folded) html += renderKnowTree(c, depth + 1);
+  });
+  return html;
+}
+
+// openKnowledgeContent：点条目 → 弹框显示完整正文（读盘上的 content.md）。
+async function openKnowledgeContent(name) {
+  var ov = document.createElement("div");
+  ov.className = "confirm-overlay";
+  ov.id = "know-content-overlay";
+  ov.style.display = "flex";
+  ov.innerHTML =
+    '<div class="confirm-box know-content-box">' +
+    '<div class="know-content-head">' +
+    "<h3>" +
+    escHtml(name) +
+    "</h3>" +
+    '<button class="btn btn-sm btn-ghost" onclick="closeKnowledgeContent()">' +
+    escHtml(__("关闭", "Close")) +
+    "</button>" +
+    "</div>" +
+    '<div class="know-content-body" id="know-content-body">' +
+    '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>' +
+    "</div></div>";
+  document.body.appendChild(ov);
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) closeKnowledgeContent();
+  });
+  var body = document.getElementById("know-content-body");
+  try {
+    var d = await api("/knowledge/content?name=" + encodeURIComponent(name));
+    body.innerHTML =
+      '<div class="know-content-md">' + renderMd(d.content || "") + "</div>";
+  } catch (e) {
+    body.innerHTML =
+      '<p style="color:var(--error)">' +
+      escHtml(__("读取失败: ", "Read failed: ") + e.message) +
       "</p>";
   }
 }
 
-async function queryMemoryContext() {
-  var q = document.getElementById("ctx-query")?.value;
-  var r = document.getElementById("ctx-result");
-  if (!r) return;
-  r.innerHTML = '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
+function closeKnowledgeContent() {
+  var ov = document.getElementById("know-content-overlay");
+  if (ov) ov.remove();
+}
+
+async function loadKnowledgeTree() {
+  var box = document.getElementById("know-tree");
+  if (!box) return;
+  box.innerHTML =
+    '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
   try {
-    var data = await api("/memory/context?q=" + encodeURIComponent(q || ""));
-    var ctx = data?.context || __("无上下文", "No context");
-    var summary = data?.summary || "";
-    var entities = data?.entities || [];
-    var tk = data?.token_estimate || 0;
-    var html = '<div style="font-size:13px">';
-    if (summary)
-      html +=
-        '<div class="kv-row"><span class="key">' +
-        __("摘要", "Summary") +
-        '</span><span class="val">' +
-        escHtml(summary) +
-        "</span></div>";
-    html +=
-      '<div class="kv-row"><span class="key">Token ' +
-      __("预估", "Estimate") +
-      '</span><span class="val">' +
-      tk +
-      "</span></div>";
-    if (entities.length) {
-      html +=
-        '<div class="kv-row"><span class="key">' +
-        __("实体", "Entities") +
-        '</span><span class="val">' +
-        entities.map((e) => escHtml(e.name || e.id || "")).join(", ") +
-        "</span></div>";
+    var d = await api("/knowledge/tree?items=1");
+    if (!d || !d.tree) {
+      box.innerHTML =
+        '<p style="opacity:.6;font-size:11px">' +
+        __("暂无分类", "No categories yet") +
+        "</p>";
+      return;
     }
-    html +=
-      '<pre style="font-size:13px;margin-top:8px">' +
-      escHtml(ctx) +
-      "</pre></div>";
-    r.innerHTML = html;
+    box.__tree = d.tree;
+    box.innerHTML = renderKnowTree(d.tree, 0);
   } catch (e) {
-    r.innerHTML =
-      '<p style="color:#fca5a5">' +
-      __("获取失败: ", "Get failed: ") +
-      escHtml(e.message) +
+    box.innerHTML =
+      '<p style="color:#fca5a5;font-size:11px">' +
+      __("加载分类失败: ", "Load categories failed: ") +
+      knowEsc(e.message) +
       "</p>";
   }
+}
+
+function selectKnowledgeCategory(path) {
+  _knowCat = path || "";
+  var lbl = document.getElementById("know-cat-scope");
+  if (lbl) {
+    lbl.textContent = _knowCat
+      ? __("范围：", "scope: ") + _knowCat
+      : __("范围：全库", "scope: all");
+  }
+  loadKnowledgeTree();
+  // 立刻按新范围搜一次，省一次点击
+  var q = document.getElementById("know-query")?.value;
+  if (q) searchKnowledgeChat();
+}
+
+function clearKnowledgeCategory() {
+  selectKnowledgeCategory("");
 }
 
 async function searchKnowledgeChat() {
   var q = document.getElementById("know-query")?.value;
+  var cat = _knowCat || "";
   var r = document.getElementById("know-result-chat");
-  if (!r || !q) return;
-  r.innerHTML = '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
-  try {
-    var data = await api("/knowledge?q=" + encodeURIComponent(q));
+  if (!r) return;
+  if (!q) {
     r.innerHTML =
-      '<pre style="font-size:13px">' +
-      escHtml(JSON.stringify(data, null, 2)) +
-      "</pre>";
+      '<p style="opacity:.7;font-size:12px">' +
+      __("请输入查询关键词", "Enter a keyword") +
+      "</p>";
+    return;
+  }
+  r.innerHTML =
+    '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
+  try {
+    var url = "/knowledge?q=" + encodeURIComponent(q);
+    if (cat) url += "&category=" + encodeURIComponent(cat);
+    var data = await api(url);
+    r.innerHTML = renderKnowledgeResults(data && data.results);
   } catch (e) {
     r.innerHTML =
       '<p style="color:#fca5a5">' +
       __("搜索失败: ", "Search failed: ") +
-      escHtml(e.message) +
+      knowEsc(e.message) +
       "</p>";
   }
+}
+
+async function deleteKnowledge(name) {
+  if (
+    !confirm(
+      __("确定删除知识「", 'Delete knowledge "') +
+        name +
+        __("」？此操作不可撤销。", '"? This cannot be undone.'),
+    )
+  ) {
+    return;
+  }
+  try {
+    await api("/knowledge?name=" + encodeURIComponent(name), {
+      method: "DELETE",
+    });
+    toast(__("知识「", 'Knowledge "') + name + __("」已删除", '" deleted'));
+    refreshKnowledgeCount();
+    searchKnowledgeChat();
+    loadKnowledgeTree();
+  } catch (e) {
+    toast(__("删除失败: ", "Delete failed: ") + e.message, true);
+  }
+}
+
+// openKnowledgeAdd：点「+」弹出添加知识的玻璃弹框。
+// 表单（名称/内容/媒体）只在弹框里出现，面板上只留一个悬浮 + 按钮。
+function openKnowledgeAdd() {
+  if (document.getElementById("know-add-overlay")) return;
+  var ov = document.createElement("div");
+  ov.className = "confirm-overlay";
+  ov.id = "know-add-overlay";
+  ov.style.display = "flex";
+  ov.innerHTML =
+    '<div class="confirm-box know-add-box">' +
+    "<h3>" +
+    escHtml(__("添加知识", "Add knowledge")) +
+    "</h3>" +
+    '<input id="know-name" placeholder="' +
+    escHtml(__("知识名称", "Knowledge name")) +
+    '">' +
+    '<textarea id="know-content" rows="6" placeholder="' +
+    escHtml(__("内容", "Content")) +
+    '"></textarea>' +
+    '<input type="file" id="know-media" multiple accept="image/*,audio/*,video/*,.md,.txt">' +
+    '<div class="confirm-actions">' +
+    '<button class="btn btn-ghost btn-sm" onclick="closeKnowledgeAdd()">' +
+    escHtml(__("取消", "Cancel")) +
+    "</button>" +
+    '<button class="btn btn-primary btn-sm" onclick="createKnowledgeChat()">' +
+    escHtml(__("创建", "Create")) +
+    "</button>" +
+    "</div></div>";
+  document.body.appendChild(ov);
+  // 点遮罩空白处关闭
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) closeKnowledgeAdd();
+  });
+  var ni = document.getElementById("know-name");
+  if (ni) ni.focus();
+}
+
+function closeKnowledgeAdd() {
+  var ov = document.getElementById("know-add-overlay");
+  if (ov) ov.remove();
 }
 
 async function createKnowledgeChat() {
   var name = document.getElementById("know-name")?.value;
   var content = document.getElementById("know-content")?.value;
-  if (!name || !content) {
-    toast(__("名称和内容不能为空", "Name and content cannot be empty"), true);
+  var fileInput = document.getElementById("know-media");
+  var files = fileInput && fileInput.files ? fileInput.files : null;
+  if (!name) {
+    toast(__("名称不能为空", "Name is required"), true);
+    return;
+  }
+  if ((!content || !content.trim()) && (!files || !files.length)) {
+    toast(__("内容与媒体至少要有一项", "Content or media is required"), true);
     return;
   }
   try {
-    var r = await api("/knowledge", {
-      method: "POST",
-      body: JSON.stringify({ name: name, content: content }),
-    });
-    if (r.status || r.id) {
-      toast(__("知识「", 'Knowledge "') + name + __("」已创建", '" created'));
-      document.getElementById("know-name").value = "";
-      document.getElementById("know-content").value = "";
+    var r;
+    if (files && files.length) {
+      // 有文件走 multipart：服务端按探测到的真实类型分流，
+      // 图片/音视频入媒体库并按 digest 挂到条目上，文本存正文。
+      var fd = new FormData();
+      fd.append("name", name);
+      if (content) fd.append("content", content);
+      for (var i = 0; i < files.length; i++) fd.append("file", files[i]);
+      r = await api("/knowledge", { method: "POST", body: fd });
     } else {
-      toast(__("创建失败", "Create failed"), true);
+      r = await api("/knowledge", {
+        method: "POST",
+        body: JSON.stringify({ name: name, content: content }),
+      });
     }
+    closeKnowledgeAdd();
+    var msg = __("知识「", 'Knowledge "') + name + __("」已创建", '" created');
+    if (r && r.media)
+      msg += __("，含 ", " with ") + r.media + __(" 个媒体", " media item(s)");
+    if (r && r.rejected && r.rejected.length) {
+      msg += __("；", "; ") + r.rejected.length + __(" 项被跳过", " skipped");
+    }
+    toast(msg);
+    refreshKnowledgeCount();
+    loadKnowledgeTree();
+    if (document.getElementById("know-query")?.value) searchKnowledgeChat();
   } catch (e) {
     toast(__("创建失败: ", "Create failed: ") + e.message, true);
   }
@@ -3575,32 +5480,60 @@ function switchChatPanel(tab, el) {
       starmapAnimate();
     }
   }
-  if (tab === "terminal") renderTerminals();
-  if (tab === "cmd") renderCmdHistory();
-  if (tab === "memory") queryMemoryChat();
-  if (tab === "context") queryMemoryContext();
-  if (tab === "knowledge") searchKnowledgeChat();
+  // 命令页现在是双栏（命令历史 + 终端会话），两个列表要一起刷。
+  // 「终端」「运行中命令」两个页签已合并（对齐 WebUI d66d32eb）。
+  if (tab === "cmd") {
+    renderCmdHistory();
+    renderTerminals();
+  }
+  // 切到知识面板时拉实时计数：面板里的数字来自 state.kernel 快照，
+  // 而知识条目会经工具/上传增删，快照不会自己变（创建后仍显示 "-"）。
+  if (tab === "knowledge") {
+    refreshKnowledgeCount();
+    var lbl = document.getElementById("know-cat-scope");
+    if (lbl && !lbl.textContent) {
+      lbl.textContent = _knowCat
+        ? __("范围：", "scope: ") + _knowCat
+        : __("范围：全库", "scope: all");
+    }
+    loadKnowledgeTree();
+  }
 }
 
 // 首屏分段加载条数：只拉最新 N 条，向上滚动触顶时再拉更早的。
 var CHAT_PAGE_SIZE = 40;
 
-async function loadChatHistory() {
+async function loadChatHistory(after) {
+  var epoch = state._chatHistoryEpoch || 0;
+  var agent = activeChatAgent();
   try {
-    var data = await api("/chat/history?limit=" + CHAT_PAGE_SIZE);
+    var data = await api(
+      "/chat/history?limit=" +
+        CHAT_PAGE_SIZE +
+        "&agent=" +
+        encodeURIComponent(agent),
+    );
+    if (epoch !== (state._chatHistoryEpoch || 0) || agent !== activeChatAgent())
+      return;
     if (data && data.messages) {
       state.messages = data.messages;
       state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
       state.chatTotal =
         typeof data.total === "number" ? data.total : data.messages.length;
       state.chatHasMore = !!data.has_more;
+      // ★ 建立增量游标：后续轮询只拉 seq > chatLastSeq 的增量，
+      //   不再每 3s 整页重拉（整页重拉会白白重建 DOM，也是旧实现
+      //   「一闪一闪」的来源）。
+      state.chatLastSeq = historyLastSeq(data);
       if (window.homeagent && window.homeagent.log)
         window.homeagent.log(
           "history: loaded " +
             data.messages.length +
             "/" +
             state.chatTotal +
-            (state.chatHasMore ? " (has more)" : ""),
+            (state.chatHasMore ? " (has more)" : "") +
+            " lastSeq=" +
+            state.chatLastSeq,
         );
     } else if (window.homeagent && window.homeagent.log) {
       window.homeagent.log("history: no messages field");
@@ -3609,6 +5542,7 @@ async function loadChatHistory() {
     if (window.homeagent && window.homeagent.log)
       window.homeagent.log("history: error " + e.message);
   }
+  if (typeof after === "function") after();
 }
 
 // loadOlderChat 向上翻页：拉 offset 之前的一页，前置到 messages 头部。
@@ -3622,17 +5556,25 @@ async function loadOlderChat() {
   var prevTop = msgsEl ? msgsEl.scrollTop : 0;
   try {
     var before = state.chatOffset || 0;
+    var epoch = state._chatHistoryEpoch || 0;
+    var agent = activeChatAgent();
     if (before <= 0) {
       state.chatHasMore = false;
       return;
     }
     var data = await api(
-      "/chat/history?limit=" + CHAT_PAGE_SIZE + "&before=" + before,
+      "/chat/history?limit=" +
+        CHAT_PAGE_SIZE +
+        "&before=" +
+        before +
+        "&agent=" +
+        encodeURIComponent(agent),
     );
+    if (epoch !== (state._chatHistoryEpoch || 0) || agent !== activeChatAgent())
+      return;
     if (data && data.messages && data.messages.length) {
       state.messages = data.messages.concat(state.messages);
-      state.chatOffset =
-        typeof data.offset === "number" ? data.offset : 0;
+      state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
       state.chatHasMore = !!data.has_more;
       state.chatStick = false;
       rerenderChatIfActive();
@@ -3641,7 +5583,11 @@ async function loadOlderChat() {
       }
       if (window.homeagent && window.homeagent.log)
         window.homeagent.log(
-          "history: older " + data.messages.length + " (offset=" + state.chatOffset + ")",
+          "history: older " +
+            data.messages.length +
+            " (offset=" +
+            state.chatOffset +
+            ")",
         );
     } else {
       state.chatHasMore = false;
@@ -3652,67 +5598,111 @@ async function loadOlderChat() {
   }
 }
 
-// syncChatFromHistory 增量同步：对比服务端历史，仅追加新消息 DOM 节点，
-// 不重建已有消息 → 无闪烁。用于 SSE 断连恢复期间的轮询兜底（跨渠道消息补偿）。
-function syncChatFromHistory() {
-  return api("/chat/history?limit=" + CHAT_PAGE_SIZE)
+// ===== 历史增量对账（对齐 WebUI：applyServerMessages / pollChatIncremental）=====
+//
+// ## 为什么必须走这条路（而不是只靠 SSE 拼）
+//
+// 服务端才是**工具卡事实的权威持有者**：webui 插件在 on_toolcall 阶段建卡
+// （status="running"，带 call_id），在 after_toolcall 阶段按 call_id 回填
+// result 与终态，并维护 ChatMsg.Blocks（正文段与工具调用**按时序**交替）。
+//
+// 而 SSE 的 stage 帧只带 {phase, tool}，**不带** call_id / args / result。
+// 所以客户端不可能靠自己把工具卡「收尾」—— 它必须从 /chat/history 取服务端
+// 已回填的那份。这正是 WebUI 的做法（见 internal/plugins/webui/handler_chat.go
+// 的 on_toolcall / after_toolcall 两个 RegisterStage）。
+//
+// 历史包袱：GUI 的 SSE 分发里还留着 `tool_call` 分支，但那个事件在 5f74271c
+// 重构后**全仓已无发布者**（webui 的 subTypes 里也删了），所以它永远不触发；
+// 工具卡要么永远停在「调用中」，要么根本不出。这是「工具卡不收尾」的真因。
+//
+// ## 做法
+//
+//   GET /chat/history?after=<last_seq>   只拿新增（不漏、不重复）
+//   GET /chat/history?limit=1            探一次尾部（结果回填是**原地修改**，
+//                                        不产生新 seq，只靠 after 拿不到）
+//   按 seq 对账合并进 state.messages，视图走 applyIncrementalChatRender
+//
+// 合并规则里最关键的一条：**本地正在流式的消息（_streaming）不能被服务端版本
+// 整体替换**。服务端只在 output 阶段才把正文落库，轮询拿到的往往还是空正文/
+// 旧正文，一替换就把 SSE 已累积的流式正文抹掉 —— 表现就是「跑完才一次性显示」。
+// （对齐 WebUI ada07f05）
+
+// historyLastSeq / applyServerMessages 是对账模块的薄包装。
+//
+// ★ 真正的合并语义在 renderer/chat-reconcile.js（UMD 模块）—— 那里能
+//   被 node 判据直接 require 并按输入/输出断言，而内联在 app.js 时判据
+//   只能读源码文本。这里只负责：换掉 state.messages 的引用、触发重渲。
+function historyLastSeq(data) {
+  return ChatReconcile.nextCursor(data);
+}
+
+function applyServerMessages(list, tailOnly) {
+  var r = ChatReconcile.reconcile(state.messages, list, {
+    tailOnly: !!tailOnly,
+  });
+  if (r.lastSeq > (state.chatLastSeq || 0)) state.chatLastSeq = r.lastSeq;
+  if (r.changed) rerenderChatIfActive();
+  return r.changed;
+}
+
+// pollChatIncremental 轮询「自上次以来新增了什么」+ 探一次尾部。
+//
+// 尾部探测不可省：工具结果回填与正文落库都是**原地改**同一条 seq 的消息，
+// 只靠 after 游标拿不到这些变化 —— 而那正是「工具卡收尾」的唯一来源。
+function pollChatIncremental() {
+  var after = state.chatLastSeq || 0;
+  var agent = activeChatAgent();
+  var epoch = state._chatHistoryEpoch || 0;
+  var q = "&agent=" + encodeURIComponent(agent);
+  function stale() {
+    return (
+      epoch !== (state._chatHistoryEpoch || 0) || agent !== activeChatAgent()
+    );
+  }
+  if (!after) {
+    // 还没建立游标（首次 / 本地为空）：退回一次性全量加载。
+    return loadChatHistory(() => {
+      if (!stale()) rerenderChatIfActive();
+    });
+  }
+  return api("/chat/history?after=" + after + q)
     .then((data) => {
-      if (!data || !data.messages || data.messages.length === 0) return;
-      var serverMsgs = data.messages;
-      var localMsgs = state.messages;
-      // 首次加载（空列表）→ 全量赋值
-      if (localMsgs.length === 0) {
-        state.messages = serverMsgs;
-        state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
-        state.chatHasMore = !!data.has_more;
-        rerenderChatIfActive();
-        return;
-      }
-      // 分段拉取只回传最新页，本地可能已向上翻页加载更多，
-      // 因此不能用长度比较，改用末尾内容比对 + 重叠区对齐。
-      var lastLocal = localMsgs[localMsgs.length - 1];
-      var lastServer = serverMsgs[serverMsgs.length - 1];
-      var localContent = lastLocal.content || lastLocal.Content || "";
-      var serverContent = lastServer.content || lastServer.Content || "";
-      // 末尾一致 → 无新增
-      if (localContent === serverContent) return;
-      // 寻找重叠点（本地末尾 k 条在服务端页中的位置）
-      var overlap = -1;
-      var maxK = Math.min(3, serverMsgs.length - 1, localMsgs.length - 1);
-      for (var k = maxK; k >= 1; k--) {
-        var sMsg = serverMsgs[serverMsgs.length - 1 - k];
-        var lMsg = localMsgs[localMsgs.length - 1 - k];
-        if (
-          lMsg &&
-          sMsg &&
-          (lMsg.content || "") === (sMsg.content || "") &&
-          lMsg.role === sMsg.role
-        ) {
-          overlap = k;
-          break;
-        }
-      }
-      if (overlap >= 0) {
-        var newMsgs = serverMsgs.slice(serverMsgs.length - overlap);
-        if (newMsgs.length === 0) return;
-        Array.prototype.push.apply(state.messages, newMsgs);
-        rerenderChatIfActive();
-      } else {
-        // 无重叠点（本地领先过多/已失同步）→ 安全退化为全量刷新最新页
-        state.messages = serverMsgs;
-        state.chatOffset = typeof data.offset === "number" ? data.offset : 0;
-        state.chatHasMore = !!data.has_more;
-        rerenderChatIfActive();
-      }
+      if (!data || stale()) return;
+      state.chatLastSeq = historyLastSeq(data) || after;
+      applyServerMessages(data.messages || [], false);
+      return api("/chat/history?limit=1" + q);
     })
-    .catch(() => {});
+    .then((tail) => {
+      if (tail && !stale() && tail.messages && tail.messages.length) {
+        applyServerMessages(tail.messages.slice(-1), true);
+      }
+    });
+}
+
+// syncChatFromHistory 是轮询入口（定时器与若干调用点都用这个名字）。
+// WebUI 的 _syncingChat 防重入：避免 3s 轮询与 SSE after_output 同时发两轮请求。
+var _syncingChat = false;
+function syncChatFromHistory() {
+  if (_syncingChat) return Promise.resolve();
+  _syncingChat = true;
+  return pollChatIncremental()
+    .catch(() => {})
+    .then(() => {
+      _syncingChat = false;
+    });
 }
 
 async function loadTerminals() {
   try {
     var data = await api("/terminals");
     if (data && data.terminals) state.terminals = data.terminals;
-  } catch (e) {}
+    // 拉过一次就置位：用来区分「还没拉」与「真的没有会话」——
+    // 两者在界面上长一样（都是“暂无”），而前者应该转三点动画。
+    state.terminalsLoaded = true;
+  } catch (e) {
+    // 失败也置位：否则永远停在加载动画上（比显示空列表更误导）。
+    state.terminalsLoaded = true;
+  }
 }
 
 async function loadCmdHistory() {
@@ -3722,9 +5712,34 @@ async function loadCmdHistory() {
   } catch (e) {}
 }
 
+// toggleSecretVisibility 只切换 input.type（纯客户端显隐，不额外请求后端）。
+function toggleSecretVisibility(id) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  var hidden = el.type === "password";
+  el.type = hidden ? "text" : "password";
+  var btn = el.parentElement ? el.parentElement.querySelector("button") : null;
+  if (btn) btn.textContent = hidden ? __("隐藏", "Hide") : __("显示", "Show");
+}
+
+// cleanTerminalText 去除 ANSI/OSC 控制序列与不可打印控制字符（与 WebUI 同一实现，纯模块便于判据）。
+function cleanTerminalText(s) {
+  if (window.TerminalText && TerminalText.cleanTerminalText)
+    return TerminalText.cleanTerminalText(s);
+  if (!s) return "";
+  return String(s)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-_]/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/[\u200b\u200c\u200d\ufeff]/g, "");
+}
+
 function appendTermBuf(el, text) {
   if (!text) return;
-  el.textContent += text;
+  el.textContent += cleanTerminalText(text);
   if (el.textContent.length > 262144) {
     el.textContent = el.textContent.slice(el.textContent.length - 262144);
   }
@@ -3738,20 +5753,35 @@ function renderTerminals() {
   var list = state.terminals || [];
   if (cnt) cnt.textContent = list.length;
   if (list.length === 0) {
-    r.innerHTML =
-      '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
-      __("暂无终端会话", "No terminal sessions") +
-      "</p>";
+    // ★ 区分「首次还在拉」与「确实没有」：
+    //   两者旧实现都直接写“暂无终端会话”，于是首屏那几百毫秒里
+    //   用户看到的是“你没有终端”，而不是“正在读”。
+    r.innerHTML = state.terminalsLoaded
+      ? '<p class="muted";padding:8px;text-align:center;font-size:13px">' +
+        __("暂无终端会话", "No terminal sessions") +
+        "</p>"
+      : '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
     return;
   }
   var html = "";
+  // 按 agent 分组（对齐 WebUI d66d32eb）：同一内核主/子 agent 并发时，
+  // 不分组会看不出哪条会话属于哪个 agent。
+  var _lastTermAgent = null;
   list.forEach((t, i) => {
+    var ag = t.agent_id || "";
+    if (ag !== _lastTermAgent) {
+      _lastTermAgent = ag;
+      html +=
+        '<div class="cmd-agent-head">' +
+        escHtml(ag || __("未归属", "unassigned")) +
+        "</div>";
+    }
     var detailId = "term-detail-" + i;
     var scr = (state.termScreens && state.termScreens[t.id]) || null;
     var running = scr ? scr.running : !!t.running;
     var fullOut = scr ? scr.output : t.output || "";
     if (fullOut) {
-      fullOut = escHtml(fullOut);
+      fullOut = escHtml(cleanTerminalText(fullOut));
     } else {
       fullOut =
         '<span style="color:#5c6672">' +
@@ -3779,9 +5809,7 @@ function renderTerminals() {
       (running ? __("运行中", "Running") : __("已关闭", "Closed")) +
       "</span>";
     html +=
-      '<span style="color:var(--text-muted);font-size:12px">' +
-      escHtml(t.created_at || "") +
-      "</span>";
+      '<span class="muted small">' + escHtml(t.created_at || "") + "</span>";
     html += "</div>";
     html +=
       '<div id="' +
@@ -3797,7 +5825,7 @@ function renderTerminals() {
       escHtml(t.id) +
       "</span><span>" +
       escHtml(t.command || "") +
-      '</span><span style="flex:1"></span><span>' +
+      '</span><span class="grow"></span><span>' +
       escHtml(t.uptime || "") +
       "</span></div>";
     html +=
@@ -3818,10 +5846,12 @@ function renderCmdHistory() {
   var running = (state.terminals || []).filter((t) => t.running);
   if (cnt) cnt.textContent = running.length;
   if (running.length === 0) {
-    r.innerHTML =
-      '<p style="color:var(--text-muted);padding:8px;text-align:center;font-size:13px">' +
-      __("暂无运行中的命令", "No running commands") +
-      "</p>";
+    // 同 renderTerminals：首次还在拉时给三点，别直接说“没有”。
+    r.innerHTML = state.terminalsLoaded
+      ? '<p class="muted";padding:8px;text-align:center;font-size:13px">' +
+        __("暂无运行中的命令", "No running commands") +
+        "</p>"
+      : '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
     return;
   }
   var html =
@@ -3834,7 +5864,7 @@ function renderCmdHistory() {
     "</th></tr>";
   running.forEach((t) => {
     var scr = (state.termScreens && state.termScreens[t.id]) || null;
-    var out = scr ? scr.output : t.output || "";
+    var out = cleanTerminalText(scr ? scr.output : t.output || "");
     html +=
       "<tr>" +
       '<td style="font-family:monospace;max-width:200px;overflow:hidden;text-overflow:ellipsis">' +
@@ -3868,10 +5898,10 @@ function renderPlugins() {
     '<div class="card"><h2>' +
     __("安装插件", "Install Plugin") +
     "</h2>" +
-    '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+    '<div class="row-gap8-mb8">' +
     '<input id="plugin-url" placeholder=".hmap ' +
     __("包下载 URL", "Package URL") +
-    '" style="flex:1" onkeydown="if(event.key==\'Enter\')installPlugin()">' +
+    '" class="grow" onkeydown="if(event.key==\'Enter\')installPlugin()">' +
     '<button class="btn btn-primary" onclick="installPlugin()">' +
     __("安装", "Install") +
     "</button></div>" +
@@ -3934,11 +5964,26 @@ function renderPlugins() {
                   __("未加载", "Not Loaded") +
                   "</span>";
         var actionsHtml = "";
+        // ★ 「配置」入口（对齐 WebUI）。
+        //
+        //   为何必须在这里：设置页侧栏已收窄为「外观 + 内核」，
+        //   插件配置改由这里弹框编辑。没这个按钮，
+        //   插件配置在界面上就彻底无法编辑了。
+        //
+        //   不限已加载/未加载：未加载插件也常需先配好参数再启用。
+        if (!isDisabled || loaded) {
+          actionsHtml +=
+            '<button class="btn btn-sm" onclick="openPluginConfig(' +
+            JSON.stringify(name).replace(/"/g, "&quot;") +
+            ')" class="mr-4">' +
+            __("配置", "Configure") +
+            "</button>";
+        }
         if (loaded && !isDisabled) {
           actionsHtml +=
             '<button class="btn btn-sm btn-warning" onclick="disablePlugin(\'' +
             escHtml(name) +
-            '\')" style="margin-right:4px">' +
+            '\')" class="mr-4">' +
             __("禁用", "Disable") +
             "</button>";
         }
@@ -3946,7 +5991,7 @@ function renderPlugins() {
           actionsHtml +=
             '<button class="btn btn-sm btn-primary" onclick="enablePlugin(\'' +
             escHtml(name) +
-            '\')" style="margin-right:4px">' +
+            '\')" class="mr-4">' +
             __("启用", "Enable") +
             "</button>";
         }
@@ -4038,7 +6083,7 @@ function renderPlugins() {
       " (" +
       tools.length +
       ")</h2>" +
-      '<div style="display:flex;flex-wrap:wrap;gap:4px">';
+      '<div class="row-tags">';
     tools.forEach((t) => {
       html +=
         '<span class="tool-badge" title="' +
@@ -4049,29 +6094,54 @@ function renderPlugins() {
     });
     html += "</div></div>";
   }
+  // ★ 系统操作：一张卡、两行「说明 + 按钮」，健康检查结果直接落在同一张卡下方。
+  //
+  // 原来拆成两张卡：上面「系统操作」两个按钮，下面「健康检查」写着
+  // "点击上方按钮运行" —— 用户得把两处对应起来才明白；而且那句提示还带
+  // 一个语法写错的 style（`<p class="muted";font-size:13px>`，分号跑到属性外）。
+  // 重载插件那句按钮还写了两遍 class 属性（后者无效）。
   html +=
     '<div class="card"><h2>' +
     __("系统操作", "System Operations") +
     "</h2>" +
-    '<button class="btn btn-primary" onclick="reloadPlugins()" style="margin-right:8px">' +
+    '<div class="sysop-list">' +
+    '<div class="sysop-row">' +
+    '<div class="sysop-info">' +
+    '<div class="sysop-title">' +
     __("重载插件", "Reload Plugins") +
+    "</div>" +
+    '<div class="sysop-desc">' +
+    __(
+      "重新加载插件定义与工具。安装 / 卸载插件后需要点一次。",
+      "Reload plugin definitions and tools. Needed after installing or removing a plugin.",
+    ) +
+    "</div></div>" +
+    '<button class="btn" onclick="reloadPlugins()">' +
+    __("重载", "Reload") +
     "</button>" +
-    '<button class="btn btn-ghost" onclick="runHealthcheck()" style="margin-right:8px">' +
+    "</div>" +
+    '<div class="sysop-row">' +
+    '<div class="sysop-info">' +
+    '<div class="sysop-title">' +
     __("健康检查", "Health Check") +
-    "</button></div>";
-  html +=
-    '<div class="card"><h2>' +
-    __("健康检查", "Health Check") +
-    '</h2><div id="health-panel">';
-  if (state.healthResult) {
-    html += renderHealthResult(state.healthResult);
-  } else {
-    html +=
-      '<p style="color:var(--text-muted);font-size:13px">' +
-      __("点击上方按钮运行", "Click the button above to run") +
-      "</p>";
-  }
-  html += "</div></div>";
+    "</div>" +
+    '<div class="sysop-desc">' +
+    __(
+      "通过 Agent 运行 healthcheck 工具，逐项体检内核状态。",
+      "Runs the healthcheck tool through the agent to inspect kernel state item by item.",
+    ) +
+    "</div></div>" +
+    '<button class="btn" onclick="runHealthcheck()" id="health-run-btn">' +
+    __("运行", "Run") +
+    "</button>" +
+    "</div>" +
+    "</div>" +
+    '<div id="health-panel" class="health-panel">' +
+    (state.healthResult
+      ? renderHealthResult(state.healthResult)
+      : '<p class="muted small">' + __("尚未运行", "Not run yet") + "</p>") +
+    "</div>" +
+    "</div>";
   document.getElementById("view-plugins").innerHTML = html;
 }
 
@@ -4141,6 +6211,146 @@ async function installPluginFile(file) {
   }
 }
 
+// ===== 插件配置弹框（对齐 WebUI 2026-12-06 的 openPluginConfig）=====
+//
+// 为什么要弹框而不是塞进设置页：
+//   设置页侧栏原先每个插件一个页签，装十几个插件后就是一串插件名，
+//   改内核超时得先在一堆插件名里找 core。插件的配置本来就该跟插件在一起。
+//
+// 渲染逻辑在 renderer/plugin-config.js（纯函数，判据可直接断言每种字段
+// 类型渲染成什么控件）。这里只负责取数据、开弹框、保存。
+var _pluginCfgMeta = {};
+
+async function openPluginConfig(name) {
+  var ov = document.createElement("div");
+  ov.className = "confirm-overlay";
+  ov.id = "plugin-cfg-overlay";
+  ov.style.display = "flex";
+  ov.innerHTML =
+    '<div class="confirm-box plugin-cfg-box">' +
+    '<div class="pcfg-head"><h3>' +
+    escHtml(name) +
+    '</h3><span class="pcfg-hint">' +
+    __("插件配置", "Plugin settings") +
+    "</span></div>" +
+    '<div class="plugin-cfg-body"><div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div></div>' +
+    '<div class="confirm-actions">' +
+    '<button class="btn btn-ghost btn-sm" onclick="closePluginConfig()">' +
+    __("关闭", "Close") +
+    "</button></div></div>";
+  document.body.appendChild(ov);
+  // 点遮罩空白处关闭（与其它弹框一致）
+  ov.addEventListener("click", (e) => {
+    if (e.target === ov) closePluginConfig();
+  });
+
+  var body = ov.querySelector(".plugin-cfg-body");
+  try {
+    // 按插件前缀拉：键形如 plugin.<name>.<key>
+    var data = await api("/settings?prefix=plugin." + encodeURIComponent(name));
+    var settings = (data && data.settings) || {};
+    var meta = (data && data.meta) || {};
+    _pluginCfgMeta = meta;
+    state.pluginCfgWarnings = {};
+    ((data && data.warnings) || []).forEach((w) => {
+      if (w && w.key) state.pluginCfgWarnings[w.key] = w;
+    });
+    if (Object.keys(settings).length) {
+      body.innerHTML = PluginConfigForm.buildBody({
+        settings: settings,
+        meta: meta,
+        warnings: state.pluginCfgWarnings,
+        t: __,
+        esc: escHtml,
+      });
+    } else {
+      body.innerHTML =
+        '<p class="pcfg-empty">' +
+        __("该插件没有可配置项", "This plugin has no settings") +
+        "</p>";
+    }
+  } catch (e) {
+    body.innerHTML =
+      '<p class="pcfg-empty" style="color:var(--danger,#d1383d)">' +
+      __("加载失败: ", "Load failed: ") +
+      escHtml(e.message) +
+      "</p>";
+  }
+}
+
+function closePluginConfig() {
+  var ov = document.getElementById("plugin-cfg-overlay");
+  if (ov) ov.remove();
+}
+
+// savePluginConfig 保存弹框里的**单个**配置项。
+//
+// 为什么逐项保存而不是整表提交：插件配置项之间可能相互独立（qq 的 token
+// 与 calendar 的路径毫无关系），整表提交会让一次校验失败阻塞全部修改。
+// WebUI 也是逐项保存按钮。
+async function savePluginConfig(key, force) {
+  var el = document.getElementById(PluginConfigForm.fieldId(key));
+  if (!el) return;
+  // 掩码占位符不是值：未改动密钥时静默跳过（后端也会拒绝占位符）。
+  if (PluginConfigForm.isSecretPlaceholderValue(el.value)) return;
+  var m = _pluginCfgMeta[key] || {};
+  var val;
+  try {
+    val = PluginConfigForm.readValue(el, m);
+  } catch (e) {
+    toast(__("取值失败: ", "Read failed: ") + e.message, true);
+    return;
+  }
+  try {
+    var payload = { key: key, value: val };
+    if (force) payload.force = true;
+    var r = await api("/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    if (r && r.status === "confirm_required") {
+      var msg = (r.warning && r.warning.message) || r.error || "配置不合规";
+      if (
+        await confirmDialog(
+          __("配置校验失败 [ERROR]: ", "Config check failed [ERROR]: ") +
+            msg +
+            "\n\n" +
+            __("仍要保存吗？", "Save anyway?"),
+          true,
+        )
+      ) {
+        return savePluginConfig(key, true);
+      }
+      return;
+    }
+    if (r && r.status === "ok") {
+      // 侧栏收窄后不再有插件配置段，但 state.settings 仍被别处读取，
+      // 保持同步避免两处显示不一致。
+      if (!state.settings) state.settings = {};
+      state.settings[key] = val;
+      if (r.warning) {
+        state.pluginCfgWarnings = state.pluginCfgWarnings || {};
+        state.pluginCfgWarnings[key] = r.warning;
+        toast(
+          __("已保存（", "Saved (") +
+            r.warning.level +
+            "）：" +
+            (r.warning.message || ""),
+        );
+      } else {
+        toast(__("已保存: ", "Saved: ") + key);
+      }
+    } else {
+      toast(
+        __("保存失败: ", "Save failed: ") + ((r && r.error) || "unknown"),
+        true,
+      );
+    }
+  } catch (e) {
+    toast(__("保存失败: ", "Save failed: ") + e.message, true);
+  }
+}
+
 async function showPluginInfo(name) {
   try {
     state.pluginInfo = await api("/plugins/" + encodeURIComponent(name));
@@ -4202,7 +6412,7 @@ async function disablePlugin(name) {
       method: "POST",
     });
     toast(__("已禁用: ", "Disabled: ") + name);
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     var s = await api("/settings");
     state.disabledPlugins = s.disabled_plugins || [];
     renderPlugins();
@@ -4217,7 +6427,7 @@ async function enablePlugin(name) {
       method: "POST",
     });
     toast(__("已启用: ", "Enabled: ") + name);
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     var s = await api("/settings");
     state.disabledPlugins = s.disabled_plugins || [];
     renderPlugins();
@@ -4230,7 +6440,7 @@ async function reloadPlugins() {
   try {
     var r = await api("/plugins/reload", { method: "POST" });
     toast(__("插件已重载", "Plugins reloaded"));
-    state.kernel = await api("/kernel");
+    state.kernel = flattenKernel(await api("/kernel"));
     renderPlugins();
   } catch (e) {
     toast(__("重载失败: ", "Reload failed: ") + e.message, true);
@@ -4239,29 +6449,25 @@ async function reloadPlugins() {
 
 async function runHealthcheck() {
   var panel = document.getElementById("health-panel");
+  var btn = document.getElementById("health-run-btn");
   if (!panel) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = __("运行中…", "Running…");
+  }
   panel.innerHTML =
-    '<div class="loading" style="margin:12px auto"></div><p style="text-align:center;color:var(--text-muted)">' +
-    __("运行中...", "Running...") +
-    "</p>";
+    '<div class="ha-dots-panel"><span class="ha-dots"><i></i><i></i><i></i></span></div>';
   try {
     var r = await api("/kernel");
-    var tools = r?.tools || [];
+    var tools = (r && r.tools) || [];
     var healthTool = tools.find((t) => t.name === "healthcheck");
     if (!healthTool) {
       panel.innerHTML =
-        '<p style="color:var(--text-secondary)">' +
+        '<p class="muted small">' +
         __("healthcheck 工具未注册", "healthcheck tool not registered") +
         "</p>";
       return;
     }
-    panel.innerHTML =
-      '<p style="color:var(--text-secondary)">' +
-      __(
-        "通过 Agent 对话触发 healthcheck...",
-        "Triggering healthcheck via Agent...",
-      ) +
-      "</p>";
     var chatR = await api("/chat", {
       method: "POST",
       body: JSON.stringify({
@@ -4271,15 +6477,40 @@ async function runHealthcheck() {
         ),
       }),
     });
-    panel.innerHTML =
-      "<pre>" + escHtml(JSON.stringify(chatR, null, 2)) + "</pre>";
+    // ★ 不再把 /chat 的整段 JSON 丢进 <pre>（那对使用者毫无信息价值）。
+    //   优先按结构化 checks 渲染（healthcheck 工具会返回 {checks:[{name,pass,...}]}）；
+    //   不是 JSON 就按 Markdown 渲染文本回复。
+    var text =
+      (chatR && (chatR.response || chatR.content)) ||
+      (typeof chatR === "string" ? chatR : "");
+    var parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {}
+    if (parsed && parsed.checks) {
+      state.healthResult = parsed;
+      panel.innerHTML = renderHealthResult(parsed);
+    } else if (text) {
+      state.healthResult = null;
+      panel.innerHTML = '<div class="health-text">' + renderMd(text) + "</div>";
+    } else {
+      panel.innerHTML =
+        '<p class="muted small">' +
+        __("健康检查未返回内容", "Health check returned no content") +
+        "</p>";
+    }
   } catch (e) {
     panel.innerHTML =
-      '<p style="color:#fca5a5">' +
+      '<p class="danger">' +
       __("错误: ", "Error: ") +
       escHtml(e.message) +
       "</p>";
     toast(__("健康检查失败: ", "Health check failed: ") + e.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = __("运行", "Run");
+    }
   }
 }
 
@@ -4294,7 +6525,7 @@ function renderHealthResult(r) {
   var passed = checks.filter((c) => c.pass).length;
   var failed = checks.filter((c) => !c.pass).length;
   var html =
-    '<div style="margin-bottom:12px;display:flex;gap:16px;align-items:center">' +
+    '<div class="health-sum">' +
     '<span class="badge badge-green">' +
     __("通过: ", "Pass: ") +
     passed +
@@ -4334,7 +6565,7 @@ function renderKernel() {
   var k = state.kernel;
   if (!k) {
     document.getElementById("view-kernel").innerHTML =
-      '<div class="card"><p style="color:var(--text-muted)">' +
+      '<div class="card"><p class="muted"">' +
       __("内核未响应", "Kernel not responding") +
       "</p></div>";
     return;
@@ -4400,7 +6631,9 @@ function renderKernel() {
     __("知识库", "Knowledge") +
     '</span><span class="val">' +
     (k.knowledge?.available
-      ? k.knowledge.item_count + __(" 项", " items")
+      ? knowledgeCount(k.knowledge) == null
+        ? __("0 项", "0 items")
+        : knowledgeCount(k.knowledge) + __(" 项", " items")
       : __("未初始化", "Uninitialized")) +
     "</span></div></div>";
   html +=
@@ -4410,16 +6643,337 @@ function renderKernel() {
     (k.plugins?.length || 0) +
     ")</h2>";
   if (k.plugins?.length) {
-    html += '<div style="display:flex;flex-wrap:wrap;gap:4px">';
+    html += '<div class="row-tags">';
     k.plugins.forEach((p) => {
       html += '<span class="badge badge-blue">' + escHtml(p.name) + "</span>";
     });
     html += "</div>";
   } else {
-    html += '<p style="color:var(--text-muted)">' + __("无", "None") + "</p>";
+    html += '<p class="muted"">' + __("无", "None") + "</p>";
   }
   html += "</div>";
   document.getElementById("view-kernel").innerHTML = html;
+}
+
+// ===== 运维页（对齐 WebUI 0c77f0fb / d66d32eb）=====
+//
+// 为什么单独一页而不是塞进「内核」页：更新 / 重启 / 关机是三个**不可逆操作**，
+// 与一堆只读指标混排时一个误点就会中断正在跑的对话。集中到独立一页、并给出
+// 运行时数字 + 实时日志 + goroutine 栈的现场，是让操作者在**看到现场**的前提下动手。
+//
+// 布局模板在 renderer/ops-layout.js（纯函数，判据可直接断言）。
+
+// 日志轮询状态：offset = 已显示行数（服务端按行增量返回）。
+var _opsTimer = null;
+var _opsLogLines = [];
+var _opsLogFile = "";
+// _opsBuilt 钉住「骨架只建一次」：每 2s 重建 innerHTML 会把用户的
+// 「跟随」勾选态、日志滚动位置、栈展开态全部重置 —— 那是典型的周期性闪。
+var _opsBuilt = false;
+
+function renderOps() {
+  var host = document.getElementById("view-ops");
+  if (!host) return;
+  if (!_opsBuilt) {
+    host.innerHTML = OpsLayout.buildOpsLayout({
+      kernel: state.kernel || {},
+      uptime: uptimeText(),
+      t: __,
+      esc: escHtml,
+    });
+    _opsBuilt = true;
+  }
+  // 已建骨架 ⇒ 只更新数字与状态，不碰结构。
+  var k = state.kernel || {};
+  var b = k.build || {};
+  var rt = k.runtime || {};
+  var vals = [
+    b.version ? "v" + b.version : "-",
+    uptimeText(),
+    rt.goroutines ? String(rt.goroutines) : "-",
+    rt.memory_mb ? rt.memory_mb + " MB" : "-",
+  ];
+  var stats = host.querySelectorAll(".ops-stat-v");
+  for (var i = 0; i < stats.length && i < vals.length; i++) {
+    if (stats[i].textContent !== String(vals[i])) {
+      stats[i].textContent = String(vals[i]);
+    }
+  }
+  // 只有这一页可见时才轮询：否则后台空转（每 2s 一次 /ops/logs）。
+  if (state.currentView === "ops") opsStartPolling();
+  else opsStopPolling();
+}
+
+function opsStopPolling() {
+  if (_opsTimer) {
+    clearInterval(_opsTimer);
+    _opsTimer = null;
+  }
+}
+
+function opsStartPolling() {
+  if (_opsTimer) return; // 已在轮询
+  opsLoadLogs();
+  opsLoadStacks();
+  _opsTimer = setInterval(() => {
+    if (state.currentView !== "ops") {
+      opsStopPolling();
+      return;
+    }
+    opsLoadLogs();
+  }, 2000);
+}
+
+// opsLoadLogs 拉日志尾部增量。
+//
+// offset 语义是「已显示多少行」：服务端多读 offset 行再丢掉最老的，
+// 于是前端拿到的是「比上次多的那部分」。日志文件换掉（内核重启）时
+// 必须整体重置，否则新旧两段会拼成一段读不懂的东西。
+async function opsLoadLogs() {
+  var pre = document.getElementById("ops-log");
+  if (!pre) return;
+  var meta = document.getElementById("ops-log-meta");
+  try {
+    var data = await api("/ops/logs?lines=400&offset=" + _opsLogLines.length);
+    if (!data) return;
+    if (meta) {
+      meta.textContent =
+        (data.file || "-") +
+        (data.fileCount
+          ? " · " + data.fileCount + __(" 个文件", " files")
+          : "") +
+        (data.modified ? " · " + data.modified : "");
+    }
+    if (_opsLogFile && data.file && data.file !== _opsLogFile) {
+      _opsLogLines = [];
+    }
+    if (data.file) _opsLogFile = data.file;
+    var lines = data.lines || [];
+    if (!lines.length) return;
+    _opsLogLines = _opsLogLines.concat(lines);
+    if (_opsLogLines.length > 4000) _opsLogLines = _opsLogLines.slice(-4000);
+    pre.textContent = _opsLogLines.join("\n");
+    var follow = document.getElementById("ops-log-follow");
+    if (!follow || follow.checked) pre.scrollTop = pre.scrollHeight;
+  } catch (e) {
+    if (meta) meta.textContent = __("读取失败: ", "read failed: ") + e.message;
+  }
+}
+
+function opsLogsClear() {
+  _opsLogLines = [];
+  var pre = document.getElementById("ops-log");
+  if (pre) pre.textContent = "";
+}
+
+// opsLoadStacks 拉 goroutine 栈。
+//
+// ★ 这里不做 2s 轮询（只随「刷新」按钮与进入页面各拉一次）：
+//   goroutine dump 在节点多时是几百 KB，每 2s 拉一次会自己把内核拖慢 ——
+//   一个用来诊断卡顿的页面不该成为卡顿的来源。日志是增量小包，才适合高频。
+async function opsLoadStacks() {
+  var pre = document.getElementById("ops-stack");
+  var meta = document.getElementById("ops-stack-meta");
+  if (!pre) return;
+  try {
+    var d = await api("/ops/goroutines");
+    if (!d) return;
+    var list = d.list || [];
+    if (meta) {
+      meta.textContent =
+        (d.goroutines || 0) + " goroutines" + (d.at ? " · " + d.at : "");
+    }
+    var lines = [];
+    (d.summary || []).forEach((s) => {
+      lines.push(s.state + " × " + s.count);
+    });
+    if (lines.length) lines.push("");
+    list.forEach((g) => {
+      var top = (g.frames && g.frames[0]) || {};
+      lines.push(
+        "[" +
+          (g.id || "?") +
+          "] " +
+          (g.state || "") +
+          (g.wait ? " " + g.wait : "") +
+          "  " +
+          (top.func || ""),
+      );
+      (g.frames || []).slice(1, 4).forEach((f) => {
+        lines.push("      " + (f.func || "") + "  " + (f.file || ""));
+      });
+    });
+    pre.textContent = lines.join("\n") || __("（无数据）", "(no data)");
+  } catch (e) {
+    if (meta) meta.textContent = __("读取失败: ", "read failed: ") + e.message;
+  }
+}
+
+function opsSetStatus(msg) {
+  var el = document.getElementById("ops-status");
+  if (el) el.textContent = msg || "";
+}
+
+// opsUpdateCheck 只检查、不改动（GET）。
+async function opsUpdateCheck() {
+  var btn = document.getElementById("ops-update-check");
+  opsSetStatus(__("检查中…", "Checking…"));
+  if (btn) btn.disabled = true;
+  try {
+    var r = await api("/kernel/update", { method: "GET" });
+    if (r && r.reason) {
+      opsSetStatus(__("检查结果: ", "Result: ") + r.reason);
+      return;
+    }
+    var cur = (r && r.current) || "";
+    var latest = (r && r.latest) || "";
+    if (r && r.has_update) {
+      opsSetStatus(
+        __("发现新版本 ", "New version ") +
+          (latest || "?") +
+          __("（当前 ", " (current ") +
+          (cur || "?") +
+          "）",
+      );
+    } else {
+      opsSetStatus(
+        __("已是最新", "Up to date") +
+          (cur ? "（" + cur + "）" : "") +
+          (latest ? __(" · 远端 ", " · remote ") + latest : ""),
+      );
+    }
+  } catch (e) {
+    opsSetStatus(__("检查失败: ", "Check failed: ") + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// opsUpdateApply 执行升级（POST）。
+//
+// 安装形态不支持自升级时服务端返回 409 并带可执行指引（deb/rpm 归包管理器所有、
+// 容器文件系统会还原）—— 那种情况下**不能**显示「失败」，要原样把指引告诉用户。
+async function opsUpdateApply() {
+  if (
+    !(await confirmDialog(
+      __(
+        "立即更新内核？更新会下载并替换内核二进制，随后重启；期间的对话会中断。",
+        "Update the kernel now? It downloads and replaces the binary, then restarts; in-flight chats are interrupted.",
+      ),
+      true,
+    ))
+  ) {
+    return;
+  }
+  var btn = document.getElementById("ops-update-apply");
+  opsSetStatus(__("已提交更新，正在下载/安装…", "Submitted, downloading…"));
+  if (btn) btn.disabled = true;
+  try {
+    var r = await api("/kernel/update", {
+      method: "POST",
+      body: JSON.stringify({ reason: "gui ops page" }),
+      timeout: 120000,
+    });
+    if (r && r.error) {
+      opsSetStatus(__("更新失败: ", "Update failed: ") + r.error);
+      if (btn) btn.disabled = false;
+      return;
+    }
+    opsSetStatus(__("更新已应用，内核正在重启", "Applied; kernel restarting"));
+  } catch (e) {
+    // 409 = 安装形态不支持自升级，不是故障：把服务端给的操作指引读出来。
+    if (e && e.status === 409) {
+      opsSetStatus(
+        __("此安装形态需走包管理器: ", "Use the package manager: ") + e.message,
+      );
+    } else {
+      // 重启期间连接中断属正常：不要报成失败。
+      opsSetStatus(
+        __(
+          "已发起更新（连接中断可能属正常，正在替换/重启）",
+          "Update initiated (connection loss may be normal)",
+        ),
+      );
+    }
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function opsKernelRestart() {
+  if (
+    !(await confirmDialog(
+      __(
+        "重启内核？正在进行的对话会被中断。",
+        "Restart the kernel? In-flight chats will be interrupted.",
+      ),
+      true,
+    ))
+  ) {
+    return;
+  }
+  await opsKernelControl("/kernel/restart", __("内核重启中…", "Restarting…"));
+}
+
+async function opsKernelShutdown() {
+  if (
+    !(await confirmDialog(
+      __(
+        "关机？内核进程会退出，需要手动或由服务托管重新拉起。",
+        "Shut down? The kernel exits and must be restarted manually or by its supervisor.",
+      ),
+      true,
+    ))
+  ) {
+    return;
+  }
+  await opsKernelControl(
+    "/kernel/shutdown",
+    __("内核停机中…", "Shutting down…"),
+  );
+}
+
+// opsKernelControl 两个动作共用一条路径：POST → 显示状态 → 等内核回来。
+//
+// ★ 「等内核回来」不能省：重启/关机后连接必然断，若只显示「已发送」，
+//   用户无法区分「正在重启」和「挂了起不来」。
+// path 是**完整路径**（如 "/kernel/restart"），而不是拼出来的动作名。
+//
+// 为什么不拼：若写成动作名拼接，源码里只能抽到一个前缀字符串
+// 这个前缀，而 endpoint-align 判据要比对的是**实际下发的路径**。
+// 拼字符串会让判据失效（只能看到前缀）—— 那等于把一个硬门禁
+// 换成了软弱提示。显式写两个路径也更容易读。
+async function opsKernelControl(path, busyMsg) {
+  opsSetStatus(busyMsg);
+  try {
+    await api(path, {
+      method: "POST",
+      body: JSON.stringify({ reason: "gui ops page" }),
+      timeout: 15000,
+    });
+  } catch (e) {
+    // 连接在动作生效瞬间断掉是预期行为，继续往下等。
+  }
+  // 轮询 /status 直到恢复（最多约 60s）。
+  for (var i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      var s = await api("/status", { timeout: 3000 });
+      if (s && s.status === "running") {
+        opsSetStatus(__("内核已恢复运行", "Kernel is back up"));
+        await refreshDataOnly();
+        renderAll();
+        return;
+      }
+    } catch (e2) {
+      // 还没起来，继续等
+    }
+  }
+  opsSetStatus(
+    __(
+      "等待超时：内核可能未启动，请查看日志",
+      "Timed out: kernel may be down — check the logs",
+    ),
+  );
 }
 
 // ===== Star Map =====
@@ -4591,34 +7145,6 @@ function onStarmapResize() {
   }
 }
 
-function toggleStarmapAuto() {
-  starmapAutoView = !starmapAutoView;
-  var b = document.getElementById("sm-auto-btn");
-  if (b) b.className = starmapAutoView ? "on" : "";
-}
-
-function resetStarmapCamera() {
-  if (!starmapCam || !starmapCtrl || !starmapNodeMeshes) return;
-  var maxD = 0;
-  starmapNodeMeshes.forEach((m) => {
-    var d = m.position.length();
-    if (d > maxD) maxD = d;
-  });
-  if (maxD < 1) maxD = 30;
-  var td = Math.min(Math.max(maxD + 20, 30), 150);
-  var sp = starmapCam.position.clone(),
-    ep = new THREE.Vector3(td * 0.9, td * 0.6, td * 0.9);
-  var st = starmapCtrl.target.clone(),
-    t0 = Date.now();
-  (function lerp() {
-    var t = Math.min((Date.now() - t0) / 400, 1),
-      e = 1 - (1 - t) ** 3;
-    starmapCam.position.lerpVectors(sp, ep, e);
-    starmapCtrl.target.lerpVectors(st, new THREE.Vector3(0, 0, 0), e);
-    if (t < 1) requestAnimationFrame(lerp);
-  })();
-}
-
 var starmapLastFrame = 0;
 // 空闲帧跳过与星空时间驱动的状态。
 // ★ 为何需要：GUI 每帧要提交 1809 draw call（1294 标签精灵 + 节点球），
@@ -4636,6 +7162,110 @@ function starmapPanelActive() {
   var panel = document.getElementById("chat-panel-starmap");
   return panel && panel.classList.contains("active");
 }
+// ===== 星图标签预算（避让）=====
+//
+// ## 为什么需要
+//
+// GUI 给每个节点都建了一个文字 sprite（three.js 的 3D 标签）。节点少时没问题；
+// 图里现在有 800+ 记忆块（WebUI 是同一份数据），全显示就是一片糊 —— 看不清
+// 哪个标签属于哪个节点。
+//
+// ## 做法
+//
+// 按「重要度（mention_count 降序）」依次尝试摆放；每个标签在屏幕上算一个
+// 矩形，与已摆好的矩形重叠就隐藏，不重叠才显示。悬停/选中的节点永远优先。
+//
+// 开销：800 个节点做一次投影 + 矩形相交，4Hz 刷新（250ms）足够，
+// 12fps 的渲染循环里几乎看不到成本。
+var _starmapLabelLastAt = 0;
+
+function starmapUpdateLabels() {
+  if (!starmapCam || !starmapRen || !starmapNodeMeshes.length) return;
+  var now = Date.now();
+  if (now - _starmapLabelLastAt < 250) return;
+  _starmapLabelLastAt = now;
+
+  var cw = starmapRen.domElement.clientWidth || 1;
+  var ch = starmapRen.domElement.clientHeight || 1;
+
+  // 收集候选
+  var cands = [];
+  for (var i = 0; i < starmapNodeMeshes.length; i++) {
+    var m = starmapNodeMeshes[i];
+    var sp = m.userData.labelSprite;
+    if (!sp) continue;
+    cands.push(m);
+  }
+  // 排序：悬停/选中优先，其次 mention_count 降序
+  cands.sort((a, b) => {
+    var ah = a === starmapHovered || a === starmapSelected ? 1 : 0;
+    var bh = b === starmapHovered || b === starmapSelected ? 1 : 0;
+    if (ah !== bh) return bh - ah;
+    var am = (a.userData.nodeData || {}).mention_count || 0;
+    var bm = (b.userData.nodeData || {}).mention_count || 0;
+    return bm - am;
+  });
+
+  var v = new THREE.Vector3();
+  // 已占用的屏幕矩形（保留 4px 边距）
+  var placed = [];
+  var MAX_LABELS = 42; // 上限：再多也读不过来
+  var placedCount = 0;
+
+  for (var j = 0; j < cands.length; j++) {
+    var mesh = cands[j];
+    var sprite = mesh.userData.labelSprite;
+    // 投影节点（世界坐标）
+    v.copy(mesh.position);
+    v.project(starmapCam);
+    // 相机背后 / 超出视锥 ⇒ 隐藏
+    if (v.z > 1 || v.z < -1) {
+      sprite.visible = false;
+      continue;
+    }
+    var sx = (v.x * 0.5 + 0.5) * cw;
+    var sy = (-v.y * 0.5 + 0.5) * ch;
+    // 估算标签宽度：按字数，最小 34px
+    var txt = (mesh.userData.nodeData || {}).name || "";
+    var wpx = Math.max(34, Math.min(150, txt.length * 7 + 8));
+    var hpx = 16;
+    var rect = {
+      x1: sx - wpx / 2,
+      x2: sx + wpx / 2,
+      y1: sy - hpx / 2 - 10,
+      y2: sy + hpx / 2 - 10,
+    };
+    // 必显：悬停/选中
+    var mustShow = mesh === starmapHovered || mesh === starmapSelected;
+    var overlap = false;
+    for (var k = 0; k < placed.length; k++) {
+      var r = placed[k];
+      if (
+        rect.x1 < r.x2 + 4 &&
+        rect.x2 > r.x1 - 4 &&
+        rect.y1 < r.y2 + 4 &&
+        rect.y2 > r.y1 - 4
+      ) {
+        overlap = true;
+        break;
+      }
+    }
+    if (overlap && !mustShow) {
+      sprite.visible = false;
+      continue;
+    }
+    if (!mustShow && placedCount >= MAX_LABELS) {
+      sprite.visible = false;
+      continue;
+    }
+    sprite.visible = true;
+    if (!mustShow) {
+      placed.push(rect);
+      placedCount++;
+    }
+  }
+}
+
 function starmapAnimate() {
   if (!starmapPanelActive()) {
     starmapRaf = null;
@@ -4647,6 +7277,8 @@ function starmapAnimate() {
   if (now - starmapLastFrame < 83) return;
   starmapLastFrame = now;
   if (starmapCtrl) starmapCtrl.update();
+  // 标签避让（内部 250ms 节流）
+  starmapUpdateLabels();
   // 星空按**真实流逝时间**旋转（而非每帧固定 0.0001）。
   var dtSec = starmapLastFrameTs ? (now - starmapLastFrameTs) / 1000 : 0;
   starmapLastFrameTs = now;
@@ -4750,19 +7382,146 @@ function renderSettingsTabs() {
   var el = document.getElementById("settings-tabs");
   if (!el) return;
   el.innerHTML = "";
-  state.settingsPlugins.forEach((p) => {
+  // ★ 设置页只放**内核配置**（core）+ 外观（GUI 自己的）。
+  //
+  //   对齐 WebUI d66d32eb：「设置页只放内核配置（core）+ 外观。
+  //   插件配置已迁到「插件」页 —— 每个插件行有「配置」按钮」。
+  //
+  //   为何要这样分：
+  //     · settingsPlugins 里每个插件都往设置侧栏塞一个页签，装十几个插件
+  //       后侧栏就是一串插件名，而用户改内核超时时得先在一堆插件名里找 core；
+  //     · 插件的配置项本来就应该与插件本身在一起（哪个插件坏了就去看它那页）。
+  //
+  //   外观是 GUI 自己的配置（主题/配色/背景），它不是插件，所以单独一项。
+  var tabs = [{ id: "appearance", label: __("外观", "Appearance") }];
+  if ((state.settingsPlugins || []).indexOf("core") !== -1) {
+    tabs.push({ id: "core", label: pluginDisplayName("core") });
+  }
+  // 当前选中的若是已被移除的插件段，回落一项而不是渲染空页。
+  var ids = tabs.map((t) => t.id);
+  if (ids.indexOf(state.selectedSection) === -1) {
+    state.selectedSection = ids[ids.length - 1] || "core";
+  }
+  tabs.forEach((t) => {
     var s = document.createElement("span");
-    s.textContent = pluginDisplayName(p);
-    if (p === state.selectedSection) s.className = "active";
+    s.textContent = t.label;
+    if (t.id === state.selectedSection) s.className = "active";
     s.onclick = () => {
-      state.selectedSection = p;
+      state.selectedSection = t.id;
       renderOneSettings();
     };
     el.appendChild(s);
   });
 }
 
+// appearanceHtml 外观设置段：主题 + 配色 + 背景图。
+//
+// 为何要单独一段（对齐 WebUI d66d32eb）：外观是 GUI 自己的本地偏好，
+// 不是插件配置 —— 它不在 state.settings 里，也不该跟着内核走。
+// 而原来这些开关只藏在**侧栏底部的调色盘图标**里（palette-pop），
+// 那是"能找到但不好找"：用户要改主题，直觉是去设置页，不是去猜一个图标。
+//
+// 三个控件都直接复用已有的 setTheme / setColor / applyBgImg / applyBgBlur，
+// 不重写一套（否则侧栏弹层与设置页会各自维护状态、互相覆盖）。
+function appearanceHtml() {
+  var theme = document.documentElement.getAttribute("data-theme") || "dark";
+  var color = localStorage.getItem("ha-color") || "mono";
+  var img = localStorage.getItem("ha-bg-img") || "";
+  var blur = localStorage.getItem("ha-bg-blur") || "0";
+
+  var dots = "";
+  Object.keys(PALETTES_GUI).forEach((k) => {
+    // 用 data-color 属性 + 事件委托，**不把颜色名拼进 HTML 属性**。
+    // 拼字符串要处理三层引号（HTML 属性 / JS 字符串 / onclick 里的 JS），
+    // 极易漏转义（这处一开始就写坏过）。属性 + 委托只有一个层级。
+    dots +=
+      '<button class="ap-dot' +
+      (k === color ? " on" : "") +
+      '" data-color="' +
+      k +
+      '" title="' +
+      k +
+      '" style="background:' +
+      PALETTES_GUI[k] +
+      '"></button>';
+  });
+  return (
+    '<div class="card"><h2>' +
+    __("外观", "Appearance") +
+    "</h2>" +
+    '<div class="kv-row"><span class="key">' +
+    __("主题", "Theme") +
+    '</span><span class="val">' +
+    '<button class="btn btn-sm' +
+    (theme === "light" ? "" : " btn-ghost") +
+    '" onclick="pickGuiTheme(\'light\')">' +
+    __("浅色", "Light") +
+    "</button> " +
+    '<button class="btn btn-sm' +
+    (theme === "dark" ? "" : " btn-ghost") +
+    '" onclick="pickGuiTheme(\'dark\')">' +
+    __("深色", "Dark") +
+    "</button>" +
+    "</span></div>" +
+    '<div class="kv-row"><span class="key">' +
+    __("配色", "Accent") +
+    '</span><span class="val"><span class="ap-dots">' +
+    dots +
+    "</span></span></div>" +
+    "<label>" +
+    __("背景图片 URL", "Background image URL") +
+    "</label>" +
+    '<input type="text" id="ap-bg-img" value="' +
+    escHtml(img) +
+    '" placeholder="https://...jpg / png">' +
+    '<div style="display:flex;gap:8px;margin-top:8px">' +
+    '<button class="btn btn-sm" onclick="applyBgImg(document.getElementById(\'ap-bg-img\').value)">' +
+    __("应用", "Apply") +
+    "</button>" +
+    "<button class=\"btn btn-ghost btn-sm\" onclick=\"applyBgImg('');var e=document.getElementById('ap-bg-img');if(e)e.value=''\">" +
+    __("清除", "Clear") +
+    "</button>" +
+    "</div>" +
+    '<label style="margin-top:12px;display:block">' +
+    __("背景模糊", "Background blur") +
+    '：<span id="ap-blur-val">' +
+    blur +
+    "px</span></label>" +
+    '<input type="range" id="ap-blur-range" min="0" max="30" value="' +
+    blur +
+    "\" oninput=\"applyBgBlur(this.value);var v=document.getElementById('ap-blur-val');if(v)v.textContent=this.value+'px'\">" +
+    '<p class="muted";font-size:12px;margin-top:10px">' +
+    __(
+      "配色只影响本客户端界面的强调色，不改动 Agent 的人格或数据。",
+      "Colors only affect this client's accent; agent behavior and data are unchanged.",
+    ) +
+    "</p></div>"
+  );
+}
+
+// pickGuiTheme / pickGuiColor：设置页里改完要**重绘当前段**，
+// 否则按钮的选中态还停在旧值上（用户会以为没生效）。
+function pickGuiTheme(name) {
+  setTheme(name);
+  renderOneSettings();
+}
+
+// 配色圆点走事件委托（见 appearanceHtml 里的 data-color）。
+document.addEventListener("click", (e) => {
+  var t = e.target;
+  if (!t || !t.classList || !t.classList.contains("ap-dot")) return;
+  var c = t.getAttribute("data-color");
+  if (c) pickGuiColor(c);
+});
+
 function renderOneSettings() {
+  // 外观段：不走内核配置表（它不是插件、不在 state.settings 里），
+  // 而是 GUI 自己的本地偏好（主题/配色/背景）。
+  if (state.selectedSection === "appearance") {
+    var host0 = document.querySelector(".settings-content");
+    if (host0) host0.innerHTML = appearanceHtml();
+    return;
+  }
   var prefix = state.selectedSection + ".";
   var allKeys = Object.keys(state.settings || {});
   var filtered = allKeys.filter(
@@ -4810,6 +7569,15 @@ function renderOneSettings() {
     '<div id="gui-prefs"></div>' +
     '<div class="settings-tabs" id="settings-tabs"></div>' +
     '<div class="settings-content">';
+  var sectionWarnings = Object.keys(state.settingsWarnings || {})
+    .map((k) => state.settingsWarnings[k])
+    .filter(
+      (w) =>
+        w &&
+        w.key &&
+        (w.key === prefix.slice(0, -1) || w.key.startsWith(prefix)),
+    );
+  html += PluginConfigForm.cfgWarningBannerHtml(sectionWarnings);
   if (
     regularKeys.length === 0 &&
     Object.keys(sourceMap).length === 0 &&
@@ -4819,7 +7587,7 @@ function renderOneSettings() {
     html +=
       '<div class="card"><h2>' +
       escHtml(state.selectedSection) +
-      '</h2><p style="color:var(--text-muted)">' +
+      '</h2><p class="muted"">' +
       __("暂无设置项", "No settings") +
       "</p></div>";
   } else {
@@ -4869,6 +7637,26 @@ function renderOneSettings() {
           "')\">" +
           selOpts +
           "</select>";
+      } else if (typ === "password" || m?.secret) {
+        // 敏感项默认遮蔽；服务端只回掩码占位符，保存时跳过占位符。
+        inp =
+          "<label>" +
+          label +
+          '</label><div style="display:flex;gap:6px;align-items:center">' +
+          '<input type="password" id="' +
+          inpId +
+          '" value="' +
+          escHtml(sv) +
+          '" placeholder="' +
+          escHtml(ph) +
+          '" onchange="markDirty(\'' +
+          k +
+          '\')" style="flex:1" autocomplete="new-password">' +
+          '<button type="button" class="btn-sm" style="flex:0 0 auto" onclick="toggleSecretVisibility(\'' +
+          inpId +
+          "')\">" +
+          __("显示", "Show") +
+          "</button></div>";
       } else if (typ === "text") {
         inp =
           "<label>" +
@@ -4949,6 +7737,7 @@ function renderOneSettings() {
         "</div>" +
         inp +
         descHtml +
+        PluginConfigForm.cfgWarningHtml(state.settingsWarnings?.[k]) +
         extra +
         '<button class="btn btn-sm btn-ghost" style="border-color:var(--save-btn-border);margin-top:4px" onclick="saveSetting(\'' +
         k +
@@ -4969,7 +7758,7 @@ function renderOneSettings() {
           { key: "adapter", label: __("适配器", "Adapter"), type: "text" },
           { key: "base_url", label: "Base URL", type: "text" },
           { key: "model", label: __("模型", "Model"), type: "text" },
-          { key: "api_key", label: "API Key", type: "text" },
+          { key: "api_key", label: "API Key", type: "password" },
           {
             key: "thinking_enabled",
             label: __("思考模式", "Thinking Mode"),
@@ -4980,6 +7769,31 @@ function renderOneSettings() {
             key: "adapter_path",
             label: __("适配器路径", "Adapter Path"),
             type: "text",
+          },
+          {
+            key: "context_window",
+            label: __(
+              "上下文窗口（token，留空按模型推断）",
+              "Context window (tokens; empty = infer)",
+            ),
+            type: "text",
+          },
+          {
+            key: "priority",
+            label: __("AUTO 优先级（大者优先）", "AUTO priority (higher wins)"),
+            type: "text",
+          },
+          {
+            key: "vision",
+            label: __("支持图片", "Vision"),
+            type: "select",
+            options: ["true", "false"],
+          },
+          {
+            key: "audio",
+            label: __("支持音频", "Audio"),
+            type: "select",
+            options: ["true", "false"],
           },
         ];
         var headerLabel = mL10n(src, "LLM Source: " + src);
@@ -5011,6 +7825,25 @@ function renderOneSettings() {
               '\')" style="margin-bottom:4px">' +
               fopts +
               "</select>";
+          } else if (f.type === "password") {
+            html +=
+              "<label>" +
+              flabel +
+              '</label><div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">' +
+              '<input type="password" id="' +
+              fieldId +
+              '" value="' +
+              escHtml(fv) +
+              '" placeholder="' +
+              __("输入 API Key", "Enter API Key") +
+              '" onchange="markDirty(\'' +
+              fk +
+              '\')" style="flex:1;margin-bottom:0" autocomplete="new-password">' +
+              '<button type="button" class="btn-sm" style="flex:0 0 auto" onclick="toggleSecretVisibility(\'' +
+              fieldId +
+              "')\">" +
+              __("显示", "Show") +
+              "</button></div>";
           } else {
             html +=
               "<label>" +
@@ -5020,13 +7853,13 @@ function renderOneSettings() {
               '" value="' +
               escHtml(fv) +
               '" placeholder="' +
-              (f.key === "api_key"
-                ? __("输入 API Key", "Enter API Key")
-                : __("输入", "Enter ") + flabel) +
+              __("输入", "Enter ") +
+              flabel +
               '" onchange="markDirty(\'' +
               fk +
               '\')" style="margin-bottom:4px">';
           }
+          html += PluginConfigForm.cfgWarningHtml(state.settingsWarnings?.[fk]);
         });
         html +=
           '<div style="display:flex;gap:8px;margin-top:8px">' +
@@ -5038,11 +7871,21 @@ function renderOneSettings() {
           baseKey +
           ".model');saveSetting('" +
           baseKey +
-          ".api_key');var inp=document.getElementById('" +
+          ".api_key');saveSetting('" +
+          baseKey +
+          ".adapter_path');var inp=document.getElementById('" +
           ("inp-" + baseKey + ".thinking_enabled").replace(/\./g, "_") +
           "');if(inp)saveSetting('" +
           baseKey +
-          ".thinking_enabled');toast('" +
+          ".thinking_enabled');saveSetting('" +
+          baseKey +
+          ".context_window');saveSetting('" +
+          baseKey +
+          ".priority');saveSetting('" +
+          baseKey +
+          ".vision');saveSetting('" +
+          baseKey +
+          ".audio');toast('" +
           __("源", "Source") +
           " \\'" +
           src +
@@ -5115,7 +7958,8 @@ function renderOneSettings() {
               f.label +
               '" onchange="markDirty(\'' +
               fk +
-              '\')" style="margin-bottom:4px">';
+              '\')" style="margin-bottom:4px">' +
+              PluginConfigForm.cfgWarningHtml(state.settingsWarnings?.[fk]);
           });
           html +=
             '<div style="display:flex;gap:8px;margin-top:8px">' +
@@ -5159,9 +8003,11 @@ function markDirty(k) {
   if (inp) inp.style.borderColor = "var(--save-btn-border)";
 }
 
-async function saveSetting(k) {
+async function saveSetting(k, force) {
   var inp = document.getElementById("inp-" + k.replace(/\./g, "_"));
   if (!inp) return;
+  // 掩码占位符不是值：未改动密钥时静默跳过，绝不回传覆盖真值。
+  if (PluginConfigForm.isSecretPlaceholderValue(inp.value)) return;
   var val;
   var m = state.meta?.[k];
   if (m?.type === "bool") {
@@ -5177,30 +8023,49 @@ async function saveSetting(k) {
     }
   }
   try {
+    var payload = { key: k, value: val };
+    if (force) payload.force = true;
     var r = await api("/settings", {
       method: "PUT",
-      body: JSON.stringify({ key: k, value: val }),
+      body: JSON.stringify(payload),
     });
+    if (r && r.status === "confirm_required") {
+      var msg = (r.warning && r.warning.message) || r.error || "配置不合规";
+      if (
+        await confirmDialog(
+          __("配置校验失败 [ERROR]: ", "Config check failed [ERROR]: ") +
+            msg +
+            "\n\n" +
+            __("仍要保存吗？", "Save anyway?"),
+          true,
+        )
+      ) {
+        return saveSetting(k, true);
+      }
+      return;
+    }
     if (r.status === "ok") {
       inp.style.borderColor = "";
       state.settings[k] = val;
-      toast(__("已保存: ", "Saved: ") + k);
+      state.settingsWarnings = state.settingsWarnings || {};
+      if (r.warning) state.settingsWarnings[k] = r.warning;
+      else delete state.settingsWarnings[k];
+      if (r.warning) {
+        toast(
+          __("已保存（", "Saved (") +
+            r.warning.level +
+            "）：" +
+            (r.warning.message || ""),
+        );
+      } else {
+        toast(__("已保存: ", "Saved: ") + k);
+      }
     } else {
       toast(__("保存失败: ", "Save failed: ") + (r.error || "unknown"), true);
     }
   } catch (e) {
     toast(__("保存失败: ", "Save failed: ") + e.message, true);
   }
-}
-
-function renderConfigDisabled() {
-  document.getElementById("view-settings").innerHTML =
-    '<div class="card"><h2>' +
-    __("设置", "Settings") +
-    '</h2><p style="color:var(--text-muted)">' +
-    __("设置面板已加载", "Settings panel loaded") +
-    "</p></div>";
-  renderOneSettings();
 }
 
 function mL10n(key, fallback) {
@@ -5232,6 +8097,10 @@ function showAddSourceDialog() {
     "adapter",
     "adapter_path",
     "thinking_enabled",
+    "context_window",
+    "priority",
+    "vision",
+    "audio",
   ];
   var values = {
     base_url: "https://api." + name + ".com",
@@ -5240,6 +8109,10 @@ function showAddSourceDialog() {
     adapter: name,
     adapter_path: "",
     thinking_enabled: "false",
+    context_window: "",
+    priority: "0",
+    vision: "false",
+    audio: "false",
   };
   var promises = keys.map((f) =>
     api("/settings", {
@@ -5282,6 +8155,10 @@ async function deleteSource(name) {
     "api_key",
     "thinking_enabled",
     "adapter_path",
+    "context_window",
+    "priority",
+    "vision",
+    "audio",
   ];
   try {
     for (var f of fields) {
@@ -5386,10 +8263,7 @@ async function renderAdapters() {
       adapters.length +
       ")</h2>";
     if (adapters.length === 0) {
-      html +=
-        '<p style="color:var(--text-muted)">' +
-        __("暂无适配器", "No adapters") +
-        "</p>";
+      html += '<p class="muted"">' + __("暂无适配器", "No adapters") + "</p>";
     } else {
       html +=
         "<table><tr><th>" +
@@ -5436,7 +8310,7 @@ async function renderAdapters() {
       "</button></div>";
   } catch (e) {
     html +=
-      '<div class="card"><p style="color:var(--text-muted)">' +
+      '<div class="card"><p class="muted"">' +
       __("加载适配器失败: ", "Failed to load adapters: ") +
       escHtml(e.message) +
       "</p></div>";
@@ -5532,31 +8406,23 @@ async function deleteAdapter(name) {
 function updateConnIndicator() {
   var el = document.getElementById("conn-name-display");
   var dot = document.getElementById("conn-dot");
-  var rdot = document.getElementById("rail-conn-dot");
+  // rail-conn-dot（侧栏底部的裸状态点）已随顶栏重构移除 ——
+  // 连接胶囊本身现在就在侧栏底栏，不需要两个地方重复表状态。
+  if (!el || !dot) return;
   if (state.currentConn) {
     el.textContent = state.currentConn.name;
     var cls =
       state.status.status === "running" ? "dot-green pulse" : "dot-yellow";
     dot.className = "status-dot " + cls;
-    if (rdot)
-      rdot.className =
-        "conn-dot " +
-        (state.status.status === "running" ? "dot-green" : "dot-yellow");
   } else {
     el.textContent = __("未连接", "Not connected");
     dot.className = "status-dot dot-gray";
-    if (rdot) rdot.className = "conn-dot";
   }
 }
 
 function goSettingsConn() {
   switchView("settings");
   renderConnSection();
-}
-
-function openConnManager() {
-  renderConnSection();
-  switchView("settings");
 }
 
 // ===== 客户端偏好（开机自启/静默启动/退出进托盘） =====
@@ -5635,7 +8501,7 @@ function renderConnSection() {
   cont.innerHTML = "";
   if (state.connections.length === 0) {
     cont.innerHTML +=
-      '<div class="card"><p style="color:var(--text-muted)">' +
+      '<div class="card"><p class="muted"">' +
       __(
         "暂无后端连接，添加一个以开始使用",
         "No backend connections yet. Add one to get started.",
@@ -5702,7 +8568,22 @@ function renderConnSection() {
     '<div id="conn-addr-cli" style="display:none"><label>' +
     __("Socket 路径", "Socket Path") +
     '</label><input id="conn-sock" placeholder="C:\\path\\to\\cli.sock"></div>' +
+    // ★ 认证方式二选一（对齐后端 requireAPI 的语义）：
+    //
+    //   服务端 requireAPI 是 validAPIKey(r) || validSession(r) ——
+    //   **两把钥匙开同一扇门**。以前表单把"账号密码"和"API 密钥"都摊开，
+    //   让人以为要同时填。改成单选：选账号密码就只填账号密码，
+    //   选 API 密钥就只填密钥。
     '<div id="conn-auth-webui">' +
+    '<div class="conn-authmode" id="conn-authmode">' +
+    '<label><input type="radio" name="conn-authmode" value="password" checked onchange="toggleAuthMode()"><span>' +
+    __("WebUI 账号密码", "WebUI account / password") +
+    "</span></label>" +
+    '<label><input type="radio" name="conn-authmode" value="apikey" onchange="toggleAuthMode()"><span>' +
+    __("API 密钥", "API key") +
+    "</span></label>" +
+    "</div>" +
+    '<div id="conn-auth-password">' +
     "<label>" +
     __("WebUI 账号", "WebUI Username") +
     ' <span style="color:var(--text-muted);font-weight:400">(' +
@@ -5734,19 +8615,20 @@ function renderConnSection() {
     "</button>" +
     "</div>" +
     "</div>" +
+    "</div>" + // #conn-auth-password
+    "</div>" + // #conn-auth-webui
     "<label>" +
     __("额外请求头 JSON", "Extra Headers JSON") +
     ' <span style="color:var(--text-muted);font-weight:400">(' +
     __("可选", "optional") +
     ")</span></label>" +
     '<input id="conn-headers" placeholder=\'{"X-Api-Key":"..."}\'>' +
-    "</div>" +
+    '<div id="conn-apikey-wrap">' +
     "<label>" +
     __("API 密钥", "API Key") +
-    ' <span style="color:var(--text-muted);font-weight:400">(' +
-    __("可选", "optional") +
-    ")</span></label>" +
+    "</label>" +
     '<input id="conn-key" type="password" placeholder="sk-...">' +
+    "</div>" +
     '<div class="conn-form-actions">' +
     '<button class="btn btn-ghost" onclick="cancelConnForm()">' +
     __("取消", "Cancel") +
@@ -5773,6 +8655,37 @@ function toggleConnType() {
   document.getElementById("conn-auth-webui").style.display =
     t === "cli" ? "none" : "block";
   toggleGwFields();
+  toggleAuthMode();
+}
+
+// toggleAuthMode：账号密码 / API 密钥 二选一。
+//
+// CLI 类型不走这个选择（它只用 API 密钥），所以把单选组藏起来。
+function toggleAuthMode() {
+  var t = (document.getElementById("conn-type") || {}).value || "webui";
+  var mode = "password";
+  var radios = document.querySelectorAll("input[name=conn-authmode]");
+  for (var i = 0; i < radios.length; i++) {
+    if (radios[i].checked) mode = radios[i].value;
+  }
+  var modeBox = document.getElementById("conn-authmode");
+  if (modeBox) modeBox.style.display = t === "cli" ? "none" : "flex";
+  var pwdBox = document.getElementById("conn-auth-password");
+  if (pwdBox)
+    pwdBox.style.display =
+      t === "webui" && mode === "password" ? "block" : "none";
+  var keyWrap = document.getElementById("conn-apikey-wrap");
+  if (keyWrap)
+    keyWrap.style.display = t === "cli" || mode === "apikey" ? "block" : "none";
+}
+
+// setAuthMode 设置单选项（表单初始化/编辑回填用）。
+function setAuthMode(mode) {
+  var radios = document.querySelectorAll("input[name=conn-authmode]");
+  for (var i = 0; i < radios.length; i++) {
+    radios[i].checked = radios[i].value === mode;
+  }
+  toggleAuthMode();
 }
 
 function toggleGwFields() {
@@ -5900,6 +8813,7 @@ function showConnForm() {
   document.getElementById("conn-gw").checked = false;
   toggleGwFields();
   document.getElementById("conn-type").value = "webui";
+  setAuthMode("password");
   toggleConnType();
   document.getElementById("conn-form").style.display = "block";
   document.getElementById("conn-add-btn").style.display = "none";
@@ -5926,6 +8840,10 @@ function editConnection(id, e) {
   toggleGwFields();
   document.getElementById("conn-type").value =
     c.type === "cli" ? "cli" : "webui";
+  // 回填时按已有凭据选模式（两者都有时优先账号密码，因为它能自动登录网关）
+  setAuthMode(
+    c.username || c.password ? "password" : c.apiKey ? "apikey" : "password",
+  );
   toggleConnType();
   document.getElementById("conn-form").style.display = "block";
   document.getElementById("conn-add-btn").style.display = "none";
@@ -6047,13 +8965,36 @@ async function saveConnForm() {
     .value.trim()
     .replace(/\/+$/, "");
   var sock = document.getElementById("conn-sock").value.trim();
-  var apiKey = document.getElementById("conn-key").value.trim();
-  var username = document.getElementById("conn-user").value.trim();
-  var password = document.getElementById("conn-pass").value;
-  var gwEnabled = !!(
-    document.getElementById("conn-gw") &&
-    document.getElementById("conn-gw").checked
-  );
+  // ★ 凭证二选一：只读当前选中的那套，另一套置空。
+  //
+  //   不这么做的后果：用户先用账号密码登录一次（存下了 username/password）
+  //   后改用 API 密钥，表单里隐藏的旧密码仍会被一并保存，
+  //   于是下次打开又自动回到“账号密码”模式 —— 选择被静默覆盖。
+  var authMode = "password";
+  if (ctype === "cli") {
+    authMode = "apikey";
+  } else {
+    var amRadios = document.querySelectorAll("input[name=conn-authmode]");
+    for (var am = 0; am < amRadios.length; am++) {
+      if (amRadios[am].checked) authMode = amRadios[am].value;
+    }
+  }
+  var apiKey =
+    authMode === "apikey"
+      ? document.getElementById("conn-key").value.trim()
+      : "";
+  var username =
+    authMode === "password"
+      ? document.getElementById("conn-user").value.trim()
+      : "";
+  var password =
+    authMode === "password" ? document.getElementById("conn-pass").value : "";
+  var gwEnabled =
+    authMode === "password" &&
+    !!(
+      document.getElementById("conn-gw") &&
+      document.getElementById("conn-gw").checked
+    );
   var cookie = gwEnabled
     ? document.getElementById("conn-cookie").value.trim()
     : "";
@@ -6129,6 +9070,11 @@ async function saveConnForm() {
           try {
             tHeaders = JSON.parse(headersRaw);
           } catch (e) {}
+        }
+        // ★ API 密钥模式：把 key 也交给主进程（它的请求不经渲染段的 api()）。
+        // 否则主进程發出的请求（状态探测、设备桥）会缺少凭据。
+        if (authMode === "apikey" && apiKey) {
+          tHeaders["X-API-Key"] = apiKey;
         }
         if (window.homeagent.log)
           window.homeagent.log(
@@ -6280,7 +9226,7 @@ function connectSSE() {
   // CLI/device 连接无 SSE 通道，聊天走同步
   if (state.currentConn.type === "cli") return;
   connectFetchSSE(state.currentConn.url + "/api/v1/chat/events");
-};
+}
 
 async function connectFetchSSE(url) {
   try {
@@ -6288,8 +9234,7 @@ async function connectFetchSSE(url) {
     if (state.currentConn && state.currentConn.apiKey)
       headers["X-API-Key"] = state.currentConn.apiKey;
     // 断线重连时回传 Last-Event-ID，让服务端重放遗漏事件
-    if (state.sseLastEventID)
-      headers["Last-Event-ID"] = state.sseLastEventID;
+    if (state.sseLastEventID) headers["Last-Event-ID"] = state.sseLastEventID;
     var resp = await fetch(url, { headers: headers, cache: "no-store" });
     if (!resp.ok || !resp.body) {
       setTimeout(() => {
@@ -6338,16 +9283,37 @@ async function connectFetchSSE(url) {
     function handleSSEEvent(type, raw) {
       try {
         var ev = JSON.parse(raw);
-        var p = ev.payload || {};
+        var p =
+          ev && ev.payload && typeof ev.payload === "object"
+            ? ev.payload
+            : ev || {};
         if (type === "agent_output") {
+          if (!sseChatActiveFor(ev, p)) return;
+          if (!p.content) return;
           state.chatStage = __("AI 回复中...", "AI replying...");
           if (p.kind === "channel_output") {
+            // 附件输出（output_type=image/audio/file）渲染为媒体卡；
+            // WebUI 同款字段：type/url/size/name。
+            var att = null;
+            if (
+              p.output_type === "image" ||
+              p.output_type === "audio" ||
+              p.output_type === "file"
+            ) {
+              att = {
+                type: p.output_type,
+                url: resolveAttUrl(p.url || p.content),
+                size: p.size || 0,
+                name: p.name || (p.url || "").split("/").pop() || "附件",
+              };
+            }
             var cm = {
               role: "assistant",
-              content: p.content || "",
+              content: att ? "" : p.content || "",
               source: p.channel || "",
               _final: true,
               _grow: true,
+              attachment: att,
             };
             if (
               state.chatFinalIdx >= 0 &&
@@ -6376,12 +9342,15 @@ async function connectFetchSSE(url) {
             // 而不是每次都亮同一批高权重节点。
             starmapPulse("output", String(p.content || "").slice(0, 60));
             // 系统通知：一轮输出收尾时通知一次（不在流式过程中逐 token 弹）。
-            var _sig = (p.content || "").length + ":" +
+            var _sig =
+              (p.content || "").length +
+              ":" +
               String(p.content || "").slice(0, 40);
             notifyTurnOnce(
               _sig,
               "HologramAgent",
-              String(p.content || "").slice(0, 160) || __("（空回复）", "(empty reply)"),
+              String(p.content || "").slice(0, 160) ||
+                __("（空回复）", "(empty reply)"),
             );
             endChatTurn();
             return;
@@ -6407,6 +9376,8 @@ async function connectFetchSSE(url) {
           rerenderChatIfActive();
           endChatTurn();
         } else if (type === "reasoning") {
+          if (!sseChatActiveFor(ev, p)) return;
+          if (p.channel === "_consolidation_") return;
           if (p.content) {
             state.chatStage = __("AI 思考中...", "AI thinking...");
             var last =
@@ -6428,6 +9399,7 @@ async function connectFetchSSE(url) {
           }
         } else if (type === "reasoning_delta") {
           // token 级思考流式增量：逐块追加到当前思考内容；reset 帧表示轮次作废
+          if (!sseChatActiveFor(ev, p)) return;
           if (p.channel === "_consolidation_") return;
           if (p.reset) {
             var lm = state.messages.length
@@ -6456,11 +9428,11 @@ async function connectFetchSSE(url) {
             });
             last = state.messages[state.messages.length - 1];
           }
-          last.reasoning_content =
-            (last.reasoning_content || "") + p.content;
+          last.reasoning_content = (last.reasoning_content || "") + p.content;
           rerenderChatIfActive();
         } else if (type === "content_delta") {
           // token 级回复流式增量：逐块追加到当前回复内容；reset 帧表示轮次作废（中断）
+          if (!sseChatActiveFor(ev, p)) return;
           if (p.channel === "_consolidation_") return;
           if (p.reset) {
             var lm = state.messages.length
@@ -6492,36 +9464,22 @@ async function connectFetchSSE(url) {
           last.content += p.content;
           rerenderChatIfActive();
         } else if (type === "tool_call") {
-          if (!p.tool) return;
-          var last =
-            state.messages.length > 0
-              ? state.messages[state.messages.length - 1]
-              : null;
-          if (!last || last.role !== "assistant" || last._final) {
-            state.messages.push({
-              role: "assistant",
-              content: "",
-              tool_calls: [],
-              _streaming: true,
-            });
-            last = state.messages[state.messages.length - 1];
-          }
-          if (!last.tool_calls) last.tool_calls = [];
-          last.tool_calls.push({
-            tool: p.tool,
-            name: p.tool,
-            args: p.args || {},
-            result: p.result || "",
-            status: p.status || "ok",
-            plugin: p.plugin || "",
-          });
-          // 星图：工具名就是最好的 hint（调 knowledge_* 就亮知识节点），
-          // 这是「图在跟 agent 动」最直接的体现。
-          starmapPulse("tool", p.tool || "");
-          var pidx = (state.pendingTools || []).indexOf(p.tool);
-          if (pidx !== -1) state.pendingTools.splice(pidx, 1);
-          state.chatStage = __("工具调用: ", "Tool: ") + (p.tool || "");
-          rerenderChatIfActive();
+          // ⚠️ 死分支，保留只为可读性说明（不要往里加逻辑）。
+          //
+          // `tool_call` 这个 SSE 事件在 5f74271c（内核解耦 + agent 模块化）
+          // 之后**全仓已无发布者**：webui 的 subTypes 里已经把它删掉，内核
+          // 总线上也没有 EventToolCall 的 Publisher。原来的实现还从这条
+          // 事件里 push 工具卡 —— 它永远不会触发。
+          //
+          // 工具卡的**唯一**权威来源是 /chat/history（服务端在 on_toolcall
+          // 阶段建卡、after_toolcall 阶段按 call_id 回填 result/终态，
+          // 见 internal/plugins/webui/handler_chat.go）。客户端经
+          // pollChatIncremental 的 after 游标 + 尾部探测拿到它，见
+          // applyServerMessages。
+          //
+          // 阶段管道（"正在调什么"）走 stage 的 before_toolcall 分支，
+          // 与工具卡是两件事：前者是瞬时进度，后者是落库事实。
+          return;
         } else if (type === "terminal_output") {
           if (!p.terminal_id) return;
           var tid = p.terminal_id;
@@ -6529,11 +9487,16 @@ async function connectFetchSSE(url) {
           var scr =
             state.termScreens[tid] ||
             (state.termScreens[tid] = { output: "", running: true });
-          if (p.output) scr.output += p.output;
+          var cleanOut = p.output ? cleanTerminalText(p.output) : "";
+          if (cleanOut) {
+            scr.output += cleanOut;
+            if (scr.output.length > 262144)
+              scr.output = scr.output.slice(scr.output.length - 262144);
+          }
           if (typeof p.running === "boolean") scr.running = p.running;
           var bufel = document.getElementById("term-buf-" + tid);
           if (bufel) {
-            appendTermBuf(bufel, p.output || "");
+            appendTermBuf(bufel, cleanOut);
             var dot = document.getElementById("term-dot-" + tid);
             if (dot)
               dot.className = "term-dot" + (scr.running ? "" : " stopped");
@@ -6541,50 +9504,122 @@ async function connectFetchSSE(url) {
         } else if (type === "stage") {
           var phase = p.phase || "";
           var tool = p.tool || "";
+          var chatActive = sseChatActiveFor(ev, p);
           if (p.channel !== "_consolidation_") {
+            // ★ 按 agentID 分桶（对齐 WebUI 09123e3b）。
+            //
+            // 重构后的内核是**虚拟化、按 agentID 划分**的：主 agent 与
+            // 驻留子 / rt 子并发跑，各自有自己的现场与进度。
+            // 把它们合成一条流，界面上就是「一个 agent 在同时干两件事」。
+            // 无 agent_id 的帧落空 key 桶，展示时归到根 agent 名下。
+            var bucket = rtAgentBucket(p.agent_id || "");
             // 阶段轨迹：本轮真实发生过什么，按阶段落到运行态面板的对应框里。
             // 与 WebUI 同一套 g（阶段组）编号，见 rtPhaseGroup。
             if (phase === "on_input") {
-              state.stageTrail = [];
-              rtTrailPush(0, "stage", __("输入", "input"), __("输入", "input"));
+              bucket.trail = [];
+              rtTrailPushTo(
+                bucket,
+                0,
+                "stage",
+                __("输入", "input"),
+                __("输入", "input"),
+              );
             } else if (phase === "pre_action") {
-              rtTrailPush(
+              rtTrailPushTo(
+                bucket,
                 1,
                 "stage",
                 __("组装上下文并思考", "assemble context and think"),
                 __("思考", "think"),
               );
-              state.chatStage = __("AI 思考中...", "AI thinking...");
+              if (chatActive)
+                state.chatStage = __("AI 思考中...", "AI thinking...");
             } else if (phase === "before_toolcall") {
               if (tool)
-                rtTrailPush(
+                rtTrailPushTo(
+                  bucket,
                   2,
                   tool.indexOf("output_") === 0 ? "output" : "tool",
                   tool,
                   rtShortTool(tool),
                 );
               if (tool) state.toolFlash = true;
-              state.chatStage = __("工具调用: ", "Tool: ") + (tool || "");
-              // 星图：阶段事件与 tool_call 事件可能都到（两者由不同路径发布），
-              // 所以 starmapPulse 自身按 (mesh,until) 粗粒度去重：同节点
-              // 刷新到期时间而非叠加队列项。
+              if (chatActive)
+                state.chatStage = __("工具调用: ", "Tool: ") + (tool || "");
+              // 星图：工具名就是最好的 hint（调 knowledge_* 就亮知识节点）。
               if (tool) starmapPulse("tool", tool);
-              if (tool && (state.pendingTools || []).indexOf(tool) === -1) {
+              if (
+                tool &&
+                chatActive &&
+                (state.pendingTools || []).indexOf(tool) === -1
+              ) {
                 if (!state.pendingTools) state.pendingTools = [];
                 state.pendingTools.push(tool);
                 rerenderChatIfActive();
               }
+            } else if (phase === "after_toolcall") {
+              // ★ 工具跑完了（对齐 WebUI「补齐全部 8 个阶段」那次修）。
+              //
+              // 此前 GUI 只处理 5 个阶段，**缺 after_toolcall / post_action**
+              // —— 于是「running 小药丸」（pendingTools）永远不会被收掉，
+              // 界面上一轮工具调完仍挂着「调用中」。
+              //
+              // 注意：这里只负责**进度收尾**，不负责填工具卡的结果。
+              // 结果与终态由服务端 after_toolcall 里按 call_id 回填，
+              // 客户端经 /chat/history 拿（见 pollChatIncremental）。
+              // 这一区分很重要：stage 帧里根本没有 call_id/result。
+              if (tool && chatActive) {
+                var pidx2 = (state.pendingTools || []).indexOf(tool);
+                if (pidx2 !== -1) state.pendingTools.splice(pidx2, 1);
+                // 立即拉一次历史：这是工具卡能最快收到 result 的时机
+                // （否则要等下一次 3s 轮询）。
+                syncChatFromHistory();
+                rerenderChatIfActive();
+              }
             } else if (phase === "before_output") {
-              rtTrailPush(3, "stage", __("生成回复", "generate reply"), __("生成", "gen"));
-              state.chatStage = __("生成回复中...", "Generating response...");
+              rtTrailPushTo(
+                bucket,
+                3,
+                "stage",
+                __("生成回复", "generate reply"),
+                __("生成", "gen"),
+              );
+              if (chatActive)
+                state.chatStage = __("生成回复中...", "Generating response...");
+            } else if (phase === "post_action") {
+              // 思考轮收尾（此前未接）。它不改变管道归属（同属第 1 组），
+              // 但让「思考中」的停留状态有个明确的结束点。
+              if (
+                chatActive &&
+                String(state.chatStage || "").indexOf(
+                  __("AI 思考中", "AI thinking"),
+                ) === 0
+              ) {
+                state.chatStage = __("继续处理...", "Working...");
+              }
             } else if (phase === "after_output") {
-              rtTrailPush(4, "stage", __("本轮完成", "turn complete"), __("完成", "done"));
+              rtTrailPushTo(
+                bucket,
+                4,
+                "stage",
+                __("本轮完成", "turn complete"),
+                __("完成", "done"),
+              );
+              // 本轮结束：工具卡/正文都已落库，立即对齐一次。
+              if (
+                chatActive &&
+                state.currentConn &&
+                state.currentConn.type !== "cli"
+              ) {
+                syncChatFromHistory();
+              }
             }
-            state.pipelinePhase = phase;
+            bucket.phase = phase;
             // 阶段停留一会儿就回空闲，避免留下一个永远停在 after_output 的假状态。
-            if (state.pipelineTimer) clearTimeout(state.pipelineTimer);
-            state.pipelineTimer = setTimeout(() => {
-              state.pipelinePhase = "";
+            // 计时器也归桶：多 agent 并发时各自独立回空闲。
+            if (bucket.timer) clearTimeout(bucket.timer);
+            bucket.timer = setTimeout(() => {
+              bucket.phase = "";
               if (state.currentView === "overview") renderOverview();
             }, 2500);
             if (state.currentView === "overview") renderOverview();
@@ -6607,7 +9642,10 @@ async function connectFetchSSE(url) {
           if (p.event === "plugin_crashed") {
             var nm = p.plugin || "?";
             toast(
-              __("插件 " + nm + " 异常退出，内核正在重启它", "Plugin " + nm + " crashed; kernel is restarting it"),
+              __(
+                "插件 " + nm + " 异常退出，内核正在重启它",
+                "Plugin " + nm + " crashed; kernel is restarting it",
+              ),
               false,
               true,
             );
@@ -6631,17 +9669,23 @@ async function connectFetchSSE(url) {
       // ★ 此处也清零：本次连接曾成功建立（上面已清），断流是运行期事件，
       //   不该把「建连失败」的累计次数带进下一次退避。
       state._sseRetryAttempts = 0;
-      reconnectTimer = setTimeout(() => {
-        connectSSE();
-      }, Math.min(1000 * 2 ** Math.min((state._sseRetryAttempts || 0), 5), 32000));
+      reconnectTimer = setTimeout(
+        () => {
+          connectSSE();
+        },
+        Math.min(1000 * 2 ** Math.min(state._sseRetryAttempts || 0, 5), 32000),
+      );
     }
     pump();
   } catch (e) {
     var attempts = (state._sseRetryAttempts || 0) + 1;
     state._sseRetryAttempts = attempts;
-    setTimeout(() => {
-      connectSSE();
-    }, Math.min(1000 * 2 ** Math.min(attempts - 1, 5), 60000));
+    setTimeout(
+      () => {
+        connectSSE();
+      },
+      Math.min(1000 * 2 ** Math.min(attempts - 1, 5), 60000),
+    );
   }
 }
 
@@ -6734,10 +9778,10 @@ function renderDevices() {
   // 设备列表鉴权失败的显式提示。
   // 为什么必须显式：/device/online 走服务端 requireToken（只认X-API-Key），而普通面板用管理员 cookie。
   var authErrHtml = state.deviceAuthError
-    ? '<div class="card" style="border-left:3px solid #d1383d">' +
-      '<h2>' +
+    ? '<div class="card card-danger">' +
+      "<h2>" +
       __("设备列表不可用", "Device list unavailable") +
-      "</h2><p style=\"color:var(--text-muted)\">" +
+      '</h2><p class="muted">' +
       escHtml(state.deviceAuthError) +
       "</p></div>"
     : "";
@@ -6753,7 +9797,7 @@ function renderDevices() {
   // 本机 GUI 设备卡片：始终显示（不依赖当前连接类型），
   // 设备桥由 gui-prefs 的 deviceBridge 驱动，独立于连接。
   var selfHtml =
-    '<div class="card" style="border-left:3px solid #4f8cff"><h2>' +
+    '<div class="card card-accent"><h2>' +
     __("本机 GUI 设备", "Local GUI Device") +
     "</h2>";
   if (state.selfDeviceId) {
@@ -6779,7 +9823,7 @@ function renderDevices() {
       "</span></div>" +
       '<div class="kv-row"><span class="key">' +
       __("授权", "Authorized") +
-      '</span><span class="val" style="display:flex;align-items:center;gap:8px">' +
+      '</span><span class="val row-center">' +
       '<label class="switch"><input type="checkbox" ' +
       (sAuth ? "checked" : "") +
       " onchange=\"deviceToggleAuth('" +
@@ -6791,7 +9835,7 @@ function renderDevices() {
       "</span></div>";
   } else {
     selfHtml +=
-      '<p style="color:var(--text-muted)">' +
+      '<p class="muted"">' +
       __(
         "未接入设备网关。请在设置中配置「设备网关 (remotedevice)」连接后重启。",
         "Not connected. Configure a Remote Device Gateway connection in Settings then restart.",
@@ -6851,9 +9895,9 @@ function renderDevices() {
   selfHtml +=
     '<div class="kv-row"><span class="key">' +
     __("设备通道", "Device Channel") +
-    '</span><span class="val" style="flex-direction:column;align-items:stretch;gap:4px">' +
-    '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-    '<span style="font-size:13px;color:var(--text-muted)">' +
+    '</span><span class="val col-stretch">' +
+    '<div class="row-wrap">' +
+    '<span class="muted sub">' +
     (dbc.connected
       ? __("设备桥已连接", "Bridge connected")
       : __("设备桥未连接", "Bridge not connected")) +
@@ -6867,40 +9911,47 @@ function renderDevices() {
     '" placeholder="' +
     __("ws_token（留空保留已存）", "ws_token (empty keeps stored)") +
     '" type="password" style="width:100%;font-size:13px;padding:4px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("screensue 屏幕", "screensue display") +
-    '</label><select id="dev-bridge-display" style="font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '</label><select id="dev-bridge-display" class="input-sm">' +
     (dispOpts || '<option value="0">默认</option>') +
     "</select>" +
     "<label style='font-size:13px;margin-left:8px'>" +
     __("默认时长(秒)", "default duration(s)") +
     '</label><input id="dev-bridge-duration" value="' +
-    escHtml(dbc.screensueDuration === undefined || dbc.screensueDuration === null ? "5" : String(dbc.screensueDuration)) +
+    escHtml(
+      dbc.screensueDuration === undefined || dbc.screensueDuration === null
+        ? "5"
+        : String(dbc.screensueDuration),
+    ) +
     '" placeholder="5，0=常驻" title="' +
-    __("screensue 默认显示秒数；0=永不超时常驻。命令带数字可临时覆盖", "screensue default seconds; 0=persistent. Command number overrides") +
-    '" style="width:70px;font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    __(
+      "screensue 默认显示秒数；0=永不超时常驻。命令带数字可临时覆盖",
+      "screensue default seconds; 0=persistent. Command number overrides",
+    ) +
+    '" class="input-sm w-70">' +
     "</div>" +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("speakeruse 声卡", "speakeruse audio out") +
-    '</label><select id="dev-bridge-audio" style="font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary);min-width:160px">' +
+    '</label><select id="dev-bridge-audio" class="input-sm min-w-160">' +
     (audioOpts || '<option value="default">default</option>') +
     "</select>" +
     "</div>" +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("cmdrun 目录", "cmdrun cwd") +
     '</label><input id="dev-bridge-cwd" value="' +
     escHtml(dbExec.cwd || "") +
     '" placeholder="' +
     __("留空=用户主目录", "empty=home dir") +
-    '" style="flex:1;min-width:120px;font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '" class="input-sm grow">' +
     "</div>" +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("沙箱", "Sandbox") +
-    '</label><select id="dev-bridge-sandbox" style="font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '</label><select id="dev-bridge-sandbox" class="input-sm">' +
     '<option value="off"' +
     ((dbExec.sandbox || "off") === "off" ? " selected" : "") +
     ">" +
@@ -6919,24 +9970,24 @@ function renderDevices() {
     (dbExec.sandbox === "box"
       ? '<input id="dev-bridge-boxdir" value="' +
         escHtml(dbExec.boxDir || "") +
-        '" placeholder="沙箱目录" style="flex:1;min-width:120px;font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">'
+        '" placeholder="沙箱目录" class="input-sm grow">'
       : '<input id="dev-bridge-boxdir" style="display:none">') +
     "</div>" +
     // 定时撤销/恢复授权（睡眠期间自动撤销，醒来自动恢复）
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+    '<div class="row-inline">' +
     "<label style='font-size:13px'>" +
     __("定时撤销授权", "Scheduled revoke") +
-    '</label><label class="switch" style="margin-right:4px"><input type="checkbox" id="dev-auth-sched-enabled" ' +
+    '</label><label class="switch mr-4"><input type="checkbox" id="dev-auth-sched-enabled" ' +
     (dbAuthSchedule && dbAuthSchedule.enabled ? "checked" : "") +
     "><span></span></label>" +
     __("撤销", "Revoke") +
     ' <input type="time" id="dev-auth-revoke" value="' +
     escHtml((dbAuthSchedule && dbAuthSchedule.revokeTime) || "") +
-    '" style="font-size:13px;padding:2px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '" class="input-sm">' +
     __("恢复", "Restore") +
     ' <input type="time" id="dev-auth-restore" value="' +
     escHtml((dbAuthSchedule && dbAuthSchedule.restoreTime) || "") +
-    '" style="font-size:13px;padding:2px 6px;border-radius:4px;border:1px solid var(--border-color);background:var(--bg-input);color:var(--text-primary)">' +
+    '" class="input-sm">' +
     "</div>" +
     '<button class="btn btn-ghost btn-sm" onclick="saveBridgeChannel()">' +
     __("保存并应用", "Save & Apply") +
@@ -6951,12 +10002,12 @@ function renderDevices() {
     devs.length +
     ")" +
     "</h2>" +
-    '<div style="margin-bottom:8px"><button class="btn btn-ghost btn-sm" onclick="deviceRefresh()">' +
+    '<div class="mb-8"><button class="btn btn-ghost btn-sm" onclick="deviceRefresh()">' +
     __("刷新", "Refresh") +
     "</button></div>";
   if (devs.length === 0) {
     html +=
-      '<p style="color:var(--text-muted)">' +
+      '<p class="muted"">' +
       __(
         "暂无设备接入。设备通过 WebSocket 连接到设备网关（默认经 HologramAgent 反代到 devices.<基域名>，或直连 127.0.0.1:9890/api/v1/device/ws），携带 token 后 hello 登记、bind 授权。",
         "No devices yet. Devices connect via WebSocket (proxied by HologramAgent at devices.<base-domain>, or directly 127.0.0.1:9890/api/v1/device/ws), hello to register, bind to authorize.",
@@ -6988,7 +10039,7 @@ function renderDevices() {
       html +=
         "<tr><td><b>" +
         escHtml(d.name || d.device_id) +
-        '</b><br><span style="font-size:13px;color:var(--text-muted)">' +
+        '</b><br><span class="muted sub">' +
         escHtml(d.device_id) +
         "</span></td><td>" +
         escHtml(d.kind || "-") +
@@ -7008,8 +10059,24 @@ function renderDevices() {
           d.device_id +
           "',this.checked)\"><span></span></label>";
       } else {
-        html += '<span style="color:var(--text-muted);font-size:12px">' +
-          __("由该设备自行控制", "Controlled by device itself") + "</span>";
+        html +=
+          '<span class="muted small">' +
+          __("由该设备自行控制", "Controlled by device itself") +
+          "</span>";
+      }
+      // 远程命令：向受控设备下发一条 shell 命令（/device/push）。
+      //
+      // ★ 这个按钮补的是一个**早就有后端、却从未接线**的能力：
+      //   deviceSendCmd() 从 c36ac7e3（设备网关首次落地）起就存在，
+      //   但一直没有任何按钮/菜单调用它 —— 功能写了、没人能用。
+      //   离线设备不给按钮（发了也不会有回执，只会让人以为下发了）。
+      if (d.online) {
+        html +=
+          ' <button class="btn btn-sm" onclick="deviceSendCmd(\'' +
+          escHtml(d.device_id) +
+          "')\">" +
+          __("下发命令", "Send command") +
+          "</button>";
       }
       html += "</td></tr>";
     });
@@ -7092,7 +10159,8 @@ async function deviceToggleAuth(deviceID, auth) {
       await window.homeagent.deviceBridge.setAuthorized(auth);
     }
     toast(
-      __("本机授权已更新", "Local authorization updated") + " (" +
+      __("本机授权已更新", "Local authorization updated") +
+        " (" +
         (auth ? __("已授权", "Yes") : __("未授权", "No")) +
         ")",
     );

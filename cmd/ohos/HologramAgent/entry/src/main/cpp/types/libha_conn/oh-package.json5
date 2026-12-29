@@ -1,0 +1,6 @@
+{
+  "types": "./index.d.ts",
+  "name": "libha_conn.so",
+  "description": "Shared C connection core NAPI module",
+  "version": "1.0.0"
+}

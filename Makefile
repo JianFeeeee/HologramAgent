@@ -1,3 +1,4 @@
+# shellcheck disable=SC1009,SC1050,SC1072,SC1073
 # 门禁脚本需要 bash 的 PIPESTATUS（/bin/sh=dash 不支持）。
 # 没有它就无法区分"编译器失败"与"head 成功" —— 实测会让门禁假通过。
 SHELL := /bin/bash
@@ -378,7 +379,8 @@ build:
 
 build-cli:
 	@mkdir -p $(BUILD_DIR)
-	CGO_ENABLED=0 $(GO) build -installsuffix dynlink -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/$(CLI_BINARY) ./cmd/waiter/
+	# waiter 的设备桥与 GUI/鸿蒙共用 csrc 的 C 连接核（cgo-only，无纯 Go 回退）。
+	CGO_ENABLED=1 $(GO) build -installsuffix dynlink -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/$(CLI_BINARY) ./cmd/waiter/
 	@echo "Built: $(BUILD_DIR)/$(CLI_BINARY) ($(VERSION))"
 
 build-gui:

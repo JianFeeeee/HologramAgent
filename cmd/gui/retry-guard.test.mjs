@@ -67,6 +67,8 @@ const MAX_FETCH = 12; // 超过就判定为「无上限」
 const sandbox = {
   state: { currentConn: { apiKey: "wrong" } },
   window: { _haReloginLock: false },
+  isDeviceTokenPath: () => false,
+  deviceApiKey: () => "wrong",
   __: (zh) => zh,
   ApiError: class ApiError extends Error {
     constructor(msg, status) {

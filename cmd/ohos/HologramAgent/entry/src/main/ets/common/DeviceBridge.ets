@@ -1,12 +1,12 @@
-import { webSocket } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { CapResult } from './BridgeCaps';
 import { BridgeCmdHandler, bridgeHelloFrame, bridgeBindFrame, bridgeResultFrame,
   bridgeDataStartFrame, bridgeDataEndFrame, bridgeEventFrame, bridgeStatusFrame,
   bridgeChunkSlices } from './BridgeProtocol';
+import { HaWsConnection } from './HaConn';
 
 export class DeviceBridgeClient {
-  private ws: webSocket.WebSocket = webSocket.createWebSocket();
+  private conn: HaWsConnection | null = null;
   private url: string = '';
   private token: string = '';
   private deviceId: string = '';
@@ -21,6 +21,7 @@ export class DeviceBridgeClient {
   private connectionGeneration: number = 0;
   private cmdHandler: BridgeCmdHandler | null = null;
   private onStateChange: ((open: boolean) => void) | null = null;
+  private lastAuthorized: boolean = false;
 
   isConnected(): boolean {
     return this.connected && this.bound;
@@ -48,33 +49,36 @@ export class DeviceBridgeClient {
     this.hostname = hostname;
     this.name = name;
     this.manualClose = false;
+    this.cancelReconnect();
     await this.openAndRegister(authorized);
   }
 
   private async openAndRegister(authorized: boolean): Promise<void> {
-    try {
-      this.ws.off('open');
-      this.ws.off('message');
-      this.ws.off('close');
-      this.ws.off('error');
-      this.ws.close().catch(() => {
-        // ignore stale socket close failure
-      });
-    } catch (e) {
-      // ignore stale socket cleanup failure
-    }
     this.connectionGeneration = this.connectionGeneration + 1;
     const generation: number = this.connectionGeneration;
-    const socket: webSocket.WebSocket = webSocket.createWebSocket();
-    this.ws = socket;
+    this.closeCurrentConnection();
+    const conn = new HaWsConnection();
+    this.conn = conn;
     this.connected = false;
     this.bound = false;
-    this.bindWsEvents(socket, authorized, generation);
-    const opts: webSocket.WebSocketRequestOptions = {
-      header: this.authHeader(),
-    };
     try {
-      await socket.connect(this.url, opts);
+      await conn.connect(this.url, this.authExtraHeaders(),
+        (text: string) => {
+          if (generation === this.connectionGeneration) {
+            this.handleTextFrame(text);
+          }
+        },
+        (err: Error | null) => {
+          this.handleConnectionEnd(generation);
+        });
+      if (generation !== this.connectionGeneration || this.manualClose) {
+        await conn.close();
+        return;
+      }
+      this.connected = true;
+      this.bound = false;
+      this.sendHello(authorized);
+      this.sendBind();
     } catch (e) {
       if (generation === this.connectionGeneration && !this.manualClose) {
         this.connected = false;
@@ -86,49 +90,44 @@ export class DeviceBridgeClient {
   }
 
   /** WebUI 用 API key 验证外层连接，并由反代向设备网关注入其内部 token。 */
-  private authHeader(): Record<string, string> {
-    const h: Record<string, string> = {};
-    if (this.token.length > 0) {
-      h['X-API-Key'] = this.token;
-      h['Authorization'] = 'Bearer ' + this.token;
+  private authExtraHeaders(): string {
+    if (this.token.length === 0) {
+      return '';
     }
-    return h;
+    const token = DeviceBridgeClient.sanitizeHeaderValue(this.token);
+    return 'X-API-Key: ' + token + '\r\nAuthorization: Bearer ' + token + '\r\n';
   }
 
-  private bindWsEvents(socket: webSocket.WebSocket, authorized: boolean, generation: number): void {
-    socket.on('open', (err: Error, value: Object) => {
-      if (generation !== this.connectionGeneration || this.manualClose) {
-        socket.close().catch(() => {
-          // ignore stale socket close failure
-        });
-        return;
+  private static sanitizeHeaderValue(value: string): string {
+    let out = '';
+    for (let i = 0; i < value.length; i++) {
+      const ch = value.charAt(i);
+      if (ch !== '\r' && ch !== '\n') {
+        out += ch;
       }
-      this.connected = true;
-      this.bound = false;
-      this.sendHello(authorized);
-      this.sendBind();
-    });
-    socket.on('message', (err: Error, value: string | ArrayBuffer) => {
-      if (generation === this.connectionGeneration && typeof value === 'string') {
-        this.handleTextFrame(value);
-      }
-    });
-    socket.on('close', (err: Error, value: webSocket.CloseResult) => {
-      this.handleSocketEnd(generation);
-    });
-    socket.on('error', (err: Error) => {
-      this.handleSocketEnd(generation);
-    });
+    }
+    return out;
   }
 
-  private handleSocketEnd(generation: number): void {
+  private handleConnectionEnd(generation: number): void {
     if (generation !== this.connectionGeneration) {
       return;
     }
     this.connected = false;
     this.bound = false;
+    this.closeCurrentConnection();
     this.notifyState(false);
     this.scheduleReconnect();
+  }
+
+  private closeCurrentConnection(): void {
+    const old = this.conn;
+    this.conn = null;
+    if (old !== null) {
+      old.close().catch(() => {
+        // ignore stale connection close failure
+      });
+    }
   }
 
   private notifyState(open: boolean): void {
@@ -149,8 +148,6 @@ export class DeviceBridgeClient {
       this.openAndRegister(this.lastAuthorized);
     }, 5000);
   }
-
-  private lastAuthorized: boolean = false;
 
   private cancelReconnect(): void {
     if (this.reconnectTimer >= 0) {
@@ -173,17 +170,7 @@ export class DeviceBridgeClient {
     this.cancelReconnect();
     this.connected = false;
     this.bound = false;
-    try {
-      this.ws.off('open');
-      this.ws.off('message');
-      this.ws.off('close');
-      this.ws.off('error');
-      this.ws.close().catch(() => {
-        // ignore
-      });
-    } catch (e) {
-      // ignore
-    }
+    this.closeCurrentConnection();
     this.notifyState(false);
   }
 
@@ -216,13 +203,7 @@ export class DeviceBridgeClient {
       } else {
         this.bound = false;
         this.notifyState(false);
-        try {
-          this.ws.close().catch(() => {
-            // ignore bind rejection close failure
-          });
-        } catch (e) {
-          this.scheduleReconnect();
-        }
+        this.closeCurrentConnection();
       }
       return;
     }
@@ -281,8 +262,12 @@ export class DeviceBridgeClient {
     const chunks: Uint8Array[] = bridgeChunkSlices(bytes);
     for (let i = 0; i < chunks.length; i++) {
       const ab: ArrayBuffer = chunks[i].buffer as ArrayBuffer;
+      const conn = this.conn;
+      if (conn === null || !this.connected) {
+        break;
+      }
       try {
-        this.ws.send(ab).catch(() => {
+        conn.sendBinary(ab).catch(() => {
           // ignore per-chunk failure; end frame reports error below
         });
       } catch (e) {
@@ -304,7 +289,11 @@ export class DeviceBridgeClient {
     if (!this.connected) {
       return;
     }
-    this.ws.send(text).catch(() => {
+    const conn = this.conn;
+    if (conn === null) {
+      return;
+    }
+    conn.sendText(text).catch(() => {
       // ignore
     });
   }

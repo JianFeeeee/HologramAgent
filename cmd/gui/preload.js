@@ -1,8 +1,14 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("homeagent", {
+  // openExternal：交给系统浏览器打开（主进程侧限制为 http/https）。
+  // 目前渲染进程无调用方（反代入口走 openServiceUi → window.open）。
+  openExternal: (url) => ipcRenderer.invoke("openExternal", url),
   win: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
+    // 拖拽：自实现（不用 -webkit-app-region，它会吞掉按钮命中）
+    dragStart: () => ipcRenderer.invoke("window:dragStart"),
+    dragEnd: () => ipcRenderer.invoke("window:dragEnd"),
     toggleMaximize: () => ipcRenderer.invoke("window:toggleMaximize"),
     close: () => ipcRenderer.invoke("window:close"),
   },

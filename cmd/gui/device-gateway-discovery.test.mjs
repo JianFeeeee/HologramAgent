@@ -22,6 +22,7 @@ import { createRequire } from "node:module";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const APP = join(here, "renderer", "app.js");
+const CSS = join(here, "renderer", "style.css");
 const MAIN = join(here, "main.js");
 const PRELOAD = join(here, "preload.js");
 
@@ -36,11 +37,14 @@ const check = (name, ok, detail) => {
 };
 
 const appSrc = readFileSync(APP, "utf8");
+const cssSrc = readFileSync(CSS, "utf8");
 
 // loadGatewayBackfill 加载 renderer/gateway-backfill.js（UMD，无 import）。
 function loadGatewayBackfill() {
   try {
-    return createRequire(import.meta.url)(join(here, "renderer", "gateway-backfill.js"));
+    return createRequire(import.meta.url)(
+      join(here, "renderer", "gateway-backfill.js"),
+    );
   } catch (e) {
     return null;
   }
@@ -133,14 +137,12 @@ check(
 const setStart = mainSrc.indexOf('ipcMain.handle("device-bridge:set"');
 const setEnd = mainSrc.indexOf('ipcMain.handle("prefs:get"');
 const setHandler =
-  setStart >= 0 && setEnd > setStart
-    ? mainSrc.slice(setStart, setEnd)
-    : null;
+  setStart >= 0 && setEnd > setStart ? mainSrc.slice(setStart, setEnd) : null;
 check(
   "device-bridge:set 会重启设备桥",
   setHandler
     ? setHandler.includes("stopDeviceBridge") &&
-      setHandler.includes("startDeviceBridge")
+        setHandler.includes("startDeviceBridge")
     : false,
   setHandler
     ? "handler 里没有 stop+start —— 新配置要等重启进程才生效"
@@ -150,9 +152,7 @@ check(
 // ── 6) 主进程连接必须带 token ─────────────────────────────────────
 // 设备桥 WS 走 ?token=（registry.go ServeWS 只认 query/X-API-Key/Sec-WebSocket-Protocol 三种，**cookie 不参与** acceptBind）。
 
-const connectFn = mainSrc.match(
-  /function connectDeviceWS[\s\S]*?\n}\n/,
-);
+const connectFn = mainSrc.match(/function connectDeviceWS[\s\S]*?\n}\n/);
 check(
   "connectDeviceWS 把 token 放进 query",
   connectFn ? /token=/.test(connectFn[0]) : false,
@@ -162,6 +162,64 @@ check(
 );
 
 // ★ keepalive 与重连的判据**不在本文件**，在同目录的device-bridge-liveness.test.mjs —— 那份用 node:vm 把真实函数抽出来跑「连接 → 断线 → 重连 → 再断线」，数真实的 ping 帧与重连次数。
+
+// ── 7) 设备端点必须用设备令牌，不能被连接管理员 apiKey 抢占 ─────────
+// 两套凭据并存：门户/WebUI 的 apiKey 走 requireAPI；/device/online 等
+// 设备接入面走 requireToken，只认设备网关 ws_token。早先 api() 先填
+// 连接 apiKey，导致设备页请求必 401，前端又静默合成「本机离线、caps=-」
+// 的假设备条目 ⇒ 设备列表显示不全，且错误被吞掉。
+
+const apiStart = appSrc.indexOf("async function api(");
+const apiEnd = apiStart >= 0 ? appSrc.indexOf("\nfunction ", apiStart) : -1;
+const apiBody =
+  apiStart >= 0 && apiEnd > apiStart ? appSrc.slice(apiStart, apiEnd) : "";
+
+check(
+  "api() 对设备端点按 isDeviceTokenPath 分支设置 X-API-Key",
+  /isDeviceTokenPath\(p\)[\s\S]{0,260}?deviceApiKey\(\)/.test(apiBody),
+  apiBody ? "设备端点没有优先取设备令牌" : "找不到 api()",
+);
+check(
+  "api() 只在非设备端点的 else if 分支才用连接 apiKey",
+  /else if \(state\.currentConn\.apiKey\)\s*\{\s*headers\["X-API-Key"\]\s*=\s*state\.currentConn\.apiKey/.test(
+    apiBody,
+  ) &&
+    apiBody.indexOf("if (isDeviceTokenPath(p))") >= 0 &&
+    apiBody.indexOf('headers["X-API-Key"] = state.currentConn.apiKey') >
+      apiBody.indexOf("if (isDeviceTokenPath(p))"),
+  "连接 apiKey 抢在设备令牌前写入 ⇒ /device/* 必 401，设备列表只剩本机空条目",
+);
+check(
+  "deviceApiKey() 优先返回设备桥 token",
+  /function deviceApiKey\(\)[\s\S]{0,500}?if \(state\.deviceBridgeToken\) return state\.deviceBridgeToken/.test(
+    appSrc,
+  ),
+  "设备桥 token 不是首选 ⇒ 又被连接管理员 key 抢占",
+);
+check(
+  "deviceAuthHint() 不再因连接有 apiKey 就认为鉴权无问题",
+  !/function deviceAuthHint\(\)[\s\S]{0,500}?if \(state\.currentConn && state\.currentConn\.apiKey\) return ""/.test(
+    appSrc,
+  ),
+  "管理员 key 不能代替设备令牌；否则 401 提示被吞成空串",
+);
+
+// ── 8) 设备通道卡片不得横向裁切 ─────────────────────────────────────
+// 设备页 .kv-row 的 .val 里放了网关输入、长选项 select 与多组 row-inline。
+// flex 子项默认 min-width:auto 会被内部控件的 max-content 撑开，导致整行
+// 超卡片右边界被裁；同时重复 class 属性（class="val" class="col-stretch"）
+// 会被浏览器忽略第二个，布局同样失效。
+
+check(
+  "设备模板无重复 class 属性",
+  !/class="[^"]*" class=/.test(appSrc),
+  "重复 class 会被浏览器丢弃，col-stretch/row-center/mr-4 等样式失效",
+);
+check(
+  "kv-row 值区可收缩（flex:1 + min-width:0）",
+  /\.kv-row \.val \{[^}]*flex:\s*1;[^}]*min-width:\s*0;/.test(cssSrc),
+  "缺少 min-width:0 会被宽控件撑开并裁掉右侧内容",
+);
 
 // ── 汇总 ────────────────────────────────────────────────────────────
 
