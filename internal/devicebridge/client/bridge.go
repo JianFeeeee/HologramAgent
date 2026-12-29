@@ -442,6 +442,9 @@ func (b *Bridge) readLoop() {
 			b.ws = nil
 		}
 		b.mu.Unlock()
+		// 关闭 stopCh 才能终止 pingLoop；否则每次断线重连都会泄漏
+		// 一个 Bridge 的心跳 goroutine 和 ticker。
+		safeclose.Safe(&b.stopOnce, b.stopCh)
 		safeclose.Safe(&b.doneOnce, b.doneCh)
 	}()
 
@@ -452,16 +455,16 @@ func (b *Bridge) readLoop() {
 		default:
 		}
 
-		// 设置读超时（2 倍 ping 间隔）
+		// 存活检测交给 C 核的 ping/pong 超时；这里不能再设 socket
+		// 读超时：readFrame 会消费 PONG 等事件而不返回，空闲连接会在
+		// 60 秒后被误判为超时断线。
 		b.mu.RLock()
 		ws := b.ws
-		interval := b.pingInterval
 		b.mu.RUnlock()
 		if ws == nil {
 			return
 		}
 
-		ws.setDeadline(time.Now().Add(interval * 2))
 		payload, isClose, opcode, err := ws.readFrame()
 		if err != nil {
 			if err == errPing {

@@ -1,5 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { ConnectionConfig } from '../model/Model';
+import haConn from 'libha_conn.so';
+import { decodeUtf8Bytes } from './HaConn';
 
 export interface SseEvent {
   event: string;
@@ -11,54 +13,38 @@ export type SseHandler = (ev: SseEvent) => void;
 export type SseCloseHandler = () => void;
 export type SseOpenHandler = () => void;
 
-function decodeUtf8(bytes: Uint8Array): string {
-  let result: string = '';
-  let i: number = 0;
-  while (i < bytes.length) {
-    const b: number = bytes[i];
-    if (b < 0x80) {
-      result += String.fromCharCode(b);
-      i++;
-    } else if (b < 0xC0) {
-      i++;
-    } else if (b < 0xE0) {
-      if (i + 1 < bytes.length) {
-        result += String.fromCharCode(((b & 0x1F) << 6) | (bytes[i + 1] & 0x3F));
-        i += 2;
-      } else {
-        i++;
-      }
-    } else if (b < 0xF0) {
-      if (i + 2 < bytes.length) {
-        result += String.fromCharCode(
-          ((b & 0x0F) << 12) | ((bytes[i + 1] & 0x3F) << 6) | (bytes[i + 2] & 0x3F),
-        );
-        i += 3;
-      } else {
-        i++;
-      }
-    } else {
-      if (i + 3 < bytes.length) {
-        const cp: number =
-          ((b & 0x07) << 18) |
-          ((bytes[i + 1] & 0x3F) << 12) |
-          ((bytes[i + 2] & 0x3F) << 6) |
-          (bytes[i + 3] & 0x3F);
-        const adjusted: number = cp - 0x10000;
-        result += String.fromCharCode(0xD800 + (adjusted >> 10));
-        result += String.fromCharCode(0xDC00 + (adjusted & 0x3FF));
-        i += 4;
-      } else {
-        i++;
-      }
-    }
+function parseSsePayload(payload: ArrayBuffer): SseEvent {
+  const bytes = new Uint8Array(payload);
+  const n = bytes.length;
+  let p = 0;
+  while (p < n && bytes[p] !== 0) {
+    p++;
   }
-  return result;
+  const id = decodeUtf8Bytes(bytes.slice(0, p));
+  if (p < n) {
+    p++;
+  }
+  const eventStart = p;
+  while (p < n && bytes[p] !== 0) {
+    p++;
+  }
+  const eventName = decodeUtf8Bytes(bytes.slice(eventStart, p));
+  if (p < n) {
+    p++;
+  }
+  const dataStart = p;
+  while (p < n && bytes[p] !== 0) {
+    p++;
+  }
+  const data = decodeUtf8Bytes(bytes.slice(dataStart, p));
+  return { event: eventName, data: data, id: id };
 }
 
 export class SseClient {
   private httpRequest: http.HttpRequest | null = null;
-  private buffer: string = '';
+  private handle: Object | null = null;
+  private coreStarted: boolean = false;
+  private pending: ArrayBuffer[] = [];
   private lastEventId: string = '';
   private closed: boolean = false;
   private opened: boolean = false;
@@ -77,15 +63,23 @@ export class SseClient {
   async connect(conn: ConnectionConfig, path: string,
                 onEvent: SseHandler, onClose: SseCloseHandler,
                 onOpen: SseOpenHandler | null = null): Promise<void> {
+    this.cleanupTransport();
     this.onEvent = onEvent;
     this.onClose = onClose;
     this.onOpen = onOpen;
     this.closed = false;
     this.opened = false;
-    this.buffer = '';
-    this.curEvent = '';
-    this.curData = '';
-    this.curId = '';
+    this.coreStarted = false;
+    this.pending = [];
+
+    this.handle = haConn.create(haConn.MODE_SSE, {
+      pingIntervalMs: 0,
+      pongTimeoutMs: 0,
+      handshakeTimeoutMs: 15000,
+      reconnectEnabled: false,
+      maxMessageSize: 8 * 1024 * 1024
+    });
+    haConn.setReconnectWanted(this.handle, 0);
 
     const base: string = conn.url.replace(/\/+$/, '');
     const url: string = base + '/api/v1' + path;
@@ -107,9 +101,12 @@ export class SseClient {
     this.httpRequest = req;
 
     req.on('headersReceive', (header: Object) => {
+      if (this.closed) {
+        return;
+      }
       const ct: string = this.getHeaderValue(header, 'content-type');
       if (ct.indexOf('text/event-stream') >= 0) {
-        this.markOpened();
+        this.startCore();
       } else {
         this.finish();
       }
@@ -119,11 +116,11 @@ export class SseClient {
       if (this.closed) {
         return;
       }
-      this.markOpened();
-      const bytes: Uint8Array = new Uint8Array(chunk);
-      const text: string = decodeUtf8(bytes);
-      this.buffer += text;
-      this.processBuffer();
+      if (!this.coreStarted) {
+        this.pending.push(chunk);
+        return;
+      }
+      this.feedChunk(chunk);
     });
 
     req.on('dataEnd', () => {
@@ -146,6 +143,80 @@ export class SseClient {
     }
   }
 
+  private startCore(): void {
+    if (this.closed || this.coreStarted || this.handle === null) {
+      return;
+    }
+    const rc = haConn.sseBegin(this.handle, Date.now());
+    if (rc < 0) {
+      this.finish();
+      return;
+    }
+    this.coreStarted = true;
+    this.drainEvents();
+    if (this.closed) {
+      return;
+    }
+    const chunks = this.pending;
+    this.pending = [];
+    for (let i = 0; i < chunks.length; i++) {
+      this.feedChunk(chunks[i]);
+      if (this.closed) {
+        return;
+      }
+    }
+  }
+
+  private feedChunk(chunk: ArrayBuffer): void {
+    if (this.closed || this.handle === null || !this.coreStarted) {
+      return;
+    }
+    const rc = haConn.feed(this.handle, Date.now(), chunk);
+    if (rc < 0) {
+      this.drainEvents();
+      if (!this.closed) {
+        this.finish();
+      }
+      return;
+    }
+    this.drainEvents();
+  }
+
+  private drainEvents(): void {
+    if (this.handle === null) {
+      return;
+    }
+    let shouldFinish = false;
+    for (;;) {
+      const ev = haConn.nextEvent(this.handle);
+      if (ev === null) {
+        break;
+      }
+      if (ev.type === haConn.EV_OPEN) {
+        this.markOpened();
+      } else if (ev.type === haConn.EV_SSE) {
+        const parsed = parseSsePayload(ev.payload);
+        if (parsed.id.length > 0) {
+          this.lastEventId = parsed.id;
+        }
+        if (this.onEvent !== null) {
+          this.onEvent(parsed);
+        }
+      } else if (ev.type === haConn.EV_ERROR) {
+        shouldFinish = true;
+      } else if (ev.type === haConn.EV_STATE) {
+        if (ev.value === haConn.STATE_CLOSED || ev.value === haConn.STATE_RECONNECTING) {
+          shouldFinish = true;
+        }
+      } else if (ev.type === haConn.EV_RECONNECT_DUE) {
+        shouldFinish = true;
+      }
+    }
+    if (shouldFinish && !this.closed) {
+      this.finish();
+    }
+  }
+
   private getHeaderValue(header: Object, name: string): string {
     try {
       const rec: Record<string, string> = header as Record<string, string>;
@@ -163,66 +234,26 @@ export class SseClient {
     return '';
   }
 
-  /**
-   * 帧解析状态必须【跨 chunk 保持】。
-   *
-   * 之前把 eventType/data/id 作为 processBuffer 的局部变量，
-   * 而 TCP 分片完全可能切在帧内部的换行处（服务端 16ms 批量 flush 时
-   * 一次写入几十帧，尾部被切开是常态）：
-   *   chunk1 = "...event: content_delta\n"
-   *   chunk2 = "data: {...}\n\n"
-   * 于是 chunk1 解析出的 event 被丢掉，chunk2 只剩 data 而没有事件名，
-   * 整帧被静默丢弃 —— 表现就是"工具调用和思考不显示、也不是流式"。
-   */
-  private curEvent: string = '';
-  private curData: string = '';
-  private curId: string = '';
-
-  private processBuffer(): void {
-    const lines: string[] = this.buffer.split('\n');
-    this.buffer = lines.pop() ?? '';
-    for (let i = 0; i < lines.length; i++) {
-      // 兼容 CRLF：\r 会污染事件名与 JSON 尾部
-      let line: string = lines[i];
-      if (line.length > 0 && line.charAt(line.length - 1) === '\r') {
-        line = line.substring(0, line.length - 1);
-      }
-      if (line.startsWith(':')) {
-        // 注释行（心跳），忽略
-        continue;
-      }
-      if (line.startsWith('id:')) {
-        this.curId = line.substring(3).trim();
-        if (this.curId.length > 0) {
-          this.lastEventId = this.curId;
-        }
-      } else if (line.startsWith('event:')) {
-        this.curEvent = line.substring(6).trim();
-      } else if (line.startsWith('data:')) {
-        // SSE 规范：data: 后的单个空格属于分隔符，其余原样保留；
-        // 多行 data 用换行拼接。
-        let chunk: string = line.substring(5);
-        if (chunk.startsWith(' ')) {
-          chunk = chunk.substring(1);
-        }
-        this.curData = this.curData.length > 0 ? this.curData + '\n' + chunk : chunk;
-      } else if (line === '') {
-        if (this.curEvent.length > 0 && this.curData.length > 0) {
-          const ev: SseEvent = { event: this.curEvent, data: this.curData, id: this.curId };
-          if (this.onEvent !== null) {
-            this.onEvent(ev);
-          }
-        }
-        this.curEvent = '';
-        this.curData = '';
-        this.curId = '';
-      }
-    }
-  }
-
   close(): void {
     this.closed = true;
     this.opened = false;
+    this.cleanupTransport();
+  }
+
+  private cleanupTransport(): void {
+    this.coreStarted = false;
+    this.pending = [];
+    if (this.handle !== null) {
+      try {
+        haConn.setReconnectWanted(this.handle, 0);
+      } catch (e) {
+      }
+      try {
+        haConn.destroy(this.handle);
+      } catch (e) {
+      }
+      this.handle = null;
+    }
     if (this.httpRequest !== null) {
       try {
         this.httpRequest.off('dataReceive');
@@ -250,7 +281,9 @@ export class SseClient {
     if (this.closed) {
       return;
     }
-    this.close();
+    this.closed = true;
+    this.opened = false;
+    this.cleanupTransport();
     if (this.onClose !== null) {
       this.onClose();
     }

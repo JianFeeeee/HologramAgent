@@ -1,4 +1,13 @@
-const { app, BrowserWindow, ipcMain, Menu, screen, desktopCapturer, clipboard } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  screen,
+  desktopCapturer,
+  clipboard,
+  shell,
+} = require("electron");
 let screensueWin = null; // screensue 展示窗口（独立于主窗口，显示在配置的屏幕）
 // 设备桥直连远程网关：绕过系统代理（本机 clash 代理会导致 wss 被雷池 403）
 try {
@@ -14,6 +23,7 @@ const agentCursor = require("./agent-cursor");
 const PrefsParse = require("./renderer/prefs-parse.js");
 const WindowShow = require("./renderer/window-show.js");
 const agentInject = require("./agent-inject");
+const haConn = require("./ha-conn");
 
 const CONNECTIONS_FILE = path.join(app.getPath("userData"), "connections.json");
 const LOG_FILE = path.join(app.getPath("userData"), "gui.log");
@@ -302,7 +312,8 @@ function serverProbeTargets() {
     const data = loadConnections();
     // loadConnections 返回 {connections:[...], currentId}，
     // 不是数组（早期按数组写的判断在此处不成立）。
-    const list = data && Array.isArray(data.connections) ? data.connections : [];
+    const list =
+      data && Array.isArray(data.connections) ? data.connections : [];
     // 当前连接优先，其余也一并探测（用户可能切过连接）
     const curId = data ? data.currentId : null;
     const ordered = list
@@ -442,8 +453,11 @@ function createWindow(show = true) {
   // 之前全代码没有任何 render-process-gone / unresponsive 监听，所以这条路径完全无感知。
   mainWindow.webContents.on("render-process-gone", (e, details) => {
     console.error(
-      "[window] renderer gone: " + (details && details.reason) +
-        " (exitCode=" + (details && details.exitCode) + ")",
+      "[window] renderer gone: " +
+        (details && details.reason) +
+        " (exitCode=" +
+        (details && details.exitCode) +
+        ")",
     );
     // OOM 之外的都重建；OOM（reason==="oom"）重建只会立刻再崩一次，
     // 只记录日志避免反复重启把机器拖死。
@@ -459,6 +473,83 @@ function createWindow(show = true) {
 
   // renderer 活着但无响应（主线程被长任务卡死）：此时页面还在，
   // 只是不响应。给一次刷新机会，不自动刷（误判会让正在用的用户丢状态）。
+  // ★ 窗口内打开外部链接（反代页的「打开」入口）。
+  //
+  // ## 为什么是应用内新窗口，而不是系统浏览器
+  //
+  // 反代页的用途就是**打开插件 UI**（qq 管理界面、华为智慧生活等）。
+  // 甩到系统浏览器意味着：用户要在两个应用之间切换、且在浏览器里没有
+  // 本应用已建立的登录态 —— 每次都得重新登一次。WebUI 用 target="_blank"，
+  // 在浏览器里天然就是"同上下文开新标签"，桌面端要还原的是**这个语义**。
+  //
+  // ## 安全边界（不能因为"应用内"就放开）
+  //
+  // 只放行 http/https：
+  //   · 插件在 plugin.json 的 proxies 字段里声明的地址是**外部输入**，
+  //     一个被篡改的声明就可能塞进 file:// 或 javascript:；
+  //   · 新窗口一律 contextIsolation + 无 nodeIntegration + 无 preload ——
+  //     它打开的是第三方页面，不该拿到主应用的 IPC 面；
+  //   · 禁止它再弹新窗口（allowWindowOpenHandler 返回 deny），
+  //     否则第三方页面可以无限弹窗。
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    let u;
+    try {
+      u = new URL(url);
+    } catch (e) {
+      return { action: "deny" };
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") {
+      return { action: "deny" };
+    }
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions: {
+        width: 1100,
+        height: 800,
+        title: u.host,
+        autoHideMenuBar: true,
+        webPreferences: {
+          // 第三方页面：不给 preload、不给 node、保持上下文隔离。
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          // ★★ 不能用独立 partition（原来写了 persist:external）。
+          //
+          //   它看着像“安全隔离”，实际把**门户登录 cookie 也隔离掉了**。
+          //   实测：弹出的窗口直接返回“需要先登录门户或用 X-API-Key 访问”。
+          //   而“打开插件 UI 并保留登录态”正是改**应用内**打开的全部理由。
+          //
+          //   用默认 session 才等于浏览器语义（WebUI 的 target="_blank"）：
+          //   cookie 按域名共享（这正是需要的），
+          //   localStorage 按**origin** 隔离（file:// 与 https:// 不同 origin）
+          //   —— 所以不存在“第三方页面读主窗口 localStorage”这个风险。
+          //   隔离要靠 contextIsolation / 无 node / 无 preload，不是靠分区。
+        },
+      },
+    };
+  });
+
+  // 兜底：万一有页面用 location.href 直接跳转（而不是 window.open），
+  // will-navigate 会拦下来 —— 主窗口本身绝不能被导航走，
+  // 否则整个应用就变成那个网站了，且再也回不来。
+  mainWindow.webContents.on("will-navigate", (e, url) => {
+    const cur = mainWindow.webContents.getURL();
+    if (url === cur) return;
+    // 只允许留在自己的 index.html
+    if (url.startsWith("file://")) return;
+    e.preventDefault();
+    try {
+      const u = new URL(url);
+      if (u.protocol === "http:" || u.protocol === "https:") {
+        // 注意：这里调的是**渲染进程**的 openServiceUi（不是主进程的
+        // openExternal IPC）—— 名字改过，旧写法会 ReferenceError。
+        mainWindow.webContents.executeJavaScript(
+          "openServiceUi(" + JSON.stringify(url) + ")",
+        ).catch(() => {});
+      }
+    } catch (err) {}
+  });
+
   mainWindow.webContents.on("unresponsive", () => {
     console.error("[window] renderer unresponsive");
   });
@@ -485,6 +576,60 @@ function createWindow(show = true) {
     mainWindow = null;
   });
 }
+
+// ===== 窗口拖拽（自实现，不用 -webkit-app-region）=====
+//
+// ## 为什么放弃 -webkit-app-region
+//
+// 它是 Electron 的自绘标题栏方案，但实测在这台机器上**三个窗口按钮
+// 全部点不动**：父级 drag 区域会吞掉鼠标命中，子元素即使显式
+// no-drag + pointer-events:auto 也拿不到真实鼠标事件（CDP 派发能通，
+// 真实鼠标不通）。三层 app-region 值都验证过是 no-drag，仍然无效。
+//
+// 与其继续和这个黑盒搏斗，改成**完全自实现**：
+//
+//   渲染进程在拖拽区按下鼠标 → 上报一次起始坐标
+//   主进程用 screen.getCursorScreenPoint() 轮询光标位置并移动窗口
+//   鼠标抬起 → 停止
+//
+// 代价是拖拽期间有一次 setInterval 轮询（16ms），但窗口本来就是
+// 用户正在拖的东西，这点开销可忽略。收益是**按钮回到普通事件流**，
+// 不再被任何 OS 层机制拦截。
+let _dragTimer = null;
+let _dragStart = null;
+
+ipcMain.handle("window:dragStart", (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win) return false;
+  const { screen } = require("electron");
+  const pt = screen.getCursorScreenPoint();
+  const [wx, wy] = win.getPosition();
+  _dragStart = { mouseX: pt.x, mouseY: pt.y, winX: wx, winY: wy };
+  if (_dragTimer) clearInterval(_dragTimer);
+  _dragTimer = setInterval(() => {
+    if (!_dragStart) return;
+    try {
+      if (win.isDestroyed()) return;
+      const p = screen.getCursorScreenPoint();
+      win.setPosition(
+        _dragStart.winX + (p.x - _dragStart.mouseX),
+        _dragStart.winY + (p.y - _dragStart.mouseY),
+      );
+    } catch (err) {
+      console.log("[drag] tick err: " + err.message);
+    }
+  }, 16);
+  return true;
+});
+
+ipcMain.handle("window:dragEnd", () => {
+  if (_dragTimer) {
+    clearInterval(_dragTimer);
+    _dragTimer = null;
+  }
+  _dragStart = null;
+  return true;
+});
 
 ipcMain.handle("window:minimize", (e) => {
   BrowserWindow.fromWebContents(e.sender)?.minimize();
@@ -715,6 +860,30 @@ async function doWebuiLogin(baseUrl, username, password, extraCookie) {
 ipcMain.on("log:r", (_e, m) => {
   log("[r] " + m);
 });
+
+// openExternal：用**系统浏览器**打开外部链接。
+//
+// ★ 现在渲染进程里**没有调用方**：反代页走 openServiceUi() → window.open →
+//   setWindowOpenHandler（应用内新窗口，保留登录态）。这条 IPC 保留给将来
+//   确实需要离开应用的场景（如打开文档站、反馈页面）；若确定不再需要，
+//   可与 preload 的同名暴露一起删掉（shell 随之可去掉）。
+//
+// ★ 只允许 http/https。渲染进程能被服务端返回的内容影响（插件 UI 声明的
+//   proxies 字段就是外部输入），若放行 file:// / javascript: 等协议，
+//   一个被篡改的插件声明就能让桌面端去执行本地文件或脚本。
+ipcMain.handle("openExternal", async (_e, url) => {
+  try {
+    const u = new URL(String(url || ""));
+    if (u.protocol !== "http:" && u.protocol !== "https:") {
+      return { ok: false, error: "只允许 http/https" };
+    }
+    await shell.openExternal(u.toString());
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 ipcMain.handle("log:r", (_e, m) => {
   log("[r] " + m);
   return true;
@@ -742,7 +911,9 @@ ipcMain.handle(
             throw e;
           }
         }
-      } else if (!cookie) {
+      } else if (!cookie && !(headers && Object.keys(headers).length)) {
+        // 既无 cookie 也无账号密码、也没有额外请求头 → 清空认证规则。
+        // （API 密钥模式会把 X-API-Key 放进 headers，必须保留 authRule）
         await applyAuthRule("", "", {});
         return resp;
       }
@@ -966,8 +1137,16 @@ function getAudioConfig() {
 function listAudioDevices() {
   const porcp = require("child_process");
   const out = [];
-  const SKIP_PREFIXES = ["lavrate", "samplerate", "speex", "jack", "oss",
-    "upmix", "vdownmix", "speexrate"];
+  const SKIP_PREFIXES = [
+    "lavrate",
+    "samplerate",
+    "speex",
+    "jack",
+    "oss",
+    "upmix",
+    "vdownmix",
+    "speexrate",
+  ];
   try {
     const r = porcp.spawnSync("aplay", ["-L"], { encoding: "utf8" });
     const lines = ((r.stdout || "") + "\n").split("\n");
@@ -979,9 +1158,13 @@ function listAudioDevices() {
       if (SKIP_PREFIXES.some((s) => name === s)) continue; // 插件类，非实体设备
       // 只保留可实际输出的设备类型；纯 hw: 裸设备不支持自动通道转换
       // （mono→stereo）易失败，改用 plughw:（带转换）。pipewire/pulse/sysdefault 亦可。
-      const useful = name === "default" || name === "pipewire" ||
-        name === "pulse" || name === "sysdefault" ||
-        /^plughw:/.test(name) || /^sysdefault:/.test(name);
+      const useful =
+        name === "default" ||
+        name === "pipewire" ||
+        name === "pulse" ||
+        name === "sysdefault" ||
+        /^plughw:/.test(name) ||
+        /^sysdefault:/.test(name);
       if (!useful) continue;
       let desc = "";
       // 下一行可能是描述（缩进）
@@ -1017,7 +1200,8 @@ function playDeviceAudio(audioBuf, mime, reqId) {
     if (platform === "linux") {
       if (porcp.spawnSync("which", ["aplay"]).status === 0) {
         cmd = "aplay";
-        args = au.device && au.device !== "default" ? ["-D", au.device, tmp] : [tmp];
+        args =
+          au.device && au.device !== "default" ? ["-D", au.device, tmp] : [tmp];
       } else if (porcp.spawnSync("which", ["paplay"]).status === 0) {
         cmd = "paplay";
         args = [tmp];
@@ -1047,7 +1231,10 @@ function playDeviceAudio(audioBuf, mime, reqId) {
         baseResult(
           reqId || "",
           "ok",
-          "audio played: " + audioBuf.length + " bytes via " + (au.device || "default"),
+          "audio played: " +
+            audioBuf.length +
+            " bytes via " +
+            (au.device || "default"),
           "",
         ),
       );
@@ -1069,6 +1256,8 @@ function playDeviceAudio(audioBuf, mime, reqId) {
 }
 
 // 建立到 remotedevice WS 网关连接，返回 {send(obj), close()}，消息经 onMsg 回调。
+// 协议（握手校验 / 掩码 / 分片 / 控制帧 / 心跳 / 超时）全部由 C 连接核执行；
+// 这里只保留宿主职责与设备业务消息处理（speech_start/end 聚合、onMsg 分发）。
 function connectDeviceWS(url, token, onMsg) {
   // URL 支持完整端点（含路径/端口/TLS），不硬编码 host/path
   let u;
@@ -1090,160 +1279,82 @@ function connectDeviceWS(url, token, onMsg) {
     sep +
     "token=" +
     encodeURIComponent(token || "");
-  return new Promise((resolve, reject) => {
-    const sock = isTLS
-      ? devTls.connect({ host, port, rejectUnauthorized: false })
-      : devNet.createConnection({ host, port });
-    sock.on("error", (e) => reject(e));
-    sock.on("connect", () => {
-      const key = crypto.randomBytes(16).toString("base64");
-      // 远程 wss 走 webui 反代需要门户会话 cookie
-      // 优先 authRule（连接认证注入）；启动早期 authRule 未就绪时读 connections.json
-      let cookieHdr = "";
+  // 远程 wss 走 webui 反代需要门户会话 cookie
+  // 优先 connections.json 的持久 cookie（完整登录验证过，浏览器快照可能不完整）
+  let cookieHdr = "";
+  try {
+    let ck = "";
+    try {
+      const conns = loadConnections();
+      const curId = conns.currentId;
+      const cur =
+        conns.connections.find((c) => c.id === curId) || conns.connections[0];
+      if (cur && cur.cookie) ck = cur.cookie;
+    } catch (e2) {}
+    if (!ck && authRule && authRule.cookie) {
+      ck = authRule.cookie;
+    }
+    if (ck) cookieHdr = "Cookie: " + ck + "\r\n";
+    console.log("[device-bridge] ws cookie len=" + (ck || "").length);
+  } catch (e) {}
+  return haConn.connectWS({
+    host,
+    port,
+    isTLS,
+    path,
+    extraHeaders: cookieHdr,
+    pingIntervalMs: devicePingIntervalMs,
+    pongTimeoutMs: 45000,
+    handshakeTimeoutMs: 10000,
+    onText: (text) => {
       try {
-        let ck = "";
-        // 优先 connections.json 的持久 cookie（完整登录验证过，浏览器快照可能不完整）
-        try {
-          const conns = loadConnections();
-          const curId = conns.currentId;
-          const cur =
-            conns.connections.find((c) => c.id === curId) ||
-            conns.connections[0];
-          if (cur && cur.cookie) ck = cur.cookie;
-        } catch (e2) {}
-        if (!ck && authRule && authRule.cookie) {
-          ck = authRule.cookie;
-        }
-        if (ck) cookieHdr = "Cookie: " + ck + "\r\n";
-        console.log("[device-bridge] ws cookie len=" + (ck || "").length);
-      } catch (e) {}
-      sock.write(
-        "GET " +
-          path +
-          " HTTP/1.1\r\n" +
-          "Host: " +
-          host +
-          ":" +
-          port +
-          "\r\n" +
-          "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
-          "Sec-WebSocket-Key: " +
-          key +
-          "\r\nSec-WebSocket-Version: 13\r\n" +
-          cookieHdr +
-          "\r\n",
-      );
-    });
-    let buf = Buffer.alloc(0);
-    let upgraded = false;
-    let opened = false;
-    sock.on("data", (chunk) => {
-      buf = Buffer.concat([buf, chunk]);
-      if (!upgraded) {
-        const idx = buf.indexOf("\r\n\r\n");
-        if (idx === -1) return;
-        const head = buf.slice(0, idx).toString("utf8");
-        buf = buf.slice(idx + 4);
-        upgraded = true;
-        if (!head.includes("101")) {
-          // 保留剩余字节（响应体），记录完整响应便于排错
-          const body = buf.toString("utf8").slice(0, 800);
-          sock.destroy();
-          return reject(
-            new Error(
-              "WS upgrade failed: " +
-                head.split("\r\n")[0] +
-                " | BODY=" +
-                body +
-                " | REQ-PATH=" +
-                path,
-            ),
-          );
-        }
-        opened = true;
-        // 心跳不在这里起：统一由 connectDeviceBridgeOnce 在拿到 ws.__sock
-        // 后调 startDevicePing。放这里的话心跳会跟着「每次 connectDeviceWS
-        // 调用」起，而不是跟着「一条实际连上的桥」起——重连路径上会漏。
-        resolve({
-          send: (obj) => sendDeviceFrame(sock, JSON.stringify(obj)),
-          __sock: sock, // 暴露底层 socket 供二进制分块发送
-          close: () => sock.destroy(),
-        });
-      }
-      while (buf.length >= 2) {
-        const b0 = buf[0];
-        const opcode = b0 & 0x0f;
-        const b1 = buf[1];
-        let len = b1 & 0x7f;
-        let off = 2;
-        if (len === 126) {
-          if (buf.length < 4) break;
-          len = buf.readUInt16BE(2);
-          off = 4;
-        } else if (len === 127) {
-          if (buf.length < 10) break;
-          len = Number(buf.readBigUInt64BE(2));
-          off = 10;
-        }
-        if (buf.length < off + len) break;
-        const payload = buf.slice(off, off + len);
-        buf = buf.slice(off + len);
-        if (opcode === 0x1) {
+        const obj = JSON.parse(text);
+        if (obj && obj.op === "cmd_speech_start") {
+          // 收到音频开始：初始化聚合缓冲
           try {
-            const obj = JSON.parse(payload.toString("utf8"));
-            if (obj && obj.op === "cmd_speech_start") {
-              // 收到音频开始：初始化聚合缓冲
-              try {
-                if (speechAccum) speechAccum = null;
-              } catch (e2) {}
-              speechAccum = {
-                reqId: obj.req_id || "",
-                kind: obj.kind || "speech",
-                mime: obj.mime || "audio/wav",
-                total: obj.total || 0,
-                chunks: [],
-                got: 0,
-              };
-              continue;
-            }
-            if (obj && obj.op === "cmd_speech_end") {
-              // 音频结束：合并块并播放
-              const reqId = obj.req_id || "";
-              if (speechAccum) {
-                try {
-                  const audio = Buffer.concat(speechAccum.chunks);
-                  playDeviceAudio(audio, speechAccum.mime, reqId);
-                } catch (e2) {}
-                speechAccum = null;
-              }
-              continue;
-            }
-            onMsg(obj);
-          } catch (e) {}
-        } else if (opcode === 0x2) {
-          // 二进制帧：接收音频数据块（若处于聚合状态）
-          if (speechAccum) {
-            speechAccum.chunks.push(payload);
-            speechAccum.got += payload.length;
-          }
-        } else if (opcode === 0x8) {
-          sock.destroy();
+            if (speechAccum) speechAccum = null;
+          } catch (e2) {}
+          speechAccum = {
+            reqId: obj.req_id || "",
+            kind: obj.kind || "speech",
+            mime: obj.mime || "audio/wav",
+            total: obj.total || 0,
+            chunks: [],
+            got: 0,
+          };
           return;
         }
+        if (obj && obj.op === "cmd_speech_end") {
+          // 音频结束：合并块并播放
+          const reqId = obj.req_id || "";
+          if (speechAccum) {
+            try {
+              const audio = Buffer.concat(speechAccum.chunks);
+              playDeviceAudio(audio, speechAccum.mime, reqId);
+            } catch (e2) {}
+            speechAccum = null;
+          }
+          return;
+        }
+        onMsg(obj);
+      } catch (e) {}
+    },
+    onBinary: (payload) => {
+      // 二进制帧：接收音频数据块（若处于聚合状态）
+      if (speechAccum) {
+        speechAccum.chunks.push(payload);
+        speechAccum.got += payload.length;
       }
-    });
-    sock.on("error", (e) => {
-      if (!opened) reject(e);
-    });
-    sock.on("close", () => {
+    },
+    onClose: () => {
       // 断开时停掉心跳，否则定时器会一直持有已死的 socket。
       stopDevicePing();
       deviceBridge = null;
       // 已建立过的连接被对端/中间链路关掉 ⇒ 排程重连。
       // scheduleDeviceReconnect 内部有 deviceWanted 闸，用户主动停用
       // 时不会把桥拉起来。
-      if (opened) scheduleDeviceReconnect();
-    });
+      scheduleDeviceReconnect();
+    },
   });
 }
 
@@ -1294,6 +1405,9 @@ function sendDeviceControlFrame(sock, opcode, payload) {
 
 // 启动心跳。
 function startDevicePing(sock) {
+  // C 连接核管理的连接：心跳由 C 核按 ping_interval 自己调度并出站。
+  // 这里只保留非托管 socket 的旧 timer 路径（GUI 判据的 vm 替身用）。
+  if (sock && sock.__haManaged) return;
   if (devicePingTimer) clearInterval(devicePingTimer);
   devicePingTimer = setInterval(() => {
     try {
@@ -1389,14 +1503,11 @@ async function connectDeviceBridgeOnce(cfg) {
   try {
     platform = process.platform || "";
     arch = process.arch || "";
-    nodeVersion =
-      (process.versions && process.versions.node) || "";
-    electronVersion =
-      (process.versions && process.versions.electron) || "";
+    nodeVersion = (process.versions && process.versions.node) || "";
+    electronVersion = (process.versions && process.versions.electron) || "";
   } catch (e) {}
   if (!deviceBridgeId) {
-    deviceBridgeId =
-      "gui-" + (host || "local").replace(/[^a-zA-Z0-9_-]/g, "_");
+    deviceBridgeId = "gui-" + (host || "local").replace(/[^a-zA-Z0-9_-]/g, "_");
   }
   let authorized = false;
   try {
@@ -1458,51 +1569,20 @@ async function doConnectDeviceBridge(cfg) {
   return ws;
 }
 
-// 发送 WS text 帧（客户端加掩码）
+// 发送 WS text 帧：交给 C 连接核（自动加掩码、按上限校验）。
 function sendDeviceFrame(sock, text) {
-  const payload = Buffer.from(text, "utf8");
-  const mask = crypto.randomBytes(4);
-  const masked = Buffer.from(payload);
-  for (let i = 0; i < masked.length; i++) masked[i] ^= mask[i % 4];
-  const len = masked.length;
-  let hdr;
-  if (len < 126) {
-    hdr = Buffer.from([0x81, 0x80 | len]);
-  } else if (len < 65536) {
-    hdr = Buffer.alloc(4);
-    hdr[0] = 0x81;
-    hdr[1] = 0x80 | 126;
-    hdr.writeUInt16BE(len, 2);
-  } else {
-    hdr = Buffer.alloc(10);
-    hdr[0] = 0x81;
-    hdr[1] = 0x80 | 127;
-    hdr.writeBigUInt64BE(BigInt(len), 2);
+  if (!sock || typeof sock.sendText !== "function") {
+    throw new Error("device websocket is not managed by ha_conn");
   }
-  sock.write(Buffer.concat([hdr, mask, masked]));
+  sock.sendText(text);
 }
 
-// 发送 WS 二进制帧（0x2）——用于大体积数据（如录像）分块回传
+// 发送 WS 二进制帧（0x2）——同样走 C 连接核。
 function sendDeviceBinaryFrame(sock, buf) {
-  const mask = crypto.randomBytes(4);
-  const masked = Buffer.from(buf);
-  for (let i = 0; i < masked.length; i++) masked[i] ^= mask[i % 4];
-  const len = masked.length;
-  let hdr;
-  if (len < 126) {
-    hdr = Buffer.from([0x82, 0x80 | len]);
-  } else if (len < 65536) {
-    hdr = Buffer.alloc(4);
-    hdr[0] = 0x82;
-    hdr[1] = 0x80 | 126;
-    hdr.writeUInt16BE(len, 2);
-  } else {
-    hdr = Buffer.alloc(10);
-    hdr[0] = 0x82;
-    hdr[1] = 0x80 | 127;
-    hdr.writeBigUInt64BE(BigInt(len), 2);
+  if (!sock || typeof sock.sendBinary !== "function") {
+    throw new Error("device websocket is not managed by ha_conn");
   }
-  sock.write(Buffer.concat([hdr, mask, masked]));
+  sock.sendBinary(buf);
 }
 // 通过设备通道以二进制分块回传大体积数据（如录像）。
 // 协议（与服务端协商）：
@@ -1579,7 +1659,10 @@ function onDeviceMsg(msg) {
   if (op === "cmd") {
     // 客户端鉴权：未授权时拒绝执行（授权状态存本地 gui-prefs，服务端无法篡改）
     if (!guiPrefs?.deviceBridge?.authorized) {
-      console.log("[device-bridge] cmd rejected (unauthorized): req=" + (msg.req_id || ""));
+      console.log(
+        "[device-bridge] cmd rejected (unauthorized): req=" +
+          (msg.req_id || ""),
+      );
       sendCmdResult({
         op: "cmd_result",
         req_id: msg.req_id || msg.id || "",
@@ -1629,7 +1712,10 @@ function onDeviceMsg(msg) {
     } catch (e) {}
   } else if (op === "hello_ack") {
     console.log(
-      "[device-bridge] hello_ack device=" + (msg.device || deviceBridgeId) + " online=" + msg.online,
+      "[device-bridge] hello_ack device=" +
+        (msg.device || deviceBridgeId) +
+        " online=" +
+        msg.online,
     );
     try {
       rebuildTrayMenu();
@@ -1784,13 +1870,23 @@ function executeHomeagentCmd(capability, reqId) {
           // dshow：先枚举设备名取第一个视频设备
           cp.execFile(
             "ffmpeg",
-            ["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "video= dummy"],
+            [
+              "-hide_banner",
+              "-list_devices",
+              "true",
+              "-f",
+              "dshow",
+              "-i",
+              "video= dummy",
+            ],
             { timeout: 8000 },
             (err, _so, se) => {
               const out = String(se || "");
-              const m = out.match(/"([^"]+)"\s*\((?:video|默认)|"([^"]+)"[\s\S]{0,200}?\(video/)
-                || out.match(/"([^"]+)"[^\n]*\(video/i);
-              const name = m ? (m[1] || m[2]) : null;
+              const m =
+                out.match(
+                  /"([^"]+)"\s*\((?:video|默认)|"([^"]+)"[\s\S]{0,200}?\(video/,
+                ) || out.match(/"([^"]+)"[^\n]*\(video/i);
+              const name = m ? m[1] || m[2] : null;
               if (name) {
                 camInput = { pre: ["-f", "dshow", "-i", "video=" + name] };
               } else {
@@ -1809,58 +1905,61 @@ function executeHomeagentCmd(capability, reqId) {
         return cb(camInput);
       }
       resolveCameraInput((cam) => {
-      if (isVideo) {
-        // 录像：ffmpeg 录 N 秒 mp4 到临时文件
-        const outFile = path.join(os.tmpdir(), "ha_cam_" + Date.now() + ".mp4");
-        const args = [
-          ...cam.pre,
-          "-t",
-          String(durMatch),
-          "-pix_fmt",
-          "yuv420p",
-        ];
-        if (process.platform !== "win32") {
-          args.push("-c:v", "libx264"); // Windows dshow→mp4 由扩展名驱动原生编码器
+        if (isVideo) {
+          // 录像：ffmpeg 录 N 秒 mp4 到临时文件
+          const outFile = path.join(
+            os.tmpdir(),
+            "ha_cam_" + Date.now() + ".mp4",
+          );
+          const args = [
+            ...cam.pre,
+            "-t",
+            String(durMatch),
+            "-pix_fmt",
+            "yuv420p",
+          ];
+          if (process.platform !== "win32") {
+            args.push("-c:v", "libx264"); // Windows dshow→mp4 由扩展名驱动原生编码器
+          }
+          args.push("-f", "mp4", outFile);
+          cp.execFile(
+            "ffmpeg",
+            args,
+            { timeout: (durMatch + 15) * 1000, maxBuffer: 64 * 1024 * 1024 },
+            (err) => {
+              if (err || !fs.existsSync(outFile)) {
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "error",
+                    "",
+                    "camera record failed: " + (err ? err.message : "no file"),
+                  ),
+                );
+                return;
+              }
+              try {
+                const data = fs.readFileSync(outFile);
+                fs.unlinkSync(outFile);
+                // 录像以二进制分块经设备通道回传（协议 cmd_data_start/二进制帧/cmd_data_end）
+                sendDeviceDataChunked(reqId, "camera_video", "video/mp4", data);
+              } catch (e2) {
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "error",
+                    "",
+                    "camera record read failed: " + e2.message,
+                  ),
+                );
+              }
+            },
+          );
+          return;
         }
-        args.push("-f", "mp4", outFile);
-        cp.execFile(
-          "ffmpeg",
-          args,
-          { timeout: (durMatch + 15) * 1000, maxBuffer: 64 * 1024 * 1024 },
-          (err) => {
-            if (err || !fs.existsSync(outFile)) {
-              sendCmdResult(
-                reqId,
-                baseResult(
-                  reqId,
-                  "error",
-                  "",
-                  "camera record failed: " + (err ? err.message : "no file"),
-                ),
-              );
-              return;
-            }
-            try {
-              const data = fs.readFileSync(outFile);
-              fs.unlinkSync(outFile);
-              // 录像以二进制分块经设备通道回传（协议 cmd_data_start/二进制帧/cmd_data_end）
-              sendDeviceDataChunked(reqId, "camera_video", "video/mp4", data);
-            } catch (e2) {
-              sendCmdResult(
-                reqId,
-                baseResult(
-                  reqId,
-                  "error",
-                  "",
-                  "camera record read failed: " + e2.message,
-                ),
-              );
-            }
-          },
-        );
-        return;
-      }
-      // 抓拍单张 jpeg
+        // 抓拍单张 jpeg
         const args = [
           ...cam.pre,
           "-frames:v",
@@ -1871,30 +1970,30 @@ function executeHomeagentCmd(capability, reqId) {
           "mjpeg",
           "pipe:1",
         ];
-      cp.execFile(
-        "ffmpeg",
-        args,
-        { timeout: 10000, maxBuffer: 8 * 1024 * 1024 },
-        (err, stdout) => {
-          if (err || !stdout) {
+        cp.execFile(
+          "ffmpeg",
+          args,
+          { timeout: 10000, maxBuffer: 8 * 1024 * 1024 },
+          (err, stdout) => {
+            if (err || !stdout) {
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "error",
+                  "",
+                  "camera capture failed: " + (err ? err.message : "no data"),
+                ),
+              );
+              return;
+            }
+            const b64 = Buffer.from(stdout).toString("base64");
             sendCmdResult(
               reqId,
-              baseResult(
-                reqId,
-                "error",
-                "",
-                "camera capture failed: " + (err ? err.message : "no data"),
-              ),
+              baseResult(reqId, "ok", "data:image/jpeg;base64," + b64, ""),
             );
-            return;
-          }
-          const b64 = Buffer.from(stdout).toString("base64");
-          sendCmdResult(
-            reqId,
-            baseResult(reqId, "ok", "data:image/jpeg;base64," + b64, ""),
-          );
-        },
-      );
+          },
+        );
       }); // resolveCameraInput 回调闭合
       return;
     }
@@ -2051,12 +2150,7 @@ function executeHomeagentCmd(capability, reqId) {
             );
             sendCmdResult(
               reqId,
-              baseResult(
-                reqId,
-                "ok",
-                "data:image/jpeg;base64," + b64,
-                "",
-              ),
+              baseResult(reqId, "ok", "data:image/jpeg;base64," + b64, ""),
             );
           })
           .catch((e) => {
@@ -2171,8 +2265,8 @@ function executeHomeagentCmd(capability, reqId) {
           // 兼容非标准 JSON: {x:500,y:300} → 补双引号
           try {
             const fixed = jsonM[0]
-              .replace(/([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*:/g, '$1"$2":')  // 给 key 加引号
-              .replace(/:\s*'([^']*)'/g, ':"$1"');  // 单引号值转双引号
+              .replace(/([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*:/g, '$1"$2":') // 给 key 加引号
+              .replace(/:\s*'([^']*)'/g, ':"$1"'); // 单引号值转双引号
             params = JSON.parse(fixed);
           } catch (e2) {
             sendCmdResult(
@@ -2206,7 +2300,8 @@ function executeHomeagentCmd(capability, reqId) {
       let cursorMode = "sendinput";
       try {
         const _p = loadGuiPrefs();
-        const _ac = (_p && _p.deviceBridge && _p.deviceBridge.agentCursor) || {};
+        const _ac =
+          (_p && _p.deviceBridge && _p.deviceBridge.agentCursor) || {};
         if (_ac.mode === "overlay" || _ac.mode === "real") cursorMode = _ac.mode;
       } catch (e) {}
       const injOk = agentInject.available();
@@ -2216,8 +2311,10 @@ function executeHomeagentCmd(capability, reqId) {
       let deferMs = 3000;
       try {
         const _p2 = loadGuiPrefs();
-        const _ac2 = (_p2 && _p2.deviceBridge && _p2.deviceBridge.agentCursor) || {};
-        if (typeof _ac2.deferMs === "number") deferMs = Math.max(0, Math.min(10000, _ac2.deferMs));
+        const _ac2 =
+          (_p2 && _p2.deviceBridge && _p2.deviceBridge.agentCursor) || {};
+        if (typeof _ac2.deferMs === "number")
+          deferMs = Math.max(0, Math.min(10000, _ac2.deferMs));
       } catch (e) {}
 
       // 把内部参数提到 action 分支之前共用
@@ -2226,32 +2323,46 @@ function executeHomeagentCmd(capability, reqId) {
         return Number.isFinite(n) ? n : dflt;
       };
       // 跨平台输入模拟：Linux=xdotool / macOS=cliclick(或用osascript) / Windows=PowerShell user32
-      const os_ = platform === "win32" ? "win32" : platform === "darwin" ? "darwin" : "linux";
+      const os_ =
+        platform === "win32"
+          ? "win32"
+          : platform === "darwin"
+            ? "darwin"
+            : "linux";
       let tool = null; // {cmd, args, shell}
       if (os_ === "linux") {
-        if (cp.spawnSync("which", ["xdotool"]).status === 0) tool = { cmd: "xdotool", shell: false };
+        if (cp.spawnSync("which", ["xdotool"]).status === 0)
+          tool = { cmd: "xdotool", shell: false };
       } else if (os_ === "darwin") {
-        if (cp.spawnSync("which", ["cliclick"]).status === 0) tool = { cmd: "cliclick", shell: false };
+        if (cp.spawnSync("which", ["cliclick"]).status === 0)
+          tool = { cmd: "cliclick", shell: false };
       } // win32 用 PowerShell 内联，下面单独处理
       if (os_ === "linux" && !tool) {
-        sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse: xdotool not installed"));
+        sendCmdResult(
+          reqId,
+          baseResult(reqId, "error", "", "computeruse: xdotool not installed"),
+        );
         return;
       }
       if (os_ === "darwin" && !tool) {
-        sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse: cliclick not installed"));
+        sendCmdResult(
+          reqId,
+          baseResult(reqId, "error", "", "computeruse: cliclick not installed"),
+        );
         return;
       }
       // 目标屏幕左上角原点偏移：沿用 screensueDisplay；坐标相对该屏幕
       let dispIdx = 0;
       try {
         const prefs = loadGuiPrefs();
-        dispIdx = parseInt((prefs.deviceBridge || {}).screensueDisplay || "0", 10) || 0;
+        dispIdx =
+          parseInt((prefs.deviceBridge || {}).screensueDisplay || "0", 10) || 0;
       } catch (e) {}
       const displays = screen.getAllDisplays() || [];
       if (dispIdx >= displays.length) dispIdx = 0;
       const disp = displays[dispIdx];
-      const ox = disp ? (disp.bounds.x || 0) : 0;
-      const oy = disp ? (disp.bounds.y || 0) : 0;
+      const ox = disp ? disp.bounds.x || 0 : 0;
+      const oy = disp ? disp.bounds.y || 0 : 0;
 
       // ★ 坐标空间：Win32 坐标与截图一样，都是**物理像素**，不要换算。
       // 实测（Electron 主进程内，cmd/gui/probe2）：
@@ -2281,7 +2392,10 @@ function executeHomeagentCmd(capability, reqId) {
           const idle = () => agentCursorBusySafe(dispIdx, false);
           const fin = (ok, msg) => {
             idle();
-            sendCmdResult(reqId, baseResult(reqId, ok ? "ok" : "error", msg, ok ? "" : msg));
+            sendCmdResult(
+              reqId,
+              baseResult(reqId, ok ? "ok" : "error", msg, ok ? "" : msg),
+            );
           };
           const fail = (m) => fin(false, m);
 
@@ -2290,7 +2404,8 @@ function executeHomeagentCmd(capability, reqId) {
           // 故改为「同步查询 + 轮询回调」：先看用户是否在操作；若是，
           // 定时轮询到空闲或超时再继续；全程不阻塞主进程。
           const startDefer = (cb) => {
-            if (deferMs <= 0 || !agentInject.userIsActive(1200)) return cb(true);
+            if (deferMs <= 0 || !agentInject.userIsActive(1200))
+              return cb(true);
             const before = agentInject.idleMs();
             const t0 = Date.now();
             const tick = () => {
@@ -2303,7 +2418,10 @@ function executeHomeagentCmd(capability, reqId) {
                     reqId,
                     "error",
                     "",
-                    "用户正在操作（已等待 " + deferMs + "ms，开始时空闲仅 " + before +
+                    "用户正在操作（已等待 " +
+                      deferMs +
+                      "ms，开始时空闲仅 " +
+                      before +
                       "ms）。为避免抢走光标已跳过本次操作。可在设置里调整 agentCursor.deferMs。",
                   ),
                 );
@@ -2315,118 +2433,238 @@ function executeHomeagentCmd(capability, reqId) {
           };
 
           const runAction = () => {
-          const btnName = params.button === "right" ? "right" : params.button === "middle" ? "middle" : "left";
-          const toX = () => Math.round(ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale));
-          const toY = () => Math.round(oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale));
+            const btnName =
+              params.button === "right"
+                ? "right"
+                : params.button === "middle"
+                  ? "middle"
+                  : "left";
+            // 终点坐标与 absX/absY 用同一套换算：物理像素直接用，
+            // 仅 physical:false（DIP 输入）时乘回 scale。
+            const toX = () => Math.round(ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale));
+            const toY = () => Math.round(oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale));
 
-          // 自绘光标同步到目标位置（视觉指示 agent 在做什么）
-          const needsXY = ["click", "doubleclick", "rightclick", "middleclick", "tripleclick",
-            "mousedown", "mouseup", "move", "hover", "drag", "scroll"].includes(action);
-          if (needsXY) agentCursor.agentCursorMove(absX, absY, dispIdx);
-          busy();
+            // 自绘光标同步到目标位置（视觉指示 agent 在做什么）
+            const needsXY = [
+              "click",
+              "doubleclick",
+              "rightclick",
+              "middleclick",
+              "tripleclick",
+              "mousedown",
+              "mouseup",
+              "move",
+              "hover",
+              "drag",
+              "scroll",
+            ].includes(action);
+            if (needsXY) agentCursor.agentCursorMove(absX, absY, dispIdx);
+            busy();
 
-          switch (action) {
-            case "move":
-            case "hover": {
-              const r = agentInject.si.move(absX, absY);
-              return fin(r.ok, "sendinput " + action + " @ (" + absX + "," + absY + ")");
-            }
-            case "click":
-            case "rightclick":
-            case "middleclick":
-            case "doubleclick":
-            case "tripleclick":
-            case "mousedown":
-            case "mouseup": {
-              const btn = action === "rightclick" ? "right" : action === "middleclick" ? "middle" : btnName;
-              const act = action === "rightclick" || action === "middleclick" ? "click" : action;
-              const r = agentInject.si.button(absX, absY, act, btn);
-              if (act === "click" || act === "doubleclick" || act === "tripleclick") {
-                agentCursor.agentCursorClick(dispIdx);
+            switch (action) {
+              case "move":
+              case "hover": {
+                const r = agentInject.si.move(absX, absY);
+                return fin(
+                  r.ok,
+                  "sendinput " + action + " @ (" + absX + "," + absY + ")",
+                );
               }
-              return fin(r.ok, "sendinput " + action + " @ (" + absX + "," + absY + ")");
+              case "click":
+              case "rightclick":
+              case "middleclick":
+              case "doubleclick":
+              case "tripleclick":
+              case "mousedown":
+              case "mouseup": {
+                const btn =
+                  action === "rightclick"
+                    ? "right"
+                    : action === "middleclick"
+                      ? "middle"
+                      : btnName;
+                const act =
+                  action === "rightclick" || action === "middleclick"
+                    ? "click"
+                    : action;
+                const r = agentInject.si.button(absX, absY, act, btn);
+                if (
+                  act === "click" ||
+                  act === "doubleclick" ||
+                  act === "tripleclick"
+                ) {
+                  agentCursor.agentCursorClick(dispIdx);
+                }
+                return fin(
+                  r.ok,
+                  "sendinput " + action + " @ (" + absX + "," + absY + ")",
+                );
+              }
+              case "drag": {
+                const steps = Math.max(
+                  1,
+                  Math.min(60, parseInt(params.steps || 12, 10) || 12),
+                );
+                const r = agentInject.si.drag(
+                  absX,
+                  absY,
+                  toX(),
+                  toY(),
+                  btnName,
+                  steps,
+                );
+                agentCursor.agentCursorMove(toX(), toY(), dispIdx);
+                agentCursor.agentCursorClick(dispIdx);
+                return fin(
+                  r.ok,
+                  "sendinput drag (" +
+                    absX +
+                    "," +
+                    absY +
+                    ") -> (" +
+                    toX() +
+                    "," +
+                    toY() +
+                    ")",
+                );
+              }
+              case "scroll": {
+                const dy = cuNumber(
+                  params.dy === undefined ? params.y : params.dy,
+                  0,
+                );
+                const dx = cuNumber(
+                  params.dx === undefined ? params.x : params.dx,
+                  0,
+                );
+                // GUI 侧约定：dy 正=向上。SendInput 的 WHEEL 正值即向上，直接传。
+                const r = agentInject.si.scroll(dy, dx);
+                return fin(r.ok, "sendinput scroll dx=" + dx + " dy=" + dy);
+              }
+              case "keypress":
+              case "hotkey":
+              case "combo": {
+                const keys = String(
+                  params.keys || params.key || params.text || "",
+                );
+                const r = agentInject.si.key(keys);
+                return fin(r.ok, "sendinput keypress " + keys);
+              }
+              case "type": {
+                const r = agentInject.si.type(String(params.text || ""));
+                return fin(r.ok, "sendinput typed " + r.chars + " chars");
+              }
+              case "wait":
+              case "sleep": {
+                const ms = Math.max(
+                  0,
+                  Math.min(
+                    10000,
+                    parseInt(params.ms || params.duration || 500, 10) || 500,
+                  ),
+                );
+                idle();
+                setTimeout(
+                  () =>
+                    sendCmdResult(
+                      reqId,
+                      baseResult(
+                        reqId,
+                        "ok",
+                        "sendinput waited " + ms + "ms",
+                        "",
+                      ),
+                    ),
+                  ms,
+                );
+                return;
+              }
+              case "display": {
+                const info = displays.map((d, i) => ({
+                  index: i,
+                  bounds: d.bounds,
+                  scaleFactor: d.scaleFactor,
+                  primary: d.id === screen.getPrimaryDisplay().id,
+                }));
+                const v = agentInject.virtualScreen();
+                idle();
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "ok",
+                    "displays: " +
+                      JSON.stringify(info) +
+                      " | virtualScreen: " +
+                      JSON.stringify(v) +
+                      " | inputMode: sendinput | coordinateSpace: physical-pixel",
+                    "",
+                  ),
+                );
+                return;
+              }
+              default:
+                return fail("unknown action " + action);
             }
-            case "drag": {
-              const steps = Math.max(1, Math.min(60, parseInt(params.steps || 12, 10) || 12));
-              const r = agentInject.si.drag(absX, absY, toX(), toY(), btnName, steps);
-              agentCursor.agentCursorMove(toX(), toY(), dispIdx);
-              agentCursor.agentCursorClick(dispIdx);
-              return fin(r.ok, "sendinput drag (" + absX + "," + absY + ") -> (" + toX() + "," + toY() + ")");
-            }
-            case "scroll": {
-              const dy = cuNumber(params.dy !== undefined ? params.dy : params.y, 0);
-              const dx = cuNumber(params.dx !== undefined ? params.dx : params.x, 0);
-              // GUI 侧约定：dy 正=向上。SendInput 的 WHEEL 正值即向上，直接传。
-              const r = agentInject.si.scroll(dy, dx);
-              return fin(r.ok, "sendinput scroll dx=" + dx + " dy=" + dy);
-            }
-            case "keypress":
-            case "hotkey":
-            case "combo": {
-              const keys = String(params.keys || params.key || params.text || "");
-              const r = agentInject.si.key(keys);
-              return fin(r.ok, "sendinput keypress " + keys);
-            }
-            case "type": {
-              const r = agentInject.si.type(String(params.text || ""));
-              return fin(r.ok, "sendinput typed " + r.chars + " chars");
-            }
-            case "wait":
-            case "sleep": {
-              const ms = Math.max(0, Math.min(10000, parseInt(params.ms || params.duration || 500, 10) || 500));
-              idle();
-              setTimeout(() => sendCmdResult(reqId, baseResult(reqId, "ok", "sendinput waited " + ms + "ms", "")), ms);
-              return;
-            }
-            case "display": {
-              const info = displays.map((d, i) => ({
-                index: i, bounds: d.bounds, scaleFactor: d.scaleFactor,
-                primary: d.id === screen.getPrimaryDisplay().id,
-              }));
-              const v = agentInject.virtualScreen();
-              idle();
-              sendCmdResult(reqId, baseResult(reqId, "ok",
-                "displays: " + JSON.stringify(info) +
-                " | virtualScreen: " + JSON.stringify(v) +
-                " | inputMode: sendinput | coordinateSpace: physical-pixel", ""));
-              return;
-            }
-            default:
-              return fail("unknown action " + action);
-          }
           };
-          startDefer((proceed) => { if (proceed) runAction(); });
+          startDefer((proceed) => {
+            if (proceed) runAction();
+          });
           // ★ 必须在这里 return。
           // runAction 里的 `return fin(...)` 只退出 runAction，不会退出executeHomeagentCmd。
           return;
         } catch (e) {
-          try { agentCursorBusySafe(dispIdx, false); } catch (e2) {}
+          try {
+            agentCursorBusySafe(dispIdx, false);
+          } catch (e2) {}
           console.error("[sendinput] failed: " + e.message);
-          sendCmdResult(reqId, baseResult(reqId, "error", "", "sendinput: " + e.message));
+          sendCmdResult(
+            reqId,
+            baseResult(reqId, "error", "", "sendinput: " + e.message),
+          );
           return;
         }
       }
 
       // === 模式 A：后台注入（PostMessage 到目标窗口），不动用户真实鼠标 ===
       if (os_ === "win32" && useOverlay) {
-        const btnName = params.button === "right" ? "right" : params.button === "middle" ? "middle" : "left";
+        const btnName =
+          params.button === "right"
+            ? "right"
+            : params.button === "middle"
+              ? "middle"
+              : "left";
         const beginBusy = () => agentCursor.agentCursorBusy(true, dispIdx);
         const endBusy = () => agentCursor.agentCursorBusy(false, dispIdx);
         const done = (ok, msg) => {
           endBusy();
-          sendCmdResult(reqId, baseResult(reqId, ok ? "ok" : "error", msg, ok ? "" : msg));
+          sendCmdResult(
+            reqId,
+            baseResult(reqId, ok ? "ok" : "error", msg, ok ? "" : msg),
+          );
         };
         const fail = (msg) => done(false, "agent-overlay: " + msg);
         // 位置类 action 之外（type/keypress 等）不需要先移动光标
-        const needsXY = ["click", "doubleclick", "rightclick", "middleclick", "tripleclick",
-          "mousedown", "mouseup", "move", "hover", "drag", "scroll"].includes(action);
+        const needsXY = [
+          "click",
+          "doubleclick",
+          "rightclick",
+          "middleclick",
+          "tripleclick",
+          "mousedown",
+          "mouseup",
+          "move",
+          "hover",
+          "drag",
+          "scroll",
+        ].includes(action);
         try {
           if (needsXY) {
             const h = agentInject.windowAtPoint(absX, absY);
             if (!h) {
               return fail(
                 "该坐标下没有窗口（WindowFromPoint 返回空）。" +
-                "后台注入只能作用于可见窗口，请确认 screensueDisplay 与截图用的屏一致。",
+                  "后台注入只能作用于可见窗口，请确认 screensueDisplay 与截图用的屏一致。",
               );
             }
             // 自绘光标移到目标位置（不动真实鼠标）
@@ -2436,100 +2674,223 @@ function executeHomeagentCmd(capability, reqId) {
           switch (action) {
             case "move":
             case "hover": {
-              const r = agentInject.mouse(absX, absY, "move", { button: btnName });
+              const r = agentInject.mouse(absX, absY, "move", {
+                button: btnName,
+              });
               agentCursor.setLastHwnd(r.hwnd);
-              return done(r.ok, "agent-overlay " + action + " @ (" + absX + "," + absY + ") hwnd=" + agentInject.hwndStr(r.hwnd));
+              return done(
+                r.ok,
+                "agent-overlay " +
+                  action +
+                  " @ (" +
+                  absX +
+                  "," +
+                  absY +
+                  ") hwnd=" +
+                  agentInject.hwndStr(r.hwnd),
+              );
             }
             case "click": {
-              const r = agentInject.mouse(absX, absY, "click", { button: btnName });
+              const r = agentInject.mouse(absX, absY, "click", {
+                button: btnName,
+              });
               agentCursor.setLastHwnd(r.hwnd);
               agentCursor.agentCursorClick(dispIdx);
-              return done(r.ok, "agent-overlay click @ (" + absX + "," + absY + ") hwnd=" + agentInject.hwndStr(r.hwnd));
+              return done(
+                r.ok,
+                "agent-overlay click @ (" +
+                  absX +
+                  "," +
+                  absY +
+                  ") hwnd=" +
+                  agentInject.hwndStr(r.hwnd),
+              );
             }
             case "rightclick": {
-              const r = agentInject.mouse(absX, absY, "click", { button: "right" });
+              const r = agentInject.mouse(absX, absY, "click", {
+                button: "right",
+              });
               agentCursor.setLastHwnd(r.hwnd);
               agentCursor.agentCursorClick(dispIdx);
-              return done(r.ok, "agent-overlay rightclick @ (" + absX + "," + absY + ") hwnd=" + agentInject.hwndStr(r.hwnd));
+              return done(
+                r.ok,
+                "agent-overlay rightclick @ (" +
+                  absX +
+                  "," +
+                  absY +
+                  ") hwnd=" +
+                  agentInject.hwndStr(r.hwnd),
+              );
             }
             case "middleclick": {
-              const r = agentInject.mouse(absX, absY, "click", { button: "middle" });
+              const r = agentInject.mouse(absX, absY, "click", {
+                button: "middle",
+              });
               agentCursor.setLastHwnd(r.hwnd);
               agentCursor.agentCursorClick(dispIdx);
-              return done(r.ok, "agent-overlay middleclick @ (" + absX + "," + absY + ") hwnd=" + agentInject.hwndStr(r.hwnd));
+              return done(
+                r.ok,
+                "agent-overlay middleclick @ (" +
+                  absX +
+                  "," +
+                  absY +
+                  ") hwnd=" +
+                  agentInject.hwndStr(r.hwnd),
+              );
             }
             case "doubleclick": {
-              const r = agentInject.mouse(absX, absY, "doubleclick", { button: btnName });
+              const r = agentInject.mouse(absX, absY, "doubleclick", {
+                button: btnName,
+              });
               agentCursor.agentCursorClick(dispIdx);
-              return done(r.ok, "agent-overlay doubleclick @ (" + absX + "," + absY + ")");
+              return done(
+                r.ok,
+                "agent-overlay doubleclick @ (" + absX + "," + absY + ")",
+              );
             }
             case "tripleclick": {
               const r = agentInject.tripleClick(absX, absY);
               agentCursor.setLastHwnd(r.hwnd);
               agentCursor.agentCursorClick(dispIdx);
-              return done(r.ok, "agent-overlay tripleclick @ (" + absX + "," + absY + ")");
+              return done(
+                r.ok,
+                "agent-overlay tripleclick @ (" + absX + "," + absY + ")",
+              );
             }
             case "mousedown": {
-              const r = agentInject.mouse(absX, absY, "mousedown", { button: btnName });
+              const r = agentInject.mouse(absX, absY, "mousedown", {
+                button: btnName,
+              });
               return done(r.ok, "agent-overlay mousedown(" + btnName + ")");
             }
             case "mouseup": {
-              const r = agentInject.mouse(absX, absY, "mouseup", { button: btnName });
+              const r = agentInject.mouse(absX, absY, "mouseup", {
+                button: btnName,
+              });
               return done(r.ok, "agent-overlay mouseup(" + btnName + ")");
             }
             case "drag": {
               const toX = Math.round(ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale));
               const toY = Math.round(oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale));
               agentCursor.agentCursorMove(absX, absY, dispIdx);
-              const steps = Math.max(1, Math.min(60, parseInt(params.steps || 12, 10) || 12));
+              const steps = Math.max(
+                1,
+                Math.min(60, parseInt(params.steps || 12, 10) || 12),
+              );
               // 拖拽过程中让自绘光标跟着走，视觉上与真实拖拽一致
-              const r = agentInject.drag(absX, absY, toX, toY, { button: btnName, steps });
+              const r = agentInject.drag(absX, absY, toX, toY, {
+                button: btnName,
+                steps,
+              });
               agentCursor.setLastHwnd(r.hwnd);
               agentCursor.agentCursorMove(toX, toY, dispIdx);
               agentCursor.agentCursorClick(dispIdx);
-              return done(r.ok, "agent-overlay drag (" + absX + "," + absY + ") -> (" + toX + "," + toY + ")");
+              return done(
+                r.ok,
+                "agent-overlay drag (" +
+                  absX +
+                  "," +
+                  absY +
+                  ") -> (" +
+                  toX +
+                  "," +
+                  toY +
+                  ")",
+              );
             }
             case "scroll": {
-              const dy = cuNumber(params.dy !== undefined ? params.dy : params.y, 0);
-              const dx = cuNumber(params.dx !== undefined ? params.dx : params.x, 0);
+              const dy = cuNumber(
+                params.dy === undefined ? params.y : params.dy,
+                0,
+              );
+              const dx = cuNumber(
+                params.dx === undefined ? params.x : params.dx,
+                0,
+              );
               const r = agentInject.scroll(absX, absY, dy, dx);
               return done(r.ok, "agent-overlay scroll dx=" + dx + " dy=" + dy);
             }
             case "keypress":
             case "hotkey":
             case "combo": {
-              const keys = String(params.keys || params.key || params.text || "");
+              const keys = String(
+                params.keys || params.key || params.text || "",
+              );
               // 无坐标语义：发给「当前光标所在窗口」，即上次 agent 操作过的窗口
-              const h = agentInject.windowAtPoint(absX, absY) || agentCursor.lastHwnd;
+              const h =
+                agentInject.windowAtPoint(absX, absY) || agentCursor.lastHwnd;
               if (!h) {
-                return fail("keypress 需要先有点击类操作确定目标窗口（当前无法确定目标窗口）");
+                return fail(
+                  "keypress 需要先有点击类操作确定目标窗口（当前无法确定目标窗口）",
+                );
               }
               const r = agentInject.keyTap(h, keys);
-              return done(r.ok, "agent-overlay keypress " + keys + " -> hwnd=" + agentInject.hwndStr(h));
+              return done(
+                r.ok,
+                "agent-overlay keypress " +
+                  keys +
+                  " -> hwnd=" +
+                  agentInject.hwndStr(h),
+              );
             }
             case "type": {
               const t = String(params.text || "");
-              const h = agentInject.windowAtPoint(absX, absY) || agentCursor.lastHwnd;
+              const h =
+                agentInject.windowAtPoint(absX, absY) || agentCursor.lastHwnd;
               if (!h) return fail("type 需要先有点击类操作确定目标窗口");
               const r = agentInject.typeText(h, t);
-              return done(r.ok, "agent-overlay typed " + r.chars + " chars -> hwnd=" + agentInject.hwndStr(h));
+              return done(
+                r.ok,
+                "agent-overlay typed " +
+                  r.chars +
+                  " chars -> hwnd=" +
+                  agentInject.hwndStr(h),
+              );
             }
             case "wait":
             case "sleep": {
-              const ms = Math.max(0, Math.min(10000, parseInt(params.ms || params.duration || 500, 10) || 500));
+              const ms = Math.max(
+                0,
+                Math.min(
+                  10000,
+                  parseInt(params.ms || params.duration || 500, 10) || 500,
+                ),
+              );
               endBusy();
-              setTimeout(() => sendCmdResult(reqId, baseResult(reqId, "ok", "agent-overlay waited " + ms + "ms", "")), ms);
+              setTimeout(
+                () =>
+                  sendCmdResult(
+                    reqId,
+                    baseResult(
+                      reqId,
+                      "ok",
+                      "agent-overlay waited " + ms + "ms",
+                      "",
+                    ),
+                  ),
+                ms,
+              );
               return;
             }
             case "display": {
               const info = displays.map((d, i) => ({
-                index: i, bounds: d.bounds, scaleFactor: d.scaleFactor,
+                index: i,
+                bounds: d.bounds,
+                scaleFactor: d.scaleFactor,
                 primary: d.id === screen.getPrimaryDisplay().id,
               }));
               endBusy();
-              sendCmdResult(reqId, baseResult(reqId, "ok",
-                "displays: " + JSON.stringify(info) +
-                " | coordinateSpace: physical-pixel (Win32 与截图像素一致, 无需换算)", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "displays: " +
+                    JSON.stringify(info) +
+                    " | coordinateSpace: physical-pixel (Win32 与截图像素一致, 无需换算)",
+                  "",
+                ),
+              );
               return;
             }
             default:
@@ -2538,7 +2899,10 @@ function executeHomeagentCmd(capability, reqId) {
         } catch (e) {
           endBusy();
           console.error("[agent-overlay] failed: " + e.message);
-          sendCmdResult(reqId, baseResult(reqId, "error", "", "agent-overlay: " + e.message));
+          sendCmdResult(
+            reqId,
+            baseResult(reqId, "error", "", "agent-overlay: " + e.message),
+          );
           return;
         }
       }
@@ -2549,10 +2913,21 @@ function executeHomeagentCmd(capability, reqId) {
           const koffi = require("koffi");
           const user32 = koffi.load("user32.dll");
           const SetCursorPos = user32.func("bool SetCursorPos(int x, int y)");
-          const mouse_event = user32.func("void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, uint dwExtraInfo)");
+          const mouse_event = user32.func(
+            "void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, uint dwExtraInfo)",
+          );
 
-          const BTN = { left: [0x0002, 0x0004], middle: [0x0020, 0x0040], right: [0x0008, 0x0010] };
-          const btn = params.button === "right" ? "right" : params.button === "middle" ? "middle" : "left";
+          const BTN = {
+            left: [0x0002, 0x0004],
+            middle: [0x0020, 0x0040],
+            right: [0x0008, 0x0010],
+          };
+          const btn =
+            params.button === "right"
+              ? "right"
+              : params.button === "middle"
+                ? "middle"
+                : "left";
           const btnDown = BTN[btn][0];
           const btnUp = BTN[btn][1];
           // MOUSEEVENTF_WHEEL=0x0800, HWHEEL=0x0100；WHEEL_DELTA=120
@@ -2560,14 +2935,36 @@ function executeHomeagentCmd(capability, reqId) {
           const HWHEEL = 0x0100;
           // 修饰键虚拟键码（VK_*）
           const VK = {
-            ctrl: 0x11, control: 0x11, alt: 0x12, shift: 0x10, win: 0x5b, meta: 0x5b, super: 0x5b,
-            enter: 0x0d, return: 0x0d, tab: 0x09, esc: 0x1b, escape: 0x1b,
-            space: 0x20, backspace: 0x08, delete: 0x2e, del: 0x2e,
-            up: 0x26, down: 0x28, left: 0x25, right: 0x27,
-            home: 0x24, end: 0x23, pageup: 0x21, pagedown: 0x22,
+            ctrl: 0x11,
+            control: 0x11,
+            alt: 0x12,
+            shift: 0x10,
+            win: 0x5b,
+            meta: 0x5b,
+            super: 0x5b,
+            enter: 0x0d,
+            return: 0x0d,
+            tab: 0x09,
+            esc: 0x1b,
+            escape: 0x1b,
+            space: 0x20,
+            backspace: 0x08,
+            delete: 0x2e,
+            del: 0x2e,
+            up: 0x26,
+            down: 0x28,
+            left: 0x25,
+            right: 0x27,
+            home: 0x24,
+            end: 0x23,
+            pageup: 0x21,
+            pagedown: 0x22,
           };
           // 修饰键的 keybd_event 标志（EXTENDEDKEY 表示右侧/小键盘扩展键）
-          const VK_EXTENDED = new Set([0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2e,0x5b,0x5c,0x6f,0x74]);
+          const VK_EXTENDED = new Set([
+            0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e, 0x5b, 0x5c,
+            0x6f, 0x74,
+          ]);
 
           // keybd_event 全局声明（拿得到 user32 后用）
           // ★ 类型名必须是 uint8：koffi 不认 Win32 头文件里的 `byte`，
@@ -2587,12 +2984,18 @@ function executeHomeagentCmd(capability, reqId) {
           // tapVk 按键一次：支持 "ctrl+c"、"ctrl+shift+t"、"alt+f4"
           const tapVk = (spec) => {
             if (!keybd_event) return "keybd_event unavailable";
-            const parts = String(spec || "").split("+").map((x) => x.trim().toLowerCase()).filter(Boolean);
+            const parts = String(spec || "")
+              .split("+")
+              .map((x) => x.trim().toLowerCase())
+              .filter(Boolean);
             if (parts.length === 0) return "empty key";
             const last = parts[parts.length - 1];
             const mods = parts.slice(0, -1);
-            const modCodes = mods.map((m) => VK[m]).filter((c) => c !== undefined);
-            if (modCodes.length !== mods.length) return "unknown modifier in " + spec;
+            const modCodes = mods
+              .map((m) => VK[m])
+              .filter((c) => c !== undefined);
+            if (modCodes.length !== mods.length)
+              return "unknown modifier in " + spec;
             let keyCode = VK[last];
             if (keyCode === undefined) {
               // 单字符：字母/数字 → ASCII 大写
@@ -2601,15 +3004,23 @@ function executeHomeagentCmd(capability, reqId) {
             }
             for (const c of modCodes) keybd_event(c, 0, 0, 0);
             keybd_event(keyCode, 0, VK_EXTENDED.has(keyCode) ? 1 : 0, 0);
-            keybd_event(keyCode, 0, (VK_EXTENDED.has(keyCode) ? 1 : 0) | 0x0002, 0);
-            for (const c of modCodes.slice().reverse()) keybd_event(c, 0, 0x0002, 0);
+            keybd_event(
+              keyCode,
+              0,
+              (VK_EXTENDED.has(keyCode) ? 1 : 0) | 0x0002,
+              0,
+            );
+            for (const c of modCodes.slice().reverse())
+              keybd_event(c, 0, 0x0002, 0);
             return null;
           };
 
           // 滚动：dy 纵向、dx 横向，正数向上
           const doScroll = () => {
-            const dy = Number(params.dy !== undefined ? params.dy : params.y) || 0;
-            const dx = Number(params.dx !== undefined ? params.dx : params.x) || 0;
+            const dy =
+              Number(params.dy === undefined ? params.y : params.dy) || 0;
+            const dx =
+              Number(params.dx === undefined ? params.x : params.dx) || 0;
             if (dx) mouse_event(HWHEEL, 0, 0, -Math.round(dx * 120), 0);
             if (dy) mouse_event(WHEEL, 0, 0, Math.round(dy * 120), 0);
           };
@@ -2619,12 +3030,28 @@ function executeHomeagentCmd(capability, reqId) {
 
           switch (action) {
             case "move":
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse move @ (" + absX + "," + absY + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse move @ (" + absX + "," + absY + ")",
+                  "",
+                ),
+              );
               break;
             case "click":
               mouse_event(btnDown, 0, 0, 0, 0);
               mouse_event(btnUp, 0, 0, 0, 0);
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse click @ (" + absX + "," + absY + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse click @ (" + absX + "," + absY + ")",
+                  "",
+                ),
+              );
               break;
             case "doubleclick":
               mouse_event(btnDown, 0, 0, 0, 0);
@@ -2632,13 +3059,29 @@ function executeHomeagentCmd(capability, reqId) {
               setTimeout(() => {
                 mouse_event(btnDown, 0, 0, 0, 0);
                 mouse_event(btnUp, 0, 0, 0, 0);
-                sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse doubleclick @ (" + absX + "," + absY + ")", ""));
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "ok",
+                    "computeruse doubleclick @ (" + absX + "," + absY + ")",
+                    "",
+                  ),
+                );
               }, 50);
               break;
             case "rightclick":
               mouse_event(0x0008, 0, 0, 0, 0);
               mouse_event(0x0010, 0, 0, 0, 0);
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse rightclick @ (" + absX + "," + absY + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse rightclick @ (" + absX + "," + absY + ")",
+                  "",
+                ),
+              );
               break;
             case "scroll": {
               // 现在按参数给方向/量级，并支持 dx（横向滚动）。
@@ -2648,8 +3091,15 @@ function executeHomeagentCmd(capability, reqId) {
                 baseResult(
                   reqId,
                   "ok",
-                  "computeruse scroll dx=" + (params.dx || 0) + " dy=" + (params.dy || params.y || 0) +
-                    " @ (" + absX + "," + absY + ")",
+                  "computeruse scroll dx=" +
+                    (params.dx || 0) +
+                    " dy=" +
+                    (params.dy || params.y || 0) +
+                    " @ (" +
+                    absX +
+                    "," +
+                    absY +
+                    ")",
                   "",
                 ),
               );
@@ -2659,24 +3109,34 @@ function executeHomeagentCmd(capability, reqId) {
             case "mousedown":
               // 按下不释放：用于与 mouseup 配对做"按住拖拽"
               mouse_event(btnDown, 0, 0, 0, 0);
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse mousedown(" + btn + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse mousedown(" + btn + ")",
+                  "",
+                ),
+              );
               break;
             case "mouseup":
               mouse_event(btnUp, 0, 0, 0, 0);
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse mouseup(" + btn + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(reqId, "ok", "computeruse mouseup(" + btn + ")", ""),
+              );
               break;
             case "drag": {
               // 一步拖拽：从 (x,y) 按下 → 移动到 (tox,toy) → 释放
-              const toX = Math.round(
-                ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale),
-              );
-              const toY = Math.round(
-                oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale),
-              );
+              const toX = Math.round(ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale));
+              const toY = Math.round(oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale));
               SetCursorPos(absX, absY);
               mouse_event(btnDown, 0, 0, 0, 0);
               // 分步移动：部分应用（浏览器 canvas、拖拽排序）需要中间 move 事件
-              const steps = Math.max(1, Math.min(40, parseInt(params.steps || 12, 10) || 12));
+              const steps = Math.max(
+                1,
+                Math.min(40, parseInt(params.steps || 12, 10) || 12),
+              );
               for (let i = 1; i <= steps; i++) {
                 const t = i / steps;
                 SetCursorPos(
@@ -2687,21 +3147,59 @@ function executeHomeagentCmd(capability, reqId) {
               mouse_event(btnUp, 0, 0, 0, 0);
               sendCmdResult(
                 reqId,
-                baseResult(reqId, "ok", "computeruse drag (" + absX + "," + absY + ") -> (" + toX + "," + toY + ")", ""),
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse drag (" +
+                    absX +
+                    "," +
+                    absY +
+                    ") -> (" +
+                    toX +
+                    "," +
+                    toY +
+                    ")",
+                  "",
+                ),
               );
               break;
             }
             case "hover":
               // 悬停：只移动不点击（触发 tooltip / hover 菜单）
               SetCursorPos(absX, absY);
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse hover @ (" + absX + "," + absY + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse hover @ (" + absX + "," + absY + ")",
+                  "",
+                ),
+              );
               break;
             case "keypress": {
               const err2 = tapVk(params.key || params.keys || params.text);
               if (err2) {
-                sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse keypress: " + err2));
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "error",
+                    "",
+                    "computeruse keypress: " + err2,
+                  ),
+                );
               } else {
-                sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse keypress " + (params.key || params.keys || params.text), ""));
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "ok",
+                    "computeruse keypress " +
+                      (params.key || params.keys || params.text),
+                    "",
+                  ),
+                );
               }
               break;
             }
@@ -2710,16 +3208,30 @@ function executeHomeagentCmd(capability, reqId) {
               const keys = String(params.keys || params.key || "");
               const err2 = tapVk(keys);
               if (err2) {
-                sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse hotkey: " + err2));
+                sendCmdResult(
+                  reqId,
+                  baseResult(reqId, "error", "", "computeruse hotkey: " + err2),
+                );
               } else {
-                sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse hotkey " + keys, ""));
+                sendCmdResult(
+                  reqId,
+                  baseResult(reqId, "ok", "computeruse hotkey " + keys, ""),
+                );
               }
               break;
             }
             case "middleclick":
               mouse_event(BTN.middle[0], 0, 0, 0, 0);
               mouse_event(BTN.middle[1], 0, 0, 0, 0);
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse middleclick @ (" + absX + "," + absY + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse middleclick @ (" + absX + "," + absY + ")",
+                  "",
+                ),
+              );
               break;
             case "tripleclick":
               // 三击：三次快速左键，用于选中整行
@@ -2727,39 +3239,102 @@ function executeHomeagentCmd(capability, reqId) {
                 mouse_event(BTN.left[0], 0, 0, 0, 0);
                 mouse_event(BTN.left[1], 0, 0, 0, 0);
               }
-              sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse tripleclick @ (" + absX + "," + absY + ")", ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "computeruse tripleclick @ (" + absX + "," + absY + ")",
+                  "",
+                ),
+              );
               break;
             case "type": {
               // 用 SendKeys 注入文本（koffi 只能发按键，文本需走 SendInput）
               const t = String(params.text || "");
               if (!t) {
-                sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse type: empty text"));
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "error",
+                    "",
+                    "computeruse type: empty text",
+                  ),
+                );
                 break;
               }
               // 逐字符发送：SendKeys 语法里 + ^ % ~ { } 都是特殊字符
-              const SPECIAL = { "+": "{+}", "^": "{^}", "%": "{%}", "~": "{~}", "{": "{{}", "}": "{}}", "(": "{(}", ")": "{)}", "[": "{[}", "]": "{]}" };
+              const SPECIAL = {
+                "+": "{+}",
+                "^": "{^}",
+                "%": "{%}",
+                "~": "{~}",
+                "{": "{{}",
+                "}": "{}}",
+                "(": "{(}",
+                ")": "{)}",
+                "[": "{[}",
+                "]": "{]}",
+              };
               let expr = "";
-              for (const ch of t) expr += SPECIAL[ch] !== undefined ? SPECIAL[ch] : ch;
+              for (const ch of t)
+                expr += SPECIAL[ch] === undefined ? ch : SPECIAL[ch];
               const ps =
                 "Add-Type -AssemblyName System.Windows.Forms;" +
                 "[System.Windows.Forms.SendKeys]::SendWait('" +
                 expr.replace(/'/g, "''") +
                 "')";
-              cp.exec("powershell", ["-NoProfile", "-Command", ps], { timeout: 15000 }, (err) => {
-                if (err) {
-                  sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse type failed: " + err.message));
-                } else {
-                  sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse typed " + t.length + " chars", ""));
-                }
-              });
+              cp.exec(
+                "powershell",
+                ["-NoProfile", "-Command", ps],
+                { timeout: 15000 },
+                (err) => {
+                  if (err) {
+                    sendCmdResult(
+                      reqId,
+                      baseResult(
+                        reqId,
+                        "error",
+                        "",
+                        "computeruse type failed: " + err.message,
+                      ),
+                    );
+                  } else {
+                    sendCmdResult(
+                      reqId,
+                      baseResult(
+                        reqId,
+                        "ok",
+                        "computeruse typed " + t.length + " chars",
+                        "",
+                      ),
+                    );
+                  }
+                },
+              );
               break;
             }
             case "wait":
             case "sleep": {
               // 显式等待：UI 更新/动画未完成时先等一下再下一步
-              const ms = Math.max(0, Math.min(10000, parseInt(params.ms || params.duration || 500, 10) || 500));
+              const ms = Math.max(
+                0,
+                Math.min(
+                  10000,
+                  parseInt(params.ms || params.duration || 500, 10) || 500,
+                ),
+              );
               setTimeout(() => {
-                sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse waited " + ms + "ms", ""));
+                sendCmdResult(
+                  reqId,
+                  baseResult(
+                    reqId,
+                    "ok",
+                    "computeruse waited " + ms + "ms",
+                    "",
+                  ),
+                );
               }, ms);
               break;
             }
@@ -2771,14 +3346,33 @@ function executeHomeagentCmd(capability, reqId) {
                 scaleFactor: d.scaleFactor,
                 primary: d.id === screen.getPrimaryDisplay().id,
               }));
-              sendCmdResult(reqId, baseResult(reqId, "ok", "displays: " + JSON.stringify(info), ""));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "ok",
+                  "displays: " + JSON.stringify(info),
+                  "",
+                ),
+              );
               break;
             }
             default:
-              sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse: unknown action " + action));
+              sendCmdResult(
+                reqId,
+                baseResult(
+                  reqId,
+                  "error",
+                  "",
+                  "computeruse: unknown action " + action,
+                ),
+              );
           }
         } catch (e) {
-          sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse: " + e.message));
+          sendCmdResult(
+            reqId,
+            baseResult(reqId, "error", "", "computeruse: " + e.message),
+          );
         }
         return;
       }
@@ -2788,18 +3382,38 @@ function executeHomeagentCmd(capability, reqId) {
           // cliclick 参数: c:x,y / m:v1,v2 / w:+,-
           const pos = absX + "," + absY;
           switch (a[0]) {
-            case "move": return ["m:" + pos];
-            case "click": return ["c:" + pos];
-            case "doubleclick": return ["dc:" + pos];
-            case "rightclick": return ["c:" + pos];
-            case "scroll": return ["w:" + (params.dy > 0 ? "+" : "-")];
-            case "hover": return ["m:" + pos];
-            case "middleclick": return ["dc:" + pos];
+            case "move":
+              return ["m:" + pos];
+            case "click":
+              return ["c:" + pos];
+            case "doubleclick":
+              return ["dc:" + pos];
+            case "rightclick":
+              return ["c:" + pos];
+            case "scroll":
+              return ["w:" + (params.dy > 0 ? "+" : "-")];
+            case "hover":
+              return ["m:" + pos];
+            case "middleclick":
+              return ["dc:" + pos];
             // cliclick 原生支持 dd（按下拖拽）/ du（释放）/ dm（拖到）
-            case "mousedown": return ["dd:" + pos];
-            case "mouseup": return ["du:" + pos];
-            case "drag": return ["dm:" + (absX) + "," + (absY) + "," + (ox + (parseFloat(params.tox) || 0) / scale) + "," + (oy + (parseFloat(params.toy) || 0) / scale)];
-            default: return a;
+            case "mousedown":
+              return ["dd:" + pos];
+            case "mouseup":
+              return ["du:" + pos];
+            case "drag":
+              return [
+                "dm:" +
+                  absX +
+                  "," +
+                  absY +
+                  "," +
+                  (ox + (parseFloat(params.tox) || 0) / scale) +
+                  "," +
+                  (oy + (parseFloat(params.toy) || 0) / scale),
+              ];
+            default:
+              return a;
           }
         }
         return a;
@@ -2809,23 +3423,50 @@ function executeHomeagentCmd(capability, reqId) {
           run(L(["mousemove", String(absX), String(absY)]));
           return;
         case "click": {
-          const btn = params.button === "right" ? 3 : params.button === "middle" ? 2 : 1;
-          run(L(["mousemove", String(absX), String(absY), "click", String(btn)]) );
+          const btn =
+            params.button === "right" ? 3 : params.button === "middle" ? 2 : 1;
+          run(
+            L(["mousemove", String(absX), String(absY), "click", String(btn)]),
+          );
           return;
         }
         case "doubleclick":
-          run(L(["mousemove", String(absX), String(absY), "click", "--repeat", "2", "--delay", "50", "1"]));
+          run(
+            L([
+              "mousemove",
+              String(absX),
+              String(absY),
+              "click",
+              "--repeat",
+              "2",
+              "--delay",
+              "50",
+              "1",
+            ]),
+          );
           return;
         case "rightclick":
           run(L(["mousemove", String(absX), String(absY), "click", "3"]));
           return;
         case "scroll":
-          run(L(["mousemove", String(absX), String(absY), "scroll", "--button", "5", String(Math.round(params.dy || params.y || 0))]));
+          run(
+            L([
+              "mousemove",
+              String(absX),
+              String(absY),
+              "scroll",
+              "--button",
+              "5",
+              String(Math.round(params.dy || params.y || 0)),
+            ]),
+          );
           return;
         case "keypress":
         case "hotkey":
         case "combo": {
-          let spec = String(params.key || params.keys || params.text || "").trim();
+          let spec = String(
+            params.key || params.keys || params.text || "",
+          ).trim();
           spec = spec
             .replace(/\+/g, " plus ")
             .replace(/ctrl\s*\+\s*ctrl\s*\+/gi, "ctrl+")
@@ -2834,22 +3475,40 @@ function executeHomeagentCmd(capability, reqId) {
             .map((x) => x.toLowerCase().trim())
             .join("+");
           if (!spec) {
-            sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse keypress: empty key"));
+            sendCmdResult(
+              reqId,
+              baseResult(reqId, "error", "", "computeruse keypress: empty key"),
+            );
             return;
           }
           run(L(["key", spec]));
           return;
         }
         case "mousedown":
-          run(L([os_ === "darwin" ? "mousedown" : "mousedown", String(absX), String(absY)]));
+          run(
+            L([
+              os_ === "darwin" ? "mousedown" : "mousedown",
+              String(absX),
+              String(absY),
+            ]),
+          );
           return;
         case "mouseup":
-          run(L([os_ === "darwin" ? "mouseup" : "mouseup", String(absX), String(absY)]));
+          run(
+            L([
+              os_ === "darwin" ? "mouseup" : "mouseup",
+              String(absX),
+              String(absY),
+            ]),
+          );
           return;
         case "drag": {
           const toX = Math.round(ox + (parseFloat(params.tox) || 0) / scale);
           const toY = Math.round(oy + (parseFloat(params.toy) || 0) / scale);
-          const steps = Math.max(1, Math.min(40, parseInt(params.steps || 12, 10) || 12));
+          const steps = Math.max(
+            1,
+            Math.min(40, parseInt(params.steps || 12, 10) || 12),
+          );
           run(L(["mousemove", String(absX), String(absY), "mousedown", "1"]));
           for (let i = 1; i <= steps; i++) {
             const tt = i / steps;
@@ -2873,16 +3532,32 @@ function executeHomeagentCmd(capability, reqId) {
         case "tripleclick":
           run(
             L([
-              "mousemove", String(absX), String(absY),
-              "click", "--repeat", "3", "--delay", "60", "1",
+              "mousemove",
+              String(absX),
+              String(absY),
+              "click",
+              "--repeat",
+              "3",
+              "--delay",
+              "60",
+              "1",
             ]),
           );
           return;
         case "wait":
         case "sleep": {
-          const ms = Math.max(0, Math.min(10000, parseInt(params.ms || params.duration || 500, 10) || 500));
+          const ms = Math.max(
+            0,
+            Math.min(
+              10000,
+              parseInt(params.ms || params.duration || 500, 10) || 500,
+            ),
+          );
           setTimeout(() => {
-            sendCmdResult(reqId, baseResult(reqId, "ok", "computeruse waited " + ms + "ms", ""));
+            sendCmdResult(
+              reqId,
+              baseResult(reqId, "ok", "computeruse waited " + ms + "ms", ""),
+            );
           }, ms);
           return;
         }
@@ -2893,7 +3568,10 @@ function executeHomeagentCmd(capability, reqId) {
             scaleFactor: d.scaleFactor,
             primary: d.id === screen.getPrimaryDisplay().id,
           }));
-          sendCmdResult(reqId, baseResult(reqId, "ok", "displays: " + JSON.stringify(info), ""));
+          sendCmdResult(
+            reqId,
+            baseResult(reqId, "ok", "displays: " + JSON.stringify(info), ""),
+          );
           return;
         }
         case "type": {
@@ -2902,12 +3580,21 @@ function executeHomeagentCmd(capability, reqId) {
             const t = String(params.text || "");
             cp.execFile(
               "osascript",
-              ["-e", 'tell application "System Events" to keystroke ' + JSON.stringify(t)],
+              [
+                "-e",
+                'tell application "System Events" to keystroke ' +
+                  JSON.stringify(t),
+              ],
               { timeout: 15000, maxBuffer: 1024 * 1024 },
               (err) => {
                 sendCmdResult(
                   reqId,
-                  baseResult(reqId, err ? "error" : "ok", err ? "" : "typed: " + t.slice(0, 40), err ? err.message : ""),
+                  baseResult(
+                    reqId,
+                    err ? "error" : "ok",
+                    err ? "" : "typed: " + t.slice(0, 40),
+                    err ? err.message : "",
+                  ),
                 );
               },
             );
@@ -2922,14 +3609,27 @@ function executeHomeagentCmd(capability, reqId) {
             (err) => {
               sendCmdResult(
                 reqId,
-                baseResult(reqId, err ? "error" : "ok", err ? "" : "typed: " + t.slice(0, 40), err ? err.message : ""),
+                baseResult(
+                  reqId,
+                  err ? "error" : "ok",
+                  err ? "" : "typed: " + t.slice(0, 40),
+                  err ? err.message : "",
+                ),
               );
             },
           );
           return;
         }
         default:
-          sendCmdResult(reqId, baseResult(reqId, "error", "", "computeruse: unknown action " + action));
+          sendCmdResult(
+            reqId,
+            baseResult(
+              reqId,
+              "error",
+              "",
+              "computeruse: unknown action " + action,
+            ),
+          );
           return;
       }
     }
@@ -2945,7 +3645,10 @@ function executeHomeagentCmd(capability, reqId) {
           }),
         );
       } catch (e) {
-        sendCmdResult(reqId, baseResult(reqId, "error", "", "clipboardsee failed: " + e.message));
+        sendCmdResult(
+          reqId,
+          baseResult(reqId, "error", "", "clipboardsee failed: " + e.message),
+        );
       }
       return;
     }
@@ -2970,19 +3673,42 @@ foreach ($p in $procs) {
 if ($wins.Count -gt 50) { $wins = $wins[0..49] }
 return ($wins | ConvertTo-Json -Compress)
 `;
-        const psFile = require("path").join(require("os").tmpdir(), "ha_omniparse_" + Date.now() + ".ps1");
+        const psFile = require("path").join(
+          require("os").tmpdir(),
+          "ha_omniparse_" + Date.now() + ".ps1",
+        );
         require("fs").writeFileSync(psFile, psScript, "utf8");
-        cp.execFile("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psFile],
+        cp.execFile(
+          "powershell",
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psFile],
           { timeout: 15000, maxBuffer: 1024 * 1024 },
           (err, stdout) => {
-            try { require("fs").unlinkSync(psFile); } catch (e) {}
-            if (err) { sendCmdResult(reqId, baseResult(reqId, "error", "", "omniparse: " + err.message)); return; }
+            try {
+              require("fs").unlinkSync(psFile);
+            } catch (e) {}
+            if (err) {
+              sendCmdResult(
+                reqId,
+                baseResult(reqId, "error", "", "omniparse: " + err.message),
+              );
+              return;
+            }
             const out = (stdout || "").trim();
-            if (!out) { sendCmdResult(reqId, baseResult(reqId, "error", "", "omniparse: no output")); return; }
+            if (!out) {
+              sendCmdResult(
+                reqId,
+                baseResult(reqId, "error", "", "omniparse: no output"),
+              );
+              return;
+            }
             sendCmdResult(reqId, baseResult(reqId, "ok", out, ""));
-          });
+          },
+        );
       } catch (e) {
-        sendCmdResult(reqId, baseResult(reqId, "error", "", "omniparse: " + e.message));
+        sendCmdResult(
+          reqId,
+          baseResult(reqId, "error", "", "omniparse: " + e.message),
+        );
       }
       return;
     }
@@ -3004,7 +3730,10 @@ return ($wins | ConvertTo-Json -Compress)
           ),
         );
       } catch (e) {
-        sendCmdResult(reqId, baseResult(reqId, "error", "", "clipboardsue failed: " + e.message));
+        sendCmdResult(
+          reqId,
+          baseResult(reqId, "error", "", "clipboardsue failed: " + e.message),
+        );
       }
       return;
     }
@@ -3043,12 +3772,50 @@ return ($wins | ConvertTo-Json -Compress)
 // 想删临时文件、装包、改配置这些写操作，走**专用工具**
 // （cmd_run / device_ctl 的具名能力），那里有结构化参数可校验。
 const defaultGuiCmdAllowlist = [
-  "ls", "pwd", "cat", "head", "tail", "grep", "find", "wc", "sort", "uniq",
-  "cut", "tr", "awk", "echo", "printf", "date", "env", "which",
-  "whoami", "id", "uname", "uptime", "ps", "free", "df", "du", "ip",
-  "ifconfig", "netstat", "ss", "ping", "nslookup", "hostname", "stat",
-  "file", "md5sum", "sha256sum", "base64", "diff", "tree", "jq",
-  "sleep", "true", "false",
+  "ls",
+  "pwd",
+  "cat",
+  "head",
+  "tail",
+  "grep",
+  "find",
+  "wc",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "awk",
+  "echo",
+  "printf",
+  "date",
+  "env",
+  "which",
+  "whoami",
+  "id",
+  "uname",
+  "uptime",
+  "ps",
+  "free",
+  "df",
+  "du",
+  "ip",
+  "ifconfig",
+  "netstat",
+  "ss",
+  "ping",
+  "nslookup",
+  "hostname",
+  "stat",
+  "file",
+  "md5sum",
+  "sha256sum",
+  "base64",
+  "diff",
+  "tree",
+  "jq",
+  "sleep",
+  "true",
+  "false",
 ];
 
 let guiCmdAllowed = null;
@@ -3061,14 +3828,21 @@ function buildGuiCmdMatcher(list) {
     allow = defaultGuiCmdAllowlist;
   } else {
     const cleaned = allow
-      .map((x) => String(x || "").trim().toLowerCase())
+      .map((x) =>
+        String(x || "")
+          .trim()
+          .toLowerCase(),
+      )
       .filter((x) => x.length > 0);
     allow = cleaned.length > 0 ? cleaned : defaultGuiCmdAllowlist;
   }
   const set = new Set(allow);
   return (cmd) => {
     if (cmd === null || cmd === undefined) return false;
-    const tokens = String(cmd).trim().split(/[ \t\r\n]+/).filter((t) => t.length > 0);
+    const tokens = String(cmd)
+      .trim()
+      .split(/[ \t\r\n]+/)
+      .filter((t) => t.length > 0);
     if (tokens.length === 0) return false;
     // 跳过 VAR=value 前缀（不是命令本身）。
     let i = 0;
@@ -3203,9 +3977,18 @@ async function setDeviceAuthorized(authorized) {
           kind: "computer",
           authorized: !!authorized,
           caps: [
-            "status", "cmdrun", "deviceinfo", "cmdresult",
-            "computeruse", "screensee", "clipboardsee", "clipboardsue",
-            "speakeruse", "camerasue", "screensue", "omniparse",
+            "status",
+            "cmdrun",
+            "deviceinfo",
+            "cmdresult",
+            "computeruse",
+            "screensee",
+            "clipboardsee",
+            "clipboardsue",
+            "speakeruse",
+            "camerasue",
+            "screensue",
+            "omniparse",
           ],
         },
       });
@@ -3461,7 +4244,9 @@ app.whenReady().then(async () => {
   } else if (!findHomed()) {
     // 没有本地 homed 可执行文件 ⇒ 本机根本不具备托管服务端的能力，
     // 此时干等超时毫无意义，直接说明情况即可。
-    console.log("no local homed binary and no reachable endpoint; GUI will use configured connection");
+    console.log(
+      "no local homed binary and no reachable endpoint; GUI will use configured connection",
+    );
   } else {
     startHomed();
     const started = await waitForServer();
@@ -3582,7 +4367,12 @@ ipcMain.handle("notify:show", (_, payload) => {
 
     // 已有窗口在前台且可见时不再打扰：用户正看着界面。
     // 静默启动场景下 mainWindow 存在但 hidden，正好走"要通知"这条路。
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
+    if (
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      mainWindow.isFocused()
+    ) {
       return { ok: false, skipped: "focused" };
     }
 
@@ -3598,7 +4388,10 @@ ipcMain.handle("notify:show", (_, payload) => {
       // 直接 show 在 renderer 已被回收时会开出一个白窗口。
       showMainWindow();
       try {
-        mainWindow.webContents.send("notify:clicked", { id: id, msgKey: p.msgKey || "" });
+        mainWindow.webContents.send("notify:clicked", {
+          id: id,
+          msgKey: p.msgKey || "",
+        });
       } catch (e) {}
       n.close();
     });
@@ -3663,11 +4456,11 @@ function cleanupStaleLoginItems() {
     const runKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const execPath = String(process.execPath || "").toLowerCase();
     // 列出 Run 键下的所有值名
-    const out = execFileSync(
-      "reg",
-      ["query", runKey],
-      { encoding: "utf8", timeout: 5000, windowsHide: true },
-    );
+    const out = execFileSync("reg", ["query", runKey], {
+      encoding: "utf8",
+      timeout: 5000,
+      windowsHide: true,
+    });
     const names = [];
     for (const line of String(out).split(/\r?\n/)) {
       const m = line.match(/^\s{4}([A-Za-z0-9_.\-\\]+)\s+REG_/);
@@ -3690,7 +4483,8 @@ function cleanupStaleLoginItems() {
       const sameExe = val.toLowerCase().includes(execPath);
       if (!sameExe) continue;
       // 保留当前 exe 名对应的那一条（Electron 期望的名字）
-      const currentName = "electron.app." + path.basename(process.execPath, ".exe");
+      const currentName =
+        "electron.app." + path.basename(process.execPath, ".exe");
       if (name === currentName) continue;
       try {
         execFileSync("reg", ["delete", runKey, "/v", name, "/f"], {
@@ -3700,7 +4494,9 @@ function cleanupStaleLoginItems() {
         removed++;
         console.log("[autolaunch] removed stale login item: " + name);
       } catch (e) {
-        console.error("[autolaunch] failed to remove " + name + ": " + e.message);
+        console.error(
+          "[autolaunch] failed to remove " + name + ": " + e.message,
+        );
       }
     }
   } catch (e) {

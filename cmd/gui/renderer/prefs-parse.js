@@ -35,6 +35,10 @@
         exec: {},
         authSchedule: {},
         audio: {},
+        agentCursor: {
+          mode: "sendinput",
+          deferMs: 3000,
+        },
       },
     };
   }
@@ -50,6 +54,15 @@
     if (!d || typeof d !== "object") return defaultPrefs();
 
     var db = d.deviceBridge || {};
+    var ac = db.agentCursor || {};
+    var acMode =
+      ac.mode === "overlay" || ac.mode === "real" || ac.mode === "sendinput"
+        ? ac.mode
+        : "sendinput";
+    var acDefer =
+      typeof ac.deferMs === "number" && isFinite(ac.deferMs)
+        ? Math.max(0, Math.min(10000, ac.deferMs))
+        : 3000;
     return {
       autoLaunch: !!d.autoLaunch,
       silentStart: !!d.silentStart,
@@ -69,6 +82,10 @@
         exec: db.exec || {},
         authSchedule: db.authSchedule || {},
         audio: db.audio || {},
+        agentCursor: {
+          mode: acMode,
+          deferMs: acDefer,
+        },
       },
     };
   }

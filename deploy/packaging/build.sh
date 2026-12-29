@@ -24,34 +24,39 @@ BUILD_DIR="${PROJECT_ROOT}/build"
 _meta_version() {
   local mv
   mv="$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
-        "$PROJECT_ROOT/internal/meta/meta.go" 2>/dev/null | head -1)"
+    "$PROJECT_ROOT/internal/meta/meta.go" 2>/dev/null | head -1)"
   case "$mv" in
-    [0-9]*.[0-9]*.[0-9]*) printf '%s' "$mv"; return 0 ;;
+  [0-9]*.[0-9]*.[0-9]*)
+    printf '%s' "$mv"
+    return 0
+    ;;
   esac
   return 1
 }
 if [ -z "${VERSION:-}" ]; then
   _gd="$(git -C "$PROJECT_ROOT" describe --tags --dirty 2>/dev/null || true)"
   case "$_gd" in
-    v[0-9]*.[0-9]*.[0-9]*) VERSION="${_gd#v}" ;;
-    *)
-      # ★ 不是 tag 描述 ⇒ 拒绝用它。退回 meta.Version（当前分支的权威版本）。
-      if VERSION="$(_meta_version)"; then
-        [ -n "$_gd" ] && echo "[BUILD] warn: git describe 给出非版本串（$_gd），改用 meta.Version=$VERSION" >&2
-      else
-        echo "[BUILD] ERROR: 拿不到合法版本号（git describe=$_gd，meta.Version 也读不出）。" >&2
-        echo "        请显式传 VERSION=x.y.z 后重试。" >&2
-        exit 1
-      fi
-      ;;
+  v[0-9]*.[0-9]*.[0-9]*) VERSION="${_gd#v}" ;;
+  *)
+    # ★ 不是 tag 描述 ⇒ 拒绝用它。退回 meta.Version（当前分支的权威版本）。
+    if VERSION="$(_meta_version)"; then
+      [ -n "$_gd" ] && echo "[BUILD] warn: git describe 给出非版本串（$_gd），改用 meta.Version=$VERSION" >&2
+    else
+      echo "[BUILD] ERROR: 拿不到合法版本号（git describe=$_gd，meta.Version 也读不出）。" >&2
+      echo "        请显式传 VERSION=x.y.z 后重试。" >&2
+      exit 1
+    fi
+    ;;
   esac
 fi
 # 最终守卫：非 x.y.z 一律拒绝构建（否则会打出一个"插件全部握手失败"的包）
 case "$VERSION" in
-  [0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "[BUILD] ERROR: VERSION='$VERSION' 不是语义化版本 x.y.z；" \
-          "它会被当作插件协议主版本，导致所有子进程插件握手失败。" >&2
-     exit 1 ;;
+[0-9]*.[0-9]*.[0-9]*) ;;
+*)
+  echo "[BUILD] ERROR: VERSION='$VERSION' 不是语义化版本 x.y.z；" \
+    "它会被当作插件协议主版本，导致所有子进程插件握手失败。" >&2
+  exit 1
+  ;;
 esac
 COMMIT="${COMMIT:-$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unknown")}"
 BUILD_TIME="${BUILD_TIME:-$(date -u '+%Y-%m-%dT%H:%M:%SZ')}"
@@ -81,43 +86,45 @@ COMPONENT="${2:-all}"
 # ---- platform matrix ----
 # homed:   linux/amd64 + linux/arm64 (CGO), macOS native-only (no osxcross),
 #          windows/amd64 (MinGW)
-# waiter:  all platforms (CGO-free, raw terminal mode is a no-op on non-Linux)
+# waiter:  all platforms（CGO，设备桥复用 csrc 的 C 连接核；无交叉 C 编译器时
+#          的 darwin 仅原生构建）
 # gui:     electron-builder handles cross-platform natively
 
 case "$TARGET" in
-  native)   GOOS="" GOARCH="" ;;
-  linux/amd64)  GOOS=linux   GOARCH=amd64  CC="${CC:-}" ;;
-  # arm64 必须同时给 CXX：gojieba 是 C++，缺 CXX 时 cgo 用宿主 g++ 编出
-  # x86-64 的 .o，链接时报 "Relocations in generic ELF (EM: 183)"（183 = aarch64）。
-  #
-  # 此处曾有一条注释写着「arm64 刻意不设 CXX」，理由是设了会报
-  # "file format not recognized"。那个判断是错的：那个报错的真因是
-  # cmd/{homed,waiter}/*.syso（x86-64 COFF Windows 资源对象）被链进了目标，
-  # 与 CXX 无关。四组对照：
-  #   syso 在   + 无 CXX → Relocations in generic ELF (EM: 183)
-  #   syso 在   + 有 CXX → 000000.o: file format not recognized
-  #   syso 隐藏 + 无 CXX → Relocations in generic ELF (EM: 183)
-  #   syso 隐藏 + 有 CXX → 成功，ELF aarch64
-  # 本脚本的 hide_syso_for_target 已处理前一个条件，这里补上后一个。
-  linux/arm64)  GOOS=linux   GOARCH=arm64  CC="${CC:-aarch64-linux-gnu-gcc}" CXX="${CXX:-aarch64-linux-gnu-g++}" ;;
-  darwin/amd64) GOOS=darwin  GOARCH=amd64  CC="${CC:-}" ;;
-  darwin/arm64) GOOS=darwin  GOARCH=arm64  CC="${CC:-}" ;;
-  # Windows 必须同时给 CXX：gojieba 是 C++，缺 CXX 时 cgo 回退到宿主 g++，
-  # 而宿主 g++ 不认 mingw 的 -mthreads，报 unrecognized command-line option。
-  windows/amd64) GOOS=windows GOARCH=amd64 CC="${CC:-x86_64-w64-mingw32-gcc}" CXX="${CXX:-x86_64-w64-mingw32-g++}" ;;
-  all)
-    "$0" linux/amd64   "$COMPONENT"
-    "$0" linux/arm64   "$COMPONENT"
-    "$0" darwin/amd64  "$COMPONENT"
-    "$0" darwin/arm64  "$COMPONENT"
-    "$0" windows/amd64 "$COMPONENT"
-    exit 0
-    ;;
-  *)
-    echo "Unknown target: $TARGET"
-    echo "Usage: $0 [native|linux/amd64|linux/arm64|darwin/amd64|darwin/arm64|windows/amd64|all] [all|homed|waiter|initconfig|gui|payload]"
-    echo "       [all|homed|waiter|initconfig|gui]"
-    exit 1
+native) GOOS="" GOARCH="" ;;
+linux/amd64) GOOS=linux GOARCH=amd64 CC="${CC:-}" ;;
+# arm64 必须同时给 CXX：gojieba 是 C++，缺 CXX 时 cgo 用宿主 g++ 编出
+# x86-64 的 .o，链接时报 "Relocations in generic ELF (EM: 183)"（183 = aarch64）。
+#
+# 此处曾有一条注释写着「arm64 刻意不设 CXX」，理由是设了会报
+# "file format not recognized"。那个判断是错的：那个报错的真因是
+# cmd/{homed,waiter}/*.syso（x86-64 COFF Windows 资源对象）被链进了目标，
+# 与 CXX 无关。四组对照：
+#   syso 在   + 无 CXX → Relocations in generic ELF (EM: 183)
+#   syso 在   + 有 CXX → 000000.o: file format not recognized
+#   syso 隐藏 + 无 CXX → Relocations in generic ELF (EM: 183)
+#   syso 隐藏 + 有 CXX → 成功，ELF aarch64
+# 本脚本的 hide_syso_for_target 已处理前一个条件，这里补上后一个。
+linux/arm64) GOOS=linux GOARCH=arm64 CC="${CC:-aarch64-linux-gnu-gcc}" CXX="${CXX:-aarch64-linux-gnu-g++}" ;;
+darwin/amd64) GOOS=darwin GOARCH=amd64 CC="${CC:-}" ;;
+darwin/arm64) GOOS=darwin GOARCH=arm64 CC="${CC:-}" ;;
+# Windows 必须同时给 CXX：gojieba 是 C++，缺 CXX 时 cgo 回退到宿主 g++，
+# 而宿主 g++ 不认 mingw 的 -mthreads，报 unrecognized command-line option。
+windows/amd64) GOOS=windows GOARCH=amd64 CC="${CC:-x86_64-w64-mingw32-gcc}" CXX="${CXX:-x86_64-w64-mingw32-g++}" ;;
+all)
+  "$0" linux/amd64 "$COMPONENT"
+  "$0" linux/arm64 "$COMPONENT"
+  "$0" darwin/amd64 "$COMPONENT"
+  "$0" darwin/arm64 "$COMPONENT"
+  "$0" windows/amd64 "$COMPONENT"
+  exit 0
+  ;;
+*)
+  echo "Unknown target: $TARGET"
+  echo "Usage: $0 [native|linux/amd64|linux/arm64|darwin/amd64|darwin/arm64|windows/amd64|all] [all|homed|waiter|initconfig|gui|payload]"
+  echo "       [all|homed|waiter|initconfig|gui]"
+  exit 1
+  ;;
 esac
 
 if [ -n "${GOOS:-}" ]; then
@@ -225,13 +232,15 @@ build_homed() {
   local _keyflag=""
   if [ -n "$_embedkey" ]; then
     case "$_embedkey" in
-      ????????????????????????????????????????????????????????????????)
-        # 64 字符：形状像 32 字节 hex
-        _keyflag=" -X github.com/JianFeeeee/HologramAgent/internal/security.embeddedKeyHex=$_embedkey"
-        echo "  [security] 内嵌主密钥已注入（64 位 hex）" ;;
-      *)
-        echo "  error: HA_EMBEDDED_KEY_HEX 必须是 64 位 hex（当前 ${#_embedkey} 字符）" >&2
-        return 1 ;;
+    ????????????????????????????????????????????????????????????????)
+      # 64 字符：形状像 32 字节 hex
+      _keyflag=" -X github.com/JianFeeeee/HologramAgent/internal/security.embeddedKeyHex=$_embedkey"
+      echo "  [security] 内嵌主密钥已注入（64 位 hex）"
+      ;;
+    *)
+      echo "  error: HA_EMBEDDED_KEY_HEX 必须是 64 位 hex（当前 ${#_embedkey} 字符）" >&2
+      return 1
+      ;;
     esac
   fi
 
@@ -241,16 +250,24 @@ build_homed() {
   echo "  OK ($(file "$out" | sed 's/.*: //') | $(du -h "$out" | cut -f1))"
 }
 
-# ---- waiter (cross-platform, CGO-free) ----
+# ---- waiter (cross-platform; CGO C connection core) ----
 build_waiter() {
   local plat="${GOOS:-linux}/${GOARCH:-amd64}"
   local out="$BUILD_DIR/waiter${SUFFIX:+_$SUFFIX}"
   if [ "$GOOS" = "windows" ]; then out="${out}.exe"; fi
 
+  # 设备桥复用 csrc 的 C 连接核，因此不再支持 CGO_ENABLED=0。
+  # 与 homed 同理：跨平台 cgo 需要目标平台的 C 编译器；macOS 无 osxcross
+  # 时只能在 macOS 本机构建，不能拿 Linux 的 cc 硬编。
+  if [ "$GOOS" = "darwin" ] && [ "${CC:-}" = "" ] && [ "$(uname)" != "Darwin" ]; then
+    echo "[SKIP] waiter ${plat} — requires native macOS build (CGO + connection core, no osxcross)"
+    return
+  fi
+  local _cc="${CC:-cc}"
   echo "[BUILD] waiter ${plat} → $out"
-  CGO_ENABLED=0 "$GO" build -buildvcs=false -trimpath -installsuffix dynlink \
+  CGO_ENABLED=1 CC="$_cc" "$GO" build -buildvcs=false -trimpath -installsuffix dynlink \
     -ldflags "$LDFLAGS" -o "$out" ./cmd/waiter/
-  echo "  OK ($(du -h "$out" | cut -f1))"
+  echo "  OK ($(du -h "$out" | cut -f1) | $(file "$out" | sed 's/.*: //'))"
 }
 
 # ---- initconfig（必须 cgo：写 config.db 用的是 go-sqlite3）----
@@ -338,10 +355,10 @@ build_gui() {
   # 而 GUI 依赖 electron 运行时下载（离线机器、arm64 缺缓存都会失败）。
   # set -e 下若不接住，一个可选组件会让整轮跨平台构建全废。
   if (cd "$gui_dir" && npx electron-builder \
-      --linux --win --mac \
-      --x64 --arm64 \
-      -p never \
-      --config.directories.output="$BUILD_DIR"); then
+    --linux --win --mac \
+    --x64 --arm64 \
+    -p never \
+    --config.directories.output="$BUILD_DIR"); then
     echo "  OK"
   else
     echo "  WARN: gui 构建失败（可选组件，不影响 homed/waiter/initconfig）"
@@ -355,30 +372,39 @@ if [ "${GOOS:-}" = "windows" ]; then
   # Windows 目标：构建的**不是** homed——它已放弃 Windows 原生支持。
   # 需要的是：Linux 包（送进 WSL 安装）+ Windows 侧客户端（waiter CLI / GUI）。
   case "$COMPONENT" in
-    all)   build_waiter; stage_linux_payload; build_gui ;;
-    waiter) build_waiter ;;
-    payload) stage_linux_payload ;;
-    gui)   build_gui ;;
-    homed|initconfig)
-      echo "homed/initconfig 不再提供 Windows 原生构建：请用 WSL2（或用 linux/amd64 目标）。" >&2
-      echo "原因见 cmd/homed/platform_windows.go。" >&2
-      exit 1
-      ;;
-    *)
-      echo "Unknown component: $COMPONENT"
-      exit 1
-      ;;
+  all)
+    build_waiter
+    stage_linux_payload
+    build_gui
+    ;;
+  waiter) build_waiter ;;
+  payload) stage_linux_payload ;;
+  gui) build_gui ;;
+  homed | initconfig)
+    echo "homed/initconfig 不再提供 Windows 原生构建：请用 WSL2（或用 linux/amd64 目标）。" >&2
+    echo "原因见 cmd/homed/platform_windows.go。" >&2
+    exit 1
+    ;;
+  *)
+    echo "Unknown component: $COMPONENT"
+    exit 1
+    ;;
   esac
 else
   case "$COMPONENT" in
-    all)   build_homed; build_waiter; build_initconfig; build_gui ;;
-    homed) build_homed ;;
-    waiter) build_waiter ;;
-    initconfig) build_initconfig ;;
-    gui)   build_gui ;;
-    *)
-      echo "Unknown component: $COMPONENT"
-      exit 1
-      ;;
+  all)
+    build_homed
+    build_waiter
+    build_initconfig
+    build_gui
+    ;;
+  homed) build_homed ;;
+  waiter) build_waiter ;;
+  initconfig) build_initconfig ;;
+  gui) build_gui ;;
+  *)
+    echo "Unknown component: $COMPONENT"
+    exit 1
+    ;;
   esac
 fi

@@ -1,46 +1,214 @@
+//go:build cgo
+
 package client
 
+// transport.go —— waiter/CLI 的设备桥 WebSocket 传输层。
+//
+// 协议实现不在 Go 里重写：握手、掩码、分片重组、控制帧、心跳调度全部
+// 走 csrc/ 的 C 连接核（与 GUI、鸿蒙共用同一份源码，经包内符号链接进入
+// 本包，构建缓存能正确跟踪且无副本漂移）。本文件只负责宿主职责：
+// TCP/TLS 建连、把字节喂给 C 核、把 C 核出站队列写回套接字、把事件
+// 转成 Bridge 期望的 readFrame 形态。
+//
+// C 核本身不加锁（见 ha_conn.h 线程模型），因此这里用 mu 串行化所有
+// C 调用，用 writeMu 串行化出站写入，保证同一实例同一时刻只有一个调用者。
+
+/*
+#cgo CFLAGS: -std=c99 -I${SRCDIR} -I${SRCDIR}/../../../csrc/include -I${SRCDIR}/../../../csrc/src
+#include "ha_conn.h"
+#include <stdlib.h>
+
+static uint32_t ha_ev_type(const ha_conn_event *e) { return e->type; }
+
+static int ha_cgo_ws_begin(void *c, uint64_t now_ms, const char *host, const char *path) {
+	return ha_conn_ws_begin_client(c, now_ms, host, path, NULL);
+}
+*/
+import "C"
+
 import (
-	"bufio"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
+	"crypto/tls"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 )
 
 const (
-	wsGUID    = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-	wsVersion = "13"
-	crlf      = "\r\n"
+	wsPingInterval = 30 * time.Second
+	wsReadBuffer   = 8192
 )
 
-// wsConn 封装一条 WebSocket 连接（客户端视角，帧带 mask）。
-type wsConn struct {
-	conn net.Conn
-	br   *bufio.Reader
-	bw   *bufio.Writer
-
-	// closed 是**跨 goroutine** 的：写者是 Stop()（或 readLoop 退出时），
-	// 读者是 readFrame（读循环）、writeFrame（发送路径）、以及 Bridge 的
-	// 若干状态查询。
-	closed atomic.Bool
+type wsEvent struct {
+	typ     uint32
+	opcode  uint32
+	payload []byte
+	err     error
 }
 
-// isClosed 报告连接是否已被关闭（可并发调用）。
+// wsConn 封装一条 WebSocket 连接（客户端视角）。协议状态由 C 连接核持有，
+// 这里只保存传输层套接字、事件队列与线程同步对象。
+type wsConn struct {
+	conn net.Conn
+	c    unsafe.Pointer // *ha_conn（C 侧不透明句柄）
+
+	mu      sync.Mutex // 串行化 C 核调用
+	writeMu sync.Mutex // 串行化出站字节写入套接字
+
+	evMu   sync.Mutex
+	evCond *sync.Cond
+	events []wsEvent
+
+	closed    atomic.Bool
+	stopCh    chan struct{}
+	closeOnce sync.Once
+	wg        sync.WaitGroup
+}
+
 func (w *wsConn) isClosed() bool { return w.closed.Load() }
+func (w *wsConn) markClosed()    { w.closed.Store(true) }
 
-// markClosed 标记连接已关闭（可并发调用）。
-func (w *wsConn) markClosed() { w.closed.Store(true) }
+func nowMS() C.uint64_t {
+	return C.uint64_t(time.Now().UnixMilli())
+}
 
-// dialWS 发起 WS 客户端握手升级。
-// 支持 ws:// 和 wss://（wss 暂未实现，若需要需加 TLS dial）。
+// newConnCore 创建 WS 模式的 C 连接核。自动重连由 Bridge 外层生命周期管理，
+// 因此这里关闭 C 核的自行重连，避免两个重连状态机互相打架。
+func newConnCore() (unsafe.Pointer, error) {
+	var cfg C.ha_conn_config
+	C.ha_conn_config_init(&cfg, C.uint32_t(C.HA_CONN_MODE_WS))
+	cfg.ping_interval_ms = C.uint32_t(wsPingInterval / time.Millisecond)
+	// 心跳与 pong 超时都由 C 核调度，Bridge 不再靠 socket 读超时判断存活。
+	cfg.pong_timeout_ms = C.uint32_t(wsPingInterval / time.Millisecond)
+	cfg.handshake_timeout_ms = 10000
+	cfg.reconnect_enabled = 0
+	c := C.ha_conn_create(&cfg)
+	if c == nil {
+		return nil, fmt.Errorf("devicebridge: ha_conn_create failed")
+	}
+	C.ha_conn_set_reconnect_wanted(c, 0)
+	return c, nil
+}
+
+func (w *wsConn) enqueueEvents(evs []wsEvent) {
+	if len(evs) == 0 {
+		return
+	}
+	w.evMu.Lock()
+	w.events = append(w.events, evs...)
+	w.evCond.Broadcast()
+	w.evMu.Unlock()
+}
+
+// drainEventsLocked 在持有 mu 时拉空 C 事件队列，并转换为 Go 事件。
+func (w *wsConn) drainEventsLocked() []wsEvent {
+	var out []wsEvent
+	for {
+		var ev C.ha_conn_event
+		var plen C.size_t
+		rc := C.ha_conn_next_event(w.c, &ev, nil, 0, &plen)
+		if rc == C.HA_CONN_POLL_NONE {
+			break
+		}
+		if rc == C.HA_CONN_POLL_MORE {
+			var payload []byte
+			if plen > 0 {
+				payload = make([]byte, int(plen))
+				rc = C.ha_conn_next_event(w.c, &ev, unsafe.Pointer(&payload[0]), plen, &plen)
+			}
+			if rc != C.HA_CONN_POLL_EVENT {
+				if rc == C.HA_CONN_POLL_BAD || rc == C.HA_CONN_POLL_NONE {
+					break
+				}
+			}
+			out = append(out, convertEvent(ev, payload))
+			continue
+		}
+		if rc != C.HA_CONN_POLL_EVENT {
+			break
+		}
+		out = append(out, convertEvent(ev, nil))
+	}
+	return out
+}
+
+func convertEvent(ev C.ha_conn_event, payload []byte) wsEvent {
+	t := uint32(C.ha_ev_type(&ev))
+	e := wsEvent{typ: t, opcode: uint32(ev.opcode), payload: payload}
+	if t == uint32(C.HA_CONN_EV_ERROR) {
+		e.err = fmt.Errorf("ha_conn error %d", uint64(ev.value))
+	}
+	return e
+}
+
+// flushOutLockedWrite 在持有 writeMu 时把 C 出站队列全部写给套接字。
+func (w *wsConn) flushOutLockedWrite() error {
+	for {
+		w.mu.Lock()
+		if w.c == nil {
+			w.mu.Unlock()
+			return fmt.Errorf("devicebridge: connection closed")
+		}
+		n := int(C.ha_conn_out_size(w.c))
+		var buf []byte
+		if n > 0 {
+			buf = make([]byte, n)
+			n = int(C.ha_conn_out_read(w.c, unsafe.Pointer(&buf[0]), C.size_t(len(buf))))
+			buf = buf[:n]
+		}
+		w.mu.Unlock()
+		if n == 0 {
+			return nil
+		}
+		if _, err := w.conn.Write(buf); err != nil {
+			return err
+		}
+	}
+}
+
+func (w *wsConn) flushOut() error {
+	w.writeMu.Lock()
+	defer w.writeMu.Unlock()
+	return w.flushOutLockedWrite()
+}
+
+// feed 把原始字节喂给 C 核（持 mu），随后冲刷出站帧并拉事件入队。
+func (w *wsConn) feed(data []byte) int {
+	w.mu.Lock()
+	var ptr unsafe.Pointer
+	if len(data) > 0 {
+		ptr = unsafe.Pointer(&data[0])
+	}
+	rc := int(C.ha_conn_feed(w.c, nowMS(), ptr, C.size_t(len(data))))
+	evs := w.drainEventsLocked()
+	w.mu.Unlock()
+	if rc != 0 {
+		hasClose := false
+		for _, ev := range evs {
+			if ev.typ == uint32(C.HA_CONN_EV_CLOSE) || ev.typ == uint32(C.HA_CONN_EV_ERROR) {
+				hasClose = true
+				break
+			}
+		}
+		if !hasClose {
+			evs = append(evs, wsEvent{
+				typ: uint32(C.HA_CONN_EV_CLOSE),
+				err: fmt.Errorf("devicebridge: feed failed (%d)", rc),
+			})
+		}
+	}
+	w.enqueueEvents(evs)
+	if err := w.flushOut(); err != nil && !w.isClosed() {
+		w.enqueueEvents([]wsEvent{{typ: uint32(C.HA_CONN_EV_CLOSE), err: err}})
+	}
+	return rc
+}
+
+// dialWS 发起 WS 客户端握手升级。支持 ws:// 与 wss://（按系统根证书校验）。
 func dialWS(rawURL, token string, timeout time.Duration) (*wsConn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -61,8 +229,7 @@ func dialWS(rawURL, token string, timeout time.Duration) (*wsConn, error) {
 	if path == "" {
 		path = "/"
 	}
-	// 默认路径
-	if token != "" && strings.Index(path, "token=") < 0 {
+	if token != "" && !strings.Contains(path, "token=") {
 		if strings.ContainsRune(path, '?') {
 			path = path + "&token=" + urlEscape(token)
 		} else {
@@ -71,183 +238,311 @@ func dialWS(rawURL, token string, timeout time.Duration) (*wsConn, error) {
 	}
 
 	dialer := net.Dialer{Timeout: timeout}
-	conn, err := dialer.Dial("tcp", host)
+	var conn net.Conn
+	if u.Scheme == "wss" || u.Scheme == "https" {
+		conn, err = tls.DialWithDialer(&dialer, "tcp", host, &tls.Config{ServerName: u.Hostname()})
+	} else {
+		conn, err = dialer.Dial("tcp", host)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("devicebridge: dial %s: %w", host, err)
 	}
 
-	key := wsKey()
-	var sb strings.Builder
-	sb.WriteString("GET " + path + " HTTP/1.1" + crlf)
-	sb.WriteString("Host: " + host + crlf)
-	sb.WriteString("Upgrade: websocket" + crlf)
-	sb.WriteString("Connection: Upgrade" + crlf)
-	sb.WriteString("Sec-WebSocket-Key: " + key + crlf)
-	sb.WriteString("Sec-WebSocket-Version: " + wsVersion + crlf + crlf)
-	if _, err := conn.Write([]byte(sb.String())); err != nil {
+	core, err := newConnCore()
+	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("devicebridge: write upgrade: %w", err)
+		return nil, err
+	}
+	w := &wsConn{conn: conn, c: core, stopCh: make(chan struct{})}
+	w.evCond = sync.NewCond(&w.evMu)
+
+	cHost := C.CString(host)
+	cPath := C.CString(path)
+	w.mu.Lock()
+	rc := int(C.ha_cgo_ws_begin(w.c, nowMS(), cHost, cPath))
+	w.mu.Unlock()
+	C.free(unsafe.Pointer(cHost))
+	C.free(unsafe.Pointer(cPath))
+	if rc != 0 {
+		C.ha_conn_destroy(core)
+		conn.Close()
+		return nil, fmt.Errorf("devicebridge: ws_begin_client failed (%d)", rc)
 	}
 
-	br := bufio.NewReader(conn)
-	var headerBuf strings.Builder
-	for {
-		line, err := br.ReadString('\n')
-		if err != nil {
+	deadline := time.Now().Add(timeout)
+	var pending []wsEvent
+	open := false
+	buf := make([]byte, wsReadBuffer)
+	for !open {
+		if time.Now().After(deadline) {
+			C.ha_conn_destroy(core)
 			conn.Close()
-			return nil, fmt.Errorf("devicebridge: read upgrade resp: %w", err)
+			return nil, fmt.Errorf("devicebridge: handshake timeout")
 		}
-		headerBuf.WriteString(line)
-		if strings.Contains(headerBuf.String(), crlf+crlf) {
-			break
+		if err := w.flushOut(); err != nil {
+			C.ha_conn_destroy(core)
+			conn.Close()
+			return nil, fmt.Errorf("devicebridge: write upgrade: %w", err)
+		}
+		_ = conn.SetReadDeadline(deadline)
+		n, readErr := conn.Read(buf)
+		if n > 0 {
+			w.mu.Lock()
+			w.clockTickLocked()
+			rc := int(C.ha_conn_feed(w.c, nowMS(), unsafe.Pointer(&buf[0]), C.size_t(n)))
+			evs := w.drainEventsLocked()
+			w.mu.Unlock()
+			for _, ev := range evs {
+				switch ev.typ {
+				case uint32(C.HA_CONN_EV_OPEN):
+					open = true
+				case uint32(C.HA_CONN_EV_TEXT), uint32(C.HA_CONN_EV_BINARY):
+					pending = append(pending, ev)
+				case uint32(C.HA_CONN_EV_ERROR):
+					C.ha_conn_destroy(core)
+					conn.Close()
+					return nil, fmt.Errorf("devicebridge: upgrade failed: %v", ev.err)
+				case uint32(C.HA_CONN_EV_CLOSE):
+					if !open {
+						C.ha_conn_destroy(core)
+						conn.Close()
+						return nil, fmt.Errorf("devicebridge: upgrade closed before open")
+					}
+				default:
+				}
+			}
+			if rc != 0 && !open {
+				C.ha_conn_destroy(core)
+				conn.Close()
+				return nil, fmt.Errorf("devicebridge: upgrade feed failed (%d)", rc)
+			}
+			if open {
+				break
+			}
+		}
+		if readErr != nil {
+			if ne, ok := readErr.(net.Error); ok && ne.Timeout() {
+				readErr = fmt.Errorf("handshake timeout")
+			}
+			C.ha_conn_destroy(core)
+			conn.Close()
+			return nil, fmt.Errorf("devicebridge: read upgrade resp: %w", readErr)
 		}
 	}
-	if !strings.Contains(headerBuf.String(), " 101 ") {
-		conn.Close()
-		return nil, fmt.Errorf("devicebridge: upgrade failed: %s", firstLine(headerBuf.String()))
-	}
+	_ = conn.SetReadDeadline(time.Time{})
+	_ = conn.SetWriteDeadline(time.Time{})
 
-	return &wsConn{conn: conn, br: br, bw: bufio.NewWriter(conn)}, nil
+	w.enqueueEvents(pending)
+	w.wg.Add(2)
+	go w.readLoop()
+	go w.timerLoop()
+	return w, nil
 }
 
-// writeText 发送 WS 文本帧（0x1，带 mask）。
+// clockTickLocked 在持有 mu 时推进 C 核定时器并拉事件。
+func (w *wsConn) clockTickLocked() []wsEvent {
+	C.ha_conn_tick(w.c, nowMS())
+	return w.drainEventsLocked()
+}
+
+// readLoop 宿主读循环：只做套接字读与喂字节，协议解析交给 C 核。
+func (w *wsConn) readLoop() {
+	defer w.wg.Done()
+	buf := make([]byte, wsReadBuffer)
+	for {
+		n, err := w.conn.Read(buf)
+		if n > 0 {
+			if rc := w.feed(buf[:n]); rc != 0 {
+				return // C 核已排出 ERROR/CLOSE 事件
+			}
+		}
+		if err != nil {
+			if w.isClosed() {
+				return
+			}
+			w.mu.Lock()
+			evs := make([]wsEvent, 0)
+			if w.c != nil {
+				C.ha_conn_mark_closed(w.c, nowMS(), 0)
+				evs = w.drainEventsLocked()
+			}
+			w.mu.Unlock()
+			w.enqueueEvents(evs)
+			w.enqueueEvents([]wsEvent{{typ: uint32(C.HA_CONN_EV_CLOSE), err: err}})
+			return
+		}
+	}
+}
+
+// timerLoop 驱动 C 核心跳/超时调度，把 ping 等控制帧写出去。
+func (w *wsConn) timerLoop() {
+	defer w.wg.Done()
+	for {
+		w.mu.Lock()
+		var delayMS uint64
+		if w.c != nil {
+			delayMS = uint64(C.ha_conn_next_deadline(w.c, nowMS()))
+		}
+		w.mu.Unlock()
+		if delayMS == 0 {
+			delayMS = 1000
+		}
+		if delayMS > 1000 {
+			delayMS = 1000 // 最多每秒醒一次，保证新状态也能及时调度
+		}
+		timer := time.NewTimer(time.Duration(delayMS) * time.Millisecond)
+		select {
+		case <-w.stopCh:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if w.isClosed() {
+			return
+		}
+		w.mu.Lock()
+		if w.c == nil {
+			w.mu.Unlock()
+			return
+		}
+		evs := w.clockTickLocked()
+		w.mu.Unlock()
+		if err := w.flushOut(); err != nil && !w.isClosed() {
+			evs = append(evs, wsEvent{typ: uint32(C.HA_CONN_EV_CLOSE), err: err})
+		}
+		w.enqueueEvents(evs)
+	}
+}
+
+// writeText 发送 WS 文本帧（由 C 核编码与掩码）。
 func (w *wsConn) writeText(payload []byte) error {
 	return w.writeFrame(0x1, payload)
 }
 
-// writeBinary 发送 WS 二进制帧（0x2，带 mask）。
+// writeBinary 发送 WS 二进制帧。
 func (w *wsConn) writeBinary(payload []byte) error {
 	return w.writeFrame(0x2, payload)
 }
 
-// writeFrame 发送一个 WS 帧（客户端 mask 模式）。
+// writeFrame 发送一个 WS 帧。编码与掩码全部交给 C 核。
 func (w *wsConn) writeFrame(opcode byte, payload []byte) error {
 	if w.isClosed() {
 		return fmt.Errorf("devicebridge: connection closed")
 	}
-	length := len(payload)
-
-	// 帧头
-	hdrLen := 2
-	switch {
-	case length < 126:
-		// 1 byte length
-	case length <= 0xffff:
-		hdrLen += 2
+	w.writeMu.Lock()
+	defer w.writeMu.Unlock()
+	w.mu.Lock()
+	if w.c == nil {
+		w.mu.Unlock()
+		return fmt.Errorf("devicebridge: connection closed")
+	}
+	var ptr unsafe.Pointer
+	if len(payload) > 0 {
+		ptr = unsafe.Pointer(&payload[0])
+	}
+	var rc int
+	switch opcode {
+	case 0x1:
+		rc = int(C.ha_conn_ws_send_text(w.c, ptr, C.size_t(len(payload))))
+	case 0x2:
+		rc = int(C.ha_conn_ws_send_binary(w.c, ptr, C.size_t(len(payload))))
+	case 0x8:
+		rc = int(C.ha_conn_ws_send_close(w.c, 1000, nil))
+	case 0x9:
+		rc = int(C.ha_conn_ws_send_ping(w.c, ptr, C.size_t(len(payload))))
+	case 0xa:
+		rc = int(C.ha_conn_ws_send_pong(w.c, ptr, C.size_t(len(payload))))
 	default:
-		hdrLen += 8
+		rc = int(-C.HA_CONN_ERR_INVALID_ARG)
 	}
-	hdrLen += 4 // mask key
-
-	hdr := make([]byte, hdrLen)
-	hdr[0] = 0x80 | opcode
-	switch {
-	case length < 126:
-		hdr[1] = 0x80 | byte(length)
-	case length <= 0xffff:
-		hdr[1] = 0x80 | 126
-		binary.BigEndian.PutUint16(hdr[2:4], uint16(length))
-	default:
-		hdr[1] = 0x80 | 127
-		binary.BigEndian.PutUint64(hdr[2:10], uint64(length))
+	w.mu.Unlock()
+	if rc != 0 {
+		return fmt.Errorf("devicebridge: ws send failed (%d)", rc)
 	}
-
-	// mask key
-	var maskKey [4]byte
-	rand.Read(maskKey[:])
-	copy(hdr[hdrLen-4:], maskKey[:])
-
-	// mask payload
-	masked := make([]byte, length)
-	for i := 0; i < length; i++ {
-		masked[i] = payload[i] ^ maskKey[i&3]
-	}
-
-	if _, err := w.bw.Write(hdr); err != nil {
-		return err
-	}
-	if _, err := w.bw.Write(masked); err != nil {
-		return err
-	}
-	return w.bw.Flush()
+	return w.flushOutLockedWrite()
 }
 
 // readFrame 读取一个 WS 帧。返回 (payload, isClose, opcode, error)。
-// 客户端收到的帧不带 mask。
+// 控制帧（ping/pong）已由 C 核自动处理，不暴露给上层。
 func (w *wsConn) readFrame() ([]byte, bool, byte, error) {
-	if w.isClosed() {
-		return nil, true, 0, fmt.Errorf("devicebridge: connection closed")
-	}
-	b0, err := w.br.ReadByte()
-	if err != nil {
-		return nil, true, 0, err
-	}
-	opcode := b0 & 0x0f
-	b1, err := w.br.ReadByte()
-	if err != nil {
-		return nil, true, 0, err
-	}
-	length := uint64(b1 & 0x7f)
-	if length == 126 {
-		var ext [2]byte
-		if _, err := io.ReadFull(w.br, ext[:]); err != nil {
-			return nil, true, opcode, err
+	for {
+		w.evMu.Lock()
+		for len(w.events) == 0 && !w.closed.Load() {
+			w.evCond.Wait()
 		}
-		length = uint64(binary.BigEndian.Uint16(ext[:]))
-	} else if length == 127 {
-		var ext [8]byte
-		if _, err := io.ReadFull(w.br, ext[:]); err != nil {
-			return nil, true, opcode, err
+		if len(w.events) == 0 && w.closed.Load() {
+			w.evMu.Unlock()
+			return nil, true, 0, fmt.Errorf("devicebridge: connection closed")
 		}
-		length = binary.BigEndian.Uint64(ext[:])
-	}
-	// 二进制帧允许更大（8MB），文本帧 1MB
-	maxFrame := uint64(1 << 20)
-	if opcode == 0x2 {
-		maxFrame = 8 << 20
-	}
-	if length > maxFrame {
-		return nil, true, opcode, fmt.Errorf("devicebridge: frame too large (%d bytes)", length)
-	}
-	payload := make([]byte, length)
-	if _, err := io.ReadFull(w.br, payload); err != nil {
-		return nil, true, opcode, err
-	}
-	switch opcode {
-	case 0x1, 0x2:
-		return payload, false, opcode, nil
-	case 0x8:
-		return nil, true, opcode, nil
-	case 0x9: // ping
-		return nil, false, opcode, errPing
-	case 0xa: // pong
-		return nil, false, opcode, nil
-	default:
-		return nil, false, opcode, fmt.Errorf("devicebridge: unsupported opcode %x", opcode)
+		ev := w.events[0]
+		w.events = w.events[1:]
+		w.evMu.Unlock()
+
+		switch ev.typ {
+		case uint32(C.HA_CONN_EV_TEXT), uint32(C.HA_CONN_EV_BINARY):
+			op := byte(ev.opcode)
+			if op == 0 {
+				if ev.typ == uint32(C.HA_CONN_EV_BINARY) {
+					op = 0x2
+				} else {
+					op = 0x1
+				}
+			}
+			return ev.payload, false, op, nil
+		case uint32(C.HA_CONN_EV_CLOSE):
+			return nil, true, 0x8, ev.err
+		case uint32(C.HA_CONN_EV_ERROR):
+			return nil, true, 0, ev.err
+		case uint32(C.HA_CONN_EV_OPEN), uint32(C.HA_CONN_EV_PING), uint32(C.HA_CONN_EV_PONG),
+			uint32(C.HA_CONN_EV_STATE), uint32(C.HA_CONN_EV_RECONNECT_DUE), uint32(C.HA_CONN_EV_NONE):
+			continue
+		default:
+			continue
+		}
 	}
 }
 
-// writePong 发送 pong 帧。
-func (w *wsConn) writePong() error {
-	return w.writeFrame(0xa, nil)
-}
+func (w *wsConn) writePong() error { return w.writeFrame(0xa, nil) }
 
-// close 发送关闭帧并关闭连接。
+// close 发送关闭帧、关闭底层套接字并销毁 C 核。
 func (w *wsConn) close() error {
-	w.markClosed()
-	_ = w.writeFrame(0x8, nil)
-	return w.conn.Close()
+	var closeErr error
+	w.closeOnce.Do(func() {
+		// 先置 closed，让读/定时循环尽快退出；关闭帧最多等 500ms，
+		// 对端失联或写缓冲塞满时 Stop()/退出流程不能被无限阻塞。
+		wasClosed := w.closed.Swap(true)
+		if !wasClosed {
+			w.writeMu.Lock()
+			w.mu.Lock()
+			if w.c != nil && uint32(C.ha_conn_state(w.c)) == uint32(C.HA_CONN_STATE_OPEN) {
+				_ = C.ha_conn_ws_send_close(w.c, 1000, nil)
+			}
+			w.mu.Unlock()
+			if w.conn != nil {
+				_ = w.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+			}
+			_ = w.flushOutLockedWrite()
+			w.writeMu.Unlock()
+		}
+		close(w.stopCh)
+		if w.conn != nil {
+			closeErr = w.conn.Close()
+		}
+		w.evMu.Lock()
+		w.evCond.Broadcast()
+		w.evMu.Unlock()
+		w.wg.Wait()
+		w.mu.Lock()
+		if w.c != nil {
+			C.ha_conn_destroy(w.c)
+			w.c = nil
+		}
+		w.mu.Unlock()
+	})
+	return closeErr
 }
-
-// ===== 辅助函数 =====
 
 var errPing = fmt.Errorf("ping")
-
-func wsKey() string {
-	var b [16]byte
-	rand.Read(b[:])
-	return base64.StdEncoding.EncodeToString(b[:])
-}
 
 func urlEscape(s string) string {
 	var sb strings.Builder
@@ -273,84 +568,10 @@ func firstLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func wsAccept(key string) string {
-	h := sha256.Sum256([]byte(key + wsGUID))
-	return base64.StdEncoding.EncodeToString(h[:])
-}
-
-// readWSFrame 读取一个 WS 帧（从已有的 bufio.Reader，兼容非 wsConn 场景）。
-func readWSFrame(br *bufio.Reader) ([]byte, bool, byte, error) {
-	b0, err := br.ReadByte()
-	if err != nil {
-		return nil, true, 0, err
-	}
-	opcode := b0 & 0x0f
-	b1, err := br.ReadByte()
-	if err != nil {
-		return nil, true, 0, err
-	}
-	length := uint64(b1 & 0x7f)
-	if length == 126 {
-		var ext [2]byte
-		if _, err := io.ReadFull(br, ext[:]); err != nil {
-			return nil, true, opcode, err
-		}
-		length = uint64(binary.BigEndian.Uint16(ext[:]))
-	} else if length == 127 {
-		var ext [8]byte
-		if _, err := io.ReadFull(br, ext[:]); err != nil {
-			return nil, true, opcode, err
-		}
-		length = binary.BigEndian.Uint64(ext[:])
-	}
-	maxFrame := uint64(1 << 20)
-	if opcode == 0x2 {
-		maxFrame = 8 << 20
-	}
-	if length > maxFrame {
-		return nil, true, opcode, fmt.Errorf("frame too large")
-	}
-	payload := make([]byte, length)
-	if _, err := io.ReadFull(br, payload); err != nil {
-		return nil, true, opcode, err
-	}
-	switch opcode {
-	case 0x1, 0x2:
-		return payload, false, opcode, nil
-	case 0x8:
-		return nil, true, opcode, nil
-	default:
-		return nil, false, opcode, nil
-	}
-}
-
-// writeWSFrame 发送一个 WS 帧（非 mask 模式，服务端用）。
-func writeWSFrame(w io.Writer, opcode byte, payload []byte) error {
-	length := len(payload)
-	hdr := []byte{0x80 | opcode}
-	switch {
-	case length < 126:
-		hdr = append(hdr, byte(length))
-	case length <= 0xffff:
-		hdr = append(hdr, 126, 0, 0)
-		binary.BigEndian.PutUint16(hdr[len(hdr)-2:], uint16(length))
-	default:
-		hdr = append(hdr, 127, 0, 0, 0, 0, 0, 0, 0, 0)
-		binary.BigEndian.PutUint64(hdr[len(hdr)-8:], uint64(length))
-	}
-	if _, err := w.Write(hdr); err != nil {
-		return err
-	}
-	if _, err := w.Write(payload); err != nil {
-		return err
-	}
-	return nil
-}
-
 // ensureTimeout 设置连接读写超时。
 func (w *wsConn) setDeadline(t time.Time) {
 	if w.conn != nil {
-		w.conn.SetDeadline(t)
+		_ = w.conn.SetDeadline(t)
 	}
 }
 
