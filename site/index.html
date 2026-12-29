@@ -1917,6 +1917,13 @@
         #progress { display: none; }
         #fx { display: none; }
       }
+
+      /* ── 分层小节（nested subsections）── */
+      .subsec { padding: 3.6rem 0 0; }
+      .subsec > .wrap { width: min(1120px, 92vw); margin: 0 auto; }
+      .subsec > .wrap > h2 { font-size: clamp(1.35rem, 2.5vw, 1.65rem); margin: 0 0 .5rem; letter-spacing: -.01em; }
+      .subsec > .wrap > .sub { color: var(--text-dim); margin: 0 0 1.8rem; max-width: 46rem; }
+      @media (max-width: 860px) { .subsec { padding: 2.4rem 0 0; } }
     </style>
   </head>
   <body>
@@ -1987,15 +1994,12 @@
             HologramAgent
           </span>
           <a class="link hide-sm" href="#features">特性</a>
-          <a class="link hide-sm" href="#memory">记忆</a>
-          <a class="link hide-sm" href="#skills">技能</a>
-          <a class="link hide-sm" href="#knowledge">知识库</a>
-          <a class="link hide-sm" href="#internal">内部机制</a>
-          <a class="link hide-sm" href="#sudo">sudo</a>
-          <a class="link hide-sm" href="#architecture">架构</a>
-          <a class="link hide-sm" href="#agent-base">基座</a>
+          <a class="link hide-sm" href="#kernel">内核</a>
+          <a class="link hide-sm" href="#base">基座</a>
+          <a class="link hide-sm" href="#mainagent">mainagent</a>
+          <a class="link hide-sm" href="#types">类型</a>
           <a class="link hide-sm" href="#quickstart">上手</a>
-          <a class="link hide-sm" href="#plugin-dev">开发</a>
+          <a class="link hide-sm" href="#plugins">插件</a>
           <a class="link" href="#faq">FAQ</a>
           <button class="theme-btn" id="themeToggle" type="button"
                   aria-label="切换深浅主题" title="切换深浅主题">
@@ -2038,8 +2042,8 @@
         <div class="wrap">
           <h2 class="reveal rise">HologramAgent 是什么</h2>
           <p class="sub reveal rise" style="--d:90ms">
-            隔离、调度、通信、资源。操作系统躲不开的四道题，
-            这里逐题给答案 —— 且每题都有能测的数字。
+            内核管边界，基座管公共机制，mainagent 管上下文、记忆与调度，插件管 IO 与能力。
+            先从八个切面看整体，再按层展开。
           </p>
 
           <div class="duties reveal rise" style="--d:180ms">
@@ -2094,8 +2098,40 @@
         </div>
       </section>
 
+      <!-- ── 内核 ── -->
+      <section id="kernel">
+        <div class="wrap">
+          <h2 class="reveal rise">内核：装配、共享事实与执行边界</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            19 个模块 / 9 层编译期装配。内核不实现记忆、调度或某个 agent 的 loop；
+            它负责把公共能力装配起来，并把安全、授权与执行边界钉死。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>装配与公共设施</h3>
+              <p>
+                config · logging · security · skill · sudo · update · lua · migration · multimodal · onnx ·
+                supervisor · tracker · llm。同层并行启动，启动顺序由依赖图在构建期算好。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>真实事实只在唯一持有者</h3>
+              <p>
+                pluginhost 持插件、工具、阶段与提示词段；device 持通道、设备、输入归属、输出与工具授权，
+                并为每个实例算定虚拟 DeviceFace；skill 与 sudo 各自持事实表与运行时。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>工具执行链</h3>
+              <p>
+                类型私有工具由类型执行，基座工具由基座执行，插件与 IO 工具进 device 执行链：
+                安全闸 → 实例授权 → 并发判定 → 结果清洗。插件只声明事实，判定统一由内核做。
+              </p>
+            </div>
+          </div>
+        </div>
       <!-- ── 设计决定 01 ── -->
-      <section id="zero-io">
+      <div class="subsec" id="zero-io">
         <div class="wrap">
           <!-- ① 文左 图右 -->
           <div class="alt reveal rise">
@@ -2238,53 +2274,11 @@
             </div>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- ── 设计决定 02 ── -->
-      <section id="zero-dep">
-        <div class="wrap">
-          <!-- ② 文右 图左 -->
-          <div class="alt flip reveal rise">
-            <div class="alt-copy">
-              <span class="alt-n">02</span>
-              <h3>部署是拷一个文件</h3>
-              <p>
-                插件是<strong>静态编译的单个文件</strong>：目标机上没有 Go、没有 libc、
-                没有容器、没有运行时，拷过去就能跑。
-                本体同样不要求你先装什么 —— 没有数据库、没有缓存、没有消息队列，
-                记忆与索引都在进程内。所谓部署，就是把文件放上去。
-              </p>
-            </div>
-            <div class="alt-visual">
-              <svg class="dv-deps" viewBox="0 0 360 250" role="img" aria-label="插件是单个静态二进制，不依赖任何运行时">
-                <rect class="dv-bound" x="20" y="34" width="140" height="182" rx="12" />
-                <text class="dv-cap" x="30" y="228">目标机</text>
-                <rect class="dv-box dv-accent" x="40" y="96" width="100" height="60" rx="10" />
-                <text class="dv-ts" x="90" y="122">plugin.bin</text>
-                <text class="dv-s" x="90" y="140">单个文件</text>
-                <g class="dv-plug">
-                  <rect class="dv-box dv-off" x="196" y="52" width="140" height="30" rx="7" />
-                  <text class="dv-offt" x="266" y="72">Go 工具链</text>
-                  <rect class="dv-box dv-off" x="196" y="92" width="140" height="30" rx="7" />
-                  <text class="dv-offt" x="266" y="112">libc / glibc</text>
-                  <rect class="dv-box dv-off" x="196" y="132" width="140" height="30" rx="7" />
-                  <text class="dv-offt" x="266" y="152">Node / Python</text>
-                  <rect class="dv-box dv-off" x="196" y="172" width="140" height="30" rx="7" />
-                  <text class="dv-offt" x="266" y="192">容器运行时</text>
-                </g>
-                <g class="dv-no">
-                  <path pathLength="1" stroke-dasharray="1" d="M200 58 L332 76" /><path pathLength="1" stroke-dasharray="1" d="M200 98 L332 116" />
-                  <path pathLength="1" stroke-dasharray="1" d="M200 138 L332 156" /><path pathLength="1" stroke-dasharray="1" d="M200 178 L332 196" />
-                </g>
-                <text class="dv-x" x="266" y="42">都不需要</text>
-              </svg>
-            </div>
-          </div>
-        </div>
-      </section>
 
       <!-- ── 设计决定 03 ── -->
-      <section id="shm">
+      <div class="subsec" id="shm">
         <div class="wrap">
           <!-- ③ 文左 图右：共享内存 -->
           <div class="alt reveal rise">
@@ -2371,209 +2365,219 @@
             </div>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- ── 设计决定 04 ── -->
-      <section id="priority">
+
+      <!-- ── 安全 ── -->
+      <div class="subsec" id="security">
         <div class="wrap">
-          <!-- ④ 文右 图左 -->
-          <div class="alt flip reveal rise">
-            <div class="alt-copy">
-              <span class="alt-n">04</span>
-              <h3>输入分两类，中断分四级</h3>
+          <h2 class="reveal rise">安全：声明在内核之外，判定在内核之内</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            能力边界由进程与显式注入点决定；策略边界由内核统一判定。
+            插件只陈述事实与声明档位，不自己决定放行与否。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>声明式安全档位</h3>
               <p>
-                输入走两条路。<strong>排队</strong>的没有级别 —— 什么都能插它前面；
-                <strong>中断</strong>的带级别 L1–L4，级别高的可以抢占级别低的。
-                被抢占的现场压进栈，稍后原样恢复。
-                L4 内核独占，所以「停止」按下去就真的停。
+                插件按来源身份声明命名档位（如 <span class="mono">qq.owner</span> /
+                <span class="mono">qq.guest</span>）：工具白/黑名单、按工具追加敏感词、提示词注入迹象识别。
+                只能收窄不能扩大，全局黑名单先判；未声明或拼错档位不会静默放行。
               </p>
             </div>
-            <div class="alt-visual">
-              <svg viewBox="0 0 360 250" role="img" aria-label="输入分排队与中断两类别，中断带 L1–L4 四级">
-                <!-- 两列标题 -->
-                <text class="dv-colcap" x="94" y="20">中断 · 带级别</text>
-                <text class="dv-colcap dv-colcap-dim" x="266" y="20">排队 · 无级别</text>
-
-                <!-- 左列：四级中断。强度条做背景，越靠上越亮 -->
-                <g class="dv-gauge">
-                  <rect class="dv-gauge-bg" x="14" y="26" width="160" height="124" rx="9" />
-                  <g class="dv-gauge-fill">
-                    <rect x="14" y="120" width="160" height="30" class="dv-g1" />
-                    <rect x="14" y="90"  width="160" height="30" class="dv-g2" />
-                    <rect x="14" y="60"  width="160" height="30" class="dv-g3" />
-                    <rect x="14" y="26"  width="160" height="34" class="dv-g4" />
-                  </g>
-                </g>
-                <g class="dv-lv">
-                  <rect class="dv-box dv-l4" x="22" y="31" width="144" height="24" rx="6" />
-                  <text class="dv-badge" x="32" y="47">L4</text>
-                  <text class="dv-tsl" x="56" y="47">内核独占</text>
-
-                  <rect class="dv-box dv-l3" x="22" y="61" width="144" height="24" rx="6" />
-                  <text class="dv-badge" x="32" y="77">L3</text>
-                  <text class="dv-tsl" x="56" y="77">需及时处理</text>
-
-                  <rect class="dv-box dv-l2" x="22" y="91" width="144" height="24" rx="6" />
-                  <text class="dv-badge" x="32" y="107">L2</text>
-                  <text class="dv-tsl" x="56" y="107">消息类</text>
-
-                  <rect class="dv-box dv-l1" x="22" y="121" width="144" height="24" rx="6" />
-                  <text class="dv-badge" x="32" y="137">L1</text>
-                  <text class="dv-tsl" x="56" y="137">完全可等</text>
-                </g>
-
-                <!-- 右列：排队。无级别，故用虚线框与素色条，与左侧拉开区分 -->
-                <rect class="dv-queue" x="186" y="26" width="160" height="124" rx="9" />
-                <g class="dv-qitem">
-                  <rect x="198" y="38" width="136" height="17" rx="4" />
-                  <rect x="198" y="59" width="136" height="17" rx="4" />
-                  <rect x="198" y="80" width="136" height="17" rx="4" />
-                </g>
-                <!-- 处理方向：左侧竖线 + 向下箭头，表示先到先处理
-                     （之前在条内画横向虚线，等于穿过了第一个队列条） -->
-                <path class="dv-qdir" d="M340 38 V97" />
-                <path class="dv-qdir-tip" d="M336 93 L340 98 L344 93" />
-                <text class="dv-cap" x="266" y="114">先到先处理</text>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>密钥防火墙与日志脱敏</h3>
+              <p>
+                模型上下文里只出现 <span class="mono">sec_xxx</span> 别名，真实值在执行器内替换；
+                入站填充、出站回吐都做脱敏，日志全量记录但由 security 统一擦除。
+                不同用途的密钥用不同派生域，单处泄露不波及其它密文。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>执行前闸门与沙箱策略</h3>
+              <p>
+                私有工具必须经过内核安全判定（<span class="mono">AllowTools</span> /
+                <span class="mono">DenyTools</span> 与路径/网络策略）；工具用
+                <span class="mono">PathArgs</span> / <span class="mono">NetworkArgs</span>
+                声明参数边界，内核在执行前判定沙箱并在写前留档。
+                外部插件产物声明 <span class="mono">capabilities</span> 后按能力组强制校验 RPC。
+                配置项可注册警告 handler，WebUI/CLI 在保存前提示 OK / WARN / ERROR（ERROR 默认拦截保存，显式确认后可继续）。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
 
 
-                <!-- 两路汇入正在跑的任务 -->
-                <path class="dv-line" d="M94 150 V176 H180" />
-                <path class="dv-line" d="M266 150 V176 H180" />
-                <path class="dv-arrow" d="M180 176 V186" />
+      <!-- ── 技能 ── -->
+      <div class="subsec" id="skills">
+        <div class="wrap">
+          <h2 class="reveal rise">技能：先读说明书再动手</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            工具是能力，skill 是怎么用这些能力。多步流程、领域知识与权限注意事项放进
+            <span class="mono">SKILL.md</span>，用渐进披露按需读取，不占用常驻上下文。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>索引常驻，全文按需</h3>
+              <p>
+                提示词只常驻一份紧凑的技能索引（<span class="mono">kernel.skills</span>，Order 100），
+                模型在调插件工具前先用 <span class="mono">skill_info</span> 读同名手册；
+                长文档先返回目录与前 30 行，再用 <span class="mono">section</span> 读指定章节。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>三类来源，归属清楚</h3>
+              <p>
+                <strong>kernel</strong> 内嵌 6 条恒激活（memory / output / plugins / rtchild / terminal / tool-order）；
+                <strong>plugin</strong> 随包放 <span class="mono">skill/</span> 或经 SDK 注册，owner 绑定插件名；
+                <strong>global</strong> 是用户可用池。启动扫描安装目录时预注册插件 skill，插件未加载也能在索引中看到；
+                运行态停止/崩溃保留 skill，永久禁用或卸载才摘除；<span class="mono">SKILL.md</span> 写明用 <span class="mono">plugin_start</span> 手动拉起插件。
+                文件写入在内核 skill 模块完成。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>按实例裁剪的授权</h3>
+              <p>
+                device 的虚拟 skill 视图按 agentID 算定可见性：plugin 看来源插件授权与
+                <span class="mono">deny_skills</span>，global 按 <span class="mono">allowed_skills</span> /
+                <span class="mono">add_skills</span> / <span class="mono">deny_skills</span> 三档选择；
+                写动作仅根/主 agent 可做。外部插件用 <span class="mono">Skills()</span> +
+                <span class="mono">CallerAgent(args)</span>，skillmgr 只保留 9 个薄工具。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
 
-                <rect class="dv-box dv-run" x="40" y="188" width="280" height="38" rx="9" />
-                <text class="dv-tsl" x="58" y="204">正在跑的任务</text>
-                <text class="dv-end" x="302" y="204">同一时刻只一个</text>
+
+      <!-- ── sudo 授权 ── -->
+      <div class="subsec" id="sudo">
+        <div class="wrap">
+          <h2 class="reveal rise">sudo 授权：插件定义入口，内核管栈</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            高危工具不靠插件自己放行：能力插件声明何时需要授权，任意插件注册授权请求途径，
+            内核统一维护每实例 sudo 栈、幂等、超时与验证后的自动重跑。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>能力插件声明触发项</h3>
+              <p>
+                用 <span class="mono">RegisterSudoRequire</span> 注册自己的触发项；工具检测到需要 sudo 时调用
+                <span class="mono">Sudo().Require(...)</span> 返回 <span class="mono">sudo_require</span>，不执行原操作。
+                可按 <span class="mono">&lt;plugin&gt;.&lt;item&gt;</span> 单项启用/禁用。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>授权途径由插件注册</h3>
+              <p>
+                任意插件都能像注册 outputch 一样用 <span class="mono">RegisterSudoProvider</span> 注册请求工具
+                （WebUI 确认、QQ 管理员验证、设备按键、邮件链接等）。provider 读取待验证请求并提交结果，
+                不能自行签发票据。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>每实例 sudo 栈与自动重跑</h3>
+              <p>
+                Full / Observe / Auth 三档（默认 Full），默认 10s 超时；并发工具返回的 require 由内核互斥压栈，
+                帧用 FrameID 配对、不要求模型顺序。多途径幂等首过、支持批量验证；超时保留帧重选，
+                验证通过后自动重跑原调用，LLM 源错误清栈。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
 
 
-                <!-- 插队动线：从排队列（右）绕到中断列（左）各级前。
-                     这是本图的核心语义 —— 「任何中断都能插它前面」，
-                     静态版只能靠一行小字说明，动起来才看得见。 -->
-                <path id="pkPath4" class="dv-pkline dv-anim"
-                      d="M258 100 C 210 100, 200 47, 168 47" />
-                <path id="pkPath3" class="dv-pkline dv-anim"
-                      d="M258 100 C 214 100, 202 77, 168 77" />
-                <path id="pkPath2" class="dv-pkline dv-anim"
-                      d="M258 100 C 218 100, 206 107, 168 107" />
-                <path id="pkPath1" class="dv-pkline dv-anim"
-                      d="M258 100 C 222 100, 210 137, 168 137" />
-                <circle class="dv-pkdot dv-anim" r="3">
-                  <animateMotion dur="4.2s" repeatCount="indefinite"><mpath href="#pkPath4" /></animateMotion>
-                </circle>
-                <circle class="dv-pkdot dv-anim" r="3">
-                  <animateMotion dur="4.2s" begin="0.5s" repeatCount="indefinite"><mpath href="#pkPath3" /></animateMotion>
-                </circle>
-                <circle class="dv-pkdot dv-anim" r="3">
-                  <animateMotion dur="4.2s" begin="1.0s" repeatCount="indefinite"><mpath href="#pkPath2" /></animateMotion>
-                </circle>
-                <circle class="dv-pkdot dv-anim" r="3">
-                  <animateMotion dur="4.2s" begin="1.5s" repeatCount="indefinite"><mpath href="#pkPath1" /></animateMotion>
-                </circle>
-              </svg>
+      </section>
+
+      <!-- ── Agent 基座 ── -->
+      <section id="base">
+        <div class="wrap">
+          <h2 class="reveal rise">Agent 基座：内核之上的通用运行时</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            基座只持类型无关的公共机制：生命周期、虚拟面、子代理协议、工具批路由、阶段顺序、
+            提示词段、安全轮次与 LLM 转发；具体策略由 mainagent 等类型在槽位上实现。
+          </p>
+          <pre class="code reveal rise" style="--d:180ms">内核模块   config · security · skill · sudo · llm · multimodal · pluginhost · device
+              ↓ 设施 / 事实 / 虚拟面
+基座      生命周期 · DeviceFace · 子实例骨架 · 工具批/阶段 · 提示词段 · 安全轮次 · LLM 转发
+              ↓ Hooks 槽位（ContextBudget / OverflowHandler / Runtime ...）
+mainagent  RelevanceContext（L1） · Cold Context（L2） · Graph/Stable memory（L3）
+              · Scheduler / TaskFrame loop · 人格 · 私有工具族
+              ↑ 同一张类型表
+resident · rtchild · worker · safemode（以及内置插件注册的自定义类型）</pre>
+          <div class="grid-3" style="margin-top: 1.2rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>类型无关，槽位由类型填</h3>
+              <p>
+                基座里没有按类型名的分支；五种内置类型和内置插件注册的自定义类型共用同一张类型表与
+                <span class="mono">Construct → Initialize</span> 路径。mainagent 由
+                <span class="mono">core.agent.main_type</span> 选中，failback 只把根类型切到 safemode。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>每个实例一份虚拟面</h3>
+              <p>
+                装配期按 <span class="mono">agentID</span> 挂一个 <span class="mono">DeviceFace</span>；
+                插件、工具、通道、skill、阶段与提示词段都从这个面查，渲染与执行共用同一张表。
+                父子之间不传全量句柄，子实例从内核事实派生自己的视图。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>公共运行机制</h3>
+              <p>
+                生命周期/恢复、子实例登记、<span class="mono">admin_child</span> /
+                <span class="mono">callparent</span>、工具批分层路由、阶段顺序、安全轮次与 LLM 转发由基座统一。
+                类型不直接摸 kstate 设施，只经基座挂载面使用。
+              </p>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- ── 设计决定 05 ── -->
-      <section id="offload">
+      <!-- ── mainagent ── -->
+      <section id="mainagent">
         <div class="wrap">
-          <!-- ④ 文右 图左 -->
-          <div class="alt flip reveal rise">
-            <div class="alt-copy">
-              <span class="alt-n">05</span>
-              <h3>积压的消息由驻留子 agent 接手</h3>
+          <h2 class="reveal rise">mainagent：基于基座实现的主 agent 类型</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            mainagent 不是内核特例，也不是另一个内核。它注册在类型表里，在基座槽位上实现
+            上下文、三层记忆、调度、循环与私有工具；内核只提供设施与边界。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>上下文与三层记忆在类型侧</h3>
               <p>
-                主 agent 被长任务占住、积压又够多时，mainagent 把这些消息转给一个<strong>驻留子 agent</strong>。能当场办的就办了；
-                非等主 agent 不可的，立刻回一句「忙碌中，请稍候」。
-                你不必对着对话框猜它还在不在。
+                L1 的 <span class="mono">RelevanceContext</span>、L2 的冷上下文、L3 的图记忆都住在 mainagent 里；
+                基座只提供 <span class="mono">ContextBudget</span> / <span class="mono">OverflowHandler</span>
+                槽位与向量、LLM 设施。
               </p>
             </div>
-            <div class="alt-visual">
-              <svg viewBox="0 0 360 250" role="img" aria-label="主 agent 忙时把积压转投给驻留子 agent，两种出路让用户不必干等">
-                <!-- 主 agent：长任务占住，带一条一直爬不到头的忙碌条 -->
-                <rect class="dv-box dv-run" x="16" y="18" width="150" height="56" rx="9" />
-                <rect class="dv-sheen" x="16" y="18" width="150" height="24" rx="9" />
-                <text class="dv-ts" x="91" y="40">主 agent</text>
-                <text class="dv-s" x="91" y="56">长任务 · 占住很久</text>
-                <rect class="dv-busy-track" x="28" y="63" width="126" height="4" rx="2" />
-                <rect class="dv-busy-fill" x="28" y="63" height="4" rx="2">
-                  <animate attributeName="width" dur="4.5s" repeatCount="indefinite"
-                    values="0;126;126" keyTimes="0;0.74;1" />
-                </rect>
-
-                <!-- 触发条件：填住右上原本空着的一块，且给的是源码实测默认值
-                     （defaultOffloadBusyAfter = 5min，defaultOffloadMinPending = 3）。 -->
-                <rect class="dv5-trigger" x="180" y="26" width="164" height="42" rx="9" />
-                <text class="dv5-tcap" x="262" y="44">触发条件</text>
-                <text class="dv5-tval" x="262" y="60">忙超 5 分钟 · 积压 ≥ 3 条</text>
-                
-
-                <!-- 积压消息：三条，宽度递减，像越堆越窄的一摞 -->
-                <g class="dv5-pile">
-                  <rect class="dv-box" x="16" y="88" width="150" height="20" rx="6" />
-                  <text class="dv-s" x="91" y="102">积压消息 ×3</text>
-                  <rect class="dv-box" x="16" y="112" width="132" height="20" rx="6" />
-                  <text class="dv-s" x="82" y="126">积压消息 ×4</text>
-                  <rect class="dv-box" x="16" y="136" width="114" height="20" rx="6" />
-                  <text class="dv-s" x="73" y="150">积压消息 ×2</text>
-                </g>
-
-                <!-- 驻留子 agent -->
-                <rect class="dv-box dv-accent" x="200" y="86" width="144" height="70" rx="9" />
-                <rect class="dv-sheen" x="200" y="86" width="144" height="24" rx="9" />
-                <text class="dv-ts" x="272" y="108">驻留子 agent</text>
-                <text class="dv-s" x="272" y="136">当场办 / 立刻答</text>
-                <rect class="dv-recv" x="200" y="86" width="144" height="70" rx="9" />
-
-                <!-- 转投 -->
-                <path id="handoffPath" class="dv-pk dv-dash" d="M166 122 H200" />
-                <text class="dv-lab" x="183" y="116">转投</text>
-                <circle class="dv-pkdot dv-anim" r="3.4">
-                  <animateMotion dur="2.4s" repeatCount="indefinite"><mpath href="#handoffPath" /></animateMotion>
-                </circle>
-                <circle class="dv-pkdot dv-anim" r="3.4">
-                  <animateMotion dur="2.4s" begin="1.2s" repeatCount="indefinite"><mpath href="#handoffPath" /></animateMotion>
-                </circle>
-
-                <!-- ── 下半部：两种出路，最后都回到用户 ──
-                     原文案只说「能办的直接办、需要主 agent 的立刻回请稍候」，
-                     但图上没有任何一处表达它。这里把它做成回执区，
-                     顺带填掉原来空着的下三分之一。 -->
-                <path class="dv-line" d="M272 156 V176" />
-
-                <!-- 回执区外框 -->
-                <rect class="dv5-band" x="16" y="176" width="336" height="58" rx="10" />
-
-                <!-- 用户 -->
-                <rect class="dv-box" x="24" y="186" width="76" height="38" rx="8" />
-                <text class="dv-ts" x="62" y="204">用户</text>
-
-
-                <!-- 回执 chip：两种出路 -->
-                <rect class="dv5-chip" x="128" y="182" width="216" height="46" rx="8" />
-                <text class="dv5-out1" x="236" y="200">① 简单 → 直接办完，发回原通道</text>
-                <text class="dv5-out2" x="236" y="218">② 需主 agent → 回「忙碌中，请稍候」</text>
-
-                <!-- 回执送达用户 -->
-                <path id="replyPath" class="dv-arrow" d="M128 205 H102" />
-                <circle class="dv-linkdot dv-anim" r="2.8">
-                  <animateMotion dur="2.6s" repeatCount="indefinite"><mpath href="#replyPath" /></animateMotion>
-                </circle>
-              </svg>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>调度、循环与私有工具也在类型侧</h3>
+              <p>
+                mainagent 持有自己的 <span class="mono">Scheduler</span>、
+                <span class="mono">TaskFrame</span> 状态机、overflow 策略与 offload 逻辑，以及
+                <span class="mono">stablemem_*</span> / <span class="mono">coldcontext_*</span> /
+                <span class="mono">social_*</span> / <span class="mono">persona_set</span> 私有工具族。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>可替换，但走同一条路</h3>
+              <p>
+                由 <span class="mono">core.agent.main_type</span> 从唯一类型表里选中；failback 时根类型切为 safemode。
+                resident / rtchild / worker / safemode 与插件自定义类型都共享同一套基座接口。
+              </p>
             </div>
           </div>
         </div>
-      </section>
-
-
       <!-- ── 三层记忆 ── -->
-      <section id="memory">
+      <div class="subsec" id="memory">
         <div class="wrap">
-          <h2 class="reveal rise">三层记忆：上下文、冷上下文、图数据库</h2>
+          <h2 class="reveal rise">mainagent 的三层记忆：上下文、冷上下文、图数据库</h2>
             <p class="sub reveal rise" style="--d:90ms">
-                        不是一个大向量库包打天下，而是三层各司其职、逐层下沉。
-            蓝 / 青 / 金三色对应的就是这三层。三层记忆由 <span class="mono">mainagent</span> 在基座上实现；内核只提供向量与模型设施。
+                        不是一个大向量库包打天下，而是 mainagent 在基座上实现的三层策略：各司其职、逐层下沉。
+            蓝 / 青 / 金三色对应的就是这三层；内核只提供向量与模型设施。
           </p>
 
           <div class="layers">
@@ -2695,210 +2699,207 @@
             </div>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- ── 技能 ── -->
-      <section id="skills">
+
+      <!-- ── 设计决定 04 ── -->
+      <div class="subsec" id="priority">
         <div class="wrap">
-          <h2 class="reveal rise">技能：先读说明书再动手</h2>
-          <p class="sub reveal rise" style="--d:90ms">
-            工具是能力，skill 是怎么用这些能力。多步流程、领域知识与权限注意事项放进
-            <span class="mono">SKILL.md</span>，用渐进披露按需读取，不占用常驻上下文。
-          </p>
-          <div class="grid-3" style="margin-top: 1.4rem">
-            <div class="card reveal rise" style="--d:160ms">
-              <h3>索引常驻，全文按需</h3>
+          <!-- ④ 文右 图左 -->
+          <div class="alt flip reveal rise">
+            <div class="alt-copy">
+              <span class="alt-n">04</span>
+              <h3>输入分两类，中断分四级</h3>
               <p>
-                提示词只常驻一份紧凑的技能索引（<span class="mono">kernel.skills</span>，Order 100），
-                模型在调插件工具前先用 <span class="mono">skill_info</span> 读同名手册；
-                长文档先返回目录与前 30 行，再用 <span class="mono">section</span> 读指定章节。
+                输入走两条路。<strong>排队</strong>的没有级别 —— 什么都能插它前面；
+                <strong>中断</strong>的带级别 L1–L4，级别高的可以抢占级别低的。
+                被抢占的现场压进栈，稍后原样恢复。
+                L4 内核独占，所以「停止」按下去就真的停。
               </p>
             </div>
-            <div class="card reveal rise" style="--d:250ms">
-              <h3>三类来源，归属清楚</h3>
-              <p>
-                <strong>kernel</strong> 内嵌 6 条恒激活（memory / output / plugins / rtchild / terminal / tool-order）；
-                <strong>plugin</strong> 随包放 <span class="mono">skill/</span> 或经 SDK 注册，owner 绑定插件名；
-                <strong>global</strong> 是用户可用池。启动扫描安装目录时预注册插件 skill，插件未加载也能在索引中看到；
-                运行态停止/崩溃保留 skill，永久禁用或卸载才摘除；<span class="mono">SKILL.md</span> 写明用 <span class="mono">plugin_start</span> 手动拉起插件。
-                文件写入在内核 skill 模块完成。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:340ms">
-              <h3>按实例裁剪的授权</h3>
-              <p>
-                device 的虚拟 skill 视图按 agentID 算定可见性：plugin 看来源插件授权与
-                <span class="mono">deny_skills</span>，global 按 <span class="mono">allowed_skills</span> /
-                <span class="mono">add_skills</span> / <span class="mono">deny_skills</span> 三档选择；
-                写动作仅根/主 agent 可做。外部插件用 <span class="mono">Skills()</span> +
-                <span class="mono">CallerAgent(args)</span>，skillmgr 只保留 9 个薄工具。
-              </p>
+            <div class="alt-visual">
+              <svg viewBox="0 0 360 250" role="img" aria-label="输入分排队与中断两类别，中断带 L1–L4 四级">
+                <!-- 两列标题 -->
+                <text class="dv-colcap" x="94" y="20">中断 · 带级别</text>
+                <text class="dv-colcap dv-colcap-dim" x="266" y="20">排队 · 无级别</text>
+
+                <!-- 左列：四级中断。强度条做背景，越靠上越亮 -->
+                <g class="dv-gauge">
+                  <rect class="dv-gauge-bg" x="14" y="26" width="160" height="124" rx="9" />
+                  <g class="dv-gauge-fill">
+                    <rect x="14" y="120" width="160" height="30" class="dv-g1" />
+                    <rect x="14" y="90"  width="160" height="30" class="dv-g2" />
+                    <rect x="14" y="60"  width="160" height="30" class="dv-g3" />
+                    <rect x="14" y="26"  width="160" height="34" class="dv-g4" />
+                  </g>
+                </g>
+                <g class="dv-lv">
+                  <rect class="dv-box dv-l4" x="22" y="31" width="144" height="24" rx="6" />
+                  <text class="dv-badge" x="32" y="47">L4</text>
+                  <text class="dv-tsl" x="56" y="47">内核独占</text>
+
+                  <rect class="dv-box dv-l3" x="22" y="61" width="144" height="24" rx="6" />
+                  <text class="dv-badge" x="32" y="77">L3</text>
+                  <text class="dv-tsl" x="56" y="77">需及时处理</text>
+
+                  <rect class="dv-box dv-l2" x="22" y="91" width="144" height="24" rx="6" />
+                  <text class="dv-badge" x="32" y="107">L2</text>
+                  <text class="dv-tsl" x="56" y="107">消息类</text>
+
+                  <rect class="dv-box dv-l1" x="22" y="121" width="144" height="24" rx="6" />
+                  <text class="dv-badge" x="32" y="137">L1</text>
+                  <text class="dv-tsl" x="56" y="137">完全可等</text>
+                </g>
+
+                <!-- 右列：排队。无级别，故用虚线框与素色条，与左侧拉开区分 -->
+                <rect class="dv-queue" x="186" y="26" width="160" height="124" rx="9" />
+                <g class="dv-qitem">
+                  <rect x="198" y="38" width="136" height="17" rx="4" />
+                  <rect x="198" y="59" width="136" height="17" rx="4" />
+                  <rect x="198" y="80" width="136" height="17" rx="4" />
+                </g>
+                <!-- 处理方向：左侧竖线 + 向下箭头，表示先到先处理
+                     （之前在条内画横向虚线，等于穿过了第一个队列条） -->
+                <path class="dv-qdir" d="M340 38 V97" />
+                <path class="dv-qdir-tip" d="M336 93 L340 98 L344 93" />
+                <text class="dv-cap" x="266" y="114">先到先处理</text>
+
+
+                <!-- 两路汇入正在跑的任务 -->
+                <path class="dv-line" d="M94 150 V176 H180" />
+                <path class="dv-line" d="M266 150 V176 H180" />
+                <path class="dv-arrow" d="M180 176 V186" />
+
+                <rect class="dv-box dv-run" x="40" y="188" width="280" height="38" rx="9" />
+                <text class="dv-tsl" x="58" y="204">正在跑的任务</text>
+                <text class="dv-end" x="302" y="204">同一时刻只一个</text>
+
+
+                <!-- 插队动线：从排队列（右）绕到中断列（左）各级前。
+                     这是本图的核心语义 —— 「任何中断都能插它前面」，
+                     静态版只能靠一行小字说明，动起来才看得见。 -->
+                <path id="pkPath4" class="dv-pkline dv-anim"
+                      d="M258 100 C 210 100, 200 47, 168 47" />
+                <path id="pkPath3" class="dv-pkline dv-anim"
+                      d="M258 100 C 214 100, 202 77, 168 77" />
+                <path id="pkPath2" class="dv-pkline dv-anim"
+                      d="M258 100 C 218 100, 206 107, 168 107" />
+                <path id="pkPath1" class="dv-pkline dv-anim"
+                      d="M258 100 C 222 100, 210 137, 168 137" />
+                <circle class="dv-pkdot dv-anim" r="3">
+                  <animateMotion dur="4.2s" repeatCount="indefinite"><mpath href="#pkPath4" /></animateMotion>
+                </circle>
+                <circle class="dv-pkdot dv-anim" r="3">
+                  <animateMotion dur="4.2s" begin="0.5s" repeatCount="indefinite"><mpath href="#pkPath3" /></animateMotion>
+                </circle>
+                <circle class="dv-pkdot dv-anim" r="3">
+                  <animateMotion dur="4.2s" begin="1.0s" repeatCount="indefinite"><mpath href="#pkPath2" /></animateMotion>
+                </circle>
+                <circle class="dv-pkdot dv-anim" r="3">
+                  <animateMotion dur="4.2s" begin="1.5s" repeatCount="indefinite"><mpath href="#pkPath1" /></animateMotion>
+                </circle>
+              </svg>
             </div>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- ── 知识库 ── -->
-      <section id="knowledge">
+
+      <!-- ── 设计决定 05 ── -->
+      <div class="subsec" id="offload">
         <div class="wrap">
-          <h2 class="reveal rise">知识库：词法为主，稠密兜底</h2>
-          <p class="sub reveal rise" style="--d:90ms">
-            知识库与 skill、图记忆各管一层：<span class="mono">knowledge_search</span> 只查知识文档；
-            skill 走 <span class="mono">skill_list</span> / <span class="mono">skill_info</span>；
-            图记忆与冷上下文是主 agent 的私有工具族。
-          </p>
-          <div class="grid-3" style="margin-top: 1.4rem">
-            <div class="card reveal rise" style="--d:160ms">
-              <h3>BM25 + 内容词分词</h3>
+          <!-- ④ 文右 图左 -->
+          <div class="alt flip reveal rise">
+            <div class="alt-copy">
+              <span class="alt-n">05</span>
+              <h3>积压的消息由驻留子 agent 接手</h3>
               <p>
-                中文按内容词分词并保留词频，过滤单字与停用词；标识符、数字和版本号按整词保留，
-                再按 BM25 做长度归一化；文档增删改都会同步更新索引。
+                主 agent 被长任务占住、积压又够多时，mainagent 把这些消息转给一个<strong>驻留子 agent</strong>。能当场办的就办了；
+                非等主 agent 不可的，立刻回一句「忙碌中，请稍候」。
+                你不必对着对话框猜它还在不在。
               </p>
             </div>
-            <div class="card reveal rise" style="--d:250ms">
-              <h3>词法命中优先，稠密只兜底</h3>
-              <p>
-                有词法命中时直接返回 BM25 结果，不用弱文本向量补尾；只有完全无词法命中才回退统一多模态空间的稠密候选，
-                避免短文档或聚类文档压过长文。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:340ms">
-              <h3>边界清楚，按需组合</h3>
-              <p>
-                知识、技能、记忆分开检索：<span class="mono">knowledge_search</span> 只查知识库，
-                <span class="mono">skill_list</span> / <span class="mono">skill_info</span> 读说明书，
-                完整旧对话由 <span class="mono">coldcontext_query</span> 回填。
-              </p>
+            <div class="alt-visual">
+              <svg viewBox="0 0 360 250" role="img" aria-label="主 agent 忙时把积压转投给驻留子 agent，两种出路让用户不必干等">
+                <!-- 主 agent：长任务占住，带一条一直爬不到头的忙碌条 -->
+                <rect class="dv-box dv-run" x="16" y="18" width="150" height="56" rx="9" />
+                <rect class="dv-sheen" x="16" y="18" width="150" height="24" rx="9" />
+                <text class="dv-ts" x="91" y="40">主 agent</text>
+                <text class="dv-s" x="91" y="56">长任务 · 占住很久</text>
+                <rect class="dv-busy-track" x="28" y="63" width="126" height="4" rx="2" />
+                <rect class="dv-busy-fill" x="28" y="63" height="4" rx="2">
+                  <animate attributeName="width" dur="4.5s" repeatCount="indefinite"
+                    values="0;126;126" keyTimes="0;0.74;1" />
+                </rect>
+
+                <!-- 触发条件：填住右上原本空着的一块，且给的是源码实测默认值
+                     （defaultOffloadBusyAfter = 5min，defaultOffloadMinPending = 3）。 -->
+                <rect class="dv5-trigger" x="180" y="26" width="164" height="42" rx="9" />
+                <text class="dv5-tcap" x="262" y="44">触发条件</text>
+                <text class="dv5-tval" x="262" y="60">忙超 5 分钟 · 积压 ≥ 3 条</text>
+
+
+                <!-- 积压消息：三条，宽度递减，像越堆越窄的一摞 -->
+                <g class="dv5-pile">
+                  <rect class="dv-box" x="16" y="88" width="150" height="20" rx="6" />
+                  <text class="dv-s" x="91" y="102">积压消息 ×3</text>
+                  <rect class="dv-box" x="16" y="112" width="132" height="20" rx="6" />
+                  <text class="dv-s" x="82" y="126">积压消息 ×4</text>
+                  <rect class="dv-box" x="16" y="136" width="114" height="20" rx="6" />
+                  <text class="dv-s" x="73" y="150">积压消息 ×2</text>
+                </g>
+
+                <!-- 驻留子 agent -->
+                <rect class="dv-box dv-accent" x="200" y="86" width="144" height="70" rx="9" />
+                <rect class="dv-sheen" x="200" y="86" width="144" height="24" rx="9" />
+                <text class="dv-ts" x="272" y="108">驻留子 agent</text>
+                <text class="dv-s" x="272" y="136">当场办 / 立刻答</text>
+                <rect class="dv-recv" x="200" y="86" width="144" height="70" rx="9" />
+
+                <!-- 转投 -->
+                <path id="handoffPath" class="dv-pk dv-dash" d="M166 122 H200" />
+                <text class="dv-lab" x="183" y="116">转投</text>
+                <circle class="dv-pkdot dv-anim" r="3.4">
+                  <animateMotion dur="2.4s" repeatCount="indefinite"><mpath href="#handoffPath" /></animateMotion>
+                </circle>
+                <circle class="dv-pkdot dv-anim" r="3.4">
+                  <animateMotion dur="2.4s" begin="1.2s" repeatCount="indefinite"><mpath href="#handoffPath" /></animateMotion>
+                </circle>
+
+                <!-- ── 下半部：两种出路，最后都回到用户 ──
+                     原文案只说「能办的直接办、需要主 agent 的立刻回请稍候」，
+                     但图上没有任何一处表达它。这里把它做成回执区，
+                     顺带填掉原来空着的下三分之一。 -->
+                <path class="dv-line" d="M272 156 V176" />
+
+                <!-- 回执区外框 -->
+                <rect class="dv5-band" x="16" y="176" width="336" height="58" rx="10" />
+
+                <!-- 用户 -->
+                <rect class="dv-box" x="24" y="186" width="76" height="38" rx="8" />
+                <text class="dv-ts" x="62" y="204">用户</text>
+
+
+                <!-- 回执 chip：两种出路 -->
+                <rect class="dv5-chip" x="128" y="182" width="216" height="46" rx="8" />
+                <text class="dv5-out1" x="236" y="200">① 简单 → 直接办完，发回原通道</text>
+                <text class="dv5-out2" x="236" y="218">② 需主 agent → 回「忙碌中，请稍候」</text>
+
+                <!-- 回执送达用户 -->
+                <path id="replyPath" class="dv-arrow" d="M128 205 H102" />
+                <circle class="dv-linkdot dv-anim" r="2.8">
+                  <animateMotion dur="2.6s" repeatCount="indefinite"><mpath href="#replyPath" /></animateMotion>
+                </circle>
+              </svg>
             </div>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- ── 安全 ── -->
-      <section id="security">
-        <div class="wrap">
-          <h2 class="reveal rise">安全：声明在内核之外，判定在内核之内</h2>
-          <p class="sub reveal rise" style="--d:90ms">
-            能力边界由进程与显式注入点决定；策略边界由内核统一判定。
-            插件只陈述事实与声明档位，不自己决定放行与否。
-          </p>
-          <div class="grid-3" style="margin-top: 1.4rem">
-            <div class="card reveal rise" style="--d:160ms">
-              <h3>声明式安全档位</h3>
-              <p>
-                插件按来源身份声明命名档位（如 <span class="mono">qq.owner</span> /
-                <span class="mono">qq.guest</span>）：工具白/黑名单、按工具追加敏感词、提示词注入迹象识别。
-                只能收窄不能扩大，全局黑名单先判；未声明或拼错档位不会静默放行。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:250ms">
-              <h3>密钥防火墙与日志脱敏</h3>
-              <p>
-                模型上下文里只出现 <span class="mono">sec_xxx</span> 别名，真实值在执行器内替换；
-                入站填充、出站回吐都做脱敏，日志全量记录但由 security 统一擦除。
-                不同用途的密钥用不同派生域，单处泄露不波及其它密文。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:340ms">
-              <h3>执行前闸门与沙箱策略</h3>
-              <p>
-                私有工具必须经过内核安全判定（<span class="mono">AllowTools</span> /
-                <span class="mono">DenyTools</span> 与路径/网络策略）；工具用
-                <span class="mono">PathArgs</span> / <span class="mono">NetworkArgs</span>
-                声明参数边界，内核在执行前判定沙箱并在写前留档。
-                外部插件产物声明 <span class="mono">capabilities</span> 后按能力组强制校验 RPC。
-                配置项可注册警告 handler，WebUI/CLI 在保存前提示 OK / WARN / ERROR（ERROR 默认拦截保存，显式确认后可继续）。
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- ── 内部机制 ── -->
-      <section id="internal">
-        <div class="wrap">
-          <h2 class="reveal rise">内部插件：自定义 agent 类型与按实例虚拟化</h2>
-          <p class="sub reveal rise" style="--d:90ms">
-            外部插件走公开 SDK（从 <a href="#plugin-dev">写一个插件</a> 开始）；内置 Go 插件与内核同进程，还能注册自己的子 agent 类型。
-            内核按 <span class="mono">agentID</span> 给每个实例算定独立的虚拟视图。
-          </p>
-          <div class="grid-3" style="margin-top: 1.4rem">
-            <div class="card reveal rise" style="--d:160ms">
-              <h3>内置插件可定义子 agent 类型</h3>
-              <p>
-                用 <span class="mono">s.AgentTypes().Register(...)</span> 声明类型名、调度器 / 上下文 / 记忆 / 通道能力与
-                <span class="mono">Loop</span> / <span class="mono">Admin</span> / <span class="mono">Help</span> 回调；
-                内核按声明组装实例，<span class="mono">admin_child(type=…)</span> 直接创建。
-                外部子进程插件无法注册类型。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:250ms">
-              <h3>每个实例一份虚拟插件与工具面</h3>
-              <p>
-                插件、工具、输出与 skill 授权都按 <span class="mono">agentID</span> 裁剪，渲染和执行共用同一张表；
-                点名调用未授权工具同样会被拒。子实例默认只读，不能操作其他 agent。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:340ms">
-              <h3>虚拟 IO、技能视图与 sudo 栈</h3>
-              <p>
-                inputch 在进入内核前按归属路由；skill 索引与写门禁按实例裁剪；
-                sudo 栈也由每个实例持有，支持 Full / Observe / Auth、并发互斥压栈、首过生效、超时重选与验证后自动重跑。
-              </p>
-            </div>
-          </div>
-          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// 内置 Go 插件注册自定义子 agent 类型（外部插件不可用）</span>
-s.AgentTypes().Register(sdk.AgentTypeDef{
-    Type: "watcher", Description: "事件值守子 agent",
-    Spec: sdk.AgentTypeSpec{
-        Scheduler: sdk.SchedulerStandard,
-        Context:   sdk.ContextWindow,
-        Memory:    sdk.MemoryLight,
-    },
-    Loop: myLoop, Admin: myAdmin, Help: myHelp,
-})</pre>
-        </div>
-      </section>
-
-      <!-- ── sudo 授权 ── -->
-      <section id="sudo">
-        <div class="wrap">
-          <h2 class="reveal rise">sudo 授权：插件定义入口，内核管栈</h2>
-          <p class="sub reveal rise" style="--d:90ms">
-            高危工具不靠插件自己放行：能力插件声明何时需要授权，任意插件注册授权请求途径，
-            内核统一维护每实例 sudo 栈、幂等、超时与验证后的自动重跑。
-          </p>
-          <div class="grid-3" style="margin-top: 1.4rem">
-            <div class="card reveal rise" style="--d:160ms">
-              <h3>能力插件声明触发项</h3>
-              <p>
-                用 <span class="mono">RegisterSudoRequire</span> 注册自己的触发项；工具检测到需要 sudo 时调用
-                <span class="mono">Sudo().Require(...)</span> 返回 <span class="mono">sudo_require</span>，不执行原操作。
-                可按 <span class="mono">&lt;plugin&gt;.&lt;item&gt;</span> 单项启用/禁用。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:250ms">
-              <h3>授权途径由插件注册</h3>
-              <p>
-                任意插件都能像注册 outputch 一样用 <span class="mono">RegisterSudoProvider</span> 注册请求工具
-                （WebUI 确认、QQ 管理员验证、设备按键、邮件链接等）。provider 读取待验证请求并提交结果，
-                不能自行签发票据。
-              </p>
-            </div>
-            <div class="card reveal rise" style="--d:340ms">
-              <h3>每实例 sudo 栈与自动重跑</h3>
-              <p>
-                Full / Observe / Auth 三档（默认 Full），默认 10s 超时；并发工具返回的 require 由内核互斥压栈，
-                帧用 FrameID 配对、不要求模型顺序。多途径幂等首过、支持批量验证；超时保留帧重选，
-                验证通过后自动重跑原调用，LLM 源错误清栈。
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
 
       <!-- ── 架构 ── -->
-      <section id="architecture">
+      <div class="subsec" id="architecture">
         <div class="wrap">
           <h2 class="reveal rise">一条消息进来之后发生什么</h2>
             <p class="sub reveal rise" style="--d:90ms">
@@ -2996,60 +2997,71 @@ s.AgentTypes().Register(sdk.AgentTypeDef{
           </div>
 
         </div>
+      </div>
+
+
       </section>
 
-      <!-- ── Agent 基座与 mainagent ── -->
-      <section id="agent-base">
+      <!-- ── Agent 类型 ── -->
+      <section id="types">
         <div class="wrap">
-          <h2 class="reveal rise">Agent 基座与 mainagent：内核给骨架，类型做管家</h2>
+          <h2 class="reveal rise">Agent 类型：不止 mainagent</h2>
           <p class="sub reveal rise" style="--d:90ms">
-            内核负责装配、共享事实、虚拟视图与执行边界；真正“记得住、会调度、能裁剪上下文”的
-            <strong>mainagent</strong> 不在内核里另写一套特例，而是注册在类型表里的一个 agent 类型，
-            在基座提供的槽位上实现自己的策略。
+            五种内置类型与内置插件注册的自定义类型共用同一张类型表和基座骨架；内核按
+            <span class="mono">agentID</span> 给每个实例算定独立的虚拟视图。外部子进程插件不能注册类型，
+            但所有类型都在同一张表里构造，并按各自授权经过相同的执行链。
           </p>
-          <pre class="code reveal rise" style="--d:180ms">内核模块   config · security · skill · sudo · llm · multimodal · pluginhost · device
-              ↓ 设施 / 事实 / 虚拟面
-基座      生命周期 · DeviceFace · 子实例骨架 · 工具批/阶段 · 提示词段 · 安全轮次 · LLM 转发
-              ↓ Hooks 槽位（ContextBudget / OverflowHandler / Runtime ...）
-mainagent  RelevanceContext（L1） · Cold Context（L2） · Graph/Stable memory（L3）
-              · Scheduler / TaskFrame loop · 人格 · 私有工具族
-              ↑ 同一张类型表
-resident · rtchild · worker · safemode（以及内置插件注册的自定义类型）</pre>
-          <div class="grid-3" style="margin-top: 1.2rem">
+          <div class="comp reveal rise" style="margin-bottom: 1.4rem">
+            <div class="row"><code>mainagent</code><span>主 agent 类型：上下文、三层记忆、调度、循环、人格与私有工具；由配置选择</span></div>
+            <div class="row"><code>resident</code><span>驻留子：独立调度器与上下文，整窗不裁；撞窗向父上报</span></div>
+            <div class="row"><code>rtchild</code><span>实时子：滑窗异步驱动，面向实时通道</span></div>
+            <div class="row"><code>worker</code><span>一次性任务子：折叠中段、完成即退役</span></div>
+            <div class="row"><code>safemode</code><span>受限根类型：failback 时维持最小可用面</span></div>
+          </div>
+          <div class="grid-3" style="margin-top: 1.4rem">
             <div class="card reveal rise" style="--d:160ms">
-              <h3>同一张类型表，不是内核特例</h3>
+              <h3>内置插件可定义子 agent 类型</h3>
               <p>
-                mainagent 由 <span class="mono">core.agent.main_type</span> 选中，
-                走与 resident / rtchild / worker / safemode 相同的 <span class="mono">Construct → Initialize</span> 路径，
-                由各自注册的钩子与 <span class="mono">Descriptor</span> 决定差异；基座里没有按类型名分叉。
+                用 <span class="mono">s.AgentTypes().Register(...)</span> 声明类型名、调度器 / 上下文 / 记忆 / 通道能力与
+                <span class="mono">Loop</span> / <span class="mono">Admin</span> / <span class="mono">Help</span> 回调；
+                内核按声明组装实例，<span class="mono">admin_child(type=…)</span> 直接创建。
+                外部子进程插件无法注册类型。
               </p>
             </div>
             <div class="card reveal rise" style="--d:250ms">
-              <h3>上下文、记忆与调度在类型侧</h3>
+              <h3>每个实例一份虚拟插件与工具面</h3>
               <p>
-                L1 的 <span class="mono">RelevanceContext</span>、L2 的冷上下文、L3 的图记忆，以及
-                <span class="mono">Scheduler</span> / <span class="mono">TaskFrame</span> 循环和
-                <span class="mono">stablemem_*</span> / <span class="mono">coldcontext_*</span> 私有工具都在 mainagent 里。
-                基座只给槽位与向量/LLM 设施。
+                插件、工具、输出与 skill 授权都按 <span class="mono">agentID</span> 裁剪，渲染和执行共用同一张表；
+                点名调用未授权工具同样会被拒。子实例默认只读，不能操作其他 agent。
               </p>
             </div>
             <div class="card reveal rise" style="--d:340ms">
-              <h3>基座负责公共运行机制</h3>
+              <h3>虚拟 IO、技能视图与 sudo 栈</h3>
               <p>
-                每实例一个按 agentID 裁好的 <span class="mono">DeviceFace</span>；生命周期、子实例、
-                <span class="mono">admin_child</span> / <span class="mono">callparent</span>、工具批路由、阶段顺序、
-                提示词段、安全轮次与 LLM 转发由基座统一。内置插件还可用内部 SDK 注册自定义类型，
-                见 <a href="#internal">内部插件</a>与 <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/agent-types/">SDK 指南</a>。
+                inputch 在进入内核前按归属路由；skill 索引与写门禁按实例裁剪；
+                sudo 栈也由每个实例持有，支持 Full / Observe / Auth、并发互斥压栈、首过生效、超时重选与验证后自动重跑。
               </p>
             </div>
           </div>
+          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// 内置 Go 插件注册自定义子 agent 类型（外部插件不可用）</span>
+s.AgentTypes().Register(sdk.AgentTypeDef{
+    Type: "watcher", Description: "事件值守子 agent",
+    Spec: sdk.AgentTypeSpec{
+        Scheduler: sdk.SchedulerStandard,
+        Context:   sdk.ContextWindow,
+        Memory:    sdk.MemoryLight,
+    },
+    Loop: myLoop, Admin: myAdmin, Help: myHelp,
+})</pre>
         </div>
       </section>
+
+
 
       <!-- ── 核心组件 ── -->
       <section id="components">
         <div class="wrap">
-          <h2 class="reveal">核心组件</h2>
+          <h2 class="reveal">组件与规模</h2>
           <div class="comp reveal rise">
             <div class="row"><code>homed</code><span>内核进程：19 个模块 / 9 层编译期装配，负责配置/安全/技能/sudo/LLM/多模态/插件与设备数据面、根 agent 装配；具体记忆与调度在类型侧</span></div>
             <div class="row"><code>基座</code><span>通用运行时骨架：生命周期、DeviceFace、子实例骨架、工具批与阶段、提示词段、安全轮次、LLM 转发；不含任何具体类型语义</span></div>
@@ -3105,7 +3117,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
       <!-- ── 插件墙 ── -->
       <section id="plugins">
         <div class="wrap">
-          <h2 class="reveal">可用插件</h2>
+          <h2 class="reveal">插件：内核之外的 IO 与能力</h2>
                     <p class="sub reveal rise" style="--d:90ms">插件独立于内核：外部插件经 <span class="mono">hmapdev</span> 打包成 <span class="mono">.hmap</span> 进程，可单独装卸、热重载；部分源码未公开或仍在本地开发，卡片会标明来源。<strong>点任意插件看它能做什么；想自己写，见 <a href="#plugin-dev">插件开发</a>。</strong></p>
           <div class="badges reveal">
             <button class="badge" type="button" data-plugin="a2a" style="--i:0">a2a</button>
@@ -3315,10 +3327,8 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
           </div>
                     </div>
         </div>
-      </section>
-
-      <!-- ── 插件开发 ── -->
-      <section id="plugin-dev">
+            <!-- ── 插件开发 ── -->
+      <div class="subsec" id="plugin-dev">
         <div class="wrap">
           <h2 class="reveal rise">写一个插件：从一个工具开始</h2>
           <p class="sub reveal rise" style="--d:90ms">
@@ -3344,7 +3354,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <h3>外部与内置的边界</h3>
               <p>
                 外部插件只能走公开 SDK；内置 Go 插件与内核同进程，额外可注册自定义 agent 类型、虚拟机制与 sudo provider，
-                见 <a href="#internal">内部插件</a> 与 <a href="#sudo">sudo 授权</a>。
+                见 <a href="#types">Agent 类型</a> 与 <a href="#sudo">sudo 授权</a>。
               </p>
             </div>
           </div>
@@ -3379,7 +3389,93 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
             <a href="https://github.com/HologramAgent/plugindev">plugindev</a>
           </p>
         </div>
-      </section>
+      </div>
+
+
+      <!-- ── 知识库 ── -->
+      <div class="subsec" id="knowledge">
+        <div class="wrap">
+          <h2 class="reveal rise">知识库：词法为主，稠密兜底</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            知识库与 skill、图记忆各管一层：<span class="mono">knowledge_search</span> 只查知识文档；
+            skill 走 <span class="mono">skill_list</span> / <span class="mono">skill_info</span>；
+            图记忆与冷上下文是主 agent 的私有工具族。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>BM25 + 内容词分词</h3>
+              <p>
+                中文按内容词分词并保留词频，过滤单字与停用词；标识符、数字和版本号按整词保留，
+                再按 BM25 做长度归一化；文档增删改都会同步更新索引。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>词法命中优先，稠密只兜底</h3>
+              <p>
+                有词法命中时直接返回 BM25 结果，不用弱文本向量补尾；只有完全无词法命中才回退统一多模态空间的稠密候选，
+                避免短文档或聚类文档压过长文。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>边界清楚，按需组合</h3>
+              <p>
+                知识、技能、记忆分开检索：<span class="mono">knowledge_search</span> 只查知识库，
+                <span class="mono">skill_list</span> / <span class="mono">skill_info</span> 读说明书，
+                完整旧对话由 <span class="mono">coldcontext_query</span> 回填。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+
+      <!-- ── 设计决定 02 ── -->
+      <div class="subsec" id="zero-dep">
+        <div class="wrap">
+          <!-- ② 文右 图左 -->
+          <div class="alt flip reveal rise">
+            <div class="alt-copy">
+              <span class="alt-n">02</span>
+              <h3>部署是拷一个文件</h3>
+              <p>
+                插件是<strong>静态编译的单个文件</strong>：目标机上没有 Go、没有 libc、
+                没有容器、没有运行时，拷过去就能跑。
+                本体同样不要求你先装什么 —— 没有数据库、没有缓存、没有消息队列，
+                记忆与索引都在进程内。所谓部署，就是把文件放上去。
+              </p>
+            </div>
+            <div class="alt-visual">
+              <svg class="dv-deps" viewBox="0 0 360 250" role="img" aria-label="插件是单个静态二进制，不依赖任何运行时">
+                <rect class="dv-bound" x="20" y="34" width="140" height="182" rx="12" />
+                <text class="dv-cap" x="30" y="228">目标机</text>
+                <rect class="dv-box dv-accent" x="40" y="96" width="100" height="60" rx="10" />
+                <text class="dv-ts" x="90" y="122">plugin.bin</text>
+                <text class="dv-s" x="90" y="140">单个文件</text>
+                <g class="dv-plug">
+                  <rect class="dv-box dv-off" x="196" y="52" width="140" height="30" rx="7" />
+                  <text class="dv-offt" x="266" y="72">Go 工具链</text>
+                  <rect class="dv-box dv-off" x="196" y="92" width="140" height="30" rx="7" />
+                  <text class="dv-offt" x="266" y="112">libc / glibc</text>
+                  <rect class="dv-box dv-off" x="196" y="132" width="140" height="30" rx="7" />
+                  <text class="dv-offt" x="266" y="152">Node / Python</text>
+                  <rect class="dv-box dv-off" x="196" y="172" width="140" height="30" rx="7" />
+                  <text class="dv-offt" x="266" y="192">容器运行时</text>
+                </g>
+                <g class="dv-no">
+                  <path pathLength="1" stroke-dasharray="1" d="M200 58 L332 76" /><path pathLength="1" stroke-dasharray="1" d="M200 98 L332 116" />
+                  <path pathLength="1" stroke-dasharray="1" d="M200 138 L332 156" /><path pathLength="1" stroke-dasharray="1" d="M200 178 L332 196" />
+                </g>
+                <text class="dv-x" x="266" y="42">都不需要</text>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
+
+</section>
+
+
 
       <!-- ── FAQ ── -->
       <section id="faq">
