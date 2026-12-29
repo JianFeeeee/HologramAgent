@@ -4,10 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>HologramAgent — 常驻自托管 Agent 内核与插件生态</title>
-    <meta name="description" content="HologramAgent 是自托管、插件进程隔离的常驻 Agent 内核与插件生态：三层记忆（Context → Cold Context → Graph）、多 agent 类型与按 agentID 划分的虚拟设备/工具/skill 面、19 模块 / 9 层装配、声明式安全、sudo 授权、知识库，以及 Go / Lua 插件 SDK。" />
+    <meta name="description" content="HologramAgent 是自托管、插件进程隔离的常驻 Agent 内核与插件生态：19 模块 / 9 层内核负责装配、共享事实、安全、skill、sudo、LLM 与设备虚拟面；mainagent 等 agent 类型基于基座实现上下文、三层记忆、调度与循环；Go / Lua 插件承载 IO 与能力。" />
     <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
     <meta property="og:title" content="HologramAgent — 常驻自托管 Agent 内核与插件生态" />
-    <meta property="og:description" content="常驻内核 · 插件进程隔离 · 三层记忆 · 虚拟 Agent 面 · 声明式安全与 sudo · Go / Lua 插件 SDK" />
+    <meta property="og:description" content="内核负责装配/事实/执行边界 · 类型化基座 · mainagent 三层记忆与调度 · 插件进程隔离 · Go / Lua 插件 SDK" />
     <meta property="og:type" content="website" />
     <script>
       /* 在首次绘制前定主题，避免浅/深闪一下。
@@ -1992,6 +1992,7 @@
           <a class="link hide-sm" href="#internal">内部机制</a>
           <a class="link hide-sm" href="#sudo">sudo</a>
           <a class="link hide-sm" href="#architecture">架构</a>
+          <a class="link hide-sm" href="#agent-base">基座</a>
           <a class="link hide-sm" href="#quickstart">上手</a>
           <a class="link hide-sm" href="#plugin-dev">开发</a>
           <a class="link" href="#faq">FAQ</a>
@@ -2019,7 +2020,7 @@
             <span class="tagline rise" style="--d:0ms">常驻、自托管的 Agent 内核与插件生态</span>
             <h1 class="rise" style="--d:80ms">是<span class="grad">记得住</span>的管家<br />更是从不让你干等的搭档</h1>
             <p class="lede rise" style="--d:180ms">
-              内核只做<strong>编排、记忆、调度、技能、安全与 sudo 授权</strong>，其余由插件桥接；插件崩了自己重启，波及不到内核。
+              内核管<strong>装配、共享事实与执行边界</strong>，mainagent 等 agent 类型在基座槽位上实现上下文、记忆、调度与循环，IO 与能力由插件承载；插件崩了自己重启，波及不到内核。
             </p>
             <div class="cta rise" style="--d:280ms">
               <a class="btn btn-primary" href="#quickstart">快速上手 →</a>
@@ -2050,7 +2051,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">调度</span>
               <h3>中断可以抢占，也能恢复现场</h3>
-              <p>输入分能等与不能等。不能等的可抢占，被打断的现场压栈，稍后<strong>原样恢复</strong>。L4 内核独占，外部插件声明 L4 会被夹到 L3。</p>
+              <p>类型自己的调度器把输入分能等与不能等；不能等的可抢占，被打断的现场压栈，稍后<strong>原样恢复</strong>。L4 中断由内核独占，外部插件声明 L4 会被夹到 L3。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2062,7 +2063,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">资源</span>
               <h3>记忆会下沉，不会无限堆积</h3>
-              <p>上下文按当前输入给每条历史事件打分，保留高分。最近 N 条不参与打分，但 N 受预算约束：不超过「窗口 token ÷ 单条平均 token」。低分事件下沉到冷上下文层，冷到阈值再蒸馏成三元组；冷上下文召回有硬预算，先跨文档剔除低相似页，剔无可剔整篇跳过保留摘要，不把超预算内容硬灌回 L1。</p>
+              <p>mainagent 的上下文策略按当前输入给每条历史事件打分，保留高分。最近 N 条不参与打分，但 N 受预算约束：不超过「窗口 token ÷ 单条平均 token」。低分事件下沉到冷上下文层，冷到阈值再蒸馏成三元组；冷上下文召回有硬预算，先跨文档剔除低相似页，剔无可剔整篇跳过保留摘要，不把超预算内容硬灌回 L1。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2101,10 +2102,10 @@
               <span class="alt-n">01</span>
               <h3>内核不碰 IO</h3>
               <p>
-                内核不读文件、不发网络、不碰硬件。它只做三件事：
-                <strong>编排、记忆、调度</strong>。外面的一切 —— 消息、文件、网络、设备 ——
-                都由插件接管。于是「内核可信吗」和「这个插件安全吗」
-                成了两个可以分开回答的问题，而不是一次押上整块。
+                内核不读文件、不发网络、不碰硬件。它只管
+                <strong>装配、共享事实、授权与执行边界</strong>；记忆、调度等策略在 agent 类型里，
+                外面的一切 —— 消息、文件、网络、设备 —— 都由插件接管。
+                于是「内核可信吗」和「这个插件安全吗」成了两个可以分开回答的问题，而不是一次押上整块。
               </p>
             </div>
             <div class="alt-visual">
@@ -2571,7 +2572,8 @@
           <h2 class="reveal rise">三层记忆：上下文、冷上下文、图数据库</h2>
           <p class="sub reveal rise" style="--d:90ms">
                         不是一个大向量库包打天下，而是三层各司其职、逐层下沉。
-            蓝 / 青 / 金三色对应的就是这三层。
+            蓝 / 青 / 金三色对应的就是这三层。<br />
+            实现属于 <span class="mono">mainagent</span> 类型（基于基座的策略），不是内核模块；内核只提供向量/LLM 设施与基座挂载面。
           </p>
 
           <div class="layers">
@@ -2998,13 +3000,87 @@ s.AgentTypes().Register(sdk.AgentTypeDef{
         </div>
       </section>
 
+      <!-- ── Agent 基座与 mainagent ── -->
+      <section id="agent-base">
+        <div class="wrap">
+          <h2 class="reveal rise">Agent 基座与 mainagent：内核给骨架，类型做管家</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            内核负责装配、共享事实、虚拟视图与执行边界；真正“记得住、会调度、能裁剪上下文”的
+            <strong>mainagent</strong> 不是内核里的特例，而是注册在类型表里的一个 agent 类型，
+            在基座提供的槽位上实现自己的策略。
+          </p>
+          <pre class="code reveal rise" style="--d:180ms">内核模块   config · security · skill · sudo · llm · multimodal · pluginhost · device
+              ↓ 设施 / 事实 / 虚拟面
+基座      生命周期 · DeviceFace · 子实例骨架 · 工具批/阶段 · 提示词段 · 安全轮次 · LLM 转发
+              ↓ Hooks 槽位（ContextBudget / OverflowHandler / Runtime ...）
+mainagent  RelevanceContext（L1） · Cold Context（L2） · Graph/Stable memory（L3）
+              · Scheduler / TaskFrame loop · 人格 · 私有工具族
+              ↑ 同一张类型表
+resident · rtchild · worker · safemode（以及内置插件注册的自定义类型）</pre>
+          <div class="grid-3" style="margin-top: 1.2rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>mainagent 不是内核特例</h3>
+              <p>
+                内核按 <span class="mono">core.agent.main_type</span> 在唯一类型表里选中它，
+                走与 resident / worker 相同的 <span class="mono">Construct → Initialize</span> 路径；
+                failback 时只把根类型切到 safemode，装配点一行不用改。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>上下文与三层记忆在类型侧</h3>
+              <p>
+                <span class="mono">RelevanceContext</span> 做 L1 相关度打分与按预算保留；
+                <span class="mono">coldcontext</span> 管 L2 召回硬预算与整篇跳过；
+                <span class="mono">memory/graph</span> 管 L3 实体关系与蒸馏。
+                基座只提供 <span class="mono">ContextBudget</span> / <span class="mono">OverflowHandler</span> 槽位和语义、LLM 设施。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>调度、循环与私有工具也在类型侧</h3>
+              <p>
+                mainagent 持有自己的 <span class="mono">Scheduler</span>、
+                <span class="mono">TaskFrame</span> 状态机和私有工具族（
+                <span class="mono">stablemem_*</span> / <span class="mono">coldcontext_*</span> /
+                <span class="mono">social_*</span> / <span class="mono">persona_set</span>）；
+                基座只保存调度器句柄用于 L4 中断、停机终态与统计，不驱动也不决策。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>基座负责公共机械</h3>
+              <p>
+                每实例只挂一个按 agentID 裁的 <span class="mono">DeviceFace</span>；
+                生命周期/恢复、子实例登记、<span class="mono">admin_child</span> / <span class="mono">callparent</span>、
+                工具批分层路由、阶段顺序、提示词段裁剪、安全轮次与 LLM 转发由基座统一。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>其他类型证明不是主 agent 专有</h3>
+              <p>
+                resident 整窗不裁、rt 滑窗异步、worker 折叠中段一次性退役、safemode 是受限根类型；
+                基座里没有按类型名分支，差异全部由各自注册的钩子与 <span class="mono">Descriptor</span> 承担。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>边界清楚，才好换类型</h3>
+              <p>
+                内核不解析上下文、记忆、调度语义；类型不直接摸 kstate 设施，只经基座挂载面使用。
+                内置插件还能用内部 SDK 注册自定义 agent 类型，见 <a href="#internal">内部插件</a>，
+                细节在 <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/agent-types/">SDK 指南</a>。
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ── 核心组件 ── -->
       <section id="components">
         <div class="wrap">
           <h2 class="reveal">核心组件</h2>
           <div class="comp reveal rise">
-            <div class="row"><code>homed</code><span>常驻内核进程：19 个模块 / 9 层编译期装配，负责 LLM 编排、记忆、输入调度、技能与安全、sudo 授权、插件生命周期</span></div>
-            <div class="row"><code>PluginSDK</code><span>面向内核的接口：注册工具 / 阶段钩子 / 技能 / 通道，声明安全档位，读写记忆与密钥</span></div>
+            <div class="row"><code>homed</code><span>内核进程：19 个模块 / 9 层编译期装配，负责配置/安全/技能/sudo/LLM/多模态/插件与设备数据面、根 agent 装配；具体记忆与调度在类型侧</span></div>
+            <div class="row"><code>基座</code><span>通用运行车身：生命周期、DeviceFace、子实例骨架、工具批与阶段、提示词段、安全轮次、LLM 转发；不含任何具体类型语义</span></div>
+            <div class="row"><code>mainagent</code><span>主 agent 类型（基于基座）：RelevanceContext、冷上下文、图记忆、调度器/TaskFrame loop、人格与私有工具族</span></div>
+            <div class="row"><code>PluginSDK</code><span>面向插件的接口：注册工具 / 阶段钩子 / 技能 / 通道，声明安全档位，读写记忆与密钥</span></div>
             <div class="row"><code>inputch</code><span>最基本的输入路由单位，可划给某个 agent（主 / 驻留子 / rt 子 / worker）</span></div>
             <div class="row"><code>Stage</code><span>9 个处理阶段钩子（输入 1 个、LLM 3 个、工具 3 个、输出 2 个），插件可改写或短路</span></div>
             <div class="row"><code>skill</code><span>内核模块（第 2 层）：skill 事实表（kernel/plugin/global）与全部文件写入；插件经 SDK 注册，按实例裁剪</span></div>
@@ -3356,8 +3432,11 @@ func NewPluginFactory(name string, config map[string]interface{}) (sdk.Plugin, e
             <details class="faq">
               <summary>「内核零 IO」是不是意味着内核很简单？</summary>
               <p>
-                                恰恰相反。零 IO 是为了让内核专注做难的部分：输入调度（四级中断、抢占与现场保存）、上下文预算、三层记忆的蒸馏与召回。IO 挪出去之后，这些才有
-                清晰的所有权。
+                恰恰相反。零 IO 让内核专注边界与共享设施：安全与密钥、工具执行链、设备与插件虚拟化、
+                多 agent 实例与生命周期、跨层公共事实。但输入调度（四级中断、抢占与现场）、上下文预算、
+                三层记忆的蒸馏与召回并不在 <span class="mono">kernelmod</span> 里，而是
+                <span class="mono">mainagent</span> 等 agent 类型在基座上实现。
+                内核负责把它们管住，类型负责把它们做好，插件负责把外部世界接进来。
               </p>
             </details>
 
