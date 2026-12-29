@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>HologramAgent — 常驻型个人 Agent 框架</title>
-    <meta name="description" content="HologramAgent 是一个持续运行的个人智能 Agent 框架：内核零外部 IO（所有 IO 由插件承载）、三层记忆（Context → Cold Context → Graph）、输入调度（两类别 + 四级中断）、驻留子与安全模式 agent、声明式安全与渐进披露的技能系统。" />
+    <title>HologramAgent — 常驻自托管 Agent 内核与插件生态</title>
+    <meta name="description" content="HologramAgent 是自托管、插件进程隔离的常驻 Agent 内核与插件生态：三层记忆（Context → Cold Context → Graph）、多 agent 类型与按 agentID 划分的虚拟设备/工具/skill 面、19 模块 / 9 层装配、声明式安全、sudo 授权、知识库，以及 Go / Lua 插件 SDK。" />
     <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
-    <meta property="og:title" content="HologramAgent — 常驻型个人 Agent 框架" />
-    <meta property="og:description" content="内核零 IO · 三层记忆 · 四级中断调度 · 驻留式子 agent" />
+    <meta property="og:title" content="HologramAgent — 常驻自托管 Agent 内核与插件生态" />
+    <meta property="og:description" content="常驻内核 · 插件进程隔离 · 三层记忆 · 虚拟 Agent 面 · 声明式安全与 sudo · Go / Lua 插件 SDK" />
     <meta property="og:type" content="website" />
     <script>
       /* 在首次绘制前定主题，避免浅/深闪一下。
@@ -1993,6 +1993,7 @@
           <a class="link hide-sm" href="#sudo">sudo</a>
           <a class="link hide-sm" href="#architecture">架构</a>
           <a class="link hide-sm" href="#quickstart">上手</a>
+          <a class="link hide-sm" href="#plugin-dev">开发</a>
           <a class="link" href="#faq">FAQ</a>
           <button class="theme-btn" id="themeToggle" type="button"
                   aria-label="切换深浅主题" title="切换深浅主题">
@@ -2015,13 +2016,14 @@
       <section class="hero">
         <div class="wrap hero-grid">
           <div class="hero-copy">
-            <span class="tagline rise" style="--d:0ms">常驻型个人 Agent 框架</span>
+            <span class="tagline rise" style="--d:0ms">常驻、自托管的 Agent 内核与插件生态</span>
             <h1 class="rise" style="--d:80ms">是<span class="grad">记得住</span>的管家<br />更是从不让你干等的搭档</h1>
             <p class="lede rise" style="--d:180ms">
-              内核只做<strong>编排、记忆、调度、技能与安全</strong>五件事，其余由插件桥接，崩了自己重启，波及不到内核。
+              内核只做<strong>编排、记忆、调度、技能、安全与 sudo 授权</strong>，其余由插件桥接；插件崩了自己重启，波及不到内核。
             </p>
             <div class="cta rise" style="--d:280ms">
               <a class="btn btn-primary" href="#quickstart">快速上手 →</a>
+              <a class="btn btn-ghost" href="https://jianfeeeee.github.io/hologramagentsdk/">插件 SDK 文档 ↗</a>
               <a class="btn btn-ghost" href="https://github.com/JianFeeeee/HologramAgent">查看源码</a>
             </div>
           </div>
@@ -2042,7 +2044,7 @@
             <article class="duty rise-zoom">
               <span class="duty-k">隔离</span>
               <h3>插件崩溃不影响内核</h3>
-              <p>插件不在内核里，是另一个进程。崩了就把它注册的东西一并摘掉，其余照跑。重启退避 1s / 2s / 3s，5 分钟内第 4 次崩溃则停下等人。</p>
+              <p>插件不在内核里，是另一个进程。崩了就摘掉它运行态注册的工具、阶段与通道，其余照跑；预注册的 skill 保留在索引里等待重新拉起。重启退避 1s / 2s / 3s，5 分钟内第 4 次崩溃则停下等人。</p>
             </article>
 
             <article class="duty rise-zoom">
@@ -2566,7 +2568,7 @@
       <!-- ── 三层记忆 ── -->
       <section id="memory">
         <div class="wrap">
-          <h2 class="reveal rise">三层记忆：上下文、文档、图数据库</h2>
+          <h2 class="reveal rise">三层记忆：上下文、冷上下文、图数据库</h2>
           <p class="sub reveal rise" style="--d:90ms">
                         不是一个大向量库包打天下，而是三层各司其职、逐层下沉。
             蓝 / 青 / 金三色对应的就是这三层。
@@ -2817,7 +2819,7 @@
         <div class="wrap">
           <h2 class="reveal rise">内部插件：自定义 agent 类型与按实例虚拟化</h2>
           <p class="sub reveal rise" style="--d:90ms">
-            外部插件走公开 SDK；内置 Go 插件与内核同进程，还能注册自己的子 agent 类型。
+            外部插件走公开 SDK（从 <a href="#plugin-dev">写一个插件</a> 开始）；内置 Go 插件与内核同进程，还能注册自己的子 agent 类型。
             内核按 <span class="mono">agentID</span> 给每个实例算定独立的虚拟视图。
           </p>
           <div class="grid-3" style="margin-top: 1.4rem">
@@ -3054,7 +3056,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
       <section id="plugins">
         <div class="wrap">
           <h2 class="reveal">可用插件</h2>
-                    <p class="sub reveal rise" style="--d:90ms">外部插件经 <span class="mono">hmapdev</span> 构建为独立二进制，可单独装卸、热重载。<strong>点任意插件看它能做什么。</strong></p>
+                    <p class="sub reveal rise" style="--d:90ms">插件独立于内核：外部插件经 <span class="mono">hmapdev</span> 打包成 <span class="mono">.hmap</span> 进程，可单独装卸、热重载；部分源码未公开或仍在本地开发，卡片会标明来源。<strong>点任意插件看它能做什么；想自己写，见 <a href="#plugin-dev">插件开发</a>。</strong></p>
           <div class="badges reveal">
             <button class="badge" type="button" data-plugin="a2a" style="--i:0">a2a</button>
             <button class="badge" type="button" data-plugin="acp" style="--i:1">acp</button>
@@ -3223,7 +3225,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
           <div class="pcard" id="p-qq">
             <div class="pcard-head"><code>qq</code><span class="ver">v1.4.4</span></div>
             <p>经 NapCat 桥接 QQ：20 个工具覆盖消息、群/好友、文件传输。带权限模型 —— 身份绑在「帧」上而非插件全局（中断抢占恢复后不会丢身份），多来源合并取权限交集，敏感工具按前缀一律拒绝非所有者。</p>
-            <a class="psrc" href="https://github.com/HologramAgent/qq" target="_blank" rel="noopener noreferrer" title="github.com/HologramAgent/qq"><span class="psrc-r">GitHub</span><span class="psrc-p">HologramAgent/qq</span><span class="psrc-out">↗</span></a>
+            <span class="psrc psrc-none" title="该插件源码暂未公开"><span class="psrc-p">源码暂未公开</span></span>
           </div>
           <div class="pcard" id="p-recoverydiag">
             <div class="pcard-head"><code>recoverydiag</code><span class="ver">v0.2.0</span></div>
@@ -3265,6 +3267,85 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
         </div>
       </section>
 
+      <!-- ── 插件开发 ── -->
+      <section id="plugin-dev">
+        <div class="wrap">
+          <h2 class="reveal rise">写一个插件：从一个工具开始</h2>
+          <p class="sub reveal rise" style="--d:90ms">
+            插件和内核分开：外部插件用公开 SDK 写成独立进程，打包成 <span class="mono">.hmap</span> 装卸，不需要改内核；Go 和 Lua 都可以。
+          </p>
+          <div class="grid-3" style="margin-top: 1.4rem">
+            <div class="card reveal rise" style="--d:160ms">
+              <h3>三步跑通</h3>
+              <p>
+                <span class="mono">hmapdev init myplugin</span> 生成工程；实现 <span class="mono">Name / Start / Stop</span> 和
+                <span class="mono">NewPluginFactory</span>；<span class="mono">hmapdev build</span> 产出
+                <span class="mono">.hmap</span>，在 WebUI 插件管理页安装。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:250ms">
+              <h3>一个工具就是起点</h3>
+              <p>
+                <span class="mono">Start()</span> 里用 <span class="mono">RegisterTool</span> 声明工具名、描述和 JSON Schema 参数；
+                内核把工具暴露给模型，返回值放在 <span class="mono">content</span>。阶段钩子、通道、配置、技能、记忆按需再加。
+              </p>
+            </div>
+            <div class="card reveal rise" style="--d:340ms">
+              <h3>外部与内置的边界</h3>
+              <p>
+                外部插件只能走公开 SDK；内置 Go 插件与内核同进程，额外可注册自定义 agent 类型、虚拟机制与 sudo provider，
+                见 <a href="#internal">内部插件</a> 与 <a href="#sudo">sudo 授权</a>。
+              </p>
+            </div>
+          </div>
+          <pre class="code reveal rise" style="margin-top: 1.1rem;--d:420ms"><span class="c">// plugin.go：最小外部插件 —— 注册一个工具</span>
+type Plugin struct{ sdk *sdk.PluginSDK }
+
+func (p *Plugin) Name() string { return "myplugin" }
+
+func (p *Plugin) Start(s *sdk.PluginSDK) error {
+    p.sdk = s
+    s.RegisterTool("myplugin_hello", sdk.ToolDef{
+        Name:        "myplugin_hello",
+        Description: "向指定的人打招呼",
+        Parameters: map[string]interface{}{
+            "type": "object",
+            "properties": map[string]interface{}{
+                "who": map[string]interface{}{"type": "string"},
+            },
+            "required": []string{"who"},
+        },
+    }, p.handleHello)
+    return nil
+}
+
+func (p *Plugin) Stop() error { return nil }
+
+func (p *Plugin) handleHello(args map[string]interface{}) (interface{}, error) {
+    who, _ := args["who"].(string)
+    return map[string]interface{}{"content": "hello, " + who + "!"}, nil
+}
+
+func NewPluginFactory(name string, config map[string]interface{}) (sdk.Plugin, error) {
+    return &Plugin{}, nil
+}</pre>
+          <div class="cta reveal rise" style="margin-top: 1.3rem">
+            <a class="btn btn-primary" href="https://jianfeeeee.github.io/hologramagentsdk/">插件 SDK 文档 ↗</a>
+            <a class="btn btn-ghost" href="https://jianfeeeee.github.io/hologramagentsdk/guide/getting-started/">环境与工具链 ↗</a>
+            <a class="btn btn-ghost" href="https://jianfeeeee.github.io/hologramagentsdk/guide/first-plugin/">第一个 Go 插件 ↗</a>
+            <a class="btn btn-ghost" href="https://jianfeeeee.github.io/hologramagentsdk/guide/first-lua-plugin/">第一个 Lua 插件 ↗</a>
+          </div>
+          <p class="sub reveal rise" style="--d:90ms; margin-top: 0.9rem">
+            更多入口：<a href="https://jianfeeeee.github.io/hologramagentsdk/api/">API 参考</a> ·
+            <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/capability-boundary/">能力边界</a> ·
+            <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/agent-types/">内部插件与虚拟机制</a> ·
+            <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/sudo/">sudo 授权</a> ·
+            <a href="https://jianfeeeee.github.io/hologramagentsdk/guide/skills/">技能系统</a> ·
+            <a href="https://github.com/HologramAgent/plugindev">plugindev</a>
+          </p>
+        </div>
+      </section>
+
       <!-- ── FAQ ── -->
       <section id="faq">
         <div class="wrap">
@@ -3284,8 +3365,8 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <summary>插件崩了会不会把 Agent 带崩？</summary>
               <p>
                                 不会。外部插件是独立子进程，与内核只通过 stdio JSON-RPC、共享内存段、
-                事件环通信。插件崩溃后，内核摘除它注册的工具、阶段、技能与通道，按退避重启，
-                其余部分不受影响。
+                事件环通信。插件崩溃后，内核摘除它运行态注册的工具、阶段与通道，按退避重启；
+                预注册的 skill 保留到永久禁用或卸载，其余部分不受影响。
               </p>
             </details>
 
@@ -3359,6 +3440,8 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/README.md">项目概览</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/ARCHITECTURE.md">当前架构</a></li>
               <li><a href="https://jianfeeeee.github.io/hologramagentsdk/">插件 SDK 文档</a></li>
+              <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/getting-started/">插件开发：环境与工具链</a></li>
+              <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/first-plugin/">第一个 Go 插件</a></li>
               <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/skills/">技能系统</a></li>
               <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/security/">声明式安全</a></li>
             </ul>
@@ -3370,6 +3453,8 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/docs/zh/resident-subagent-design.md">驻留式子 Agent</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/docs/zh/multimodal-space.md">文本和图片在同一向量空间</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/blob/main/docs/zh/kernel-secret-firewall-design.md">密钥防火墙</a></li>
+              <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/sudo/">sudo 授权</a></li>
+              <li><a href="https://jianfeeeee.github.io/hologramagentsdk/guide/agent-types/">内部插件与虚拟机制</a></li>
             </ul>
           </div>
           <div>
@@ -3378,6 +3463,7 @@ echo <span class="s">"你好，记住我喜欢喝咖啡"</span> | ./build/waiter
               <li><a href="https://github.com/JianFeeeee/HologramAgent">源码仓库</a></li>
               <li><a href="https://github.com/JianFeeeee/HologramAgent/releases">发布下载</a></li>
               <li><a href="https://github.com/JianFeeeee/hologramagentsdk">插件 SDK</a></li>
+              <li><a href="https://github.com/HologramAgent">插件组织</a></li>
             </ul>
           </div>
           <div>
