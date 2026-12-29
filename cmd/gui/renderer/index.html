@@ -108,7 +108,9 @@
     <div id="app">
       <!-- 左侧图标栏：主页=对话，其余为二级页面 -->
       <aside class="rail" id="rail">
-        <div class="rail-logo"><img src="icon.svg" alt="HologramAgent" /></div>
+        <div class="rail-logo" data-drag>
+          <img src="icon.svg" alt="HologramAgent" />
+        </div>
         <button
           class="rail-btn active"
           id="rail-chat"
@@ -164,6 +166,26 @@
         </button>
         <button
           class="rail-btn"
+          id="rail-settings"
+          onclick="switchView('settings')"
+          title="设置"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
+          </svg>
+        </button>
+        <button
+          class="rail-btn"
           id="rail-adapters"
           onclick="switchView('adapters')"
           title="适配器"
@@ -179,6 +201,24 @@
             <path
               d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"
             />
+          </svg>
+        </button>
+        <button
+          class="rail-btn"
+          id="rail-ops"
+          onclick="switchView('ops')"
+          title="运维"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8" />
+            <path d="M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16" />
           </svg>
         </button>
         <button
@@ -202,6 +242,11 @@
             />
           </svg>
         </button>
+        <!-- 主区分界：上面是常用页面（对话/概览/插件/设置/适配器/运维/内核，
+             与 WebUI 同一套信息架构），下面是 GUI 独有的桌面能力
+             （受控设备桥 / 本机人格 / 反代入口）。
+             10 个图标排一列时没有分组，读者得数图标才知道哪些是常用的。 -->
+        <div class="rail-sep rail-sep-extra" aria-hidden="true"></div>
         <button
           class="rail-btn"
           id="rail-devices"
@@ -222,14 +267,18 @@
             <path d="M7 7h7a3 3 0 0 1 3 3v4" />
           </svg>
         </button>
-        <div class="rail-spacer"></div>
         <button
           class="rail-btn"
           id="rail-persona"
           onclick="switchView('persona')"
           title="人设"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
             <circle cx="12" cy="8" r="4" />
             <path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" />
           </svg>
@@ -240,101 +289,81 @@
           onclick="switchView('proxy')"
           title="反代"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
             <path d="M4 8h16M4 16h16" />
             <circle cx="8" cy="8" r="2" />
             <circle cx="16" cy="16" r="2" />
           </svg>
         </button>
+        <!-- 主题与调色盘入口已移除（对齐 WebUI d66d32eb）：
+             设置页已有「外观」段（主题 / 配色 / 背景图 / 模糊），
+             同一开关放两处会改一处另一处不联动，用户以为没生效。 -->
+        <!--
+          底栏：连接开关 + 语言。
+
+          为何从顶栏挪下来：它们都是**全局开关**（不随当前页面变化），
+          属于侧栏底栏这一层；留在顶栏会与「当前页标题」抢同一行的视觉
+          重心，还造出中间那片空白（见顶栏注释）。
+
+          conn-indicator 保留原 id：updateConnIndicator() 直接按 id 取节点，
+          位置变了但契约不变。
+        -->
+        <!-- 底部分界：把「导航」与「全局开关」分开。
+             没有它时，连接圆点和 EN 会被当成导航列表的第 11、12 项。 -->
+        <div class="rail-sep rail-sep-bottom" aria-hidden="true"></div>
         <button
-          class="rail-btn"
-          id="rail-settings"
-          onclick="switchView('settings')"
-          title="设置"
+          class="conn-indicator rail-conn"
+          id="conn-indicator"
+          onclick="goSettingsConn()"
+          title="点击管理后端连接"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="12" cy="12" r="3" />
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
-            />
-          </svg>
+          <span class="status-dot dot-gray" id="conn-dot"></span>
+          <span id="conn-name-display">未连接</span>
         </button>
         <button
           class="rail-btn"
-          onclick="toggleTheme()"
-          title="切换亮色/暗色模式"
-          id="theme-btn"
+          onclick="toggleLang()"
+          id="lang-btn"
+          title="切换语言 / Toggle language"
         >
-          <svg
-            viewBox="0 0 24 24"
-            width="15"
-            height="15"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-          >
-            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-          </svg>
+          <span class="lang-text">EN</span>
         </button>
-        <div class="palette-pop" id="palette-pop" title="外观"></div>
-        <button
-          class="rail-btn"
-          onclick="toggleAppearance()"
-          id="palette-btn"
-          title="外观：主题色 / 背景图"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            width="15"
-            height="15"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path
-              d="M12 22a10 10 0 1 1 10-10c0 2.2-1.8 4-4 4h-2a3 3 0 0 0-3 3c0 1.1.9 2 2 2 1.4 0 2.5-1.1 3.6-2.1C19.3 18.5 20 20 21.5 20.5A1 1 0 0 0 22 19c0-4-3.6-7-10-7-5.5 0-9 3.8-9 9z"
-            />
-            <circle cx="7.5" cy="10.5" r="1" />
-            <circle cx="12" cy="7.5" r="1" />
-            <circle cx="16.5" cy="10.5" r="1" />
-          </svg>
-        </button>
-        <span
-          class="conn-dot dot-gray"
-          id="rail-conn-dot"
-          title="连接状态"
-        ></span>
       </aside>
 
       <div class="main">
-        <div class="topbar">
-          <h1>HologramAgent</h1>
-          <span
-            class="conn-indicator"
-            id="conn-indicator"
-            onclick="goSettingsConn()"
-            title="点击管理后端连接"
-          >
-            <span class="status-dot dot-gray" id="conn-dot"></span>
-            <span id="conn-name-display">未连接</span>
-            <span style="font-size: 10px; margin-left: 4px; opacity: 0.6"
-              >▼</span
-            >
-          </span>
-          <div class="spacer"></div>
-          <button class="lang-btn" onclick="toggleLang()" id="lang-btn">
-            EN
-          </button>
+        <!--
+          顶栏（对齐 WebUI d66d32eb 的顶栏形态）。
+
+          ## 原本怪在哪
+
+          旧顶栏是：<h1>品牌</h1> + 连接胶囊 + 一大片空白 + EN。
+          三个问题：
+            ① 品牌固定占着字号最大的位置，而它**不告知任何信息** ——
+               用户已经知道自己在用哪个应用；真正该当标题的是「当前在哪个页」。
+            ② 右侧只有一颗孤零零的 EN，中间大片空白 —— 这是布局失衡的
+               直接观感来源。
+            ③ 连接胶囊夹在品牌与空白之间，悬在半空，是个工具控件却占着
+               标题的位置。
+
+          ## 改成什么
+
+          左侧「品牌 › 当前页」的面包屑（品牌降为次级小字，当前页做标题），
+          右侧清空，连接胶囊挪到侧栏底栏 —— 语言按钮也因此一起下去
+          （它们都是全局开关，属于同一类东西，不该分居两端）。
+
+          面包屑的「当前页」由 JS 根据 state.currentView 写入（见 navLabel）。
+        -->
+        <div class="topbar" data-drag>
+          <div class="breadcrumb" id="breadcrumb">
+            <span class="crumb-home">HologramAgent</span>
+            <span class="crumb-sep">›</span>
+            <span class="crumb-current" id="crumb-current">对话</span>
+          </div>
         </div>
 
         <div class="container">
@@ -342,6 +371,7 @@
           <div id="view-overview" class="view"></div>
           <div id="view-plugins" class="view"></div>
           <div id="view-adapters" class="view"></div>
+          <div id="view-ops" class="view"></div>
           <div id="view-kernel" class="view"></div>
           <div id="view-devices" class="view"></div>
           <div id="view-settings" class="view"></div>
@@ -355,6 +385,10 @@
     <div id="confirm-overlay" class="confirm-overlay"></div>
 
     <script src="chat-layout.js"></script>
+    <script src="chat-reconcile.js"></script>
+    <script src="ops-layout.js"></script>
+    <script src="plugin-config.js"></script>
+    <script src="terminal-text.js"></script>
     <script src="gateway-backfill.js"></script>
     <script src="notify-once.js"></script>
     <script src="dispose-plan.js"></script>

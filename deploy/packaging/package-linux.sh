@@ -19,24 +19,27 @@ DIST_DIR="${PROJECT_ROOT}/dist/linux"
 _meta_version() {
   local mv
   mv="$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
-        "$PROJECT_ROOT/internal/meta/meta.go" 2>/dev/null | head -1)"
+    "$PROJECT_ROOT/internal/meta/meta.go" 2>/dev/null | head -1)"
   case "$mv" in
-    [0-9]*.[0-9]*.[0-9]*) printf '%s' "$mv"; return 0 ;;
+  [0-9]*.[0-9]*.[0-9]*)
+    printf '%s' "$mv"
+    return 0
+    ;;
   esac
   return 1
 }
 if [ -z "${VERSION:-}" ]; then
   _gd="$(git -C "$PROJECT_ROOT" describe --tags --dirty 2>/dev/null || true)"
   case "$_gd" in
-    v[0-9]*.[0-9]*.[0-9]*) VERSION="${_gd#v}" ;;
-    *)
-      if VERSION="$(_meta_version)"; then
-        [ -n "$_gd" ] && echo "[PKG] warn: git describe 给出非版本串（$_gd），改用 meta.Version=$VERSION" >&2
-      else
-        echo "[PKG] ERROR: 拿不到合法版本号（git describe=$_gd）。请显式传 VERSION=x.y.z。" >&2
-        exit 1
-      fi
-      ;;
+  v[0-9]*.[0-9]*.[0-9]*) VERSION="${_gd#v}" ;;
+  *)
+    if VERSION="$(_meta_version)"; then
+      [ -n "$_gd" ] && echo "[PKG] warn: git describe 给出非版本串（$_gd），改用 meta.Version=$VERSION" >&2
+    else
+      echo "[PKG] ERROR: 拿不到合法版本号（git describe=$_gd）。请显式传 VERSION=x.y.z。" >&2
+      exit 1
+    fi
+    ;;
   esac
 fi
 
@@ -46,14 +49,17 @@ fi
 # 而且死在 stage 之后，前面每条日志都是真的，只有最后一个产物没生成。
 PKG_VERSION="${VERSION#v}"
 case "$PKG_VERSION" in
-  [0-9]*) ;;
-  *) echo "ERROR: 包版本必须以数字开头（得到 '$VERSION'）。请显式设置 VERSION=x.y.z 后重试。" >&2; exit 1 ;;
+[0-9]*) ;;
+*)
+  echo "ERROR: 包版本必须以数字开头（得到 '$VERSION'）。请显式设置 VERSION=x.y.z 后重试。" >&2
+  exit 1
+  ;;
 esac
 PKG_VERSION="$(printf '%s' "$PKG_VERSION" | sed -e 's/-/+/g')"
 PACKAGE_ROOT="${PROJECT_ROOT}/deploy/packaging/linux"
 GO="${GO:-$(command -v go 2>/dev/null || echo "go")}"
 
-ARCH="${1:-amd64}"   # amd64 or arm64
+ARCH="${1:-amd64}" # amd64 or arm64
 
 # server/full 发行包默认带 Chinese-CLIP ONNX 产物与 ONNX Runtime。
 # 二进制大资产不进 git：发布环境通过这两个目录提供已验证的产物；若缺失，
@@ -75,15 +81,28 @@ STAGE_TMP="${BUILD_DIR}/.stage-tmp"
 # （amd64），于是 electron-v*-linux-x64.zip 永远命中不到，amd64 GUI 只能
 # 靠"回退到 host node_modules"这条路组装。干净 worktree 里没有完整
 # node_modules，GUI 就被静默跳过。故单独映射。
-ACTION="${2:-all}"    # all, build, deb, tar, rpm
+ACTION="${2:-all}" # all, build, deb, tar, rpm
 
 DEB_ARCH="$ARCH"
 RPM_ARCH="$ARCH"
 TAR_ARCH="$ARCH"
 case "$ARCH" in
-  amd64) DEB_ARCH="amd64"; RPM_ARCH="x86_64"; TAR_ARCH="amd64"; ELECTRON_ARCH="x64" ;;
-  arm64) DEB_ARCH="arm64"; RPM_ARCH="aarch64"; TAR_ARCH="arm64"; ELECTRON_ARCH="arm64" ;;
-  *) echo "Unknown arch: $ARCH (use amd64 or arm64)"; exit 1 ;;
+amd64)
+  DEB_ARCH="amd64"
+  RPM_ARCH="x86_64"
+  TAR_ARCH="amd64"
+  ELECTRON_ARCH="x64"
+  ;;
+arm64)
+  DEB_ARCH="arm64"
+  RPM_ARCH="aarch64"
+  TAR_ARCH="arm64"
+  ELECTRON_ARCH="arm64"
+  ;;
+*)
+  echo "Unknown arch: $ARCH (use amd64 or arm64)"
+  exit 1
+  ;;
 esac
 
 echo "=== HologramAgent Linux Packager ==="
@@ -111,8 +130,8 @@ prepare_gomod() {
       # 仓名用当前名 hologramagentsdk（旧名 homeagentsdk 仍 301 跳转，但别再用）。
       # 注意：下面几处 replace 的 module 路径**仍是** homeagentsdk —— 已发布
       # tag 的 go.mod 里 module 就是这个，改名后没变。
-      git clone git@github.com:JianFeeeee/hologramagentsdk.git "$sdk_clone" 2>/dev/null || \
-      git clone https://github.com/JianFeeeee/hologramagentsdk.git "$sdk_clone" 2>/dev/null || true
+      git clone git@github.com:JianFeeeee/hologramagentsdk.git "$sdk_clone" 2>/dev/null ||
+        git clone https://github.com/JianFeeeee/hologramagentsdk.git "$sdk_clone" 2>/dev/null || true
       if [ -d "$sdk_clone" ]; then
         sed -i.bak "s|^replace github.com/JianFeeeee/homeagentsdk => .*|replace github.com/JianFeeeee/homeagentsdk => ${sdk_clone}|" "$gomod"
         patched=1
@@ -153,7 +172,11 @@ restore_syso() {
 }
 
 # ensure both are always restored on exit
-restore_all() { restore_gomod; restore_syso; rmdir "$STAGE_TMP" 2>/dev/null || true; }
+restore_all() {
+  restore_gomod
+  restore_syso
+  rmdir "$STAGE_TMP" 2>/dev/null || true
+}
 trap restore_all EXIT
 
 # ---- build Go binaries via existing build.sh ----
@@ -199,12 +222,41 @@ build_go() {
 #
 # 现在改为优先从 electron 缓存里取对应架构的 zip，并在最后做
 # 一道强制校验：架构不符就删掉目录并跳过 GUI，宁可不发也不发坏包。
+build_ha_conn() {
+  echo ">>> Building C connection core for linux/$ARCH..."
+  local cdir="$PROJECT_ROOT/csrc"
+  local bdir="$cdir/build-linux-$ARCH"
+  local cc="gcc"
+  case "$ARCH" in
+  arm64) cc="${CC:-aarch64-linux-gnu-gcc}" ;;
+  amd64) cc="${CC:-gcc}" ;;
+  esac
+  rm -rf "$bdir"
+  cmake -S "$cdir" -B "$bdir" -DBUILD_TESTS=OFF -DCMAKE_C_COMPILER="$cc" >/dev/null
+  cmake --build "$bdir" --target ha_conn -j >/dev/null
+  cp "$bdir/libha_conn.so" "$BUILD_DIR/libha_conn.so"
+}
+
 build_gui() {
   local gui_dir="$PROJECT_ROOT/cmd/gui"
   local gui_out="$BUILD_DIR/hologram-gui-linux-${TAR_ARCH}"
 
+  build_ha_conn
   if [ -d "$gui_out" ]; then
-    echo ">>> GUI already built at $gui_out (delete to rebuild)"
+    echo ">>> GUI already built at $gui_out（补同步应用源码、连接核与运行依赖）"
+    for f in main.js preload.js package.json agent-cursor.js agent-inject.js ha-conn.js; do
+      cp "$gui_dir/$f" "$gui_out/resources/app/"
+    done
+    mkdir -p "$gui_out/resources/app/renderer"
+    cp -r "$gui_dir/renderer/." "$gui_out/resources/app/renderer/"
+    cp "$PROJECT_ROOT/csrc/build-linux-$ARCH/libha_conn.so" "$gui_out/resources/app/"
+    mkdir -p "$gui_out/resources/app/node_modules"
+    for mod in icojs koffi @koromix; do
+      if [ -d "$gui_dir/node_modules/$mod" ]; then
+        rm -rf "$gui_out/resources/app/node_modules/$mod"
+        cp -r "$gui_dir/node_modules/$mod" "$gui_out/resources/app/node_modules/"
+      fi
+    done
     return
   fi
 
@@ -271,9 +323,9 @@ print(m.group(1) if m else '')
     # 回退：仅当目标架构 == host 架构时才能用 host 的 dist
     local host_arch
     case "$(uname -m)" in
-      x86_64) host_arch=amd64 ;;
-      aarch64|arm64) host_arch=arm64 ;;
-      *) host_arch=unknown ;;
+    x86_64) host_arch=amd64 ;;
+    aarch64 | arm64) host_arch=arm64 ;;
+    *) host_arch=unknown ;;
     esac
     if [ "$TAR_ARCH" != "$host_arch" ]; then
       echo "  WARNING: 缺 electron-v*-linux-${ELECTRON_ARCH}.zip 缓存，且目标架构与 host"
@@ -313,6 +365,12 @@ print(m.group(1) if m else '')
   cp "$gui_dir/main.js" "$gui_out/resources/app/"
   cp "$gui_dir/preload.js" "$gui_out/resources/app/"
   cp "$gui_dir/package.json" "$gui_out/resources/app/"
+  # main.js 顶层 require 这两个模块：漏拷即启动即崩（Cannot find module）。
+  cp "$gui_dir/agent-cursor.js" "$gui_out/resources/app/"
+  cp "$gui_dir/agent-inject.js" "$gui_out/resources/app/"
+  cp "$gui_dir/ha-conn.js" "$gui_out/resources/app/"
+  # C 连接核共享库：GUI 通过 koffi FFI 调它，和 waiter/鸿蒙共用同一份协议实现。
+  cp "$PROJECT_ROOT/csrc/build-linux-$ARCH/libha_conn.so" "$gui_out/resources/app/"
   cp "$gui_dir"/*.svg "$gui_out/resources/app/" 2>/dev/null || true
   cp "$gui_dir"/*.ico "$gui_out/resources/app/" 2>/dev/null || true
   cp "$gui_dir"/icon-tray*.png "$gui_out/resources/app/" 2>/dev/null || true
@@ -325,7 +383,7 @@ print(m.group(1) if m else '')
   # 缺任何一份都会让星图或 Markdown 渲染在断网/离线环境下直接坏掉。
   local missing=""
   for _f in index.html app.js style.css vendor/three.min.js vendor/OrbitControls.js \
-            vendor/marked.min.js vendor/purify.min.js; do
+    vendor/marked.min.js vendor/purify.min.js; do
     [ -f "$gui_out/resources/app/renderer/$_f" ] || missing="$_f "
   done
   [ -f "$gui_out/resources/app/icon.svg" ] || missing="icon.svg "
@@ -337,16 +395,34 @@ print(m.group(1) if m else '')
   fi
 
   # production node_modules for app
+  # koffi 的原生 .node 在 @koromix/koffi-linux-* 可选依赖包里，
+  # 漏掉 @koromix 时 GUI 启动即报 Cannot find module（连接核和 Win32 注入都要用到）。
   if [ -d "$gui_dir/node_modules" ]; then
-    for mod in icojs; do
+    for mod in icojs koffi @koromix; do
       if [ -d "$gui_dir/node_modules/$mod" ]; then
         cp -r "$gui_dir/node_modules/$mod" "$gui_out/resources/app/node_modules/"
       fi
     done
   fi
 
+  local missing_dep=""
+  for _f in ha-conn.js libha_conn.so node_modules/koffi/index.cjs; do
+    [ -f "$gui_out/resources/app/$_f" ] || missing_dep="${missing_dep}${_f} "
+  done
+  local _koromix_pkg="koffi-linux-x64"
+  [ "$TAR_ARCH" = "arm64" ] && _koromix_pkg="koffi-linux-arm64"
+  if [ -z "$(find "$gui_out/resources/app/node_modules/@koromix/$_koromix_pkg" -name 'koffi.node' -print -quit 2>/dev/null)" ]; then
+    missing_dep="${missing_dep}node_modules/@koromix/${_koromix_pkg} "
+  fi
+  if [ -n "$missing_dep" ]; then
+    echo "  ERROR: GUI 运行依赖缺失：${missing_dep}"
+    echo "         宁可不发，也不发装了跑不起来的包。"
+    rm -rf "$gui_out"
+    return
+  fi
+
   # create desktop entry and symlink
-  cat > "$gui_out/resources/app/hologram-gui.desktop" << DESKTOP
+  cat >"$gui_out/resources/app/hologram-gui.desktop" <<DESKTOP
 [Desktop Entry]
 Name=HologramAgent
 Comment=HologramAgent Desktop GUI
@@ -358,7 +434,7 @@ Icon=$gui_out/resources/app/icon.svg
 DESKTOP
 
   # create launcher script
-  cat > "$gui_out/hologram-gui" << 'LAUNCHER'
+  cat >"$gui_out/hologram-gui" <<'LAUNCHER'
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
 exec "$DIR/electron" "$DIR/resources/app" "$@"
@@ -372,9 +448,9 @@ LAUNCHER
   # 双击才发现 Exec format error。
   local want_pat
   case "$TAR_ARCH" in
-    amd64) want_pat="x86-64" ;;
-    arm64) want_pat="aarch64" ;;
-    *)     want_pat="" ;;
+  amd64) want_pat="x86-64" ;;
+  arm64) want_pat="aarch64" ;;
+  *) want_pat="" ;;
   esac
   if [ -n "$want_pat" ]; then
     local got
@@ -442,10 +518,11 @@ stage_variant() {
     if [ -z "$hv" ]; then
       # 退而求其次：从 SDK 源码现编一个（CGO 无关，快）
       echo "  [hmapdev] build/ 下没有 hmapdev，尝试现编..."
-      ( cd "$PROJECT_ROOT/third_party/hologramagentsdk/tools/hmapdev" && \
-        CGO_ENABLED=0 go build -trimpath -o "$BUILD_DIR/hmapdev" . ) || {
+      (cd "$PROJECT_ROOT/third_party/hologramagentsdk/tools/hmapdev" &&
+        CGO_ENABLED=0 go build -trimpath -o "$BUILD_DIR/hmapdev" .) || {
         echo "ERROR: 无法获得 hmapdev（插件工具链），拒绝打包。" >&2
-        return 1; }
+        return 1
+      }
       hv="$BUILD_DIR/hmapdev"
     fi
     install -m 0755 "$hv" "$staging/usr/bin/hmapdev"
@@ -461,7 +538,10 @@ stage_variant() {
     local staging="$1"
     local sdk_src="$PROJECT_ROOT/third_party/hologramagentsdk"
     local sdk_dst="$staging/usr/lib/hologram/sdk"
-    [ -d "$sdk_src" ] || { echo "ERROR: 找不到 SDK 源码 $sdk_src" >&2; return 1; }
+    [ -d "$sdk_src" ] || {
+      echo "ERROR: 找不到 SDK 源码 $sdk_src" >&2
+      return 1
+    }
     mkdir -p "$sdk_dst"
     for item in go.mod go.sum LICENSE README.md sdk meta tools skills; do
       [ -e "$sdk_src/$item" ] && cp -a "$sdk_src/$item" "$sdk_dst/"
@@ -474,47 +554,47 @@ stage_variant() {
   }
 
   case "$variant" in
-    full)
-      cp "$BUILD_DIR/homed_$suffix" "$staging/usr/bin/homed"
-      cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
-      stage_depgraph "$staging"
-      cp "$PROJECT_ROOT/deploy/hologramagent.service" "$staging/etc/systemd/system/hologramagent.service"
-      [ -f "$initconfig_bin" ] && cp "$initconfig_bin" "$staging/usr/bin/initconfig"
-      stage_setup "$staging"
-      stage_license "$staging"
-      stage_multimodal_assets "$staging"
-      stage_gui "$staging"
-      ;;
-    server)
-      cp "$BUILD_DIR/homed_$suffix" "$staging/usr/bin/homed"
-      cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
-      stage_depgraph "$staging"
-      cp "$PROJECT_ROOT/deploy/hologramagent.service" "$staging/etc/systemd/system/hologramagent.service"
-      [ -f "$initconfig_bin" ] && cp "$initconfig_bin" "$staging/usr/bin/initconfig"
-      stage_setup "$staging"
-      stage_license "$staging"
-      stage_multimodal_assets "$staging"
-      ;;
-    toolchain)
-      # 内核 + CLI + 依赖图 + 插件工具链 + SDK（开发者/自建一体化）
-      cp "$BUILD_DIR/homed_$suffix" "$staging/usr/bin/homed"
-      cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
-      stage_depgraph "$staging"
-      stage_hmapdev "$staging"
-      stage_sdk "$staging"
-      cp "$PROJECT_ROOT/deploy/hologramagent.service" "$staging/etc/systemd/system/hologramagent.service"
-      [ -f "$initconfig_bin" ] && cp "$initconfig_bin" "$staging/usr/bin/initconfig"
-      stage_setup "$staging"
-      stage_license "$staging"
-      # ★★ onnx 运行库 + 模型必须进包（用户明确要求，2026-10-17）。
-      # 否则装到干净机器上「默认启用但用不了」——本地向量空间会静默降级。
-      stage_multimodal_assets "$staging"
-      ;;
-    client)
-      cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
-      stage_license "$staging"
-      stage_gui "$staging"
-      ;;
+  full)
+    cp "$BUILD_DIR/homed_$suffix" "$staging/usr/bin/homed"
+    cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
+    stage_depgraph "$staging"
+    cp "$PROJECT_ROOT/deploy/hologramagent.service" "$staging/etc/systemd/system/hologramagent.service"
+    [ -f "$initconfig_bin" ] && cp "$initconfig_bin" "$staging/usr/bin/initconfig"
+    stage_setup "$staging"
+    stage_license "$staging"
+    stage_multimodal_assets "$staging"
+    stage_gui "$staging"
+    ;;
+  server)
+    cp "$BUILD_DIR/homed_$suffix" "$staging/usr/bin/homed"
+    cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
+    stage_depgraph "$staging"
+    cp "$PROJECT_ROOT/deploy/hologramagent.service" "$staging/etc/systemd/system/hologramagent.service"
+    [ -f "$initconfig_bin" ] && cp "$initconfig_bin" "$staging/usr/bin/initconfig"
+    stage_setup "$staging"
+    stage_license "$staging"
+    stage_multimodal_assets "$staging"
+    ;;
+  toolchain)
+    # 内核 + CLI + 依赖图 + 插件工具链 + SDK（开发者/自建一体化）
+    cp "$BUILD_DIR/homed_$suffix" "$staging/usr/bin/homed"
+    cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
+    stage_depgraph "$staging"
+    stage_hmapdev "$staging"
+    stage_sdk "$staging"
+    cp "$PROJECT_ROOT/deploy/hologramagent.service" "$staging/etc/systemd/system/hologramagent.service"
+    [ -f "$initconfig_bin" ] && cp "$initconfig_bin" "$staging/usr/bin/initconfig"
+    stage_setup "$staging"
+    stage_license "$staging"
+    # ★★ onnx 运行库 + 模型必须进包（用户明确要求，2026-10-17）。
+    # 否则装到干净机器上「默认启用但用不了」——本地向量空间会静默降级。
+    stage_multimodal_assets "$staging"
+    ;;
+  client)
+    cp "$BUILD_DIR/waiter_$suffix" "$staging/usr/bin/waiter"
+    stage_license "$staging"
+    stage_gui "$staging"
+    ;;
   esac
 
   chmod 755 "$staging/usr/bin/"* 2>/dev/null || true
@@ -527,7 +607,7 @@ stage_gui() {
   if [ -d "$gui_src" ]; then
     mkdir -p "$staging/usr/lib/hologram-gui"
     cp -r "$gui_src"/* "$staging/usr/lib/hologram-gui/"
-    cat > "$staging/usr/bin/hologram-gui" << 'SCRIPT'
+    cat >"$staging/usr/bin/hologram-gui" <<'SCRIPT'
 #!/bin/sh
 exec /usr/lib/hologram-gui/hologram-gui "$@"
 SCRIPT
@@ -566,7 +646,7 @@ stage_license() {
   local docdir="$staging/usr/share/doc/hologramagent"
   mkdir -p "$docdir"
   cp "$PROJECT_ROOT/LICENSE" "$docdir/LICENSE"
-  cat > "$docdir/copyright" <<'EOF'
+  cat >"$docdir/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: HologramAgent
 Source: https://github.com/JianFeeeee/HologramAgent
@@ -645,10 +725,14 @@ stage_multimodal_assets() {
   local runtime_desc
   runtime_desc=$(file -b "$ONNXRUNTIME_LIB")
   case "$ARCH" in
-    amd64) printf '%s' "$runtime_desc" | grep -qE 'x86-64|x86_64' || {
-      echo "ERROR: ONNX Runtime 架构不是 amd64：$runtime_desc" >&2; return 1; } ;;
-    arm64) printf '%s' "$runtime_desc" | grep -qE 'aarch64|ARM aarch64' || {
-      echo "ERROR: ONNX Runtime 架构不是 arm64：$runtime_desc" >&2; return 1; } ;;
+  amd64) printf '%s' "$runtime_desc" | grep -qE 'x86-64|x86_64' || {
+    echo "ERROR: ONNX Runtime 架构不是 amd64：$runtime_desc" >&2
+    return 1
+  } ;;
+  arm64) printf '%s' "$runtime_desc" | grep -qE 'aarch64|ARM aarch64' || {
+    echo "ERROR: ONNX Runtime 架构不是 arm64：$runtime_desc" >&2
+    return 1
+  } ;;
   esac
 
   mkdir -p "$model_dst" "$ort_dst" "$licenses"
@@ -660,7 +744,7 @@ stage_multimodal_assets() {
   cp /usr/share/common-licenses/Apache-2.0 "$licenses/Chinese-CLIP-Apache-2.0.txt"
   cp "$ONNXRUNTIME_LICENSE" "$licenses/ONNX-Runtime-MIT.txt"
   cp "$ONNXRUNTIME_NOTICES" "$licenses/ONNX-Runtime-ThirdPartyNotices.txt"
-  cat > "$licenses/MODEL-SOURCES.txt" <<EOF
+  cat >"$licenses/MODEL-SOURCES.txt" <<EOF
 Chinese-CLIP ViT-B/16
   upstream: https://huggingface.co/OFA-Sys/chinese-clip-vit-base-patch16
   license: Apache-2.0
@@ -694,9 +778,9 @@ build_deb() {
   installed_size_kb=$(du -sk "$staging" | cut -f1)
 
   sed -e "s/VERSION_PLACEHOLDER/$PKG_VERSION/g" \
-      -e "s/ARCH_PLACEHOLDER/$DEB_ARCH/g" \
-      -e "s/INSTALLED_SIZE_PLACEHOLDER/$installed_size_kb/g" \
-      "$control_file" > "$deb_root/DEBIAN/control"
+    -e "s/ARCH_PLACEHOLDER/$DEB_ARCH/g" \
+    -e "s/INSTALLED_SIZE_PLACEHOLDER/$installed_size_kb/g" \
+    "$control_file" >"$deb_root/DEBIAN/control"
 
   if [ -f "$PACKAGE_ROOT/deb/postinst" ]; then
     cp "$PACKAGE_ROOT/deb/postinst" "$deb_root/DEBIAN/postinst"
@@ -711,7 +795,7 @@ build_deb() {
   cp -r "$staging"/* "$deb_root/" 2>/dev/null || true
 
   echo ">>> Building .deb: $pkg_name"
-  fakeroot dpkg-deb --build "$deb_root" "$deb_dir/$pkg_name" 2>/dev/null || \
+  fakeroot dpkg-deb --build "$deb_root" "$deb_dir/$pkg_name" 2>/dev/null ||
     dpkg-deb --build "$deb_root" "$deb_dir/$pkg_name" 2>&1
   rm -rf "$deb_root"
   echo "  Created: $deb_dir/$pkg_name ($(du -h "$deb_dir/$pkg_name" | cut -f1))"
@@ -755,7 +839,7 @@ build_delta() {
 
   echo ">>> Building binary delta (from commit $short)"
   if "$BUILD_DIR/homed-upgrade" -make-delta \
-       -delta-old "$previous" -delta-new "$new_bin" -delta-out "$out" 2>&1; then
+    -delta-old "$previous" -delta-new "$new_bin" -delta-out "$out" 2>&1; then
     echo "  Created: $out ($(du -h "$out" | cut -f1))"
   else
     # ★ 不当作失败（set -e 下靠 || true）：delta 不可用不影响整包发布
@@ -806,7 +890,7 @@ build_tar() {
   if [ -d "$gui_src" ]; then
     mkdir -p "$staging/usr/lib/hologram-gui"
     cp -r "$gui_src"/* "$staging/usr/lib/hologram-gui/"
-    cat > "$staging/usr/bin/hologram-gui" << 'SCRIPT'
+    cat >"$staging/usr/bin/hologram-gui" <<'SCRIPT'
 #!/bin/sh
 exec /usr/lib/hologram-gui/hologram-gui "$@"
 SCRIPT
@@ -856,10 +940,10 @@ build_rpm() {
     fi
     if [ -n "$rpm_deb" ]; then
       mkdir -p "$rpmbuild_dir"
-      (cd "$rpmbuild_dir" && ar x "$rpm_deb" 2>/dev/null && \
+      (cd "$rpmbuild_dir" && ar x "$rpm_deb" 2>/dev/null &&
         tar --no-same-permissions -xf data.tar.zst --zstd 2>/dev/null) || true
       for libdeb in /tmp/librpm*.deb; do
-        [ -f "$libdeb" ] && (cd "$rpmbuild_dir" && ar x "$libdeb" 2>/dev/null && \
+        [ -f "$libdeb" ] && (cd "$rpmbuild_dir" && ar x "$libdeb" 2>/dev/null &&
           tar --no-same-permissions -xf data.tar.zst --zstd 2>/dev/null) || true
       done
     fi
@@ -871,49 +955,47 @@ build_rpm() {
     export RPM_CONFIGDIR="$rpmbuild_dir/usr/lib/rpm"
   fi
 
-	echo ">>> Building .rpm via fpm: $pkg_name"
-	# ★ 必须带 --after-install（实测缺口，2026-10-28 补）：
-	#
-	# 原先 fpm 调用只有 `-C "$staging"`，**没有**任何一个 script 参数 ⇒
-	# rpm 装完不会建 hologramagent 用户，而单元里写死了 User=hologramagent
-	# ⇒ systemd 拒绕启动。deb 侧有 postinst 所以一直正常，rpm 侧静默缺失。
-	#
-	# 脚本复用 deb 的 postinst：两条安装路径共用一份，不另写一套。
-	local postinst_src="$PACKAGE_ROOT/deb/postinst"
-	local fpm_args=()
-	if [ -f "$postinst_src" ]; then
-	  fpm_args+=(--after-install "$postinst_src")
-	  if [ -f "$PACKAGE_ROOT/deb/prerm" ]; then
-	    fpm_args+=(--before-remove "$PACKAGE_ROOT/deb/prerm")
-	  fi
-	fi
+  echo ">>> Building .rpm via fpm: $pkg_name"
+  # ★ 必须带 --after-install（实测缺口，2026-10-28 补）：
+  #
+  # 原先 fpm 调用只有 `-C "$staging"`，**没有**任何一个 script 参数 ⇒
+  # rpm 装完不会建 hologramagent 用户，而单元里写死了 User=hologramagent
+  # ⇒ systemd 拒绕启动。deb 侧有 postinst 所以一直正常，rpm 侧静默缺失。
+  #
+  # 脚本复用 deb 的 postinst：两条安装路径共用一份，不另写一套。
+  local postinst_src="$PACKAGE_ROOT/deb/postinst"
+  local fpm_args=()
+  if [ -f "$postinst_src" ]; then
+    fpm_args+=(--after-install "$postinst_src")
+    if [ -f "$PACKAGE_ROOT/deb/prerm" ]; then
+      fpm_args+=(--before-remove "$PACKAGE_ROOT/deb/prerm")
+    fi
+  fi
 
-	"$fpm_bin" -s dir -t rpm \
-	  -n "hologramagent-${variant}" \
-	  -v "$VERSION" \
-	  --iteration 1 \
-	  -a "$RPM_ARCH" \
-	  --description "HologramAgent ${variant^} package" \
-	  --url "https://github.com/JianFeeeee/HologramAgent" \
-	  --license "AGPL-3.0-only" \
-	  "${fpm_args[@]}" \
-	  -C "$staging" \
-	  -p "$rpm_dir/$pkg_name" \
-	  . 2>&1
-	echo "  Created: $rpm_dir/$pkg_name"
+  "$fpm_bin" -s dir -t rpm \
+    -n "hologramagent-${variant}" \
+    -v "$VERSION" \
+    --iteration 1 \
+    -a "$RPM_ARCH" \
+    --description "HologramAgent ${variant^} package" \
+    --url "https://github.com/JianFeeeee/HologramAgent" \
+    --license "AGPL-3.0-only" \
+    "${fpm_args[@]}" \
+    -C "$staging" \
+    -p "$rpm_dir/$pkg_name" \
+    . 2>&1
+  echo "  Created: $rpm_dir/$pkg_name"
 }
 
 # ---- main ----
 main() {
-  local target_arch="$ARCH"
-
   mkdir -p "$BUILD_DIR" "$STAGE_TMP"
 
   case "$ACTION" in
-    all|build)
-      build_go
-      build_gui
-      ;;
+  all | build)
+    build_go
+    build_gui
+    ;;
   esac
 
   if [ "$ACTION" = "build" ]; then
@@ -939,24 +1021,24 @@ main() {
     stage_variant "$variant" "$staging"
 
     case "$ACTION" in
-      all|deb) build_deb "$variant" "$staging" ;;
+    all | deb) build_deb "$variant" "$staging" ;;
     esac
 
     case "$ACTION" in
-      all|rpm) build_rpm "$variant" "$staging" ;;
+    all | rpm) build_rpm "$variant" "$staging" ;;
     esac
 
     rm -rf "$staging"
   done
 
   case "$ACTION" in
-    all|tar) build_tar ;;
+  all | tar) build_tar ;;
   esac
 
   # 差分资产（可选，需 PREVIOUS_HOMED）。必须在 SHA256SUMS 计算之前 ——
   # 否则 delta 不会进校验和清单，下载方无法验它。
   case "$ACTION" in
-    all|tar|deb) build_delta ;;
+  all | tar | deb) build_delta ;;
   esac
 
   echo ""
@@ -983,7 +1065,7 @@ main() {
       # 哈希取**真实路径**，标签用**平铺名**：两者不能混（直接对 basename 求哈希会找不到文件）。
       for f in "${release_files[@]}"; do
         printf '%s  ./%s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
-      done | sort -k2 > SHA256SUMS
+      done | sort -k2 >SHA256SUMS
     )
     echo "  SHA256SUMS: $DIST_DIR/SHA256SUMS  （仅本批 ${#release_files[@]} 个产物，平铺名）"
   fi

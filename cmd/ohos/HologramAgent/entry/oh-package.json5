@@ -5,7 +5,9 @@
   "main": "",
   "author": "",
   "license": "Apache-2.0",
-  "dependencies": {},
+  "dependencies": {
+    "libha_conn.so": "file:./src/main/cpp/types/libha_conn"
+  },
   "devDependencies": {
     "@ohos/hypium": "1.0.21"
   }

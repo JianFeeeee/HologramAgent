@@ -31,7 +31,7 @@ function check(name, ok, detail) {
 // 目标形态：
 //     state._sseRetryAttempts = 0;                      ← 清零
 //     reconnectTimer = setTimeout(() => {...}, <退避表达式>);
-const PUMP = /state\._sseRetryAttempts\s*=\s*0\s*;\s*reconnectTimer\s*=\s*setTimeout\(\s*\(\)\s*=>\s*\{[\s\S]{0,200}?\}\s*,\s*([\s\S]{0,160}?)\)\s*;/;
+const PUMP = /state\._sseRetryAttempts\s*=\s*0\s*;\s*reconnectTimer\s*=\s*setTimeout\(\s*\(\)\s*=>\s*\{[\s\S]{0,200}?\}\s*,\s*([\s\S]{0,160}?)\s*,?\s*\)\s*;/;
 const m = PUMP.exec(src);
 if (!m) {
   check("能抽到断流重连那段（含清零与退避表达式）", false, "源码形态变了");

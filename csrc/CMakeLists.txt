@@ -33,6 +33,11 @@ set(HA_CODEC_SRC
     src/ha_codec.c
     src/ha_json_scan.c
 )
+set(HA_CONN_SRC
+    src/ha_conn.c
+    src/ha_conn_ws.c
+    src/ha_conn_sse.c
+)
 
 if(BUILD_SHARED_LIBS)
     add_library(ha_codec SHARED ${HA_CODEC_SRC})
@@ -46,6 +51,19 @@ endif()
 set(HA_CODEC_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(ha_codec PUBLIC ${HA_CODEC_INCLUDE})
 
+# 客户端连接核：GUI(koffi) / 鸿蒙(NAPI) / waiter(cgo) 三端共用。
+# 用共享库交付，C 契约测试也链同一份，避免测试与运行时行为分叉。
+add_library(ha_conn SHARED ${HA_CONN_SRC})
+target_include_directories(ha_conn PUBLIC ${HA_CODEC_INCLUDE})
+if(WIN32)
+    set_target_properties(ha_conn PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+endif()
+target_link_libraries(ha_conn PRIVATE)
+set_target_properties(ha_conn PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
 # 告警门禁：零告警才允许通过（与 Makefile 的 csrc-lint 同一标准）。
 # C 侧没有 Go 的 vet 等价物，告警是唯一的静态信号。
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
@@ -57,7 +75,7 @@ target_link_libraries(ha_codec PRIVATE)
 
 set(HA_CODEC_INCLUDE_DIR ${HA_CODEC_INCLUDE} CACHE INTERNAL "ha_codec include directories")
 
-install(TARGETS ha_codec
+install(TARGETS ha_codec ha_conn
     EXPORT  ha_codec-targets
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib
@@ -74,9 +92,12 @@ if(BUILD_TESTS)
     target_link_libraries(ha_codec_test PRIVATE ha_codec)
     add_executable(ha_json_scan_test test/test_ha_json_scan.c)
     target_link_libraries(ha_json_scan_test PRIVATE ha_codec)
+    add_executable(ha_conn_test test/test_ha_conn.c)
+    target_link_libraries(ha_conn_test PRIVATE ha_conn)
     enable_testing()
     add_test(NAME ha_codec_test COMMAND ha_codec_test)
     add_test(NAME ha_json_scan_test COMMAND ha_json_scan_test)
+    add_test(NAME ha_conn_test COMMAND ha_conn_test)
 endif()
 
 # ============================================================

@@ -185,6 +185,86 @@ check(
 console.log("");
 console.log(`  show() 调用 ${directShows} 处 / showMainWindow() 调用 ${showMainCalls} 处`);
 console.log("");
+
+// ── 窗口三键必须可点（2026-12-13 实测事故）──
+//
+// ## 事故
+//
+// 为了把图标与标题上移到顶部，我把 .topbar 与系统拖拽区重合，
+// 并把 .titlebar 改成透明浮层，顺手加了 pointer-events: none 想让空白区域
+// 的事件穿透—— 结果**三个窗口按钮全点不动**。
+//
+// ## 真正原因（比 pointer-events 更隐蔽）
+//
+// -webkit-app-region: drag **不会从父级继承到子元素**。只在
+// .titlebar-controls 写 no-drag 时，实测子元素算出来的 app-region 仍是
+// "none" —— 按钮被父级 drag 区域吞掉命中。必须在每个可点元素上显式声明。
+{
+  const css = readFileSync(join(here, "renderer", "style.css"), "utf8");
+
+  // 先剥掉注释再找块：注释里也会有 } 会让 [^}]* 提前截断。
+  const noComment = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  function blockOf(sel) {
+    const at = noComment.indexOf(sel + " {");
+    if (at < 0) return "";
+    const open = noComment.indexOf("{", at);
+    const close = noComment.indexOf("}", open);
+    return close < 0 ? "" : noComment.slice(open + 1, close);
+  }
+
+  check(
+    "能找到 .tb-btn 规则块",
+    blockOf(".tb-btn").length > 0,
+    "CSS 里没有 .tb-btn{…}，判据可能已与写法漂移",
+  );
+  // 2026-12-13 二次改：彻底放弃 -webkit-app-region（实测无解：
+  // 子元素显式 no-drag 也被父级 drag 区域吞掉真实鼠标命中），
+  // 改成渲染进程上报 + 主进程轮询光标移动窗口。
+  check(
+    "CSS 不再声明任何 -webkit-app-region（不再用该机制）",
+    noComment.indexOf("-webkit-app-region") < 0,
+    "还残留 app-region 声明 —— 它会重新吞掉按钮命中",
+  );
+  check(
+    "CSS 用 [data-drag] 标记拖拽区",
+    /\[data-drag\][^,{]*\{/.test(noComment) || noComment.indexOf("[data-drag]") >= 0,
+    "缺少 [data-drag] 规则：无处标记可拖区域",
+  );
+
+  // JS 侧：渲染进程拖拽绑定 + 主进程 IPC + preload 暴露
+  const appSrc = readFileSync(join(here, "renderer", "app.js"), "utf8");
+  check(
+    "渲染进程监听 data-drag 并调 dragStart",
+    appSrc.indexOf("[data-drag]") >= 0 && appSrc.indexOf("dragStart") >= 0,
+    "app.js 缺少拖拽绑定",
+  );
+  check(
+    "拖拽同时监听 pointerdown 与 mousedown",
+    appSrc.indexOf('"pointerdown"') >= 0 && appSrc.indexOf('"mousedown"') >= 0,
+    "只绑一个可能环境不触发（实测 pointerdown 可能不同步产生）",
+  );
+  const mainSrc = readFileSync(join(here, "main.js"), "utf8");
+  check(
+    "主进程有 window:dragStart / dragEnd",
+    mainSrc.indexOf('"window:dragStart"') >= 0 && mainSrc.indexOf('"window:dragEnd"') >= 0,
+    "缺 IPC handler",
+  );
+  const preloadSrc = readFileSync(join(here, "preload.js"), "utf8");
+  check(
+    "preload 暴露 dragStart / dragEnd",
+    preloadSrc.indexOf("dragStart") >= 0 && preloadSrc.indexOf("dragEnd") >= 0,
+    "渲染进程拿不到拖拽 API",
+  );
+
+  for (const sel of [".titlebar", ".titlebar-controls"]) {
+    const bad = blockOf(sel).indexOf("pointer-events: none") >= 0;
+    check(
+      sel + " 没有 pointer-events: none",
+      !bad,
+      "那会让窗口按钮收不到点击（实测三键全废）",
+    );
+  }
+}
 if (failures > 0) {
   console.log(`失败 ${failures} 条`);
   process.exit(1);
