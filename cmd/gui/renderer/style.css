@@ -13,7 +13,7 @@
  --frost-500: #3f88a3;
  --success: #17a964;
  --warning: #d99a2b;
- --error: #db3694;
+ --error: #e5484d;
  --info: #3f6ef5;
  --glass-bg: rgba(13, 18, 34, 0.6);
  --glass-bg-strong: rgba(13, 18, 34, 0.82);
@@ -76,9 +76,9 @@
  --kv-border: rgba(255, 255, 255, 0.07);
  --btn-ghost-border: rgba(255, 255, 255, 0.14);
  --btn-ghost-hover-bg: rgba(255, 255, 255, 0.07);
- --save-btn-border: #d99a2b;
+ --save-btn-border: var(--accent);
  --loading-border: rgba(255, 255, 255, 0.12);
- --loading-top: #ff7fac;
+ --loading-top: var(--accent);
  --grad-a: rgba(var(--accent-rgb), 0.14);
  --grad-b: rgba(136, 192, 208, 0.12);
  --grad-c: rgba(var(--accent-strong-rgb), 0.1);
@@ -96,9 +96,9 @@
  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.85);
  --glass-sheen-lt: inset 0 -1px 0 rgba(var(--accent-rgb), 0.04);
  --glass-hover: rgba(var(--accent-rgb), 0.07);
- --shadow-sm: 0 1px 3px rgba(153, 27, 75, 0.08);
- --shadow-md: 0 6px 20px rgba(153, 27, 75, 0.1);
- --shadow-lg: 0 16px 40px rgba(153, 27, 75, 0.14);
+ --shadow-sm: 0 1px 3px rgba(var(--accent-strong-rgb), 0.08);
+ --shadow-md: 0 6px 20px rgba(var(--accent-strong-rgb), 0.1);
+ --shadow-lg: 0 16px 40px rgba(var(--accent-strong-rgb), 0.14);
  --shadow-glow:
   0 0 0 1px rgba(var(--accent-strong-rgb), 0.3),
   0 6px 22px rgba(var(--accent-strong-rgb), 0.14);
@@ -107,21 +107,21 @@
  --bg-card: rgba(255, 255, 255, 0.72);
  --bg-input: rgba(255, 255, 255, 0.55);
  --bg-hover: rgba(var(--accent-rgb), 0.08);
- --text-primary: #3b2030;
- --text-secondary: #6b4b5c;
- --text-muted: #8f6f7d;
- --border-color: rgba(var(--accent-rgb), 0.14);
+ --text-primary: #101828;
+ --text-secondary: #334155;
+ --text-muted: #5b6678;
+ --border-color: rgba(15, 23, 42, 0.16);
  --accent: #c92462;
- --accent-bg: #ffe4e9;
+ --accent-bg: color-mix(in srgb, var(--accent) 14%, #fff);
  --toast-bg: rgba(23, 169, 100, 0.14);
  --toast-color: #128a52;
- --toast-error-bg: rgba(219, 54, 148, 0.12);
- --toast-error-color: #c2185b;
- --pre-color: #5c4060;
- --pre-bg: #fff0f5;
- --chat-bg: #fff0f5;
- --msg-user-bg: #ffe4e9;
- --msg-user-color: #c2185b;
+ --toast-error-bg: rgba(229, 72, 77, 0.12);
+ --toast-error-color: #c92a2a;
+ --pre-color: #334155;
+ --pre-bg: #f6f8fb;
+ --chat-bg: #f6f8fb;
+ --msg-user-bg: color-mix(in srgb, var(--accent) 14%, #fff);
+ --msg-user-color: var(--accent);
  --msg-assistant-bg: #e3f2f6;
  --msg-assistant-color: #2f7188;
  --msg-bubble-bg: #ffffff;
@@ -130,11 +130,11 @@
  --msg-system-bg: #e6ecfe;
  --msg-system-color: #3f6ef5;
  --kv-border: rgba(var(--accent-rgb), 0.1);
- --btn-ghost-border: rgba(var(--accent-rgb), 0.22);
- --btn-ghost-hover-bg: #ffe4e9;
- --save-btn-border: #d99a2b;
+ --btn-ghost-border: rgba(var(--accent-rgb), 0.24);
+ --btn-ghost-hover-bg: color-mix(in srgb, var(--accent) 14%, #fff);
+ --save-btn-border: var(--accent);
  --loading-border: rgba(var(--accent-rgb), 0.18);
- --loading-top: #c92462;
+ --loading-top: var(--accent);
 }
 [data-color="sakura"][data-theme="light"] {
  --accent-rgb: 201, 36, 98;
@@ -962,8 +962,8 @@ tr:hover td {
  color: #6ee7a8;
 }
 .badge-red {
- background: rgba(219, 54, 148, 0.18);
- color: #ff9ec6;
+ background: rgba(229, 72, 77, 0.18);
+ color: #ff9b9b;
 }
 .badge-yellow {
  background: rgba(217, 154, 43, 0.18);
@@ -1011,21 +1011,21 @@ tr:hover td {
  color: #fff;
 }
 .btn-primary:hover {
- background: var(--sakura-500);
+ background: rgb(var(--accent-strong-rgb));
 }
 .btn-danger {
  background: var(--error);
  color: #fff;
 }
 .btn-danger:hover {
- background: var(--sakura-700);
+ background: color-mix(in srgb, var(--error) 82%, #000);
 }
 .btn-warning {
- background: var(--save-btn-border);
+ background: var(--warning);
  color: #fff;
 }
 .btn-warning:hover {
- background: #b87e1f;
+ background: color-mix(in srgb, var(--warning) 82%, #000);
 }
 .btn-sm {
  padding: 4px 10px;
@@ -1617,8 +1617,8 @@ code {
  color: #6ee7a8;
 }
 .tool-card .tc-deny {
- background: rgba(219, 54, 148, 0.18);
- color: #ff9ec6;
+ background: rgba(229, 72, 77, 0.18);
+ color: #ff9b9b;
 }
 /*
  * 工具卡内的活动指示：三点脉冲。
@@ -1773,7 +1773,7 @@ code {
  color: #128a52;
 }
 [data-theme="light"] .tool-card .tc-deny {
- color: #c2185b;
+ color: #c92a2a;
 }
 .tool-card.tool-drip-in {
  animation: toolDripIn 0.32s var(--ease-out) both;
@@ -2121,7 +2121,7 @@ code {
  color: #6ee7a8;
 }
 .check-fail {
- color: #ff9ec6;
+ color: #ff9b9b;
 }
 .check-skip {
  color: var(--text-secondary);
@@ -2327,7 +2327,7 @@ code {
  transition: opacity 0.3s ease-out;
  background: radial-gradient(
   240px circle at var(--mx, 50%) var(--my, 50%),
-  rgba(255, 127, 172, 0.12),
+  rgba(var(--accent-rgb), 0.14),
   transparent 70%
  );
 }
@@ -2342,7 +2342,7 @@ code {
  border-radius: var(--radius-sm);
 }
 ::selection {
- background: rgba(255, 127, 172, 0.35);
+ background: rgba(var(--accent-rgb), 0.35);
 }
 
 /* ===== 动效补齐：主题化滚动条 ===== */
@@ -2354,19 +2354,19 @@ code {
  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
- background: rgba(255, 127, 172, 0.25);
+ background: rgba(var(--accent-rgb), 0.32);
  border-radius: var(--radius-pill);
  border: 2px solid transparent;
  background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
- background: rgba(255, 127, 172, 0.45);
+ background: rgba(var(--accent-rgb), 0.55);
  background-clip: content-box;
  border: 2px solid transparent;
 }
 * {
  scrollbar-width: thin;
- scrollbar-color: rgba(255, 127, 172, 0.35) transparent;
+ scrollbar-color: rgba(var(--accent-rgb), 0.42) transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3957,7 +3957,11 @@ body:not(:focus-within) .rail .rail-btn::after {
  line-height: 1;
  color: #fff;
  cursor: pointer;
- background: linear-gradient(120deg, var(--sakura-400), var(--sakura-500));
+ background: linear-gradient(
+  120deg,
+  var(--accent),
+  rgb(var(--accent-strong-rgb))
+ );
  box-shadow:
   var(--glass-sheen),
   0 6px 18px rgba(var(--accent-rgb), 0.34);
@@ -4175,4 +4179,143 @@ body:not(:focus-within) .rail .rail-btn::after {
 }
 .cmd-agent-head:first-child {
  margin-top: 0;
+}
+
+/* ===== 背景图可读性：自动反色 + 描边 =====
+ * 有背景图时先由主进程分析图片平均亮度（html[data-bg-tone]），
+ * 自动切换深/浅文字与玻璃面板色；混合明暗图再加强遮罩和面板不透明度，
+ * 同时给内容文字加高对比描边、给卡片/输入框/按钮恢复细描边，
+ * 避免文字直接压在背景图上不可读。
+ */
+#bg-layer::after {
+ content: "";
+ position: absolute;
+ inset: 0;
+ pointer-events: none;
+ background: var(--bg-scrim, transparent);
+ transition: background 0.25s var(--ease-out);
+}
+html[data-theme="light"] input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="light"] textarea,
+html[data-theme="light"] select {
+ background: rgba(255, 255, 255, 0.76);
+ border: 1px solid var(--border-color);
+}
+input:focus,
+textarea:focus,
+select:focus {
+ border-color: var(--accent);
+ box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16);
+}
+html.has-bg[data-bg-tone="light"] {
+ --text-primary: #0b1220;
+ --text-secondary: #243044;
+ --text-muted: #435168;
+ --border-color: rgba(15, 23, 42, 0.18);
+ --glass-bg: rgba(255, 255, 255, 0.74);
+ --glass-bg-strong: rgba(255, 255, 255, 0.9);
+ --glass-border: rgba(15, 23, 42, 0.16);
+ --glass-hover: rgba(15, 23, 42, 0.07);
+ --bg-input: rgba(255, 255, 255, 0.9);
+ --bg-hover: rgba(15, 23, 42, 0.06);
+ --btn-ghost-border: rgba(15, 23, 42, 0.28);
+ --btn-ghost-hover-bg: rgba(255, 255, 255, 0.9);
+ --msg-bubble-bg: rgba(255, 255, 255, 0.85);
+ --msg-bubble-color: #111827;
+ --msg-bubble-border: rgba(15, 23, 42, 0.14);
+ --pre-bg: rgba(241, 245, 249, 0.88);
+ --pre-color: #1f2937;
+ --chat-bg: rgba(255, 255, 255, 0.46);
+ --content-surface: rgba(255, 255, 255, 0.72);
+ --content-surface-strong: rgba(255, 255, 255, 0.86);
+ --content-border: rgba(15, 23, 42, 0.17);
+ --text-halo: rgba(255, 255, 255, 0.94);
+ --bg-scrim: rgba(255, 255, 255, 0.34);
+}
+html.has-bg[data-bg-tone="dark"] {
+ --text-primary: #f8fafc;
+ --text-secondary: #dce5f2;
+ --text-muted: #b0bdd0;
+ --border-color: rgba(255, 255, 255, 0.22);
+ --glass-bg: rgba(8, 12, 24, 0.68);
+ --glass-bg-strong: rgba(8, 12, 24, 0.88);
+ --glass-border: rgba(255, 255, 255, 0.2);
+ --glass-hover: rgba(255, 255, 255, 0.09);
+ --bg-input: rgba(8, 12, 24, 0.78);
+ --bg-hover: rgba(255, 255, 255, 0.08);
+ --btn-ghost-border: rgba(255, 255, 255, 0.3);
+ --btn-ghost-hover-bg: rgba(255, 255, 255, 0.12);
+ --msg-bubble-bg: rgba(12, 17, 32, 0.8);
+ --msg-bubble-color: #f1f5f9;
+ --msg-bubble-border: rgba(255, 255, 255, 0.14);
+ --pre-bg: rgba(4, 8, 18, 0.8);
+ --pre-color: #e2e8f0;
+ --chat-bg: rgba(8, 12, 24, 0.48);
+ --content-surface: rgba(8, 12, 24, 0.6);
+ --content-surface-strong: rgba(8, 12, 24, 0.8);
+ --content-border: rgba(255, 255, 255, 0.18);
+ --text-halo: rgba(2, 6, 16, 0.92);
+ --bg-scrim: rgba(3, 7, 18, 0.42);
+}
+html.has-bg[data-bg-mixed="1"][data-bg-tone="light"] {
+ --content-surface: rgba(255, 255, 255, 0.82);
+ --content-surface-strong: rgba(255, 255, 255, 0.92);
+ --bg-input: rgba(255, 255, 255, 0.94);
+ --bg-scrim: rgba(255, 255, 255, 0.5);
+}
+html.has-bg[data-bg-mixed="1"][data-bg-tone="dark"] {
+ --content-surface: rgba(8, 12, 24, 0.74);
+ --content-surface-strong: rgba(8, 12, 24, 0.88);
+ --bg-input: rgba(8, 12, 24, 0.88);
+ --bg-scrim: rgba(3, 7, 18, 0.58);
+}
+html.has-bg .card {
+ background: var(--content-surface);
+ border: 1px solid var(--content-border);
+ border-radius: var(--radius-md);
+ padding: 14px 16px;
+ margin-bottom: 14px;
+ box-shadow: var(--shadow-sm);
+ backdrop-filter: blur(16px) saturate(1.25);
+ -webkit-backdrop-filter: blur(16px) saturate(1.25);
+}
+html.has-bg .view {
+ text-shadow:
+  0 0 1px var(--text-halo),
+  0 0 3px var(--text-halo),
+  0 1px 2px var(--text-halo);
+}
+html.has-bg .view input,
+html.has-bg .view textarea,
+html.has-bg .view select,
+html.has-bg .view .btn,
+html.has-bg .view .badge,
+html.has-bg .view pre,
+html.has-bg .view code {
+ text-shadow: none;
+}
+html.has-bg input:not([type="checkbox"]):not([type="radio"]),
+html.has-bg textarea,
+html.has-bg select {
+ background: var(--bg-input);
+ border: 1px solid var(--border-color);
+ box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+html.has-bg input:not([type="checkbox"]):not([type="radio"]):focus,
+html.has-bg textarea:focus,
+html.has-bg select:focus {
+ border-color: var(--accent);
+ box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.22);
+}
+html.has-bg .btn {
+ border: 1px solid var(--content-border);
+}
+html.has-bg .btn-ghost {
+ background: var(--content-surface);
+ border-color: var(--border-color);
+}
+html.has-bg .btn-primary,
+html.has-bg .btn-danger,
+html.has-bg .btn-warning {
+ border-color: transparent;
 }

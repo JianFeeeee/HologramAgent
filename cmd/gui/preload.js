@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld("homeagent", {
       ipcRenderer.on("webui:login-result", (_e, d) => cb(d)),
   },
   cacheBg: (src) => ipcRenderer.invoke("bg:cache", { src }),
+  analyzeBg: (src) => ipcRenderer.invoke("bg:analyze", { src }),
   log: (m) => ipcRenderer.invoke("log:r", m),
   notify: {
     show: (payload) => ipcRenderer.invoke("notify:show", payload),

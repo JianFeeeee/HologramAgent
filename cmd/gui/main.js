@@ -7,6 +7,7 @@ const {
   desktopCapturer,
   clipboard,
   shell,
+  nativeImage,
 } = require("electron");
 let screensueWin = null; // screensue 展示窗口（独立于主窗口，显示在配置的屏幕）
 // 设备桥直连远程网关：绕过系统代理（本机 clash 代理会导致 wss 被雷池 403）
@@ -18,7 +19,7 @@ const fs = require("fs");
 const { spawn } = require("child_process");
 const http = require("http");
 const crypto = require("crypto");
-const { pathToFileURL } = require("url");
+const { pathToFileURL, fileURLToPath } = require("url");
 const agentCursor = require("./agent-cursor");
 const PrefsParse = require("./renderer/prefs-parse.js");
 const WindowShow = require("./renderer/window-show.js");
@@ -63,7 +64,12 @@ function installAuthRule() {
     if (authRule && hu && authRule.hosts && authRule.hosts.has(hu.hostname)) {
       if (authRule.headers) {
         Object.keys(authRule.headers).forEach((k) => {
-          h[k] = authRule.headers[k];
+          // 调用方显式带的头优先：设备接口请求会带设备令牌（X-API-Key: ws_token），
+          // 不能被连接上的管理员 API key 覆盖；插件 UI 子资源请求没有该头，
+          // 这里补上管理员 key，避免 CSS/JS 因反代 401 而加载失败。
+          const low = k.toLowerCase();
+          const exists = Object.keys(h).some((ek) => ek.toLowerCase() === low);
+          if (!exists) h[k] = authRule.headers[k];
         });
       }
       // Electron 会自动附带 jar 中 Cookie（含外部网关 Set-Cookie 的 sl-session）。
@@ -543,9 +549,9 @@ function createWindow(show = true) {
       if (u.protocol === "http:" || u.protocol === "https:") {
         // 注意：这里调的是**渲染进程**的 openServiceUi（不是主进程的
         // openExternal IPC）—— 名字改过，旧写法会 ReferenceError。
-        mainWindow.webContents.executeJavaScript(
-          "openServiceUi(" + JSON.stringify(url) + ")",
-        ).catch(() => {});
+        mainWindow.webContents
+          .executeJavaScript("openServiceUi(" + JSON.stringify(url) + ")")
+          .catch(() => {});
       }
     } catch (err) {}
   });
@@ -758,6 +764,47 @@ function downloadTo(src, dest) {
   });
 }
 
+function analyzeImageFile(dest) {
+  try {
+    const img = nativeImage.createFromPath(dest);
+    if (!img || img.isEmpty()) return null;
+    const sz = img.getSize();
+    const targetW = 64;
+    const targetH = Math.max(
+      1,
+      Math.round((sz.height / Math.max(1, sz.width)) * targetW),
+    );
+    const small = img.resize({
+      width: targetW,
+      height: targetH,
+      quality: "good",
+    });
+    const bmp = small.toBitmap();
+    if (!bmp || bmp.length < 4) return null;
+    let sum = 0;
+    let sumSq = 0;
+    let n = 0;
+    let bright = 0;
+    for (let i = 0; i + 3 < bmp.length; i += 4) {
+      const lum = (bmp[i] + bmp[i + 1] + bmp[i + 2]) / (3 * 255);
+      sum += lum;
+      sumSq += lum * lum;
+      n++;
+      if (lum >= 0.58) bright++;
+    }
+    if (!n) return null;
+    const mean = sum / n;
+    const variance = Math.max(0, sumSq / n - mean * mean);
+    return {
+      luminance: Math.round(mean * 1000) / 1000,
+      contrast: Math.round(Math.sqrt(variance) * 1000) / 1000,
+      brightRatio: Math.round((bright / n) * 1000) / 1000,
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
 ipcMain.handle("bg:cache", async (_, { src }) => {
   if (!src || typeof src !== "string") return { ok: false, error: "no src" };
   const dir = path.join(app.getPath("userData"), "bg-cache");
@@ -796,7 +843,28 @@ ipcMain.handle("bg:cache", async (_, { src }) => {
       dest = path.join(dir, hash + (path.extname(p) || ""));
       if (!fs.existsSync(dest)) fs.copyFileSync(p, dest);
     }
-    return { ok: true, file: pathToFileURL(dest).href };
+    return {
+      ok: true,
+      file: pathToFileURL(dest).href,
+      analysis: analyzeImageFile(dest),
+    };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle("bg:analyze", async (_, { src }) => {
+  if (!src || typeof src !== "string") return { ok: false, error: "no src" };
+  try {
+    let dest = src;
+    if (/^file:\/\//i.test(src)) dest = fileURLToPath(src);
+    else if (/^https?:\/\//i.test(src) || /^data:image\//i.test(src))
+      return { ok: false, error: "source not cached" };
+    else dest = path.resolve(src);
+    if (!fs.existsSync(dest)) return { ok: false, error: "not found" };
+    const analysis = analyzeImageFile(dest);
+    if (!analysis) return { ok: false, error: "decode failed" };
+    return { ok: true, analysis };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -2302,7 +2370,8 @@ function executeHomeagentCmd(capability, reqId) {
         const _p = loadGuiPrefs();
         const _ac =
           (_p && _p.deviceBridge && _p.deviceBridge.agentCursor) || {};
-        if (_ac.mode === "overlay" || _ac.mode === "real") cursorMode = _ac.mode;
+        if (_ac.mode === "overlay" || _ac.mode === "real")
+          cursorMode = _ac.mode;
       } catch (e) {}
       const injOk = agentInject.available();
       const useOverlay = cursorMode === "overlay" && injOk;
@@ -2441,8 +2510,20 @@ function executeHomeagentCmd(capability, reqId) {
                   : "left";
             // 终点坐标与 absX/absY 用同一套换算：物理像素直接用，
             // 仅 physical:false（DIP 输入）时乘回 scale。
-            const toX = () => Math.round(ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale));
-            const toY = () => Math.round(oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale));
+            const toX = () =>
+              Math.round(
+                ox +
+                  (physical
+                    ? parseFloat(params.tox || params.tx) || 0
+                    : (parseFloat(params.tox || params.tx) || 0) * scale),
+              );
+            const toY = () =>
+              Math.round(
+                oy +
+                  (physical
+                    ? parseFloat(params.toy || params.ty) || 0
+                    : (parseFloat(params.toy || params.ty) || 0) * scale),
+              );
 
             // 自绘光标同步到目标位置（视觉指示 agent 在做什么）
             const needsXY = [
@@ -2770,8 +2851,18 @@ function executeHomeagentCmd(capability, reqId) {
               return done(r.ok, "agent-overlay mouseup(" + btnName + ")");
             }
             case "drag": {
-              const toX = Math.round(ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale));
-              const toY = Math.round(oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale));
+              const toX = Math.round(
+                ox +
+                  (physical
+                    ? parseFloat(params.tox || params.tx) || 0
+                    : (parseFloat(params.tox || params.tx) || 0) * scale),
+              );
+              const toY = Math.round(
+                oy +
+                  (physical
+                    ? parseFloat(params.toy || params.ty) || 0
+                    : (parseFloat(params.toy || params.ty) || 0) * scale),
+              );
               agentCursor.agentCursorMove(absX, absY, dispIdx);
               const steps = Math.max(
                 1,
@@ -3128,8 +3219,18 @@ function executeHomeagentCmd(capability, reqId) {
               break;
             case "drag": {
               // 一步拖拽：从 (x,y) 按下 → 移动到 (tox,toy) → 释放
-              const toX = Math.round(ox + (physical ? (parseFloat(params.tox || params.tx) || 0) : (parseFloat(params.tox || params.tx) || 0) * scale));
-              const toY = Math.round(oy + (physical ? (parseFloat(params.toy || params.ty) || 0) : (parseFloat(params.toy || params.ty) || 0) * scale));
+              const toX = Math.round(
+                ox +
+                  (physical
+                    ? parseFloat(params.tox || params.tx) || 0
+                    : (parseFloat(params.tox || params.tx) || 0) * scale),
+              );
+              const toY = Math.round(
+                oy +
+                  (physical
+                    ? parseFloat(params.toy || params.ty) || 0
+                    : (parseFloat(params.toy || params.ty) || 0) * scale),
+              );
               SetCursorPos(absX, absY);
               mouse_event(btnDown, 0, 0, 0, 0);
               // 分步移动：部分应用（浏览器 canvas、拖拽排序）需要中间 move 事件
