@@ -3,6 +3,7 @@ package pluginmgr
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -180,6 +181,16 @@ func (p *Plugin) Stop() error {
 // ======== Tools ========
 
 func (p *Plugin) registerTools(s *sdk.PluginSDK) {
+	// 自更新的执行需要额外授权：升级会替换插件部署产物，
+	// 等于执行未经审查的外部代码。走 sudo 模块的 sudorequire 闸门，
+	// 核心里按 core.sudo.mode 三档统一生效（full/observe/auth）。
+	// 未注册该 item 时 Require 拿不到注册项，闸门不会生效。
+	if err := s.RegisterSudoRequire("update_apply", sdk.SudoRequireDef{
+		Description: "执行插件更新（替换插件部署产物）时需要额外授权",
+	}); err != nil {
+		log.Printf("[pluginmgr] register sudo require item update_apply failed: %v", err)
+	}
+
 	s.RegisterTool("plugin_install", sdk.ToolDef{
 		Name:        "plugin_install",
 		Description: "安装 HologramAgent 插件包（.hmap）。两种来源：url（http/https 下载）或 path（本机路径，配合 plugindev_build 的产物用这个）。插件已存在时传 overwrite=true 原地更新（升级/降级/重装，保留配置表，无需卸载重装）。更新后需调用 plgreload 或重启生效。",
@@ -555,6 +566,16 @@ func (p *Plugin) registerTools(s *sdk.PluginSDK) {
 	}, func(args map[string]interface{}) (interface{}, error) {
 		apply, _ := args["apply"].(bool)
 		scope, _ := args["plugins"].(string)
+		// 执行（apply=true）过 sudo 闸门；只检查（apply=false）只读，不拦。
+		// 授权通过后内核会带 grant 旁路重跑本调用，那时 Require 返回
+		// (nil,false)，继续往下走。
+		if apply {
+			if sudo := p.sdk.Sudo(); p.sdk != nil && sudo != nil {
+				if res, required := sudo.Require(args, "update_apply", "执行插件更新需要授权"); required {
+					return res, nil
+				}
+			}
+		}
 		return p.pluginUpdate(apply, scope)
 	})
 }
@@ -590,6 +611,10 @@ func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 		manifest *plugin.PluginManifest
 		repo     string
 		info     *update.UpdateInfo
+		// self 表示该插件实现自更新（外部插件，handler 在插件进程内）。
+		// ★ 非 true 时走内核老路径：老路径只认「GitHub 仓库 + hmapdev 编译」，
+		// 插件声明自更新说明它知道自己该怎么升（本地自研 / 私有仓 / 拉二进制）。
+		self bool
 	}
 	var items []item
 	var builtIn []string
@@ -602,6 +627,25 @@ func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 		if err != nil {
 			continue // 不是插件目录
 		}
+
+		// 优先：插件自己实现了自更新？
+		// 外部插件的 provider 在**插件自己的进程里**，pluginmgr 拿不到 Go 接口，
+		// 只能经 pluginMgr().UpdateCheck 反向调用（proc 桥 update.invoke）。
+		// 内置插件（编译进 homed、无独立 plugin.bin）不属于自更新范围，
+		// 它们的更新随内核 OTA —— 调 UpdateCheck 会报错，按老路径归类。
+		if p.pluginMgr() != nil {
+			if info, err := p.pluginMgr().UpdateCheck(context.Background(), m.Name); err == nil {
+				items = append(items, item{manifest: m, self: true,
+					info: &update.UpdateInfo{
+						Current:   m.Version,
+						Latest:    info.LatestVersion,
+						HasUpdate: info.HasUpdate,
+						Reason:    info.Err,
+					}})
+				continue
+			}
+		}
+
 		repo := update.RepoFromManifest(pdir)
 		if repo == "" {
 			builtIn = append(builtIn, m.Name)
@@ -692,6 +736,35 @@ func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 			nFail++
 			continue
 		}
+
+		// 优先：插件自己实现了自更新？
+		// 先 dryrun 拿计划（含 PlanHash），再 apply 并把 PlanHash 交给插件校验。
+		// dryrun/apply 都是插件进程内的 handler，经 pluginMgr 反向调用；
+		// 插件没实现时两者都报错，自然回落到下面的老路径。
+		if mgr := p.pluginMgr(); mgr != nil {
+			ctx := context.Background()
+			plan, derr := mgr.UpdateDryRun(ctx, name)
+			if derr == nil {
+				res, aerr := mgr.UpdateApply(ctx, name, sdk.UpdateGrant{PlanHash: plan.PlanHash})
+				if aerr != nil {
+					results = append(results, result{Name: name, From: plan.From, To: plan.To,
+						Status: "failed", Error: aerr.Error()})
+					nFail++
+					continue
+				}
+				st := "upgraded"
+				if !res.Applied {
+					st = "failed"
+					nFail++
+				} else {
+					nOK++
+				}
+				results = append(results, result{Name: name, From: plan.From, To: plan.To,
+					Status: st, Error: res.Err})
+				continue
+			}
+		}
+
 		repo := update.RepoFromManifest(pdir)
 		if repo == "" {
 			results = append(results, result{Name: name, Status: "failed",

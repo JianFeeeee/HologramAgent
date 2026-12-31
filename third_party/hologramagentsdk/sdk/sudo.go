@@ -1,7 +1,6 @@
 package sdk
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -15,11 +14,34 @@ import (
 const (
 	// SudoRequireMarkerKey 是工具 handler 返回的 sudo_require 标记键。
 	SudoRequireMarkerKey = "__hologram_sudo_require__"
-	// SudoGrantArgKey 是内核在工具参数中注入的已授权旁路键（JSON 字符串）。
+	// SudoGrantArgKey 是内核在工具参数中注入 *SudoGrant 的旁路键。
+	// 值必须是内核构造的 *SudoGrant（Go 类型），模型的 JSON 参数无法构造它。
 	SudoGrantArgKey = "\x00kernel.sudo_grant\x00"
-	// SudoRequestArgKey 是内核在授权请求工具参数中注入的待处理请求旁路键。
+	// SudoRequestArgKey 是内核在授权请求工具参数中注入 *SudoRequestBatch 的旁路键。
+	// 同样只认内核构造的 Go 值，不从 JSON 字符串解析。
 	SudoRequestArgKey = "\x00kernel.sudo_request\x00"
+	// SudoPasswordPlaceholder 是插件代码/参数里的 sudo 密码占位符。
+	//
+	// 语义：它就是密码的位置。经 sudo 授权通过后，内核把占位符替换成
+	// core.sudo.password 的值；未通过则不替换并报错。
+	// 固定名（不 HMAC 派生）是刻意的——它不含密码信息，任何插件都能写它，
+	// 因此 sudo 授权（sudorequire 校验）是唯一保护。
+	SudoPasswordPlaceholder = "{PASSWORDREQUIRE}"
 )
+
+// SudoGrant 是内核对**单次工具调用**下发的已授权凭据。
+// 只由内核构造：内置插件由内核直接写入参数；外部 proc 插件由桥的独立 RPC
+// 字段下发，模板重建。模型参数只能是 JSON 值，永远构造不出这个 Go 类型。
+type SudoGrant struct {
+	Plugin string `json:"plugin,omitempty"`
+	Item   string `json:"item,omitempty"`
+}
+
+// SudoRequestBatch 是内核在单次 provider 调用参数里下发的待验证请求批次。
+// 与 SudoGrant 同理：Go 类型，模型 JSON 无法构造。
+type SudoRequestBatch struct {
+	Requests []SudoRequest
+}
 
 // SudoRequireDef 描述一个插件注册的 sudo_require 触发项。
 type SudoRequireDef struct {
@@ -71,19 +93,34 @@ type SudoAPI interface {
 	Requests(args map[string]interface{}) []SudoRequest
 	// Resolve 提交某条请求的验证结果；仅请求所属 provider 插件可调用。
 	Resolve(requestID string, decision SudoDecision) error
+	// Password 取回本次调用可用的 sudo 密码（B 通道）。
+	//
+	// args 是本次工具调用参数（需含 sudo 授权旁路）；item 是本次触发项。
+	// 未授权或 core.sudo.password 未配置时返回错误——不返回空串。
+	// 只取 {PASSWORDREQUIRE} 这一个固定密码，不是任意 secret。
+	Password(args map[string]interface{}, item string) (string, error)
 }
 
 // SudoRequireRegistrar 是 sudo_require 触发项注册回调（宿主注入）。
 type SudoRequireRegistrar func(item string, def SudoRequireDef) error
 
+// SudoPasswordFunc 由宿主注入：返回 sudo 密码（未配置时 error）。
+type SudoPasswordFunc func(args map[string]interface{}, item string) (string, error)
+
 type sudoAPI struct {
-	plugin  string
-	resolve SudoResolveFunc
+	plugin   string
+	resolve  SudoResolveFunc
+	password SudoPasswordFunc
 }
 
 // NewSudoAPI 构造插件侧 SudoAPI（内置与外部 proc 插件共用）。
 func NewSudoAPI(pluginName string, resolve SudoResolveFunc) SudoAPI {
 	return &sudoAPI{plugin: pluginName, resolve: resolve}
+}
+
+// NewSudoAPIWithPassword 同 NewSudoAPI，但带 B 通道的密码提供者。
+func NewSudoAPIWithPassword(pluginName string, resolve SudoResolveFunc, password SudoPasswordFunc) SudoAPI {
+	return &sudoAPI{plugin: pluginName, resolve: resolve, password: password}
 }
 
 func (a *sudoAPI) Require(args map[string]interface{}, item, reason string) (interface{}, bool) {
@@ -109,46 +146,13 @@ func (a *sudoAPI) Requests(args map[string]interface{}) []SudoRequest {
 	if args == nil {
 		return nil
 	}
-	raw, ok := args[SudoRequestArgKey].(string)
-	if !ok || raw == "" {
-		// 兼容进程内直传 map/slice。
-		return requestsFromValue(args[SudoRequestArgKey])
-	}
-	var out []SudoRequest
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+	// 只认内核构造的 *SudoRequestBatch（Go 类型），不从 args 里的 JSON
+	// 字符串/数组解析 —— 那是模型可控的输入，可以伪造待验证请求。
+	b, ok := args[SudoRequestArgKey].(*SudoRequestBatch)
+	if !ok || b == nil {
 		return nil
 	}
-	return out
-}
-
-func requestsFromValue(v interface{}) []SudoRequest {
-	switch x := v.(type) {
-	case []SudoRequest:
-		return append([]SudoRequest(nil), x...)
-	case []interface{}:
-		var out []SudoRequest
-		for _, it := range x {
-			b, err := json.Marshal(it)
-			if err != nil {
-				continue
-			}
-			var r SudoRequest
-			if json.Unmarshal(b, &r) == nil {
-				out = append(out, r)
-			}
-		}
-		return out
-	case map[string]interface{}:
-		b, err := json.Marshal(x)
-		if err != nil {
-			return nil
-		}
-		var r SudoRequest
-		if json.Unmarshal(b, &r) == nil {
-			return []SudoRequest{r}
-		}
-	}
-	return nil
+	return append([]SudoRequest(nil), b.Requests...)
 }
 
 func (a *sudoAPI) Resolve(requestID string, decision SudoDecision) error {
@@ -161,32 +165,33 @@ func (a *sudoAPI) Resolve(requestID string, decision SudoDecision) error {
 	return a.resolve(requestID, decision)
 }
 
+// Password 取回本次调用可用的 sudo 密码（B 通道）。
+func (a *sudoAPI) Password(args map[string]interface{}, item string) (string, error) {
+	item = strings.TrimSpace(item)
+	if item == "" {
+		return "", fmt.Errorf("sudo: password item must not be empty")
+	}
+	if !sudoGranted(args, a.plugin, item) {
+		return "", fmt.Errorf("sudo: %s 未经 sudo 授权，不能取回密码", item)
+	}
+	if a.password == nil {
+		return "", fmt.Errorf("sudo: password channel is not available")
+	}
+	return a.password(args, item)
+}
+
 func sudoGranted(args map[string]interface{}, plugin, item string) bool {
 	if args == nil {
 		return false
 	}
-	raw, ok := args[SudoGrantArgKey]
-	if !ok || raw == nil {
+	// 只认内核签发的 *SudoGrant（Go 类型）。不从 args 里的 JSON 解析：
+	// 旧实现把授权写成字符串，模型在工具参数里写同名键就能伪造。
+	// JSON 反序列化永远产不出 *SudoGrant。
+	g, ok := args[SudoGrantArgKey].(*SudoGrant)
+	if !ok || g == nil {
 		return false
 	}
-	var grant struct {
-		Plugin string `json:"plugin"`
-		Item   string `json:"item"`
-	}
-	switch v := raw.(type) {
-	case string:
-		if v == "" || json.Unmarshal([]byte(v), &grant) != nil {
-			return false
-		}
-	case map[string]interface{}:
-		b, err := json.Marshal(v)
-		if err != nil || json.Unmarshal(b, &grant) != nil {
-			return false
-		}
-	default:
-		return false
-	}
-	pluginOK := grant.Plugin == "*" || grant.Plugin == plugin
-	itemOK := grant.Item == "*" || grant.Item == item
+	pluginOK := g.Plugin == "*" || g.Plugin == plugin
+	itemOK := g.Item == "*" || g.Item == item
 	return pluginOK && itemOK
 }

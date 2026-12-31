@@ -495,22 +495,54 @@ func argsLookDropped(rawArgs string) bool {
 	return true
 }
 
+// stripInternalArgs 删除以 NUL 开头的内部旁路键（递归 map/slice）。
+// 模型参数只能是普通键：内核内部协议键（\x00kernel.*）不允许由模型提供，
+// 否则可以伪造授权旁路等内核内部事实。内核自己的键在解析之后由执行链写入。
+func stripInternalArgs(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, e := range t {
+			if strings.HasPrefix(k, "\x00") {
+				delete(t, k)
+				continue
+			}
+			t[k] = stripInternalArgs(e)
+		}
+		return t
+	case []interface{}:
+		for i := range t {
+			t[i] = stripInternalArgs(t[i])
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+func sanitizeToolArgsMap(m map[string]interface{}) map[string]interface{} {
+	if m != nil {
+		stripInternalArgs(m)
+	}
+	return m
+}
+
 func parseToolArguments(v interface{}) map[string]interface{} {
 	switch x := v.(type) {
 	case nil:
 		return map[string]interface{}{}
 	case map[string]interface{}:
-		return x
+		return sanitizeToolArgsMap(x)
 	case string:
 		if strings.TrimSpace(x) == "" {
 			return map[string]interface{}{}
 		}
 		var m map[string]interface{}
 		if err := json.Unmarshal([]byte(x), &m); err == nil && m != nil {
-			return m
+			return sanitizeToolArgsMap(m)
 		}
 		var any interface{}
 		if err := json.Unmarshal([]byte(x), &any); err == nil {
+			stripInternalArgs(any)
 			return map[string]interface{}{"value": any}
 		}
 		return map[string]interface{}{"raw": x}
@@ -518,7 +550,7 @@ func parseToolArguments(v interface{}) map[string]interface{} {
 		b, _ := json.Marshal(x)
 		var m map[string]interface{}
 		if err := json.Unmarshal(b, &m); err == nil && m != nil {
-			return m
+			return sanitizeToolArgsMap(m)
 		}
 		return map[string]interface{}{"value": x}
 	}

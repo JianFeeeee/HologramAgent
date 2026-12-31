@@ -1907,6 +1907,11 @@ func handleKernelRequest(req *rpcRequest) {
 			Args    map[string]interface{} `json:"args"`
 			Frame   SharedRef              `json:"frame"`
 			ArgsLen uint32                 `json:"args_len"`
+			Grant    *struct {
+				Plugin string `json:"plugin"`
+				Item   string `json:"item"`
+			} `json:"grant"`
+			Requests []sdk.SudoRequest `json:"requests"`
 		}
 		json.Unmarshal(req.Params, &p)
 
@@ -1922,6 +1927,20 @@ func handleKernelRequest(req *rpcRequest) {
 				}
 				args = decoded
 			}
+		}
+		// 内核下发的授权凭据与待验证请求走独立字段（不在模型参数 JSON 里），
+		// 这里重建为 SDK 的 Go 类型放回 args：Require/Requests 只认这两种类型，
+		// 模型写的 JSON 永远构造不出它们。
+		if args == nil {
+			args = map[string]interface{}{}
+		}
+		delete(args, sdk.SudoGrantArgKey)
+		delete(args, sdk.SudoRequestArgKey)
+		if p.Grant != nil {
+			args[sdk.SudoGrantArgKey] = &sdk.SudoGrant{Plugin: p.Grant.Plugin, Item: p.Grant.Item}
+		}
+		if len(p.Requests) > 0 {
+			args[sdk.SudoRequestArgKey] = &sdk.SudoRequestBatch{Requests: p.Requests}
 		}
 
 		handlerMu.RLock()

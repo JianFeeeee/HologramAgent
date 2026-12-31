@@ -374,6 +374,29 @@ func accumulateStream(ctx context.Context, ch <-chan agentAPI.StreamChunk, a *ag
 	}
 }
 
+// stripInternalArgs 删除以 NUL 开头的内部旁路键（递归）。模型参数只能是普通键；
+// 内核内部协议键（\x00kernel.*）不允许由模型提供。
+func stripInternalArgs(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, e := range t {
+			if strings.HasPrefix(k, "\x00") {
+				delete(t, k)
+				continue
+			}
+			t[k] = stripInternalArgs(e)
+		}
+		return t
+	case []interface{}:
+		for i := range t {
+			t[i] = stripInternalArgs(t[i])
+		}
+		return t
+	default:
+		return v
+	}
+}
+
 // parseToolArgsJSON 将经过完整拼接的 tool call arguments JSON 字符串解析为 map。
 func parseToolArgsJSON(s string) (map[string]interface{}, bool) {
 	if strings.TrimSpace(s) == "" {
@@ -381,9 +404,11 @@ func parseToolArgsJSON(s string) (map[string]interface{}, bool) {
 	}
 	var m map[string]interface{}
 	if err := json.Unmarshal([]byte(s), &m); err == nil && m != nil {
+		stripInternalArgs(m)
 		return m, true
 	}
 	if repaired, ok := repairToolArgsJSON(s); ok {
+		stripInternalArgs(repaired)
 		return repaired, true
 	}
 	return map[string]interface{}{}, false

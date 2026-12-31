@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"context"
 	"fmt"
 	"github.com/JianFeeeee/HologramAgent/internal/promptsec"
 	"github.com/JianFeeeee/HologramAgent/internal/security"
@@ -102,6 +103,10 @@ type SudoProviderDef = pubsdk.SudoProviderDef
 type SudoRequest = pubsdk.SudoRequest
 type SudoDecision = pubsdk.SudoDecision
 type SudoAPI = pubsdk.SudoAPI
+
+// SudoGrant / SudoRequestBatch 是内核签发的 Go 类型凭据（见 pubsdk.sudo.go）。
+type SudoGrant = pubsdk.SudoGrant
+type SudoRequestBatch = pubsdk.SudoRequestBatch
 type SudoRequireRegistrar = pubsdk.SudoRequireRegistrar
 type SudoResolveFunc = pubsdk.SudoResolveFunc
 type OutputChannelRegistrar = pubsdk.OutputChannelRegistrar
@@ -241,6 +246,24 @@ type PluginManager interface {
 	PluginRuntime(name string) (PluginRuntimeInfo, bool)
 	// ListPluginRuntimes 返回全部已加载插件的运行期状态。
 	ListPluginRuntimes() []PluginRuntimeInfo
+
+	// ---- 插件自更新（设计 plan.md「插件自更新」）----
+	//
+	// ★ 职责边界：更新是**插件自己的事**。内核只提供调用通道，
+	// 不替插件编译/拉取/安装 —— 也不假设「GitHub 仓库 + hmapdev」这一种形态。
+	//
+	// 插件没实现自更新时返回错误，调用方（pluginmgr）必须回落到老路径，
+	// 而不是把它当成"无更新可用"。
+
+	// UpdateCheck 调用插件的 check 操作（只读，无副作用）。
+	UpdateCheck(ctx context.Context, name string) (UpdateInfo, error)
+	// UpdateDryRun 调用插件的 dryrun 操作（只预览，不执行变更）。
+	UpdateDryRun(ctx context.Context, name string) (UpdatePlan, error)
+	// UpdateApply 调用插件的 apply 操作（唯一允许变更的方法）。
+	//
+	// grant 由调用方在 sudo 授权通过后构造；插件侧必须校验
+	// grant.PlanHash 与自己 dryrun 时产出的一致。
+	UpdateApply(ctx context.Context, name string, grant UpdateGrant) (UpdateResult, error)
 }
 
 type PluginSDK struct {
@@ -601,6 +624,9 @@ func New(name string, cfg SDKConfig) *PluginSDK {
 	if cfg.RegSudoRequire != nil {
 		base.SetSudoRequireRegistrar(cfg.RegSudoRequire)
 	}
+	// ★ 自更新注册面：落到本包的能力目录（internal/sdk/update.go），
+	// pluginmgr 按插件名取用。外部插件由内核在 loadOne 时注入同名 registrar。
+	base.SetUpdateRegistrar(UpdateRegistrarFor(name))
 	base.SetKnowledgeAPI(cfg.Knowledge)
 	base.SetLLMAPI(cfg.LLM)
 	if cfg.KernelControl != nil {

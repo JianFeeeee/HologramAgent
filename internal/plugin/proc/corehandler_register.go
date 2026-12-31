@@ -73,6 +73,20 @@ func (h *coreHandler) handleRegister(method string, params json.RawMessage) (int
 		}
 		return nil, h.sdk.ResolveSudoRequest(p.RequestID, p.Decision)
 
+	case MethodSudoPassword:
+		var p struct {
+			Item string                 `json:"item"`
+			Args map[string]interface{} `json:"args,omitempty"`
+		}
+		if err := unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		pw, err := h.sdk.SudoPassword(p.Item, p.Args)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]interface{}{"password": pw}, nil
+
 	case MethodProxyRegister:
 		var p struct {
 			Name string          `json:"name"`

@@ -1,6 +1,7 @@
 package sudo
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"log"
 	"strings"
@@ -252,6 +253,27 @@ func (r *Runtime) TimeoutFor(plugin, item string) time.Duration {
 		}
 	}
 	return defaultTimeout
+}
+
+// Password 返回 core.sudo.password（未配置时为空串）。
+//
+// 用于替换 {PASSWORDREQUIRE} 占位符：只有经 sudo 授权通过后才回填；
+// 未通过则占位符不替换并报错。空串表示未配置 ⇒ 占位符永远不替换。
+func (r *Runtime) Password() string {
+	if r == nil || r.cfg == nil {
+		return ""
+	}
+	return r.cfg.GetString("core.sudo.password", "")
+}
+
+// VerifyPassword 常数时间比对输入与 core.sudo.password。
+// 未配置密码时恒为 false（fail-closed）。
+func (r *Runtime) VerifyPassword(input string) bool {
+	pw := r.Password()
+	if pw == "" || input == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(pw), []byte(input)) == 1
 }
 
 func (r *Runtime) appendAuditLocked(e AuditEntry) {

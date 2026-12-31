@@ -18,7 +18,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
@@ -51,9 +50,9 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 			return a.runSudoStackBatch(ctx, calls, svc)
 		}
 	}
-	grant := ""
+	grant := (*pubsdk.SudoGrant)(nil)
 	if svc != nil && svc.Mode(string(a.id)) == kernelapi.SudoModeFull {
-		grant = `{"plugin":"*","item":"*"}`
+		grant = &pubsdk.SudoGrant{Plugin: "*", Item: "*"}
 	}
 	out := a.runCallsRaw(ctx, calls, grant)
 	if svc == nil {
@@ -71,8 +70,9 @@ func (a *Agent) RunToolBatch(ctx context.Context, calls []ToolCall) []BatchResul
 }
 
 // runCallsRaw 执行一批非类型私有工具调用（分层：基座层 + 设备面），不做 sudo 后处理。
-// grantJSON 非空时把 sudo 授权旁路键注入每条调用的参数副本。
-func (a *Agent) runCallsRaw(ctx context.Context, calls []ToolCall, grantJSON string) []BatchResult {
+// grant 非 nil 时把内核签发的 *pubsdk.SudoGrant（Go 类型，模型 JSON 无法构造）
+// 放进每条调用的参数副本。
+func (a *Agent) runCallsRaw(ctx context.Context, calls []ToolCall, grant *pubsdk.SudoGrant) []BatchResult {
 	if a == nil || len(calls) == 0 {
 		return nil
 	}
@@ -90,15 +90,16 @@ func (a *Agent) runCallsRaw(ctx context.Context, calls []ToolCall, grantJSON str
 			continue
 		}
 		if _, _, isProv := a.sudoProviderOf(c.Name); isProv {
-			raw, _ := call.Arguments[pubsdk.SudoRequestArgKey].(string)
-			if strings.TrimSpace(raw) == "" {
+			// 只认内核构造的 *pubsdk.SudoRequestBatch（Go 类型）；模型 JSON
+			// 不可能构造它，也不能用字符串伪造待验证请求。
+			if b, ok := call.Arguments[pubsdk.SudoRequestArgKey].(*pubsdk.SudoRequestBatch); !ok || b == nil || len(b.Requests) == 0 {
 				msg := fmt.Sprintf("工具 %s 是 sudo 授权请求途径工具，但当前没有内核下发的待授权请求（sudo 栈未激活）", c.Name)
 				out[i] = BatchResult{CallID: call.ID, Name: call.Name, Text: msg, Raw: msg, Denied: true}
 				continue
 			}
 		}
-		if grantJSON != "" {
-			call.Arguments = withArg(c.Arguments, "\x00kernel.sudo_grant\x00", grantJSON)
+		if grant != nil {
+			call.Arguments = withArg(c.Arguments, pubsdk.SudoGrantArgKey, grant)
 		}
 		restToOut = append(restToOut, i)
 		rest = append(rest, call)

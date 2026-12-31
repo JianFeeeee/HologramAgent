@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -73,6 +74,8 @@ type SudoBridge interface {
 	Resolve(plugin, requestID string, decision pubsdk.SudoDecision) error
 	CancelProvider(plugin string)
 	UnregisterPluginRequires(plugin string)
+	// Password 返回 core.sudo.password（未配置时为空串）。
+	Password() string
 }
 
 type Registry struct {
@@ -913,8 +916,13 @@ func sudoProviderAPI(name string, rt SudoBridge) pubsdk.SudoAPI {
 	if rt == nil {
 		return nil
 	}
-	return pubsdk.NewSudoAPI(name, func(requestID string, decision pubsdk.SudoDecision) error {
+	return pubsdk.NewSudoAPIWithPassword(name, func(requestID string, decision pubsdk.SudoDecision) error {
 		return rt.Resolve(name, requestID, decision)
+	}, func(args map[string]interface{}, item string) (string, error) {
+		if pw := rt.Password(); pw != "" {
+			return pw, nil
+		}
+		return "", fmt.Errorf("core.sudo.password is not configured")
 	})
 }
 
@@ -2184,6 +2192,77 @@ func (r *Registry) IsRuntimeStopped(name string) bool { return r.isRuntimeStoppe
 
 // IsPluginRuntimeStopped 实现 sdk.PluginManager（命名与该接口其他方法一致）。
 func (r *Registry) IsPluginRuntimeStopped(name string) bool { return r.isRuntimeStopped(name) }
+
+// ---- 插件自更新（设计 plan.md「插件自更新」）----
+//
+// ★ 职责边界：更新是**插件自己的事**。内核只提供调用通道，
+// 不替插件编译/拉取/安装 —— 也不假设「GitHub 仓库 + hmapdev」这一种形态。
+//
+// 外部插件（子进程）的 UpdateProvider 过不了 ABI，因此经 proc 桥
+// update.invoke 反向调用插件侧 handler；插件没注册 handler 时返回
+// errUpdateNotImplemented，调用方（pluginmgr）必须回落到老路径，
+// 而不是把它当成"无更新可用"。
+
+// errUpdateNotImplemented 表示该插件没有实现自更新。
+//
+// 与"检查后发现无更新"是两件事，调用方必须区分：
+// 前者要回落到内核老路径，后者是正常的"已是最新"。
+var errUpdateNotImplemented = fmt.Errorf("plugin does not implement self-update")
+
+// procPluginForUpdate 取该插件的 proc 实例（外部插件才有）。
+//
+// registry 持有的是 sdk.Plugin 接口，具体实例是 procPluginAdapter
+// （内嵌 *proc.Plugin）。内置插件编译进 homed、没有 proc 子进程，
+// 它们的更新随内核 OTA —— 这里明确区分，不静默返回零值。
+func (r *Registry) procPluginForUpdate(name string) (*proc.Plugin, error) {
+	r.mu.RLock()
+	p, ok := r.plugins[name]
+	r.mu.RUnlock()
+	if !ok || p == nil {
+		return nil, fmt.Errorf("插件 %s 未加载", name)
+	}
+	adapter, ok := p.(*procPluginAdapter)
+	if !ok {
+		// loadProc 返回的是**值** procPluginAdapter（非指针），两种都认。
+		if v, ok2 := p.(procPluginAdapter); ok2 {
+			adapter, ok = &v, true
+		}
+	}
+	if !ok || adapter.Plugin == nil {
+		return nil, fmt.Errorf("%w: %s 没有独立进程（内置插件随内核升级）", errUpdateNotImplemented, name)
+	}
+	return adapter.Plugin, nil
+}
+
+// UpdateCheck 调用插件的 check 操作（只读，无副作用）。
+func (r *Registry) UpdateCheck(ctx context.Context, name string) (sdk.UpdateInfo, error) {
+	p, err := r.procPluginForUpdate(name)
+	if err != nil {
+		return sdk.UpdateInfo{}, err
+	}
+	return p.InvokeUpdateCheck(ctx)
+}
+
+// UpdateDryRun 调用插件的 dryrun 操作（只预览，不执行变更）。
+func (r *Registry) UpdateDryRun(ctx context.Context, name string) (sdk.UpdatePlan, error) {
+	p, err := r.procPluginForUpdate(name)
+	if err != nil {
+		return sdk.UpdatePlan{}, err
+	}
+	return p.InvokeUpdateDryRun(ctx)
+}
+
+// UpdateApply 调用插件的 apply 操作（唯一允许变更的方法）。
+//
+// grant 由 pluginmgr 在 sudo 授权通过后构造；插件侧必须校验
+// grant.PlanHash 与自己 dryrun 时产出的一致，不一致则拒绝执行。
+func (r *Registry) UpdateApply(ctx context.Context, name string, grant sdk.UpdateGrant) (sdk.UpdateResult, error) {
+	p, err := r.procPluginForUpdate(name)
+	if err != nil {
+		return sdk.UpdateResult{}, err
+	}
+	return p.InvokeUpdateApply(ctx, grant)
+}
 
 // StopPlugin 是**运行态**关闭：现在停掉，但**不改任何持久状态**（设计 §2.6.7.4）。
 // ## 与 DisablePlugin 的区别（这是本方法存在的全部理由）
