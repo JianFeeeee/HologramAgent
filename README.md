@@ -60,7 +60,7 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 `internal/agent/mainagent/ctx/context.go` · `internal/agent/mainagent/coldcontext/` · `internal/agent/mainagent/memory/graph.go`
 
 | 层 | 持有物 | 进模型的方式 | 冷化 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | L1 上下文 | 事件 + 块 | 直接进 system prompt | 相关性低分下沉 |
 | L2 冷上下文 | 事件 + 块（与 L1 同构） | 召回后插回 L1 时序 | ≤2 次访问且 72h 未读，蒸馏 |
 | L3 稳定记忆 | 三元组，节点即块 | 召回后注入 | 不流出 |
@@ -85,7 +85,7 @@ N 默认 10，实际取值受预算约束：`min(配置值, ContextTokens / 单�
 常量定义在 SDK：`third_party/hologramagentsdk/sdk/plugin.go`；分层调度在 `internal/agent/agent/stagekernel.go`
 
 | 层 | 阶段 | 时机 | 插件可做 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Input | `on_input` | 消息到达 | 黑名单、限流、短路回复 |
 | LLM | `pre_action` | 上下文就绪，调 LLM 前 | 注入外部数据 |
 | LLM | `post_action` | LLM 返回文本与工具调用 | 敏感词过滤、强制改向 |
@@ -187,6 +187,7 @@ global（`<data>/skills` 用户池）。每个 agent 实例有按 agentID 算定
 > `release.yml` 里出现（`grep -c windows` = 0），而平台专属原语
 > （`ptywin` / `evtfd_windows` / `shmalloc_windows` / `shmpass_windows`）
 > 已一并删除。需要 Windows 请用 WSL2 跑 Linux 包。
+
 - 校验：`SHA256SUMS`
 
 macOS 的 `homed` 需在原生 macOS 构建（CGO + sqlite3），发布包仅含 `waiter`/`initconfig`。
