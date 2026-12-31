@@ -3,7 +3,7 @@
 # 没有它就无法区分"编译器失败"与"head 成功" —— 实测会让门禁假通过。
 SHELL := /bin/bash
 
-.PHONY: test-gui all build build-plain build-cli build-gui clean install test run build-static build-linux-arm64 lint fmt sync-client-versions check-client-versions check-starmap-shared check-client-protocol csrc csrc-test csrc-lint csrc-abi csrc-headers csrc-sanitize csrc-cross csrc-fuzz check-csrc check-csrc-full
+.PHONY: test-gui all build build-plain build-cli build-pi-client build-pi-client-arm64 build-gui clean install test run build-static build-linux-arm64 lint fmt sync-client-versions check-client-versions check-starmap-shared check-client-protocol csrc csrc-test csrc-lint csrc-abi csrc-headers csrc-sanitize csrc-cross csrc-fuzz check-csrc check-csrc-full
 # HOMED_TAGS 默认带 onnxruntime：发行版**默认启用**本地向量空间（与
 # deploy/packaging/build.sh 保持一致）。
 #
@@ -25,6 +25,7 @@ TAG_ARGS = $(if $(HOMED_TAGS),-tags $(HOMED_TAGS),)
 
 BINARY=homed
 CLI_BINARY=waiter
+PI_CLIENT_BINARY=hologram-pi-client
 GUI_BINARY=hologram-gui
 GO=go
 GOCACHE=/tmp/gocache
@@ -383,6 +384,13 @@ build-cli:
 	CGO_ENABLED=1 $(GO) build -installsuffix dynlink -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/$(CLI_BINARY) ./cmd/waiter/
 	@echo "Built: $(BUILD_DIR)/$(CLI_BINARY) ($(VERSION))"
 
+# build-pi-client：树莓派/终端专用客户端（纯 TUI + 共享 daemon），
+# 设备桥复用与 waiter/GUI/鸿蒙同一份 csrc C 连接核（cgo-only）。
+build-pi-client:
+	@mkdir -p $(BUILD_DIR)
+	CGO_ENABLED=1 $(GO) build -installsuffix dynlink -ldflags '$(LDFLAGS)' -o $(BUILD_DIR)/$(PI_CLIENT_BINARY) ./cmd/pi-client/
+	@echo "Built: $(BUILD_DIR)/$(PI_CLIENT_BINARY) ($(VERSION))"
+
 build-gui:
 	@cd cmd/gui && npm install --production && npx electron-packager . $(GUI_BINARY) --out=../../$(BUILD_DIR) --overwrite --no-sandbox --icon=icon.ico
 	@echo "Built: $(BUILD_DIR)/$(GUI_BINARY)"
@@ -419,6 +427,14 @@ build-linux-arm64:
 		[ -f "$$f" ] || continue; mv "$$f" "$${f%.hidden}"; done; \
 	trap - EXIT
 	@echo "Built (arm64): $(BUILD_DIR)/$(BINARY)-arm64 ($$(file $(BUILD_DIR)/$(BINARY)-arm64 | sed 's/.*: //'))"
+
+# build-pi-client-arm64：为树莓派 64 位交叉构建 pi-client（需 aarch64 C 工具链）。
+build-pi-client-arm64:
+	@mkdir -p $(BUILD_DIR)
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=$(CC_ARM64) CXX=$(CXX_ARM64) \
+		$(GO) build -installsuffix dynlink -ldflags '$(LDFLAGS)' \
+		-o $(BUILD_DIR)/$(PI_CLIENT_BINARY)-arm64 ./cmd/pi-client/
+	@echo "Built (arm64): $(BUILD_DIR)/$(PI_CLIENT_BINARY)-arm64 ($$(file $(BUILD_DIR)/$(PI_CLIENT_BINARY)-arm64 | sed 's/.*: //'))"
 
 clean:
 	rm -rf $(BUILD_DIR) $(BINARY) $(CSRC_BUILD)
