@@ -8,8 +8,8 @@ import { navBar } from '../common/NavBarController';
 import { handleBackPress } from '../common/NavStackRegistry';
 import { ConnectionConfig } from '../model/Model';
 import { ThemePalette, DARK_PALETTE, LIGHT_PALETTE, WIDE_MIN_WIDTH, WIDE_NAV_BAR_WIDTH, K_HAS_CONN, K_REQUESTED_TAB, K_SETTINGS_SUB } from '../common/Constants';
-import { ANIM_NORMAL, ANIM_SLOW } from '../common/Constants';
-import { MotionBase } from '../components/MotionBase';
+import { ANIM_SLOW } from '../common/Constants';
+import { RailTab, TabItem } from '../components/RailTab';
 import { GradientBackground } from '../components/GradientBackground';
 import { ScreensuePage } from '../components/ScreensuePage';
 import { registerScreensueHandler } from '../common/BridgeRouter';
@@ -18,54 +18,6 @@ import { snapshotComponentId } from '../common/BridgeCaps';
 import { ScreensuePayload } from '../common/ScreensueHtml';
 import { window, display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-
-interface TabItem {
-  icon: Resource;
-  label: string;
-  pageId: string;
-}
-
-/**
- * 底部导航单项：矢量图标 + 文字。
- * active 必须 @Prop 才能在父组件 currentTab 变化时刷新高亮。
- */
-@Component
-export struct RailTab {
-  icon: Resource = $r('app.media.ic_tab_chat');
-  @Prop label: string = '';
-  @Prop active: boolean = false;
-  @Prop accent: string = '';
-  @Prop muted: string = '';
-
-  build() {
-    // 底部导航按压反馈：交给 MotionBase 统一（flexWeight 由外层调用点的
-    // .layoutWeight(1) 负责，这里内部只需撑满自己那一格）。
-    MotionBase({ pressEnabled: true }) {
-      Column({ space: 3 }) {
-        Image(this.icon)
-          .width(22)
-          .height(22)
-          .fillColor(this.active ? this.accent : this.muted)
-          // 选中态的颜色迁移必须写在子节点上：父容器的 .animation()
-          // 只驱动它自己的属性，不会下传给 Image / Text。
-          .animation({ duration: ANIM_NORMAL, curve: Curve.EaseOut })
-          .draggable(false)
-
-        Text(this.label)
-          .fontSize(10)
-          // fontWeight 不可插值，切换时仍是跳变，只对颜色做过渡
-          .fontWeight(this.active ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.active ? this.accent : this.muted)
-          .animation({ duration: ANIM_NORMAL, curve: Curve.EaseOut })
-          .maxLines(1)
-      }
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .width('100%')
-      .height(48)
-    }
-  }
-}
 
 @Entry
 @Component
@@ -123,7 +75,7 @@ struct Index {
     registerScreensueHandler((payload: ScreensuePayload) => {
       this.showScreensue(payload);
     });
-    markForegroundBridgeUIReady(getContext(this) as common.UIAbilityContext);
+    markForegroundBridgeUIReady(this.getUIContext().getHostContext() as common.UIAbilityContext);
   }
 
   /** agent 下发的 screensue 内容展示（窄屏整页、宽屏右栏；0=常驻）。 */
@@ -164,7 +116,7 @@ struct Index {
   /** 通过窗口 avoid area 计算状态栏与底部手势区高度（vp），失败时保留默认值。 */
   private resolveSafeArea(): void {
     try {
-      const ctx = getContext(this) as common.UIAbilityContext;
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       window.getLastWindow(ctx).then((win: window.Window) => {
         const prop = win.getWindowProperties();
         const isLayoutFull = prop.isLayoutFullScreen === true;
@@ -220,7 +172,7 @@ struct Index {
     const bg: string = dark ? '#000000' : '#F1F3F5';
     const fg: string = dark ? '#FFFFFF' : '#191919';
     try {
-      window.getLastWindow(getContext(this) as common.UIAbilityContext).then((win: window.Window) => {
+      window.getLastWindow(this.getUIContext().getHostContext() as common.UIAbilityContext).then((win: window.Window) => {
         win.setWindowSystemBarProperties({
           statusBarColor: bg,
           statusBarContentColor: fg,

@@ -4,14 +4,15 @@ package client
 
 // transport.go —— waiter/CLI 的设备桥 WebSocket 传输层。
 //
-// 协议实现不在 Go 里重写：握手、掩码、分片重组、控制帧、心跳调度全部
-// 走 csrc/ 的 C 连接核（与 GUI、鸿蒙共用同一份源码，经包内符号链接进入
-// 本包，构建缓存能正确跟踪且无副本漂移）。本文件只负责宿主职责：
+// 协议实现不在 Go 里重写：WebSocket 握手、掩码、分片重组、控制帧、心跳调度
+// 以及 SSE 分帧/事件解析全部走 csrc/ 的 C 连接核（与 GUI、鸿蒙共用同一份
+// 源码，经包内符号链接进入本包，构建缓存能正确跟踪且无副本漂移）。本文件只负责宿主职责：
 // TCP/TLS 建连、把字节喂给 C 核、把 C 核出站队列写回套接字、把事件
 // 转成 Bridge 期望的 readFrame 形态。
 //
 // C 核本身不加锁（见 ha_conn.h 线程模型），因此这里用 mu 串行化所有
 // C 调用，用 writeMu 串行化出站写入，保证同一实例同一时刻只有一个调用者。
+// waiter daemon 的远程 HTTP/SSE 宿主也复用本包 SSEStream，不另写解析器。
 
 /*
 #cgo CFLAGS: -std=c99 -I${SRCDIR} -I${SRCDIR}/../../../csrc/include -I${SRCDIR}/../../../csrc/src
@@ -27,6 +28,7 @@ static int ha_cgo_ws_begin(void *c, uint64_t now_ms, const char *host, const cha
 import "C"
 
 import (
+	"bytes"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -589,4 +591,142 @@ func (w *wsConn) RemoteAddr() net.Addr {
 		return w.conn.RemoteAddr()
 	}
 	return nil
+}
+
+// ===== 共享 C 连接核：SSE 模式 Go 绑定 =====
+//
+// 远程事件流的解析职责（BOM、CR/LF/CRLF、多行 data、event/id/retry 字段、
+// 消息上限）同样在 csrc/ha_conn_sse.c 中；这里只做 cgo 适配，供 waiter
+// daemon 的远程 SSE 连接复用，避免常驻层再写一份 Go 版 SSE 解析器。
+
+// SSEEvent 是共享连接核解析出的一条完整 SSE 事件。
+type SSEEvent struct {
+	ID    string
+	Event string
+	Data  string
+}
+
+// SSEStream 持有一个 SSE 模式的 C 连接核实例。
+// 与其余 C 绑定相同，同一时刻只能由一个 goroutine 使用。
+type SSEStream struct {
+	c      unsafe.Pointer
+	closed bool
+}
+
+// NewSSEStream 创建 SSE 模式的共享连接核。自动重连由宿主负责（关闭 C 核重连），
+// 避免宿主传输重连与 C 核状态机重复竞争。
+func NewSSEStream() (*SSEStream, error) {
+	var cfg C.ha_conn_config
+	C.ha_conn_config_init(&cfg, C.uint32_t(C.HA_CONN_MODE_SSE))
+	cfg.reconnect_enabled = 0
+	c := C.ha_conn_create(&cfg)
+	if c == nil {
+		return nil, fmt.Errorf("ha_conn: SSE core create failed")
+	}
+	C.ha_conn_set_reconnect_wanted(c, 0)
+	return &SSEStream{c: c}, nil
+}
+
+// Begin 请求（或重连开始）一条新的 SSE 流：清空行/事件缓冲，保留宿主的
+// Last-Event-ID 逻辑。必须在 Feed 之前调用。
+func (s *SSEStream) Begin() error {
+	if s == nil || s.c == nil || s.closed {
+		return fmt.Errorf("ha_conn: SSE stream closed")
+	}
+	rc := int(C.ha_conn_sse_begin(s.c, nowMS()))
+	if rc != 0 {
+		return fmt.Errorf("ha_conn: SSE begin failed (%d)", rc)
+	}
+	return nil
+}
+
+func parseSSEPayload(b []byte) (SSEEvent, bool) {
+	if len(b) > 0 && b[len(b)-1] == 0 {
+		b = b[:len(b)-1]
+	}
+	i := bytes.IndexByte(b, 0)
+	if i < 0 {
+		return SSEEvent{}, false
+	}
+	id := string(b[:i])
+	b = b[i+1:]
+	j := bytes.IndexByte(b, 0)
+	if j < 0 {
+		return SSEEvent{}, false
+	}
+	return SSEEvent{ID: id, Event: string(b[:j]), Data: string(b[j+1:])}, true
+}
+
+func (s *SSEStream) drainEvents() ([]SSEEvent, error) {
+	var out []SSEEvent
+	var firstErr error
+	for {
+		var ev C.ha_conn_event
+		var plen C.size_t
+		rc := int(C.ha_conn_next_event(s.c, &ev, nil, 0, &plen))
+		if rc == int(C.HA_CONN_POLL_NONE) {
+			break
+		}
+		if rc == int(C.HA_CONN_POLL_BAD) {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("ha_conn: SSE event poll failed")
+			}
+			break
+		}
+		var payload []byte
+		if plen > 0 {
+			payload = make([]byte, int(plen))
+			rc = int(C.ha_conn_next_event(s.c, &ev, unsafe.Pointer(&payload[0]), plen, &plen))
+		} else if rc == int(C.HA_CONN_POLL_MORE) {
+			rc = int(C.HA_CONN_POLL_EVENT)
+		}
+		if rc == int(C.HA_CONN_POLL_BAD) {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("ha_conn: SSE event payload poll failed")
+			}
+			break
+		}
+		if rc != int(C.HA_CONN_POLL_EVENT) {
+			break
+		}
+		switch uint32(C.ha_ev_type(&ev)) {
+		case uint32(C.HA_CONN_EV_SSE):
+			if item, ok := parseSSEPayload(payload); ok {
+				out = append(out, item)
+			}
+		case uint32(C.HA_CONN_EV_ERROR):
+			if firstErr == nil {
+				firstErr = fmt.Errorf("ha_conn: SSE error event (%d)", uint64(ev.value))
+			}
+		}
+	}
+	return out, firstErr
+}
+
+// Feed 把从传输层读到的原始字节喂给 C 连接核，并返回已完成的 SSE 事件。
+// 协议错误会同时返回事件与错误；调用方应丢弃该流并重建。
+func (s *SSEStream) Feed(data []byte) ([]SSEEvent, error) {
+	if s == nil || s.c == nil || s.closed {
+		return nil, fmt.Errorf("ha_conn: SSE stream closed")
+	}
+	var ptr unsafe.Pointer
+	if len(data) > 0 {
+		ptr = unsafe.Pointer(&data[0])
+	}
+	rc := int(C.ha_conn_feed(s.c, nowMS(), ptr, C.size_t(len(data))))
+	events, evErr := s.drainEvents()
+	if rc != 0 {
+		return events, fmt.Errorf("ha_conn: SSE feed failed (%d)", rc)
+	}
+	return events, evErr
+}
+
+// Close 销毁底层 C 连接核。
+func (s *SSEStream) Close() {
+	if s == nil || s.c == nil || s.closed {
+		return
+	}
+	s.closed = true
+	C.ha_conn_destroy(s.c)
+	s.c = nil
 }

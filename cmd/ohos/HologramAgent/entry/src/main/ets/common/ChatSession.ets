@@ -132,6 +132,9 @@ export async function sendChatText(text: string): Promise<void> {
  */
 export async function sendChatFile(text: string, path: string, name: string,
                                    size: number, isImage: boolean, mime: string): Promise<void> {
+  if (chatStore.isLoading()) {
+    return;
+  }
   if (connStore.getCurrentConnection() === null) {
     return;
   }
@@ -197,6 +200,7 @@ export async function interruptChat(): Promise<void> {
   // 即时反馈：不等 SSE 的终态事件，先把本地忙态清掉。
   // 若后端稍后真的推来终态，SSE 处理器会再刷一次（幂等）。
   chatStore.setLoading(false);
+  chatStore.setSseActive(false);
   chatStore.setStage('已停止');
   chatStore.forceRefresh();
 }

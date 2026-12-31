@@ -46,8 +46,12 @@ export struct ScreensuePage {
       Scroll() {
         Column({ space: 14 }) {
           Row({ space: 8 }) {
-            Circle({ width: 8, height: 8 })
-              .fill(this.palette().accent)
+            // 不用 Circle().fill()：那是 SDK 26 起的 API，本工程兼容版本是 6.1.1(24)。
+            Row()
+              .width(8)
+              .height(8)
+              .borderRadius(4)
+              .backgroundColor(this.palette().accent)
             Text('agent 推送')
               .fontSize(12)
               .fontWeight(FontWeight.Medium)

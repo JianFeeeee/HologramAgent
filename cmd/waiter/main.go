@@ -49,7 +49,10 @@ func startSpinner(label string) func() {
 	done := make(chan struct{})
 	var once sync.Once
 	var doneOnce sync.Once
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		ticker := time.NewTicker(80 * time.Millisecond)
 		defer ticker.Stop()
 		i := 0
@@ -58,7 +61,8 @@ func startSpinner(label string) func() {
 			case <-done:
 				return
 			case <-ticker.C:
-				fmt.Printf("%s%s %s%s\n", clearLine, colorDim, spinnerFrames[i%len(spinnerFrames)]+" "+label, colorReset)
+				// 原位覆盖同一行：不能带 \n，否则每帧都会滚出新的一行刷屏。
+				fmt.Printf("%s%s %s %s%s", clearLine, colorDim, spinnerFrames[i%len(spinnerFrames)], label, colorReset)
 				i++
 			}
 		}
@@ -66,6 +70,7 @@ func startSpinner(label string) func() {
 	stop := func() {
 		once.Do(func() {
 			safeclose.Safe(&doneOnce, done)
+			wg.Wait() // 等动画 goroutine 真正退出，避免停止后又画一帧覆盖后续输出
 			fmt.Print(clearLine)
 		})
 	}
@@ -167,6 +172,10 @@ func main() {
 		return
 	}
 
+	// 普通命令/TUI 自动拉起后台 daemon：设备桥由 daemon 持续维持在线，
+	// 前台进程不再每次启动/断开设备连接。
+	daemonActive := ensureDaemon(cfg)
+
 	oneShotMsg := *chat
 	if oneShotMsg == "" {
 		oneShotMsg = *say
@@ -179,56 +188,57 @@ func main() {
 	}
 	defer state.Disconnect()
 
-	// 设备桥：--device 或配置 device_gateway 时，waiter 作为被控设备接入 remotedevice
-	dg := *deviceGateway
-	if dg == "" {
-		dg = cfg.DeviceGateway
-	}
-	dt := *deviceToken
-	if dt == "" {
-		dt = cfg.DeviceToken
-	}
-	// 网关地址优先向门户**发现**（服务端才知道子域标签与基域名），
-	// 失败再回退到用户配置 —— 老版本 HologramAgent 没有发现端点。
-	// 只在用户已配置门户地址时尝试：没配门户就没有可问的对象。
-	if portal := cfg.Remote; portal != "" {
-		if discovered, err := discoverGateway(portal, cfg.APIKey, 5*time.Second); err == nil {
-			printlnC(colorGreen, "device gateway discovered: "+discovered)
-			dg = discovered
-		} else if dg == "" {
-			printlnC(colorYellow, "device gateway discovery failed: "+err.Error())
+	if !daemonActive {
+		// 设备桥：--device 或配置 device_gateway 时，waiter 作为被控设备接入 remotedevice
+		dg := *deviceGateway
+		if dg == "" {
+			dg = cfg.DeviceGateway
 		}
-	}
-	if dg != "" && dt != "" {
-		if err := startDeviceBridge(dg, dt); err != nil {
-			printlnC(colorYellow, fmt.Sprintf("device bridge: %v (continue without)", err))
-		} else {
-			// 命令白名单：waiter.yaml device_cmd_allowlist，留空用内置默认集。
-			// ★ 在 startDeviceBridge **之后**赋值：白名单只在收到命令时才用，
-			//   放在这里能保证它一定在第一帧命令到达前就绪。
-			if len(cfg.DeviceCmdAllowlist) > 0 {
-				deviceCmdAllowed = buildCmdMatcher(cfg.DeviceCmdAllowlist)
-				printlnC(colorGreen, fmt.Sprintf("device cmd allowlist: %d 条（来自 waiter.yaml）",
-					len(cfg.DeviceCmdAllowlist)))
-			} else {
-				printlnC(colorGreen, fmt.Sprintf("device cmd allowlist: 默认 %d 条（waiter.yaml 未配置 device_cmd_allowlist）",
-					len(defaultCmdAllowlist)))
+		dt := *deviceToken
+		if dt == "" {
+			dt = cfg.DeviceToken
+		}
+		// 网关地址优先向门户**发现**（服务端才知道子域标签与基域名），
+		// 失败再回退到用户配置 —— 老版本 HologramAgent 没有发现端点。
+		// 只在用户已配置门户地址时尝试：没配门户就没有可问的对象。
+		if portal := cfg.Remote; portal != "" {
+			if discovered, err := discoverGateway(portal, cfg.APIKey, 5*time.Second); err == nil {
+				printlnC(colorGreen, "device gateway discovered: "+discovered)
+				dg = discovered
+			} else if dg == "" {
+				printlnC(colorYellow, "device gateway discovery failed: "+err.Error())
 			}
+		}
+		if dg != "" && dt != "" {
+			if err := startDeviceBridge(dg, dt); err != nil {
+				printlnC(colorYellow, fmt.Sprintf("device bridge: %v (continue without)", err))
+			} else {
+				// 命令白名单：waiter.yaml device_cmd_allowlist，留空用内置默认集。
+				// ★ 在 startDeviceBridge **之后**赋值：白名单只在收到命令时才用，
+				//   放在这里能保证它一定在第一帧命令到达前就绪。
+				if len(cfg.DeviceCmdAllowlist) > 0 {
+					deviceCmdAllowed = buildCmdMatcher(cfg.DeviceCmdAllowlist)
+					printlnC(colorGreen, fmt.Sprintf("device cmd allowlist: %d 条（来自 waiter.yaml）",
+						len(cfg.DeviceCmdAllowlist)))
+				} else {
+					printlnC(colorGreen, fmt.Sprintf("device cmd allowlist: 默认 %d 条（waiter.yaml 未配置 device_cmd_allowlist）",
+						len(defaultCmdAllowlist)))
+				}
 
-			// 客户端本地授权：命令行 --device-authorized 或 waiter.yaml device_authorized
-			auth := *deviceAuthorized || cfg.DeviceAuthorized
-			deviceBridge.SetAuthorized(auth)
-			printlnC(colorGreen, "device bridge active: "+deviceBridgeID+" authorized="+fmt.Sprint(auth))
-			defer stopDeviceBridge()
+				// 客户端本地授权：命令行 --device-authorized 或 waiter.yaml device_authorized
+				auth := *deviceAuthorized || cfg.DeviceAuthorized
+				deviceBridge.SetAuthorized(auth)
+				printlnC(colorGreen, "device bridge active: "+deviceBridgeID+" authorized="+fmt.Sprint(auth))
+				defer stopDeviceBridge()
+			}
 		}
 	}
 
 	if oneShotMsg != "" {
-		// ★ -chat 是一次性问答，会立刻走到上面的 return 并触发
-		// defer stopDeviceBridge()，桥的生命周期只有几百毫秒。
-		// 等待 bind 确认（或短暂超时）再退出：既让登记完成，也不把一次性
-		// 命令拖长。bind 失败要明说，而不是静默丢掉设备。
-		waitDeviceBind(3 * time.Second)
+		// 前台自己起了桥才需要等 bind；daemon 模式由后台持续维持，无需每次等待。
+		if !daemonActive {
+			waitDeviceBind(3 * time.Second)
+		}
 		oneshot(state, oneShotMsg)
 		return
 	}
@@ -268,6 +278,17 @@ func oneshot(state *State, msg string) {
 	if err != nil {
 		printlnC(colorRed, fmt.Sprintf("error: %v", err))
 		os.Exit(1)
+	}
+	streamed := sr.content.String()
+	if streamed != "" && strings.TrimSpace(streamed) == strings.TrimSpace(resp) {
+		// 流式已完整显示同一段文本：只补换行，避免最终 response 再打印一遍。
+		fmt.Println()
+		return
+	}
+	if streamed != "" {
+		fmt.Print(clearLine)
+	} else if sr.reasoning.Len() > 0 {
+		fmt.Print(clearLine + "\n")
 	}
 	printlnC(colorGreen, resp)
 }
@@ -447,9 +468,12 @@ func (sr *streamRender) handleDelta(rl respLine) bool {
 // reset 在收到聚合帧/工具帧时调用：delta 流被打断或结束，
 // 下一行输出不再覆盖 delta 内容。
 func (sr *streamRender) reset() {
+	had := sr.reasoning.Len() > 0 || sr.content.Len() > 0
 	sr.reasoning.Reset()
 	sr.content.Reset()
-	fmt.Print(clearLine + "\n")
+	if had {
+		fmt.Print(clearLine + "\n")
+	}
 }
 
 // printServerOutput 渲染一行服务器输出（JSON 帧）。

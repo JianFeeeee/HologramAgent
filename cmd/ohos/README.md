@@ -56,6 +56,7 @@ HologramAgent/
 │   │   │   ├── PageTopBar.ets          顶栏 + 悬浮按钮
 │   │   │   ├── SubPage.ets             二级页容器 / NavGroup / NavRow / PlainCard
 │   │   │   ├── MotionBase.ets          统一按压反馈与入场动画
+│   │   │   ├── RailTab.ets             底部导航单项（从 Index.ets 拆出）
 │   │   │   └── GradientBackground.ets
 │   │   ├── model/Model.ets       共享类型定义
 │   │   ├── pages/                页面（薄壳：导航 + 数据编排）
@@ -79,13 +80,14 @@ HologramAgent/
 > **不到 400 行的文件不要为了拆分而拆分。** `@Component` 的 `build()` 只允许一个根节点，
 > 把原来多节点的 `@Builder` 改成组件时会多出一层 `Column` 包裹 —— 布局等价是**推理**出来的、
 > 不是看出来的，每拆一次都要付一次"未上机验证"的账。所以拆分只用来解决真实的可读性/维护性
-> 问题（超长文件、职责混杂），而不是凑行数。`pages/Index.ets` 目前 396 行就属于"不动"的一类：
-> 没越线，余量本身也是有用的缓冲；等它真越线了再拆，并且优先看是不是又长出了大 `@Builder`。
+> 问题（超长文件、职责混杂），而不是凑行数。`pages/Index.ets` 之前涨到 419 行越了线，
+> 已经把与页面编排无关的底部导航项 `RailTab` 移到 `components/RailTab.ets`，现在 371 行；
+> 余量本身也是有用的缓冲，别为了凑行数再拆。
 
 ## 编译
 
 需要 DevEco Studio 或 [command-line-tools](https://developer.huawei.com/consumer/cn/deveco-studio/)。
-本工程用 `compatibleSdkVersion 6.1.1(24)` / `compileSdkVersion 26.0.0`。
+本工程用 `compatibleSdkVersion 6.1.1(24)` / `compileSdkVersion 26.0.1`。
 
 0. **前置条件：`oh_modules/` 必须存在**（`ohpm install` 的产物）。
 
@@ -112,8 +114,8 @@ HologramAgent/
    cd cmd/ohos/HologramAgent
    # ⚠️ 不要用仓库里的 ./hvigorw：它是符号链接，启动脚本按 $(dirname $0) 定位，
    #    会报 File not found: <repo>/cmd/ohos/hvigor/bin/hvigorw。
-   #    一律用 command-line-tools 里的绝对路径（本机为 /opt/huawei/command-line-tools/bin/hvigorw）：
-   /opt/huawei/command-line-tools/bin/hvigorw \
+   #    一律用 command-line-tools 里的绝对路径（本机为 /opt/clt26/command-line-tools/bin/hvigorw）：
+   /opt/clt26/command-line-tools/bin/hvigorw \
      assembleHap --mode module -p product=default --no-daemon
    ```
 

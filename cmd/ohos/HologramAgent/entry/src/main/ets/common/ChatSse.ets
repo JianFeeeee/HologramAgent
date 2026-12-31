@@ -127,6 +127,7 @@ export function applyChatSse(ev: SseEvent, sink: ChatStreamSink): void {
       }
     } else if (type === 'error') {
       sink.setLoading(false);
+      sink.setSseActive(false);
       sink.setStage('本轮处理失败，请重试');
       sink.refresh();
     } else if (type === 'content_delta') {

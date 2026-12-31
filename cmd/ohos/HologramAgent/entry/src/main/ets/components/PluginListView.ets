@@ -53,8 +53,12 @@ export struct PluginListCard {
             // 徽标全部去掉：状态用一个 3vp 圆点表达，
             // 其余信息退化为一行灰字副标题 —— 列表只负责"选谁"，细节看详情页。
             Row({ space: 6 }) {
-              Circle({ width: 6, height: 6 })
-                .fill(pluginStatusColor(this.plugin, this.palette().textMuted))
+              // 不用 Circle().fill()：那是 SDK 26 起的 API，本工程兼容版本是 6.1.1(24)。
+              Row()
+                .width(6)
+                .height(6)
+                .borderRadius(3)
+                .backgroundColor(pluginStatusColor(this.plugin, this.palette().textMuted))
               Text(pluginRowSubtitle(this.plugin))
                 .fontSize(11)
                 .fontColor(this.palette().textMuted)

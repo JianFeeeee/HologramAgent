@@ -15,7 +15,8 @@ import { imageExt } from '../common/SettingsModel';
 import { userMessage } from '../common/UserError';
 import { SubPageLayer, PlainCard } from './SubPage';
 import { MotionBase } from './MotionBase';
-import { picker, fileIo } from '@kit.CoreFileKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { common } from '@kit.AbilityKit';
 
 @Component
@@ -52,16 +53,16 @@ export struct AppearancePane {
     }
     this.pickingBg = true;
     try {
-      const options = new picker.PhotoSelectOptions();
-      options.MIMEType = picker.PhotoViewMIMETypes.IMAGE_TYPE;
+      const options = new photoAccessHelper.PhotoSelectOptions();
+      options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
       options.maxSelectNumber = 1;
-      const photoPicker = new picker.PhotoViewPicker();
+      const photoPicker = new photoAccessHelper.PhotoViewPicker();
       const result = await photoPicker.select(options);
       if (result.photoUris.length === 0) {
         return;
       }
       const srcUri: string = result.photoUris[0];
-      const ctx = getContext(this) as common.UIAbilityContext;
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       // 文件名带时间戳：Image 组件按 src 字符串做内存缓存，
       // 每次都写同一个 bg_image 会让第二次换图看起来"没生效"。
       // 后缀必须保留：Image 组件按扩展名挑选解码器，无后缀的沙箱文件会解码失败，

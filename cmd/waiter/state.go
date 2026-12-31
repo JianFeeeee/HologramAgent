@@ -42,11 +42,24 @@ func (s *State) Connected() bool {
 	return s.conn != nil
 }
 
-func (s *State) RemoteConn() *remoteConn {
+// remoteAPI 是远程后端 HTTP 查询接口（内置命令/侧边栏用）。
+// 直连 remoteConn、按需映射 wrapper 与 daemonConn 都实现它。
+type remoteAPI interface {
+	DoAPI(method, path string, body string) (map[string]interface{}, error)
+}
+
+func (s *State) RemoteConn() remoteAPI {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if rc, ok := s.conn.(*remoteConn); ok {
-		return rc
+	switch c := s.conn.(type) {
+	case *remoteConn:
+		return c
+	case *remoteClientConn:
+		return c
+	case *daemonConn:
+		if c.remoteMode {
+			return c
+		}
 	}
 	return nil
 }

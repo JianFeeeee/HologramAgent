@@ -141,12 +141,16 @@ export async function startForegroundBridge(context: common.UIAbilityContext): P
   const deviceId: string = connStore.ensureDeviceId();
   try {
     const gatewayUrl: string = await resolveGatewayUrl(cur.url, cur.apiKey);
+    if (!foregroundActive || generation !== bridgeGeneration) {
+      // 等待网关发现期间已经有新的启动/停止流程接管，直接退出。
+      // 不能调用 deviceBridge.disconnect()：那是共享单例，会连新连接一起断掉。
+      return;
+    }
     await deviceBridge.connect(
       gatewayUrl, cur.apiKey, deviceId,
       LOCAL_DEVICE_CAPS, 'ohos-phone', connStore.getDeviceAuth(), connStore.getDeviceName());
-    if (!foregroundActive || generation !== bridgeGeneration) {
-      deviceBridge.disconnect();
-    }
+    // connect 期间也可能被 restart/stop 取代；DeviceBridge 内部有连接代际
+    // 校验，会丢掉旧 socket，这里不再动共享连接（同样避免误杀新连接）。
   } catch (e) {
     // DeviceBridge 自己会安排重连；前台启动不弹技术错误打扰用户。
   }

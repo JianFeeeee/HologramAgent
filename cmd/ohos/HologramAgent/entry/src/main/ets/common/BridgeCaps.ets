@@ -131,7 +131,7 @@ export async function capScreensee(): Promise<CapResult> {
     }
     packer = image.createImagePacker();
     const opt: image.PackingOption = { format: 'image/jpeg', quality: 55 };
-    const packed: ArrayBuffer = await packer.packing(full, opt);
+    const packed: ArrayBuffer = await packer.packToData(full, opt);
     const helper: util.Base64Helper = new util.Base64Helper();
     const b64: string = helper.encodeToStringSync(new Uint8Array(packed));
     if (b64.length > 950000) {
@@ -326,7 +326,7 @@ export async function capClipboardsue(text: string): Promise<CapResult> {
   try {
     const clip: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
     const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
-    await clip.setPasteData(data);
+    await clip.setData(data);
     return okResult('clipboard written');
   } catch (e) {
     return errResult('剪贴板写入失败，请保持应用在前台后重试');

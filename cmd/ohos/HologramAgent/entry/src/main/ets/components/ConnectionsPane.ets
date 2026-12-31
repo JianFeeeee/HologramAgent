@@ -11,6 +11,7 @@
 
 import { apiClient } from '../common/ApiClient';
 import { connStore } from '../common/ConnStore';
+import { chatStore } from '../common/ChatStore';
 import { restartForegroundBridge } from '../common/DeviceBridgeSession';
 import { ConnectionConfig } from '../model/Model';
 import { ThemePalette, DARK_PALETTE, LIGHT_PALETTE, RADIUS_MD, RADIUS_SM, K_HAS_CONN } from '../common/Constants';
@@ -67,9 +68,23 @@ export struct ConnectionsPane {
       }
       this.syncConnFlag();
       this.connections = connStore.getConnections();
-      restartForegroundBridge(getContext(this) as common.UIAbilityContext);
+      this.resetChatForConnection();
+      restartForegroundBridge(this.getUIContext().getHostContext() as common.UIAbilityContext);
       this.toast('已切换连接', false);
     });
+  }
+
+  /**
+   * 后端连接变了，聊天流必须换一套状态：旧的 Last-Event-ID/seq 不能续到新后端。
+   * ChatStore 在本应用里始终是单例；页面此刻可能因为 Swiper 缓存被销毁，
+   * 所以这里直接拉起新连接，ChatPage 再出现时只会重复拉取，不会串数据。
+   */
+  private resetChatForConnection(): void {
+    chatStore.resetForConnection();
+    if (connStore.getCurrentConnection() !== null) {
+      chatStore.loadHistory();
+      chatStore.connect();
+    }
   }
 
   private addConnection(): void {
@@ -84,6 +99,7 @@ export struct ConnectionsPane {
       this.updateConnection(this.editingId, name, url, apiKey);
       return;
     }
+    const wasUnconnected: boolean = this.currentId.length === 0;
     connStore.addConnection(name, url, apiKey).then(() => {
       this.closeConnForm();
       const cur = connStore.getCurrentConnection();
@@ -92,7 +108,11 @@ export struct ConnectionsPane {
       }
       this.syncConnFlag();
       this.connections = connStore.getConnections();
-      restartForegroundBridge(getContext(this) as common.UIAbilityContext);
+      // 第一次添加连接时 current 由空变为新连接，聊天页必须从断连态切到在线态。
+      if (wasUnconnected) {
+        this.resetChatForConnection();
+      }
+      restartForegroundBridge(this.getUIContext().getHostContext() as common.UIAbilityContext);
       this.toast('连接已添加', false);
     });
   }
@@ -104,6 +124,7 @@ export struct ConnectionsPane {
    * ConnectionConfig 的引用快照，不刷新的话后续请求还会打到旧地址。
    */
   private updateConnection(id: string, name: string, url: string, apiKey: string): void {
+    const wasCurrent: boolean = id === this.currentId;
     connStore.updateConnection(id, name, url, apiKey).then(() => {
       this.closeConnForm();
       const cur = connStore.getCurrentConnection();
@@ -112,7 +133,10 @@ export struct ConnectionsPane {
       }
       this.syncConnFlag();
       this.connections = connStore.getConnections();
-      restartForegroundBridge(getContext(this) as common.UIAbilityContext);
+      if (wasCurrent) {
+        this.resetChatForConnection();
+      }
+      restartForegroundBridge(this.getUIContext().getHostContext() as common.UIAbilityContext);
       this.toast('连接已更新', false);
     });
   }
@@ -147,6 +171,7 @@ export struct ConnectionsPane {
   }
 
   private deleteConnection(id: string): void {
+    const wasCurrent: boolean = id === this.currentId;
     connStore.deleteConnection(id).then(() => {
       this.connections = connStore.getConnections();
       const cur: ConnectionConfig | null = connStore.getCurrentConnection();
@@ -156,7 +181,10 @@ export struct ConnectionsPane {
         apiClient.clearConnection();
       }
       this.syncConnFlag();
-      restartForegroundBridge(getContext(this) as common.UIAbilityContext);
+      if (wasCurrent) {
+        this.resetChatForConnection();
+      }
+      restartForegroundBridge(this.getUIContext().getHostContext() as common.UIAbilityContext);
       this.toast('连接已删除', false);
     });
   }
@@ -272,8 +300,12 @@ export struct ConnectionsPane {
           }
           ForEach(this.connections, (conn: ConnectionConfig) => {
             Row() {
-              Circle({ width: 8, height: 8 })
-                .fill(conn.id === this.currentId ? this.palette().accent : '#77809A')
+              // 不用 Circle().fill()：那是 SDK 26 起的 API，本工程兼容版本是 6.1.1(24)。
+              Row()
+                .width(8)
+                .height(8)
+                .borderRadius(4)
+                .backgroundColor(conn.id === this.currentId ? this.palette().accent : '#77809A')
                 .margin({ right: 10 })
               Column() {
                 Text(conn.name)

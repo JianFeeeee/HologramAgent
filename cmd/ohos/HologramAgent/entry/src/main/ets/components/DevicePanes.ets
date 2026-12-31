@@ -95,8 +95,12 @@ export struct DeviceLocalPane {
         .alignItems(VerticalAlign.Center)
 
         Row() {
-          Circle({ width: 8, height: 8 })
-            .fill(this.authorized ? '#17A964' : '#E84026')
+          // 不用 Circle().fill()：那是 SDK 26 起的 API，本工程兼容版本是 6.1.1(24)。
+          Row()
+            .width(8)
+            .height(8)
+            .borderRadius(4)
+            .backgroundColor(this.authorized ? '#17A964' : '#E84026')
             .animation({ duration: ANIM_NORMAL, curve: Curve.EaseOut })
             .margin({ right: 8 })
           Text(this.authorized ? '已授权 — agent 可远程调用能力' : '未授权 — agent 将拒绝远程命令')
@@ -278,8 +282,12 @@ struct DeviceOnlineList {
         Column() {
           PlainCard({ caption: '' }) {
             Row() {
-              Circle({ width: 8, height: 8 })
-                .fill(dev.online ? '#17A964' : '#77809A')
+              // 不用 Circle().fill()：那是 SDK 26 起的 API，本工程兼容版本是 6.1.1(24)。
+              Row()
+                .width(8)
+                .height(8)
+                .borderRadius(4)
+                .backgroundColor(dev.online ? '#17A964' : '#77809A')
                 .margin({ right: 10 })
               Column() {
                 Text(dev.name.length > 0 ? dev.name : dev.deviceId)

@@ -49,15 +49,17 @@ const CHAT_POLL_MS: number = 3000;
  * 避免把历史中间的消息插进来造成顺序错乱。
  */
 function reconcileServerMsgs(local: ChatMessage[], incoming: ChatMessage[],
-                             tailOnly: boolean, alloc: () => number): ChatMessage[] {
+                             tailOnly: boolean, holdStreaming: boolean,
+                             alloc: () => number): ChatMessage[] {
   const out: ChatMessage[] = local.slice();
   for (let i = 0; i < incoming.length; i++) {
     const sm: ChatMessage = incoming[i];
     const sq: number | undefined = sm.seq;
     let found: number = -1;
     if (sq !== undefined) {
-      // 从尾部往前找：新消息总在尾部，省掉全表扫描
-      for (let j = out.length - 1; j >= 0 && j >= out.length - 12; j--) {
+      // 必须扫全表：一页历史最多 40 条，若只匹配尾部若干条，重新进入
+      // 聊天页时较早的同 seq 消息会被当成新消息追加，造成整页重复。
+      for (let j = out.length - 1; j >= 0; j--) {
         if (out[j].seq === sq) {
           found = j;
           break;
@@ -68,6 +70,11 @@ function reconcileServerMsgs(local: ChatMessage[], incoming: ChatMessage[],
       // 原地更新：保留本地 id（组件按 id 复用，不重建气泡），
       // 只覆盖服务端权威字段。
       const prev: ChatMessage = out[found];
+      if (holdStreaming && prev.role === 'assistant' && prev.isStreaming === true) {
+        // SSE 正在给这一条推增量：轮询若先把它标成 final，下一条
+        // content_delta 会另起一条助手气泡。这里只保留 seq 关联，不抢写正文。
+        continue;
+      }
       if (prev.content !== sm.content) {
         prev.content = sm.content;
       }
@@ -87,22 +94,9 @@ function reconcileServerMsgs(local: ChatMessage[], incoming: ChatMessage[],
       prev.isStreaming = false;
       continue;
     }
-    if (tailOnly) {
-      // 尾部探测：只有比本地最后一条 seq 更大才有意义，否则忽略（它已在中间）
-      let maxLocalSeq: number = 0;
-      for (let j = 0; j < out.length; j++) {
-        const ls: number | undefined = out[j].seq;
-        if (ls !== undefined && ls > maxLocalSeq) {
-          maxLocalSeq = ls;
-        }
-      }
-      if (sq !== undefined && sq > maxLocalSeq) {
-        sm.id = alloc();
-        out.push(sm);
-      }
-      continue;
-    }
     // 认领本地乐观消息：本地末尾尚未拿到 seq 的同类消息，视为它的回显。
+    // 尾部探测同样要认领，否则流式中的本地助手没有 seq，会被当成“新消息”
+    // 再追加一条重复气泡。
     if (sq !== undefined) {
       let claimed: number = -1;
       for (let j = out.length - 1; j >= 0; j--) {
@@ -118,16 +112,47 @@ function reconcileServerMsgs(local: ChatMessage[], incoming: ChatMessage[],
       if (claimed >= 0) {
         const prev: ChatMessage = out[claimed];
         prev.seq = sq;
-        prev.isFinal = true;
-        prev.isStreaming = false;
         if (sm.source !== undefined) {
           prev.source = sm.source;
         }
         if (sm.attachment !== undefined) {
           prev.attachment = sm.attachment;
         }
+        if (holdStreaming && prev.role === 'assistant' && prev.isStreaming === true) {
+          // 只补 seq；正文和定稿状态交给 SSE。
+          continue;
+        }
+        if (prev.role === 'assistant') {
+          // 恢复场景（SSE 已断）：用服务端内容收尾；空的占位记录不要清空本地正文。
+          if (sm.content.length > 0) {
+            prev.content = sm.content;
+          }
+          if (sm.reasoningContent !== undefined) {
+            prev.reasoningContent = sm.reasoningContent;
+          }
+          if (sm.toolCalls !== undefined) {
+            prev.toolCalls = sm.toolCalls;
+          }
+        }
+        prev.isFinal = true;
+        prev.isStreaming = false;
         continue;
       }
+    }
+    if (tailOnly) {
+      // 尾部探测：只有比本地最后一条 seq 更大才有意义，否则忽略（它已在中间）
+      let maxLocalSeq: number = 0;
+      for (let j = 0; j < out.length; j++) {
+        const ls: number | undefined = out[j].seq;
+        if (ls !== undefined && ls > maxLocalSeq) {
+          maxLocalSeq = ls;
+        }
+      }
+      if (sq !== undefined && sq > maxLocalSeq) {
+        sm.id = alloc();
+        out.push(sm);
+      }
+      continue;
     }
     sm.id = alloc();
     out.push(sm);
@@ -188,6 +213,16 @@ class ChatStore implements ChatStreamSink {
 
   isFresh(id: number): boolean {
     return this.newIds.indexOf(id) >= 0;
+  }
+
+  /**
+   * SSE 仍在为本轮推流时，轮询不能抢着把助手气泡定稿。
+   * 只有“连接在 + 本轮仍在加载/已经收到过 delta”才成立；SSE 断开后回落为
+   * 普通对账，让轮询能把收尾消息补进界面。
+   */
+  private holdAssistantStreaming(): boolean {
+    const connected: boolean = AppStorage.get<boolean>(K_CHAT_CONNECTED) ?? false;
+    return connected && (this.sseActiveForTurn || this.isLoading());
   }
 
   hasMore(): boolean {
@@ -399,6 +434,7 @@ class ChatStore implements ChatStreamSink {
         // 若历史快照里还没有这条 user 消息，整表替换会让它凭空消失
         // （“客户端侧发出的消息不显示”）。
         this.msgs = reconcileServerMsgs(this.msgs, parsed.msgs, false,
+          this.holdAssistantStreaming(),
           () => this.allocId());
       }
       this.offset = parsed.offset;
@@ -434,7 +470,6 @@ class ChatStore implements ChatStreamSink {
     try {
       if (this.lastSeq <= 0) {
         // 游标还没建立（首屏没跑或失败）：退回全量，交给 loadHistory 建游标。
-        this.polling = false;
         await this.loadHistory();
         return;
       }
@@ -445,6 +480,7 @@ class ChatStore implements ChatStreamSink {
       let changed: boolean = false;
       if (parsed.msgs.length > 0) {
         this.msgs = reconcileServerMsgs(this.msgs, parsed.msgs, false,
+          this.holdAssistantStreaming(),
           () => this.allocId());
         changed = true;
       }
@@ -459,6 +495,7 @@ class ChatStore implements ChatStreamSink {
         if (tail.msgs.length > 0) {
           const before: number = this.msgs.length;
           this.msgs = reconcileServerMsgs(this.msgs, tail.msgs, true,
+            this.holdAssistantStreaming(),
             () => this.allocId());
           if (this.msgs.length !== before) {
             changed = true;
@@ -541,6 +578,8 @@ class ChatStore implements ChatStreamSink {
     if (cur === null) {
       return;
     }
+    // 连接前取消旧的重连定时器：否则切换连接/断线重连时旧定时器还会再触发一次。
+    this.cancelReconnect();
     // 增量轮询与 SSE 同时拉起：SSE 负责 token 级流式观感，
     // 轮询负责「界面最终状态」——两者是两条腿，缺一不可
     // （轮询没接是“其他端/其他渠道的新消息永远不出现”的直接原因）。
@@ -580,11 +619,39 @@ class ChatStore implements ChatStreamSink {
     }
   }
 
+  /**
+   * 切换/删除后端连接：消息、分页游标、增量 seq、SSE Last-Event-ID
+   * 都属于旧后端，必须整体丢弃；否则新连接会拿旧 seq 去 after 查询，
+   * 把旧会话的 Last-Event-ID 发给新后端，甚至把两边历史混在一起。
+   *
+   * 调用方随后按需重新 loadHistory() + connect()。
+   */
+  resetForConnection(): void {
+    this.init();
+    this.cancelReconnect();
+    this.stopPolling();
+    this.sse.close();
+    this.cancelRefresh();
+    this.msgs = [];
+    this.newIds = [];
+    this.offset = 0;
+    this.hasEarlier = false;
+    this.loadingOlder = false;
+    this.lastSeq = 0;
+    this.sseActiveForTurn = false;
+    this.sse.setLastEventId('');
+    this.setConnected(false);
+    this.setLoading(false);
+    this.setStage('');
+    this.forceRefresh();
+  }
+
   /** 页面消失：断线、停表，避免后台空转 */
   disconnect(): void {
     this.cancelReconnect();
     this.stopPolling();
     this.sse.close();
+    this.setConnected(false);
     this.cancelRefresh();
   }
 }

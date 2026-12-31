@@ -192,7 +192,7 @@ export struct AttachmentDetailContent {
     try {
       const abs: string = apiClient.absoluteUrl(this.att.url);
       const resp = await apiClient.getBinary(abs, 30000);
-      const ctx = getContext(this) as common.UIAbilityContext;
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const dest: string = ctx.filesDir + '/' + sanitize(this.att.name);
       const f = fileIo.openSync(dest,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);

@@ -51,6 +51,8 @@ export class SseClient {
   private onEvent: SseHandler | null = null;
   private onClose: SseCloseHandler | null = null;
   private onOpen: SseOpenHandler | null = null;
+  /** 连接代际：每次 connect/close 递增，迟到的旧请求回调不得触碰新连接。 */
+  private attempt: number = 0;
 
   setLastEventId(id: string): void {
     this.lastEventId = id;
@@ -63,6 +65,7 @@ export class SseClient {
   async connect(conn: ConnectionConfig, path: string,
                 onEvent: SseHandler, onClose: SseCloseHandler,
                 onOpen: SseOpenHandler | null = null): Promise<void> {
+    const attempt: number = ++this.attempt;
     this.cleanupTransport();
     this.onEvent = onEvent;
     this.onClose = onClose;
@@ -101,30 +104,32 @@ export class SseClient {
     this.httpRequest = req;
 
     req.on('headersReceive', (header: Object) => {
-      if (this.closed) {
+      if (attempt !== this.attempt || this.closed) {
         return;
       }
       const ct: string = this.getHeaderValue(header, 'content-type');
       if (ct.indexOf('text/event-stream') >= 0) {
-        this.startCore();
+        this.startCore(attempt);
       } else {
-        this.finish();
+        this.finish(attempt);
       }
     });
 
     req.on('dataReceive', (chunk: ArrayBuffer) => {
-      if (this.closed) {
+      if (attempt !== this.attempt || this.closed) {
         return;
       }
       if (!this.coreStarted) {
         this.pending.push(chunk);
         return;
       }
-      this.feedChunk(chunk);
+      this.feedChunk(attempt, chunk);
     });
 
     req.on('dataEnd', () => {
-      this.finish();
+      if (attempt === this.attempt) {
+        this.finish(attempt);
+      }
     });
 
     const options: http.HttpRequestOptions = {
@@ -139,61 +144,70 @@ export class SseClient {
     try {
       await req.requestInStream(url, options);
     } catch (e) {
-      this.finish();
+      // 旧连接被新 connect/close 打断时会走到这里，不能再去关共享传输。
+      if (attempt === this.attempt) {
+        this.finish(attempt);
+      }
     }
   }
 
-  private startCore(): void {
-    if (this.closed || this.coreStarted || this.handle === null) {
+  private startCore(attempt: number): void {
+    if (attempt !== this.attempt || this.closed || this.coreStarted || this.handle === null) {
       return;
     }
     const rc = haConn.sseBegin(this.handle, Date.now());
     if (rc < 0) {
-      this.finish();
+      this.finish(attempt);
       return;
     }
     this.coreStarted = true;
-    this.drainEvents();
-    if (this.closed) {
+    this.drainEvents(attempt);
+    if (attempt !== this.attempt || this.closed) {
       return;
     }
     const chunks = this.pending;
     this.pending = [];
     for (let i = 0; i < chunks.length; i++) {
-      this.feedChunk(chunks[i]);
-      if (this.closed) {
+      this.feedChunk(attempt, chunks[i]);
+      if (attempt !== this.attempt || this.closed) {
         return;
       }
     }
   }
 
-  private feedChunk(chunk: ArrayBuffer): void {
-    if (this.closed || this.handle === null || !this.coreStarted) {
+  private feedChunk(attempt: number, chunk: ArrayBuffer): void {
+    if (attempt !== this.attempt || this.closed || this.handle === null || !this.coreStarted) {
       return;
     }
     const rc = haConn.feed(this.handle, Date.now(), chunk);
     if (rc < 0) {
-      this.drainEvents();
-      if (!this.closed) {
-        this.finish();
+      this.drainEvents(attempt);
+      if (attempt === this.attempt && !this.closed) {
+        this.finish(attempt);
       }
       return;
     }
-    this.drainEvents();
+    this.drainEvents(attempt);
   }
 
-  private drainEvents(): void {
-    if (this.handle === null) {
+  private drainEvents(attempt: number): void {
+    if (attempt !== this.attempt || this.handle === null) {
       return;
     }
     let shouldFinish = false;
     for (;;) {
+      if (attempt !== this.attempt) {
+        return;
+      }
       const ev = haConn.nextEvent(this.handle);
       if (ev === null) {
         break;
       }
       if (ev.type === haConn.EV_OPEN) {
         this.markOpened();
+        if (attempt !== this.attempt) {
+          return;
+        }
       } else if (ev.type === haConn.EV_SSE) {
         const parsed = parseSsePayload(ev.payload);
         if (parsed.id.length > 0) {
@@ -201,6 +215,10 @@ export class SseClient {
         }
         if (this.onEvent !== null) {
           this.onEvent(parsed);
+          // 回调里可能触发 close/重连，旧 drain 不能再继续读共享句柄。
+          if (attempt !== this.attempt) {
+            return;
+          }
         }
       } else if (ev.type === haConn.EV_ERROR) {
         shouldFinish = true;
@@ -213,7 +231,7 @@ export class SseClient {
       }
     }
     if (shouldFinish && !this.closed) {
-      this.finish();
+      this.finish(attempt);
     }
   }
 
@@ -235,6 +253,7 @@ export class SseClient {
   }
 
   close(): void {
+    this.attempt = this.attempt + 1;
     this.closed = true;
     this.opened = false;
     this.cleanupTransport();
@@ -277,8 +296,8 @@ export class SseClient {
     }
   }
 
-  private finish(): void {
-    if (this.closed) {
+  private finish(attempt: number): void {
+    if (attempt !== this.attempt || this.closed) {
       return;
     }
     this.closed = true;

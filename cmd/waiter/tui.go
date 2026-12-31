@@ -477,7 +477,28 @@ func (m *tuiModel) handleServerLine(line string) {
 			m.append(chatMsg{kind: msgAgent, text: rl.Content})
 		}
 	case "tool_call":
-		// 工具调用打断内容流：置 final 防止后续 delta 误追加到旧消息
+		// 工具调用打断内容流：置 final 防止后续 delta 误追加到旧消息。
+		// after_toolcall 帧（status != running）回填同一次调用的状态，不新增一行。
+		if rl.Status != "" && rl.Status != "running" {
+			updated := false
+			for i := len(m.messages) - 1; i >= 0; i-- {
+				cm := &m.messages[i]
+				if cm.kind == msgUser {
+					break
+				}
+				if cm.kind == msgTool && cm.tool == rl.Tool && cm.status == "running" {
+					cm.status = rl.Status
+					if rl.Result != "" {
+						cm.result = rl.Result
+					}
+					updated = true
+					break
+				}
+			}
+			if updated {
+				break
+			}
+		}
 		m.sealLastAgent()
 		m.append(chatMsg{kind: msgTool, tool: rl.Tool, status: rl.Status, result: rl.Result})
 	case "response":

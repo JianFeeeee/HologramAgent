@@ -16,6 +16,7 @@ import { fileNameOf } from '../common/AttachmentMeta';
 import { ChatAttachMenu, ChatPendingChip } from './ChatAttachBar';
 import { NavFloatOverlay, FloatIconButton } from './PageTopBar';
 import { picker, fileIo } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { common } from '@kit.AbilityKit';
 import { MeasureOptions } from '@ohos.measure';
 
@@ -93,10 +94,10 @@ export struct ChatComposer {
       this.attachMenuOpen = false;
     });
     try {
-      const options = new picker.PhotoSelectOptions();
-      options.MIMEType = picker.PhotoViewMIMETypes.IMAGE_TYPE;
+      const options = new photoAccessHelper.PhotoSelectOptions();
+      options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
       options.maxSelectNumber = 1;
-      const photoPicker = new picker.PhotoViewPicker();
+      const photoPicker = new photoAccessHelper.PhotoViewPicker();
       const result = await photoPicker.select(options);
       if (result.photoUris.length === 0) {
         return;
@@ -133,7 +134,7 @@ export struct ChatComposer {
    */
   private stagePickedFile(srcUri: string, isImage: boolean): void {
     try {
-      const ctx = getContext(this) as common.UIAbilityContext;
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const name: string = fileNameOf(srcUri);
       const destPath: string = ctx.filesDir + '/up_' + Date.now().toString(36) + '_' + name;
       const srcFile = fileIo.openSync(srcUri, fileIo.OpenMode.READ_ONLY);

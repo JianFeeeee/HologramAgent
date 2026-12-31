@@ -94,8 +94,12 @@ export struct PluginDetailPane {
   @Builder
   Badges() {
     Row({ space: 6 }) {
-      Circle({ width: 7, height: 7 })
-        .fill(this.statusColor())
+      // 不用 Circle().fill()：那是 SDK 26 起的 API，本工程兼容版本是 6.1.1(24)。
+      Row()
+        .width(7)
+        .height(7)
+        .borderRadius(4)
+        .backgroundColor(this.statusColor())
       Text(this.statusLine())
         .fontSize(12)
         .fontColor(this.palette().textSecondary)

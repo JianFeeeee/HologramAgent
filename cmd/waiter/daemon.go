@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -18,76 +19,87 @@ import (
 	safeclose "github.com/JianFeeeee/HologramAgent/internal/safeclose"
 )
 
-// Daemon 模式：后台驻留，维持 homed 连接 + 设备桥 + 消息缓冲
+// Daemon 模式：后台驻留，持续维持到后端的连接 + 设备桥。
 // 工作原理：
-//   - daemon 保持一个到 homed 的持久连接
-//   - TUI 实例通过 Unix socket 连接到 daemon
-//   - daemon 为每个 TUI 客户端分配独立的 homed 响应（通过 homeMu 序列化）
-//   - 新客户端连入时回放缓冲的历史消息（方便重连后看到上下文）
+//   - 远程模式：daemon 持有到 webui 的持久 SSE 连接（raw remoteConn），
+//     只转发原始 SSE 事件帧；TUI / 一次性 -chat 通过 Unix socket 接入，
+//     在自己进程里完成聊天语义与 history 映射；
+//   - 本地模式：daemon 保持一个到 homed 的持久连接；
+//   - daemon 为每个客户端分配独立响应（chat 请求串行配对），
+//     DoAPI 走带 id 的 RPC 信封，可与聊天流并发执行。
 
-const (
-	daemonSocketName = "waiter.sock"
-	msgBufCap        = 256 // 环形缓冲最近 N 行 homed 输出
-)
+const daemonSocketName = "waiter.sock"
 
-type msgEntry struct {
-	line string
-	seq  uint64
+func isTerminalFrame(line string) bool {
+	var f struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal([]byte(line), &f); err == nil && f.Type != "" {
+		switch f.Type {
+		case "response", "error", "ui_agents", "ui_history":
+			return true
+		}
+		return false
+	}
+	return strings.Contains(line, `"type":"response"`) ||
+		strings.Contains(line, `"type":"error"`) ||
+		strings.Contains(line, `"type":"ui_agents"`) ||
+		strings.Contains(line, `"type":"ui_history"`)
+}
+
+type daemonClient struct {
+	conn    net.Conn
+	writeMu sync.Mutex
+}
+
+func (dc *daemonClient) writeLine(line string) error {
+	dc.writeMu.Lock()
+	defer dc.writeMu.Unlock()
+	_, err := fmt.Fprintf(dc.conn, "%s\n", line)
+	return err
+}
+
+func (dc *daemonClient) writeJSON(v interface{}) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return dc.writeLine(string(b))
+}
+
+func writeErrorFrame(dc *daemonClient, msg string) error {
+	return dc.writeJSON(map[string]interface{}{"type": "error", "error": msg})
 }
 
 type daemonHandler struct {
 	stopOnce sync.Once
-	// homed 连接
+
+	// 本地 homed 连接
 	homeMu   sync.Mutex
 	homeConn net.Conn
 	homeR    *bufio.Reader
 	homeCfg  *Config
 
-	// 消息缓冲（新客户端连入时回放）
-	bufMu  sync.Mutex
-	buf    []msgEntry
-	bufSeq uint64
-	bufCap int
+	// 聊天请求串行化（保证请求-响应配对，不阻塞 API RPC）
+	chatMu sync.Mutex
+
+	// 远程后端（持续 SSE 连接）
+	remote *daemonRemoteBackend
 
 	// 生命周期
 	stopCh chan struct{}
 }
 
 func newDaemonHandler() *daemonHandler {
-	return &daemonHandler{
-		bufCap: msgBufCap,
-		stopCh: make(chan struct{}),
-	}
+	return &daemonHandler{stopCh: make(chan struct{})}
 }
 
-// ===== 消息缓冲 =====
-
-func (h *daemonHandler) appendBuf(line string) {
-	h.bufMu.Lock()
-	defer h.bufMu.Unlock()
-	h.bufSeq++
-	h.buf = append(h.buf, msgEntry{line: line, seq: h.bufSeq})
-	if len(h.buf) > h.bufCap {
-		h.buf = h.buf[len(h.buf)-h.bufCap:]
-	}
-}
-
-func (h *daemonHandler) replayBuffer() []string {
-	h.bufMu.Lock()
-	defer h.bufMu.Unlock()
-	lines := make([]string, 0, len(h.buf))
-	for _, e := range h.buf {
-		lines = append(lines, e.line)
-	}
-	return lines
-}
-
-// ===== homed 连接 =====
+// ===== 本地 homed 连接 =====
 
 func (h *daemonHandler) connectHome(cfg *Config) error {
 	h.homeCfg = cfg
 	if cfg.Remote != "" {
-		return fmt.Errorf("daemon: remote mode not supported")
+		return fmt.Errorf("daemon: remote mode uses remote backend")
 	}
 	if cfg.Socket == "" {
 		cfg.Socket = discoverSocket("")
@@ -155,91 +167,379 @@ func (h *daemonHandler) reconnectHome() {
 	log.Printf("[daemon] gave up reconnecting to home")
 }
 
-// handleClient 处理单个 TUI 客户端：
-// 1. 回放缓冲历史
-// 2. 读客户端输入 → 转发到 homed
-// 3. 读 homed 响应 → 回写给该客户端（独占响应，不广播）
-func (h *daemonHandler) handleClient(c net.Conn) {
-	defer c.Close()
+// ===== 客户端接入 =====
 
+func (h *daemonHandler) handleClient(c net.Conn) {
+	dc := &daemonClient{conn: c}
 	cid := fmt.Sprintf("%s", c.RemoteAddr())
 	log.Printf("[daemon] client %s connected", cid)
-	defer log.Printf("[daemon] client %s disconnected", cid)
+	defer func() {
+		c.Close()
+		log.Printf("[daemon] client %s disconnected", cid)
+	}()
 
-	// 1) 回放缓冲（新客户端看到最近对话上下文）
-	for _, line := range h.replayBuffer() {
-		fmt.Fprintf(c, "%s\n", line)
+	// 握手：告知客户端本 daemon 是远程后端模式还是本地模式，
+	// 客户端据此决定是否把 DoAPI 等远程能力路由过来。
+	if err := dc.writeJSON(map[string]interface{}{
+		"kind":   daemonHelloKind,
+		"remote": h.remote != nil,
+	}); err != nil {
+		return
 	}
 
-	// 2) 循环：读客户端 → 转发 homed → 读 homed 响应 → 回写客户端
 	reader := bufio.NewReader(c)
 	for {
-		c.SetReadDeadline(time.Now().Add(5 * time.Minute))
-		line, err := reader.ReadString('\n')
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Minute))
+		s, err := reader.ReadString('\n')
 		if err != nil {
-			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
 				continue
 			}
 			return
 		}
-		line = strings.TrimSuffix(line, "\n")
+		line := strings.TrimSuffix(s, "\n")
 		if line == "" {
 			continue
 		}
 
-		// 转发到 homed（加锁保证请求-响应配对）
-		h.homeMu.Lock()
-		if h.homeConn == nil {
-			h.homeMu.Unlock()
-			fmt.Fprintf(c, `{"type":"error","error":"not connected to home"}`+"\n")
-			continue
-		}
-		_, sendErr := fmt.Fprintf(h.homeConn, "%s\n", line)
-		if sendErr != nil {
-			h.homeMu.Unlock()
-			fmt.Fprintf(c, `{"type":"error","error":"send failed"}`+"\n")
+		// 控制信封：并发 API 代理
+		var env daemonRPCEnvelope
+		if json.Unmarshal([]byte(line), &env) == nil && env.RPC != nil {
+			req := *env.RPC
+			go h.handleRPC(dc, req)
 			continue
 		}
 
-		// 读 homed 响应（所有帧：reasoning_delta / content_delta / tool_call / response / error）
-		for {
-			h.homeConn.SetReadDeadline(time.Now().Add(60 * time.Second))
-			respLine, readErr := h.homeR.ReadString('\n')
-			if readErr != nil {
-				h.homeMu.Unlock()
-				log.Printf("[daemon] home read error during client %s: %v", cid, readErr)
-				h.reconnectHome()
-				// 回写错误给客户端
-				fmt.Fprintf(c, `{"type":"error","error":"home disconnected"}`+"\n")
-				goto nextMessage
-			}
-			respLine = strings.TrimSuffix(respLine, "\n")
-			if respLine == "" {
-				continue
-			}
-			// 写入缓冲 + 回写给发起请求的客户端
-			h.appendBuf(respLine)
-			fmt.Fprintf(c, "%s\n", respLine)
+		// 聊天/命令行：单独 goroutine，保证同一连接的 RPC 不被流式聊天阻塞
+		go h.handleChatLine(dc, line)
+	}
+}
 
-			// 检查是否是终结帧（CLI 侧边栏的 ui_* 请求也是单帧应答）
-			if strings.Contains(respLine, `"type":"response"`) || strings.Contains(respLine, `"type":"error"`) ||
-				strings.Contains(respLine, `"type":"ui_agents"`) || strings.Contains(respLine, `"type":"ui_history"`) {
-				break
-			}
+func (h *daemonHandler) handleRPC(dc *daemonClient, req daemonRPCRequest) {
+	if req.ID == "" {
+		return
+	}
+	resp := daemonRPCResponse{Kind: daemonRPCRespKind, ID: req.ID}
+	if h.remote == nil {
+		resp.Error = "daemon is not connected to remote backend"
+	} else {
+		data, err := h.remote.doAPI(req.Method, req.Path, req.Body)
+		if err != nil {
+			resp.Error = err.Error()
+		} else {
+			resp.OK = true
+			resp.Data = data
 		}
+	}
+	_ = dc.writeJSON(resp)
+}
+
+func (h *daemonHandler) handleChatLine(dc *daemonClient, line string) {
+	h.chatMu.Lock()
+	defer h.chatMu.Unlock()
+	if h.remote != nil {
+		h.remoteChat(dc, line)
+		return
+	}
+	h.localChat(dc, line)
+}
+
+// ===== 本地 homed 聊天代理 =====
+
+func (h *daemonHandler) localChat(dc *daemonClient, line string) {
+	h.homeMu.Lock()
+	if h.homeConn == nil {
 		h.homeMu.Unlock()
+		_ = writeErrorFrame(dc, "not connected to home")
+		return
+	}
+	if _, err := fmt.Fprintf(h.homeConn, "%s\n", line); err != nil {
+		h.homeMu.Unlock()
+		_ = writeErrorFrame(dc, "send failed")
+		return
+	}
+	for {
+		_ = h.homeConn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		respLine, readErr := h.homeR.ReadString('\n')
+		if readErr != nil {
+			h.homeMu.Unlock()
+			log.Printf("[daemon] home read error: %v", readErr)
+			_ = writeErrorFrame(dc, "home disconnected")
+			h.reconnectHome()
+			return
+		}
+		respLine = strings.TrimSuffix(respLine, "\n")
+		if respLine == "" {
+			continue
+		}
+		if err := dc.writeLine(respLine); err != nil {
+			h.homeMu.Unlock()
+			return
+		}
+		if isTerminalFrame(respLine) {
+			h.homeMu.Unlock()
+			return
+		}
+	}
+}
 
-	nextMessage:
+// ===== 远程后端（持久 SSE） =====
+
+type daemonRemoteSink struct {
+	frames chan string
+	done   chan struct{}
+	err    error
+	once   sync.Once
+}
+
+func newDaemonRemoteSink() *daemonRemoteSink {
+	return &daemonRemoteSink{
+		frames: make(chan string, 1024),
+		done:   make(chan struct{}),
+	}
+}
+
+func (s *daemonRemoteSink) close() {
+	s.once.Do(func() { close(s.done) })
+}
+
+func (s *daemonRemoteSink) fail(err error) {
+	s.once.Do(func() {
+		s.err = err
+		close(s.done)
+	})
+}
+
+type daemonRemoteBackend struct {
+	remoteURL string
+	apiKey    string
+
+	mu     sync.Mutex
+	rc     *remoteConn
+	lost   chan struct{}
+	active *daemonRemoteSink
+}
+
+func newDaemonRemoteBackend(cfg *Config) *daemonRemoteBackend {
+	return &daemonRemoteBackend{remoteURL: cfg.Remote, apiKey: cfg.APIKey}
+}
+
+func (b *daemonRemoteBackend) ensure() (*remoteConn, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rc != nil {
+		return b.rc, nil
+	}
+	rc, err := dialRemoteRaw(b.remoteURL, b.apiKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := rc.ensureSSE(); err != nil {
+		rc.Close()
+		return nil, fmt.Errorf("SSE connect: %w", err)
+	}
+	lost := make(chan struct{})
+	b.rc = rc
+	b.lost = lost
+	log.Printf("[daemon] connected to remote backend %s", b.remoteURL)
+	go b.drainLoop(rc, lost)
+	return rc, nil
+}
+
+func (b *daemonRemoteBackend) drainLoop(rc *remoteConn, lost chan struct{}) {
+	for {
+		line, err := rc.ReadLine()
+		if err != nil {
+			b.mu.Lock()
+			if b.rc == rc {
+				b.rc = nil
+				if b.active != nil {
+					b.active.fail(fmt.Errorf("remote backend stream: %w", err))
+				}
+				close(lost)
+			}
+			b.mu.Unlock()
+			_ = rc.Close()
+			return
+		}
+		b.mu.Lock()
+		sink := b.active
+		b.mu.Unlock()
+		if sink != nil {
+			select {
+			case sink.frames <- line:
+			case <-sink.done:
+			}
+		}
+	}
+}
+
+func (b *daemonRemoteBackend) setActive(rc *remoteConn, sink *daemonRemoteSink) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rc != rc {
+		return false
+	}
+	b.active = sink
+	return true
+}
+
+func (b *daemonRemoteBackend) clearActive(sink *daemonRemoteSink) {
+	b.mu.Lock()
+	if b.active == sink {
+		b.active = nil
+	}
+	b.mu.Unlock()
+}
+
+func (b *daemonRemoteBackend) warmLoop(stopCh <-chan struct{}) {
+	for {
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		if _, err := b.ensure(); err != nil {
+			log.Printf("[daemon] remote backend connect failed: %v (retry 5s)", err)
+			select {
+			case <-stopCh:
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		b.mu.Lock()
+		lost := b.lost
+		b.mu.Unlock()
+		select {
+		case <-stopCh:
+			return
+		case <-lost:
+			log.Printf("[daemon] remote backend SSE lost, reconnecting")
+			select {
+			case <-stopCh:
+				return
+			case <-time.After(1 * time.Second):
+			}
+		}
+	}
+}
+
+func (b *daemonRemoteBackend) doAPI(method, path, body string) (map[string]interface{}, error) {
+	rc, err := b.ensure()
+	if err != nil {
+		return nil, err
+	}
+	data, err := rc.DoAPI(method, path, body)
+	if err == nil {
+		return data, nil
+	}
+	b.mu.Lock()
+	current := b.rc == rc
+	b.mu.Unlock()
+	if !current {
+		if rc2, err2 := b.ensure(); err2 == nil {
+			return rc2.DoAPI(method, path, body)
+		}
+	}
+	return nil, err
+}
+
+func (b *daemonRemoteBackend) close() {
+	b.mu.Lock()
+	rc := b.rc
+	b.rc = nil
+	sink := b.active
+	b.mu.Unlock()
+	if sink != nil {
+		sink.close()
+	}
+	if rc != nil {
+		_ = rc.Close()
+	}
+}
+
+func (h *daemonHandler) remoteChat(dc *daemonClient, line string) {
+	b := h.remote
+	if b == nil {
+		_ = writeErrorFrame(dc, "remote backend unavailable")
+		return
+	}
+	rc, err := b.ensure()
+	if err != nil {
+		_ = writeErrorFrame(dc, "remote backend: "+err.Error())
+		return
+	}
+	sink := newDaemonRemoteSink()
+	if !b.setActive(rc, sink) {
+		sink.close()
+		_ = writeErrorFrame(dc, "remote backend disconnected")
+		return
+	}
+	defer func() {
+		b.clearActive(sink)
+		sink.close()
+	}()
+
+	if err := rc.Send(line); err != nil {
+		_ = writeErrorFrame(dc, "remote: "+err.Error())
+		return
+	}
+	for {
+		select {
+		case frame := <-sink.frames:
+			if err := dc.writeLine(frame); err != nil {
+				return
+			}
+			if isTerminalFrame(frame) || isRemoteTurnDoneFrame(frame) {
+				return
+			}
+		case <-sink.done:
+			for {
+				select {
+				case frame := <-sink.frames:
+					if err := dc.writeLine(frame); err != nil {
+						return
+					}
+					if isTerminalFrame(frame) || isRemoteTurnDoneFrame(frame) {
+						return
+					}
+				default:
+					if sink.err != nil {
+						_ = writeErrorFrame(dc, "remote backend: "+sink.err.Error())
+					}
+					return
+				}
+			}
+		}
 	}
 }
 
 // ===== 启动入口 =====
 
 func runDaemon(cfg *Config) {
+	lock, lockErr := acquireDaemonLock()
+	if lockErr != nil {
+		log.Printf("[daemon] %v; exit", lockErr)
+		return
+	}
+	if lock != nil {
+		defer lock.Close()
+	}
+	if daemonIsRunning() {
+		log.Printf("[daemon] already running; exit")
+		return
+	}
+
 	dh := newDaemonHandler()
 
-	// 连接 homed（设备桥场景下可失败——被控主机无需 homed）
-	if cfg.Socket != "" || cfg.Remote != "" {
+	// 远程模式：daemon 持有到 webui 的持久 SSE 连接，TUI/-chat 接入 daemon；
+	// 本地模式：复用 daemon 到 homed 的持久连接。
+	if cfg.Remote != "" {
+		dh.remote = newDaemonRemoteBackend(cfg)
+		log.Printf("[daemon] remote backend mode: %s", cfg.Remote)
+		go dh.remote.warmLoop(dh.stopCh)
+	} else if cfg.Socket != "" {
 		if err := dh.connectHome(cfg); err != nil {
 			log.Printf("[daemon] home connect failed: %v (continue with device bridge only)", err)
 			dh.homeConn = nil
@@ -248,6 +548,9 @@ func runDaemon(cfg *Config) {
 		log.Printf("[daemon] no home socket configured, running device bridge only")
 	}
 	defer dh.closeHome()
+	if dh.remote != nil {
+		defer dh.remote.close()
+	}
 
 	// 启动设备桥（设备网关场景下为核心职责）
 	startDaemonDeviceBridge(cfg)
@@ -277,11 +580,12 @@ func runDaemon(cfg *Config) {
 		log.Printf("[daemon] shutting down")
 		safeclose.Safe(&dh.stopOnce, dh.stopCh)
 		dh.closeHome()
+		if dh.remote != nil {
+			dh.remote.close()
+		}
 		ln.Close()
 	}()
 
-	// 单客户端模式：串行处理（同一时刻只有一个 TUI 连接）
-	// 这与 homed CLI 插件的行为一致——一个连接对应一个活跃会话。
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -294,7 +598,7 @@ func runDaemon(cfg *Config) {
 				continue
 			}
 		}
-		dh.handleClient(conn)
+		go dh.handleClient(conn)
 	}
 }
 
@@ -321,7 +625,16 @@ func daemonIsRunning() bool {
 func startDaemonDeviceBridge(cfg *Config) {
 	dg := cfg.DeviceGateway
 	dt := cfg.DeviceToken
+	if dg == "" && cfg.Remote != "" {
+		if discovered, err := discoverGateway(cfg.Remote, cfg.APIKey, 5*time.Second); err == nil {
+			dg = discovered
+			log.Printf("[daemon] device gateway discovered: %s", discovered)
+		} else {
+			log.Printf("[daemon] device gateway discovery failed: %v", err)
+		}
+	}
 	if dg == "" || dt == "" {
+		log.Printf("[daemon] device bridge not configured (device_gateway/device_token empty)")
 		return
 	}
 	// ★ 命令白名单必须在**这里**也赋值一次。
