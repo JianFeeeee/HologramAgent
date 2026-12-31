@@ -204,16 +204,28 @@ func (d *devicectlDevice) Tools() []agentIO.ToolDef {
 				"properties": map[string]interface{}{
 					"device_id": map[string]interface{}{"type": "string", "description": "目标设备 ID"},
 					"action": map[string]interface{}{
-						"type":        "string",
-						"description": "操作类型：click(单击) / doubleclick(双击) / rightclick(右键) / move(移动) / scroll(滚动) / keypress(按键) / type(输入文字)",
-						"enum":        []interface{}{"click", "doubleclick", "rightclick", "move", "scroll", "keypress", "type"},
+						"type": "string",
+						"description": "操作类型：click(单击) / doubleclick(双击) / rightclick(右键) / middleclick(中键) / tripleclick(三击) / " +
+							"move(移动) / hover(悬停) / drag(拖拽) / mousedown(按住) / mouseup(释放) / " +
+							"scroll(滚动) / keypress(按键) / hotkey(组合键) / type(输入文字) / wait(等待) / display(显示器信息)",
+						"enum": []interface{}{
+							"click", "doubleclick", "rightclick", "middleclick", "tripleclick",
+							"move", "hover", "drag", "mousedown", "mouseup",
+							"scroll", "keypress", "hotkey", "combo", "type", "wait", "sleep", "display",
+						},
 					},
-					"x":      map[string]interface{}{"type": "integer", "description": "鼠标 X 坐标（像素）。click/doubleclick/rightclick/move 必填"},
-					"y":      map[string]interface{}{"type": "integer", "description": "鼠标 Y 坐标（像素）。click/doubleclick/rightclick/move 必填"},
-					"button": map[string]interface{}{"type": "string", "description": "鼠标按钮：left(默认)/right/middle（可选）"},
+					"x":      map[string]interface{}{"type": "integer", "description": "鼠标 X 坐标（像素）。click/doubleclick/rightclick/middleclick/tripleclick/hover/move/drag/mousedown/mouseup 必填；scroll 可选（滚动位置）"},
+					"y":      map[string]interface{}{"type": "integer", "description": "鼠标 Y 坐标（像素）。click/doubleclick/rightclick/middleclick/tripleclick/hover/move/drag/mousedown/mouseup 必填；scroll 可选（滚动位置）"},
+					"tox":    map[string]interface{}{"type": "integer", "description": "drag 终点 X 坐标（与 x/y 同一坐标系）"},
+					"toy":    map[string]interface{}{"type": "integer", "description": "drag 终点 Y 坐标（与 x/y 同一坐标系）"},
+					"steps":  map[string]interface{}{"type": "integer", "description": "drag 分步数（可选，默认 12）"},
+					"button": map[string]interface{}{"type": "string", "description": "鼠标按钮：left(默认)/right/middle（click/mousedown/mouseup 可选）"},
 					"dy":     map[string]interface{}{"type": "integer", "description": "scroll 滚动量：正=向下，负=向上"},
-					"key":    map[string]interface{}{"type": "string", "description": "keypress 按键名，如 Return / space / ctrl+c / alt+F4"},
+					"dx":     map[string]interface{}{"type": "integer", "description": "scroll 横向滚动量（可选，默认 0）"},
+					"key":    map[string]interface{}{"type": "string", "description": "keypress 按键名（如 Return / space）或 hotkey 组合键（如 ctrl+c / alt+F4）"},
+					"keys":   map[string]interface{}{"type": "string", "description": "hotkey/combo 组合键别名（与 key 二选一）"},
 					"text":   map[string]interface{}{"type": "string", "description": "type 要输入的文字"},
+					"ms":     map[string]interface{}{"type": "integer", "description": "wait/sleep 等待毫秒数（可选，默认 500）"},
 				},
 				"required": []interface{}{"device_id", "action"},
 			},
@@ -255,6 +267,54 @@ func (d *devicectlDevice) Tools() []agentIO.ToolDef {
 			},
 		},
 		{
+			Name: "petuse",
+			Description: "主动控制一台已授权电脑设备上的桌面桌宠（PetDex）。\n" +
+				"★ 桌宠同时是 agent 的虚拟鼠标视觉本体：用 computeruse 在设备上移动/点击时，" +
+				"设备端会自动让桌宠跑过去/播放点击动作，不会另外叠一个光标。\n" +
+				"本工具用于额外主动控制：\n" +
+				"  · status — 查询桌宠是否开启、当前动作、移动状态、可用动作列表\n" +
+				"  · show / hide — 显示或隐藏桌宠\n" +
+				"  · state / play — 播放指定动作（state 必填；duration_ms 后自动回到 idle，0=保持）\n" +
+				"  · move — 让桌宠平滑移动到屏幕坐标（x/y 必填；作为虚拟鼠标本体移动）\n" +
+				"  · click — 在当前位置（或先移到 x/y）触发点击反馈动作\n" +
+				"state 可用：idle / running-right / running-left / waving / jumping / failed / waiting / running / review。\n" +
+				"坐标是设备屏幕像素（相对 screensueDisplay 所选屏，原点左上角，默认 physical=true）；" +
+				"设备必须已授权、在线并声明 petuse 能力（旧版 GUI 未声明时会明确报错，需升级 GUI）。",
+			Parameters: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"device_id": map[string]interface{}{"type": "string", "description": "目标设备 ID"},
+					"action": map[string]interface{}{
+						"type":        "string",
+						"description": "操作类型：status / show / hide / state / play / move / click",
+						"enum":        []interface{}{"status", "show", "hide", "state", "play", "move", "click"},
+					},
+					"state": map[string]interface{}{
+						"type":        "string",
+						"description": "动作名（state/play 必填）",
+						"enum":        []interface{}{"idle", "running-right", "running-left", "waving", "jumping", "failed", "waiting", "running", "review"},
+					},
+					"duration_ms": map[string]interface{}{
+						"type":        "integer",
+						"description": "state/play/move 的可选持续时间（毫秒）；0 表示不自动回到 idle",
+					},
+					"x": map[string]interface{}{
+						"type":        "number",
+						"description": "目标屏幕 X 坐标（像素，相对所选屏）。move 必填；click 可选（需与 y 同给）",
+					},
+					"y": map[string]interface{}{
+						"type":        "number",
+						"description": "目标屏幕 Y 坐标（像素，相对所选屏）。move 必填；click 可选（需与 x 同给）",
+					},
+					"physical": map[string]interface{}{
+						"type":        "boolean",
+						"description": "坐标是否为物理像素（默认 true；false 表示已是 DIP 逻辑像素）",
+					},
+				},
+				"required": []interface{}{"device_id", "action"},
+			},
+		},
+		{
 			Name: "deviceinfo",
 			Description: "探查一台设备接入网关时声明的详细信息与支持能力。" +
 				"返回设备的 OS/架构/CPU/内存/能力 caps 等（设备接入时上报，非实时）。" +
@@ -293,6 +353,8 @@ func (d *devicectlDevice) Execute(tool string, args map[string]interface{}) (int
 		return d.screensee(args)
 	case "computeruse":
 		return d.computeruse(args)
+	case "petuse":
+		return d.petuse(args)
 	case "clipboardsee":
 		return d.clipboardsee(args)
 	case "clipboardsue":
@@ -557,6 +619,132 @@ func (d *devicectlDevice) screensee(args map[string]interface{}) (interface{}, e
 	return out, nil
 }
 
+func computeruseNum(v interface{}) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// buildComputeruseParams 把 MCP 的结构化参数序列化为设备约定的 JSON 参数。
+// 高级动作（drag/hover/mousedown/mouseup/tripleclick/middleclick/hotkey/wait/display）
+// 必须与 GUI/waiter 端 execComputeruse 的参数名保持一致。
+func buildComputeruseParams(action string, args map[string]interface{}) (map[string]interface{}, error) {
+	params := map[string]interface{}{"action": action}
+	needXY := func() error {
+		x, xok := computeruseNum(args["x"])
+		y, yok := computeruseNum(args["y"])
+		if !xok || !yok {
+			return fmt.Errorf("action=%s 需要 x/y 坐标", action)
+		}
+		params["x"] = int(x)
+		params["y"] = int(y)
+		return nil
+	}
+	withButton := func() {
+		if btn, ok := args["button"].(string); ok && btn != "" {
+			params["button"] = btn
+		}
+	}
+	switch action {
+	case "click", "doubleclick", "rightclick", "move", "hover", "tripleclick", "middleclick":
+		if err := needXY(); err != nil {
+			return nil, err
+		}
+		withButton()
+	case "mousedown", "mouseup":
+		if err := needXY(); err != nil {
+			return nil, err
+		}
+		withButton()
+	case "drag":
+		if err := needXY(); err != nil {
+			return nil, err
+		}
+		tx, okx := computeruseNum(args["tox"])
+		if !okx {
+			tx, okx = computeruseNum(args["tx"])
+		}
+		if !okx {
+			tx, okx = computeruseNum(args["to_x"])
+		}
+		ty, oky := computeruseNum(args["toy"])
+		if !oky {
+			ty, oky = computeruseNum(args["ty"])
+		}
+		if !oky {
+			ty, oky = computeruseNum(args["to_y"])
+		}
+		if !okx || !oky {
+			return nil, fmt.Errorf("action=drag 需要 tox/toy 终点坐标")
+		}
+		params["tox"] = int(tx)
+		params["toy"] = int(ty)
+		if steps, ok := computeruseNum(args["steps"]); ok {
+			params["steps"] = int(steps)
+		}
+		withButton()
+	case "scroll":
+		dy, ok := computeruseNum(args["dy"])
+		if !ok {
+			return nil, fmt.Errorf("action=scroll 需要 dy 滚动量（正=向下，负=向上）")
+		}
+		params["dy"] = int(dy)
+		// 显式下发 dx（默认 0），避免 GUI 的旧回退把坐标 x 当成横向滚量。
+		dx := 0.0
+		if v, ok := computeruseNum(args["dx"]); ok {
+			dx = v
+		}
+		params["dx"] = int(dx)
+		// scroll 可选带目标坐标：只透传 x/y，不在坐标缺失时伪造 0,0。
+		x, xok := computeruseNum(args["x"])
+		y, yok := computeruseNum(args["y"])
+		if xok && yok {
+			params["x"] = int(x)
+			params["y"] = int(y)
+		}
+	case "keypress", "hotkey", "combo":
+		key, _ := args["key"].(string)
+		if key == "" {
+			key, _ = args["keys"].(string)
+		}
+		if key == "" {
+			key, _ = args["text"].(string)
+		}
+		if key == "" {
+			return nil, fmt.Errorf("action=%s 需要 key/keys 按键名或组合键", action)
+		}
+		params["key"] = key
+	case "type":
+		text, _ := args["text"].(string)
+		if text == "" {
+			return nil, fmt.Errorf("action=type 需要 text 要输入的文字")
+		}
+		params["text"] = text
+	case "wait", "sleep":
+		ms, ok := computeruseNum(args["ms"])
+		if !ok {
+			ms, ok = computeruseNum(args["duration"])
+		}
+		if !ok {
+			ms = 500
+		}
+		params["ms"] = int(ms)
+	case "display":
+		// 返回显示器几何信息，不需要额外参数
+	default:
+		return nil, fmt.Errorf("不支持的操作类型 %s（可选 click/doubleclick/rightclick/middleclick/tripleclick/move/hover/drag/mousedown/mouseup/scroll/keypress/hotkey/type/wait/display）", action)
+	}
+	return params, nil
+}
+
 // computeruse 实现 computeruse：向设备下发鼠标/键盘控制命令。
 // 协议（GUI b4e5b39）：homeagent-computeruse {"x":px,"y":px,"action":"act","button":"btn","text":"txt"}
 // 服务端负责把结构化参数序列化为 JSON，避免 LLM 手拼字符串出错。
@@ -578,40 +766,11 @@ func (d *devicectlDevice) computeruse(args map[string]interface{}) (interface{},
 		return nil, fmt.Errorf("device %s 未声明 computeruse 能力（caps=%v），无法操控鼠标键盘", id, m.Caps)
 	}
 
-	// 构造 GUI 端约定的 JSON 参数（坐标相对 screensueDisplay 所选屏）
-	params := map[string]interface{}{"action": action}
-	switch action {
-	case "click", "doubleclick", "rightclick", "move":
-		x, xok := args["x"].(float64)
-		y, yok := args["y"].(float64)
-		if !xok || !yok {
-			return nil, fmt.Errorf("action=%s 需要 x/y 坐标", action)
-		}
-		params["x"] = int(x)
-		params["y"] = int(y)
-		if btn, ok := args["button"].(string); ok && btn != "" {
-			params["button"] = btn
-		}
-	case "scroll":
-		dy, ok := args["dy"].(float64)
-		if !ok {
-			return nil, fmt.Errorf("action=scroll 需要 dy 滚动量（正=向下，负=向上）")
-		}
-		params["dy"] = int(dy)
-	case "keypress":
-		key, _ := args["key"].(string)
-		if key == "" {
-			return nil, fmt.Errorf("action=keypress 需要 key 按键名（如 Return / ctrl+c）")
-		}
-		params["key"] = key
-	case "type":
-		text, _ := args["text"].(string)
-		if text == "" {
-			return nil, fmt.Errorf("action=type 需要 text 要输入的文字")
-		}
-		params["text"] = text
-	default:
-		return nil, fmt.Errorf("不支持的操作类型 %s（可选 click/doubleclick/rightclick/move/scroll/keypress/type）", action)
+	// 构造 GUI/waiter 端约定的 JSON 参数（坐标相对 screensueDisplay 所选屏）。
+	// 暴露的高级动作与 GUI/waiter 实现保持一致，避免「设备端支持但模型调不到」。
+	params, err := buildComputeruseParams(action, args)
+	if err != nil {
+		return nil, err
 	}
 
 	cmdBytes, _ := json.Marshal(params)
@@ -628,6 +787,97 @@ func (d *devicectlDevice) computeruse(args map[string]interface{}) (interface{},
 	out["req_id"] = reqID
 	d.reg.SaveResult(reqID, out)
 	return out, nil
+}
+
+// petuse 主动控制设备桌宠（动作/移动/点击/显隐/状态）。
+// 协议（GUI 配套）：homeagent-petuse {"action":"state","state":"waving","duration_ms":1200}
+// 与 computeruse 同样走结构化参数由服务端序列化 JSON，避免模型手拼命令串。
+func (d *devicectlDevice) petuse(args map[string]interface{}) (interface{}, error) {
+	id, _ := args["device_id"].(string)
+	action, _ := args["action"].(string)
+	action = strings.TrimSpace(action)
+	if strings.TrimSpace(id) == "" || action == "" {
+		return nil, fmt.Errorf("device_id and action required")
+	}
+	if err := d.deviceOnlineCheck(id, "petuse"); err != nil {
+		return nil, fmt.Errorf("%w；请确认设备已授权/在线并声明 petuse 能力（旧版 GUI 需升级）", err)
+	}
+
+	params := map[string]interface{}{"action": action}
+	switch action {
+	case "status", "show", "hide":
+	case "state", "play":
+		state, _ := args["state"].(string)
+		state = strings.TrimSpace(state)
+		if state == "" {
+			return nil, fmt.Errorf("action=%s 需要 state 动作名（可用：idle/running-right/running-left/waving/jumping/failed/waiting/running/review）", action)
+		}
+		if _, ok := petStateIDs[state]; !ok {
+			return nil, fmt.Errorf("state=%s 不支持（可用：idle/running-right/running-left/waving/jumping/failed/waiting/running/review）", state)
+		}
+		params["state"] = state
+	case "move":
+		x, xok := toFloatArg(args["x"])
+		y, yok := toFloatArg(args["y"])
+		if !xok || !yok {
+			return nil, fmt.Errorf("action=move 需要 x/y 目标坐标（屏幕像素）")
+		}
+		params["x"] = x
+		params["y"] = y
+	case "click":
+		_, hasX := args["x"]
+		_, hasY := args["y"]
+		if hasX != hasY {
+			return nil, fmt.Errorf("action=click 传坐标时 x/y 必须同时提供（都省略则点击当前位置）")
+		}
+		if hasX {
+			x, xok := toFloatArg(args["x"])
+			y, yok := toFloatArg(args["y"])
+			if !xok || !yok {
+				return nil, fmt.Errorf("action=click 的 x/y 必须是数值")
+			}
+			params["x"] = x
+			params["y"] = y
+		}
+	default:
+		return nil, fmt.Errorf("不支持的操作类型 %s（可选 status/show/hide/state/play/move/click）", action)
+	}
+	if v, ok := args["duration_ms"]; ok && v != nil {
+		ms := toIntArg(v)
+		if ms < 0 {
+			return nil, fmt.Errorf("duration_ms 不能为负（0 表示保持动作）")
+		}
+		params["duration_ms"] = ms
+	}
+	if v, ok := args["physical"].(bool); ok {
+		params["physical"] = v
+	}
+
+	cmdBytes, _ := json.Marshal(params)
+	res, reqID, err := d.pushHomeagentCapability(id, "petuse "+string(cmdBytes), 15*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var result interface{} = res["output"]
+	if s, ok := res["output"].(string); ok && strings.TrimSpace(s) != "" {
+		var parsed interface{}
+		if jerr := json.Unmarshal([]byte(s), &parsed); jerr == nil {
+			result = parsed
+		}
+	}
+	return map[string]interface{}{
+		"device_id": id,
+		"req_id":    reqID,
+		"action":    action,
+		"result":    result,
+	}, nil
+}
+
+// petStateIDs 是 PetDex 9 个状态动作（与 GUI petdex-format.js 对齐）。
+var petStateIDs = map[string]bool{
+	"idle": true, "running-right": true, "running-left": true,
+	"waving": true, "jumping": true, "failed": true,
+	"waiting": true, "running": true, "review": true,
 }
 
 // clipboardCheck 检查设备可操作性（存在/已授权/在线/能力声明），返回错误或 nil。
@@ -906,7 +1156,13 @@ func deviceContentArg(inline, pathArg, what string) (string, error) {
 func (d *devicectlDevice) pushHomeagentCapability(
 	id, capability string, timeout time.Duration,
 ) (map[string]interface{}, string, error) {
-	if err := d.deviceOnlineCheck(id, capability); err != nil {
+	// 能力校验只看首个 token：capability 可能带参数（如 "screensue 5 ..." /
+	// "petuse {...}"），拿整串去比对 caps 会把声明了能力的设备误判成不支持。
+	tool := capability
+	if i := strings.IndexAny(tool, " \t"); i >= 0 {
+		tool = tool[:i]
+	}
+	if err := d.deviceOnlineCheck(id, tool); err != nil {
 		return nil, "", err
 	}
 	reqID := newReqID()
@@ -1050,6 +1306,24 @@ func (d *devicectlDevice) speakeruse(args map[string]interface{}) (interface{}, 
 		"spoken":    len(body),
 		"result":    res["output"],
 	}, nil
+}
+
+// toFloatArg 把 JSON 解出来的数字/字符串统一成 float64。
+func toFloatArg(v interface{}) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		return f, err == nil
+	}
+	return 0, false
 }
 
 // toIntArg 把 JSON 解出来的数字/字符串统一成 int。

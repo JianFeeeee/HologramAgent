@@ -4959,6 +4959,18 @@ function buildChatStarmapGraph() {
 // 回合收尾：由 SSE 事件（agent_output final / reset 帧）或 watchdog 驱动。
 // POST 结束 ≠ 回合结束：agent 可能还在生成（排队+长生成），提前复位
 // chatLoading 会让后续 delta 走全量重建、停止按钮消失、用户误发重复消息。
+var _lastPetState = "";
+function petSetState(s) {
+  if (!s || _lastPetState === s) return;
+  _lastPetState = s;
+  try {
+    if (window.homeagent && window.homeagent.pet) {
+      var p = window.homeagent.pet.state(s);
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) {}
+}
+
 function endChatTurn() {
   state._chatLoadingSince = 0;
   if (!state.chatLoading) return;
@@ -4994,6 +5006,7 @@ function armTurnWatchdog() {
         ),
         true,
       );
+      petSetState("failed");
     }
   }, 120000);
 }
@@ -5041,6 +5054,7 @@ async function sendChat() {
   rerenderChat();
   state.chatLoading = true;
   state._chatLoadingSince = Date.now();
+  petSetState("running");
   state.chatStage = __("等待AI回复...", "Waiting for AI...");
   btn.disabled = true;
   btn.textContent = "";
@@ -5110,10 +5124,12 @@ async function sendChat() {
       _final: true,
     });
     rerenderChat();
+    petSetState("failed");
     toast(__("请求失败: ", "Request failed: ") + e.message, true);
   } finally {
     if (r && r.response) {
       // 同步兜底已拿到完整回复：回合结束
+      petSetState("waving");
       endChatTurn();
     } else {
       // 触发式受理（POST 超时/失败）：回合仍打开，等 SSE 流式渲染；
@@ -5132,6 +5148,7 @@ async function interruptChat() {
       method: "POST",
       body: JSON.stringify({}),
     });
+    petSetState("idle");
     toast(__("已发送中断信号", "Interrupt signal sent"));
   } catch (e) {
     toast(__("中断失败: ", "Interrupt failed: ") + e.message, true);
@@ -8448,6 +8465,19 @@ async function deleteAdapter(name) {
 // ===== Init =====
 
 (async () => {
+  if (
+    window.homeagent &&
+    window.homeagent.pet &&
+    window.homeagent.pet.onOpenSettings
+  ) {
+    window.homeagent.pet.onOpenSettings(() => {
+      switchView("settings");
+      setTimeout(() => {
+        var el = document.getElementById("gui-pet-card");
+        if (el) el.scrollIntoView({ block: "start" });
+      }, 150);
+    });
+  }
   var data = await window.homeagent.connections.list();
   state.connections = data.connections || [];
   if (data.currentId)
@@ -8499,8 +8529,126 @@ function goSettingsConn() {
   renderConnSection();
 }
 
-// ===== 客户端偏好（开机自启/静默启动/退出进托盘） =====
+// ===== 客户端偏好（开机自启/静默启动/退出进托盘/桌宠） =====
 var guiPrefs = { autoLaunch: false, silentStart: false, exitToTray: true };
+var petCache = { loaded: false, loading: false, pets: [] };
+
+async function loadPetList(force) {
+  if (!window.homeagent || !window.homeagent.pet) return;
+  if (petCache.loading || (petCache.loaded && !force)) return;
+  petCache.loading = true;
+  try {
+    var list = await window.homeagent.pet.list();
+    petCache.pets = Array.isArray(list) ? list : [];
+    petCache.loaded = true;
+  } catch (e) {
+    petCache.loaded = true;
+  } finally {
+    petCache.loading = false;
+    renderGuiPrefs();
+  }
+}
+
+async function petSetConfig(patch, silent) {
+  if (!window.homeagent || !window.homeagent.pet) return;
+  try {
+    var r = await window.homeagent.pet.setConfig(patch || {});
+    if (r && r.prefs) guiPrefs = r.prefs;
+    if (r && Array.isArray(r.pets)) {
+      petCache.pets = r.pets;
+      petCache.loaded = true;
+    }
+    if (!silent) toast(__("已保存", "Saved"));
+    renderGuiPrefs();
+  } catch (e) {
+    toast(
+      __("保存桌宠配置失败: ", "Save pet prefs failed: ") + e.message,
+      true,
+    );
+  }
+}
+
+function petPreviewState(state) {
+  if (!state) return;
+  try {
+    if (window.homeagent && window.homeagent.pet) {
+      window.homeagent.pet.previewState(state);
+    }
+  } catch (e) {}
+}
+
+async function petToggleEnabled(on) {
+  var dp = guiPrefs.desktopPet || {};
+  if (!on) {
+    await petSetConfig({ enabled: false });
+    return;
+  }
+  if (!petCache.loaded) await loadPetList(true);
+  var petId = dp.petId || "";
+  if (!petId || !petCache.pets.some((p) => p.id === petId)) {
+    petId = petCache.pets.length ? petCache.pets[0].id : "";
+  }
+  if (!petId) {
+    toast(
+      __(
+        "未找到 PetDex 桌宠，请先导入宠物包（pet.json + spritesheet.webp）",
+        "No PetDex pet found; import a pet pack first (pet.json + spritesheet.webp)",
+      ),
+      true,
+    );
+    renderGuiPrefs();
+    return;
+  }
+  await petSetConfig({ enabled: true, petId: petId });
+}
+
+function petSelectChange(value) {
+  petSetConfig({ petId: value });
+}
+
+function petScaleChange(value) {
+  var v = parseFloat(value);
+  if (!isFinite(v)) return;
+  var disp = document.getElementById("pet-scale-value");
+  if (disp) disp.textContent = v.toFixed(2) + "×";
+}
+
+function petScaleCommit(value) {
+  var v = parseFloat(value);
+  if (!isFinite(v)) return;
+  petSetConfig({ scale: Math.max(0.35, Math.min(1.6, v)) });
+}
+
+function petToggleClickThrough(on) {
+  petSetConfig({ clickThrough: !!on });
+}
+
+async function petImport(kind) {
+  if (!window.homeagent || !window.homeagent.pet) return;
+  try {
+    var fn =
+      kind === "zip"
+        ? window.homeagent.pet.importZip
+        : window.homeagent.pet.importFolder;
+    var r = await fn();
+    if (!r || r.canceled) return;
+    if (!r.ok) {
+      toast(__("导入失败: ", "Import failed: ") + (r.error || "unknown"), true);
+      if (Array.isArray(r.pets)) {
+        petCache.pets = r.pets;
+        petCache.loaded = true;
+      }
+      return;
+    }
+    petCache.pets = Array.isArray(r.pets) ? r.pets : petCache.pets;
+    petCache.loaded = true;
+    await loadGuiPrefs();
+    toast(__("已导入桌宠: ", "Imported pet: ") + (r.displayName || r.petId));
+    renderGuiPrefs();
+  } catch (e) {
+    toast(__("导入失败: ", "Import failed: ") + e.message, true);
+  }
+}
 async function loadGuiPrefs() {
   try {
     if (window.homeagent && window.homeagent.prefs) {
@@ -8567,7 +8715,161 @@ function renderGuiPrefs() {
       __("关闭窗口时驻留托盘而不是退出", "Closing window keeps app in tray"),
       "saveGuiPrefs('exitToTray', this.checked)",
     ) +
-    "</div>";
+    "</div>" +
+    petCardHtml();
+  if (
+    !petCache.loaded &&
+    !petCache.loading &&
+    window.homeagent &&
+    window.homeagent.pet
+  ) {
+    loadPetList(false);
+  }
+}
+
+function petCardHtml() {
+  var dp = guiPrefs.desktopPet || {};
+  var pets = petCache.pets || [];
+  var currentId = dp.petId || "";
+  var selected = null;
+  for (var i = 0; i < pets.length; i++) {
+    if (pets[i].id === currentId) {
+      selected = pets[i];
+      break;
+    }
+  }
+  var opts =
+    '<option value="">' + __("请选择桌宠", "Select a pet") + "</option>";
+  pets.forEach((p) => {
+    opts +=
+      '<option value="' +
+      escHtml(p.id) +
+      '"' +
+      (p.id === currentId ? " selected" : "") +
+      ">" +
+      escHtml(p.displayName || p.id) +
+      " (" +
+      escHtml(p.id) +
+      ")</option>";
+  });
+  if (currentId && !selected) {
+    opts +=
+      '<option value="' +
+      escHtml(currentId) +
+      '" selected>' +
+      escHtml(currentId) +
+      __("（未找到）", " (not found)") +
+      "</option>";
+  }
+  var petStates = [
+    ["idle", __("待机", "Idle")],
+    ["review", __("思考", "Review")],
+    ["running", __("工作", "Running")],
+    ["waiting", __("等待", "Waiting")],
+    ["waving", __("招手", "Waving")],
+    ["jumping", __("跳跃", "Jumping")],
+    ["failed", __("失败", "Failed")],
+    ["running-right", __("右跑", "Run Right")],
+    ["running-left", __("左跑", "Run Left")],
+  ];
+  var stateBtns = petStates
+    .map(
+      (s) =>
+        '<button class="btn btn-ghost btn-sm" onclick="petPreviewState(\'' +
+        s[0] +
+        "')\">" +
+        s[1] +
+        "</button>",
+    )
+    .join(" ");
+  var scale = Number.isFinite(dp.scale) ? dp.scale : 0.75;
+  var desc =
+    selected && selected.description
+      ? '<div style="font-size:13px;color:var(--text-muted);margin-top:6px">' +
+        escHtml(selected.description) +
+        "</div>"
+      : "";
+  var sourceHint =
+    pets.length === 0
+      ? '<div style="font-size:13px;color:var(--text-muted);margin-top:8px">' +
+        __(
+          "未发现 PetDex 桌宠。把宠物包放到 ~/.petdex/pets/<id>/（pet.json + spritesheet.webp），或点击下方导入，也可运行 npx petdex install deepseek。",
+          "No PetDex pets found. Put a pack under ~/.petdex/pets/<id>/ (pet.json + spritesheet.webp), import below, or run npx petdex install deepseek.",
+        ) +
+        "</div>"
+      : "";
+  return (
+    '<div class="card" id="gui-pet-card"><h2>' +
+    __("桌宠（PetDex 统一格式）", "Desktop Pet (PetDex)") +
+    "</h2>" +
+    '<div class="pref-row" style="margin:8px 0;display:flex;justify-content:space-between;align-items:center">' +
+    "<div><div>" +
+    __("启用桌宠", "Enable desktop pet") +
+    "</div>" +
+    '<div style="font-size:13px;color:var(--text-muted)">' +
+    __(
+      "独立透明悬浮窗，随对话状态切换待机/思考/工作/招手/失败动作",
+      "Transparent overlay whose animation follows chat state",
+    ) +
+    "</div></div>" +
+    '<label class="switch"><input type="checkbox" ' +
+    (dp.enabled ? "checked" : "") +
+    ' onchange="petToggleEnabled(this.checked)"><span></span></label></div>' +
+    '<div style="display:flex;gap:8px;align-items:center;margin:10px 0">' +
+    '<label style="min-width:88px">' +
+    __("宠物", "Pet") +
+    "</label>" +
+    '<select id="pet-select" style="flex:1" onchange="petSelectChange(this.value)">' +
+    opts +
+    "</select>" +
+    '<button class="btn btn-ghost btn-sm" onclick="loadPetList(true)">' +
+    __("刷新", "Refresh") +
+    "</button></div>" +
+    desc +
+    '<div style="display:flex;gap:8px;align-items:center;margin:10px 0">' +
+    '<label style="min-width:88px">' +
+    __("缩放", "Scale") +
+    "</label>" +
+    '<input id="pet-scale" type="range" min="0.4" max="1.5" step="0.05" value="' +
+    scale +
+    '" style="flex:1" oninput="petScaleChange(this.value)" onchange="petScaleCommit(this.value)">' +
+    '<span id="pet-scale-value" style="width:48px;text-align:right">' +
+    scale.toFixed(2) +
+    "×</span></div>" +
+    '<div class="pref-row" style="margin:8px 0;display:flex;justify-content:space-between;align-items:center">' +
+    "<div>" +
+    __("鼠标穿透", "Click-through") +
+    "</div>" +
+    '<label class="switch"><input type="checkbox" ' +
+    (dp.clickThrough ? "checked" : "") +
+    ' onchange="petToggleClickThrough(this.checked)"><span></span></label></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">' +
+    '<button class="btn btn-ghost btn-sm" onclick="petImport(\'folder\')">' +
+    __("导入文件夹", "Import folder") +
+    "</button>" +
+    '<button class="btn btn-ghost btn-sm" onclick="petImport(\'zip\')">' +
+    __("导入 ZIP", "Import ZIP") +
+    "</button>" +
+    '<span style="margin-left:auto;color:var(--text-muted);font-size:12px">' +
+    __("共 ", "Total ") +
+    pets.length +
+    __(" 个", "") +
+    "</span></div>" +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0">' +
+    '<span style="color:var(--text-muted);font-size:13px">' +
+    __("动作预览:", "Preview:") +
+    "</span>" +
+    stateBtns +
+    "</div>" +
+    '<div style="font-size:12px;color:var(--text-muted);margin-top:8px">' +
+    __(
+      "桌宠窗口左键拖动；单击播放动作；双击打开主界面；右键打开菜单",
+      "Drag with left mouse; click to react; double-click opens main window; right-click shows menu",
+    ) +
+    "</div>" +
+    sourceHint +
+    "</div>"
+  );
 }
 function renderConnSection() {
   var cont = document.getElementById("conn-manager");
@@ -9435,6 +9737,7 @@ async function connectFetchSSE(url) {
               String(p.content || "").slice(0, 160) ||
                 __("（空回复）", "(empty reply)"),
             );
+            petSetState("waving");
             endChatTurn();
             return;
           }
@@ -9463,6 +9766,7 @@ async function connectFetchSSE(url) {
           if (p.channel === "_consolidation_") return;
           if (p.content) {
             state.chatStage = __("AI 思考中...", "AI thinking...");
+            petSetState("review");
             var last =
               state.messages.length > 0
                 ? state.messages[state.messages.length - 1]
@@ -9492,11 +9796,13 @@ async function connectFetchSSE(url) {
               lm._final = true;
               rerenderChatIfActive();
             }
+            petSetState("idle");
             armTurnWatchdog();
             return;
           }
           if (!p.content) return;
           state.chatStage = __("AI 思考中...", "AI thinking...");
+          petSetState("review");
           var last =
             state.messages.length > 0
               ? state.messages[state.messages.length - 1]
@@ -9525,11 +9831,13 @@ async function connectFetchSSE(url) {
               lm._final = true;
               rerenderChatIfActive();
             }
+            petSetState("idle");
             armTurnWatchdog();
             return;
           }
           if (!p.content) return;
           state.chatStage = __("AI 回复中...", "AI replying...");
+          petSetState("running");
           var last =
             state.messages.length > 0
               ? state.messages[state.messages.length - 1]
@@ -9615,8 +9923,10 @@ async function connectFetchSSE(url) {
                 __("组装上下文并思考", "assemble context and think"),
                 __("思考", "think"),
               );
-              if (chatActive)
+              if (chatActive) {
                 state.chatStage = __("AI 思考中...", "AI thinking...");
+                petSetState("review");
+              }
             } else if (phase === "before_toolcall") {
               if (tool)
                 rtTrailPushTo(
@@ -9627,8 +9937,10 @@ async function connectFetchSSE(url) {
                   rtShortTool(tool),
                 );
               if (tool) state.toolFlash = true;
-              if (chatActive)
+              if (chatActive) {
                 state.chatStage = __("工具调用: ", "Tool: ") + (tool || "");
+                petSetState("running");
+              }
               // 星图：工具名就是最好的 hint（调 knowledge_* 就亮知识节点）。
               if (tool) starmapPulse("tool", tool);
               if (
@@ -9658,6 +9970,9 @@ async function connectFetchSSE(url) {
                 // （否则要等下一次 3s 轮询）。
                 syncChatFromHistory();
                 rerenderChatIfActive();
+                if (!state.pendingTools || state.pendingTools.length === 0) {
+                  petSetState("review");
+                }
               }
             } else if (phase === "before_output") {
               rtTrailPushTo(

@@ -108,6 +108,8 @@ var capabilityTools = map[string][]string{
 	// 音频播放
 	"speaker":    {"speakeruse"},
 	"speakeruse": {"speakeruse"},
+	// 桌面桌宠（同时是 agent 的虚拟鼠标视觉本体）
+	"petuse": {"petuse"},
 }
 
 // compatFullCaps 视为「全能力」的历史 caps 值：声明了这些的设备不参与能力裁剪。

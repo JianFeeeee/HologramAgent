@@ -8,6 +8,7 @@ const {
   clipboard,
   shell,
   nativeImage,
+  dialog,
 } = require("electron");
 let screensueWin = null; // screensue 展示窗口（独立于主窗口，显示在配置的屏幕）
 // 设备桥直连远程网关：绕过系统代理（本机 clash 代理会导致 wss 被雷池 403）
@@ -25,6 +26,8 @@ const PrefsParse = require("./renderer/prefs-parse.js");
 const WindowShow = require("./renderer/window-show.js");
 const agentInject = require("./agent-inject");
 const haConn = require("./ha-conn");
+const PetdexStore = require("./petdex-store");
+const { createPetManager } = require("./pet-window");
 
 const CONNECTIONS_FILE = path.join(app.getPath("userData"), "connections.json");
 const LOG_FILE = path.join(app.getPath("userData"), "gui.log");
@@ -46,6 +49,7 @@ console.error = function () {
 
 let homedProcess = null;
 let mainWindow;
+let petManager = null;
 let authRule = null;
 
 function installAuthRule() {
@@ -1604,6 +1608,7 @@ async function connectDeviceBridgeOnce(cfg) {
         "speakeruse",
         "camerasue",
         "screensue",
+        "petuse",
         "omniparse",
       ],
       info: {
@@ -1912,6 +1917,105 @@ function executeShellCmd(command, reqId) {
 }
 
 // homeagent 内置能力分发（与服务端 device_ctl_cmdrun 的 homeagent-* 对齐）
+// normalizeKeySpec 归一化按键组合，供 Linux xdotool / macOS cliclick 使用。
+// 关键：修饰键可小写，但 keysym 名必须保留 X11 要求的规范大小写
+// （Return / Tab / BackSpace / Escape / F1…）；全部小写会让 xdotool
+// 报 "No such key name 'return'"。同时支持 "Ctrl+C"、"ctrl + c"、"ctrl-c"。
+function normalizeKeySpec(raw) {
+  let spec = String(raw || "").trim();
+  if (!spec) return "";
+  if (!spec.includes("+") && /^[A-Za-z0-9_]+\s*-\s*[A-Za-z0-9_]+$/.test(spec)) {
+    spec = spec.replace(/\s*-\s*/g, "+");
+  }
+  let parts = spec
+    .split(/\s*\+\s*/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (parts.length === 1 && /\s/.test(parts[0])) {
+    const ws = parts[0].split(/\s+/).filter(Boolean);
+    const modWords = new Set([
+      "ctrl",
+      "control",
+      "shift",
+      "alt",
+      "option",
+      "meta",
+      "super",
+      "win",
+      "cmd",
+      "command",
+    ]);
+    if (
+      ws.length > 1 &&
+      ws.slice(0, -1).every((x) => modWords.has(x.toLowerCase()))
+    ) {
+      parts = ws;
+    }
+  }
+  const mods = {
+    ctrl: "ctrl",
+    control: "ctrl",
+    shift: "shift",
+    alt: "alt",
+    option: "alt",
+    meta: "meta",
+    super: "super",
+    win: "super",
+    cmd: "super",
+    command: "super",
+  };
+  const named = {
+    return: "Return",
+    enter: "Return",
+    esc: "Escape",
+    escape: "Escape",
+    tab: "Tab",
+    backspace: "BackSpace",
+    del: "Delete",
+    delete: "Delete",
+    ins: "Insert",
+    insert: "Insert",
+    home: "Home",
+    end: "End",
+    pageup: "Page_Up",
+    page_up: "Page_Up",
+    pagedown: "Page_Down",
+    page_down: "Page_Down",
+    up: "Up",
+    down: "Down",
+    left: "Left",
+    right: "Right",
+    space: "space",
+    spacebar: "space",
+    capslock: "Caps_Lock",
+    print: "Print",
+    pause: "Pause",
+    menu: "Menu",
+    minus: "minus",
+    plus: "plus",
+    equal: "equal",
+    comma: "comma",
+    period: "period",
+    slash: "slash",
+    semicolon: "semicolon",
+    apostrophe: "apostrophe",
+    grave: "grave",
+    bracketleft: "bracketleft",
+    bracketright: "bracketright",
+    backslash: "backslash",
+  };
+  return parts
+    .map((tok) => {
+      const low = tok.toLowerCase();
+      if (mods[low]) return mods[low];
+      if (named[low]) return named[low];
+      if (/^f([1-9]|1[0-2])$/.test(low)) return low.toUpperCase();
+      if (tok.length === 1) return low;
+      return tok;
+    })
+    .join("+");
+}
+
 function executeHomeagentCmd(capability, reqId) {
   const name = String(capability || "")
     .trim()
@@ -2246,8 +2350,12 @@ function executeHomeagentCmd(capability, reqId) {
       let cmd = null;
       let args = [];
       if (platform === "linux") {
-        // 优先尝试 espeak，其次 festival
-        if (cp.spawnSync("which", ["espeak"]).status === 0) {
+        // 优先 espeak-ng（Debian 常见包名只提供 espeak-ng，没有 espeak 软链），
+        // 其次 espeak，最后 festival。
+        if (cp.spawnSync("which", ["espeak-ng"]).status === 0) {
+          cmd = "espeak-ng";
+          args = [text];
+        } else if (cp.spawnSync("which", ["espeak"]).status === 0) {
           cmd = "espeak";
           args = [text];
         } else if (cp.spawnSync("which", ["festival"]).status === 0) {
@@ -2265,7 +2373,7 @@ function executeHomeagentCmd(capability, reqId) {
               reqId,
               "error",
               "",
-              "speakeruse: no TTS engine (espeak/festival)",
+              "speakeruse: no TTS engine (espeak-ng/espeak/festival)",
             ),
           );
           return;
@@ -2451,6 +2559,16 @@ function executeHomeagentCmd(capability, reqId) {
       const physical = params.physical !== false;
       const absX = Math.round(ox + (physical ? rawX : rawX * scale));
       const absY = Math.round(oy + (physical ? rawY : rawY * scale));
+      // Linux xdotool 用 X11 根窗口物理像素，Electron display.bounds 是全局 DIP：
+      // 物理原点 = 逻辑原点 * 全局缩放（本机副屏 2409 * 1.0625 = 2560）。
+      // 桌宠仍用 absX/absY（agentCursor 的混合坐标约定），注入光标必须换算到
+      // 同一物理位置，否则副屏 / fractional scale 下光标和桌宠会分处两地。
+      const linuxX11Point = (x, y) => ({
+        x: Math.round((ox + (physical ? x / scale : x)) * scale),
+        y: Math.round((oy + (physical ? y / scale : y)) * scale),
+      });
+      const ptr =
+        os_ === "linux" ? linuxX11Point(rawX, rawY) : { x: absX, y: absY };
 
       // === 模式 sendinput：SendInput 注入 + 用户在操作则暂缓 ===
       // SendInput 会动真实光标，因此注入前先等用户停手（deferMs 上限）。
@@ -3478,6 +3596,42 @@ function executeHomeagentCmd(capability, reqId) {
         return;
       }
       // Linux / macOS 通过工具 argv
+      const cli =
+        tool && tool.cmd ? tool.cmd : os_ === "darwin" ? "cliclick" : "xdotool";
+      const run = (argv, onDone) => {
+        cp.execFile(
+          cli,
+          (argv || []).map(String),
+          { timeout: 15000, maxBuffer: 1024 * 1024 },
+          (err, stdout, stderr) => {
+            const msg = String(stdout || stderr || "").trim();
+            sendCmdResult(
+              reqId,
+              baseResult(
+                reqId,
+                err ? "error" : "ok",
+                err ? "" : msg,
+                err ? String(stderr || "") || err.message : "",
+              ),
+            );
+            if (typeof onDone === "function") {
+              try {
+                onDone(err, msg);
+              } catch (e) {}
+            }
+          },
+        );
+      };
+      const cuMove = (x, y) => {
+        try {
+          agentCursor.agentCursorMove(x, y, dispIdx);
+        } catch (e) {}
+      };
+      const cuClick = () => {
+        try {
+          agentCursor.agentCursorClick(dispIdx);
+        } catch (e) {}
+      };
       const L = (a) => {
         if (os_ === "darwin") {
           // cliclick 参数: c:x,y / m:v1,v2 / w:+,-
@@ -3521,22 +3675,32 @@ function executeHomeagentCmd(capability, reqId) {
       };
       switch (action) {
         case "move":
-          run(L(["mousemove", String(absX), String(absY)]));
+          cuMove(absX, absY);
+          run(L(["mousemove", String(ptr.x), String(ptr.y)]));
           return;
         case "click": {
+          cuMove(absX, absY);
           const btn =
             params.button === "right" ? 3 : params.button === "middle" ? 2 : 1;
           run(
-            L(["mousemove", String(absX), String(absY), "click", String(btn)]),
+            L([
+              "mousemove",
+              String(ptr.x),
+              String(ptr.y),
+              "click",
+              String(btn),
+            ]),
+            cuClick,
           );
           return;
         }
         case "doubleclick":
+          cuMove(absX, absY);
           run(
             L([
               "mousemove",
-              String(absX),
-              String(absY),
+              String(ptr.x),
+              String(ptr.y),
               "click",
               "--repeat",
               "2",
@@ -3544,37 +3708,48 @@ function executeHomeagentCmd(capability, reqId) {
               "50",
               "1",
             ]),
+            cuClick,
           );
           return;
         case "rightclick":
-          run(L(["mousemove", String(absX), String(absY), "click", "3"]));
-          return;
-        case "scroll":
+          cuMove(absX, absY);
           run(
-            L([
-              "mousemove",
-              String(absX),
-              String(absY),
-              "scroll",
-              "--button",
-              "5",
-              String(Math.round(params.dy || params.y || 0)),
-            ]),
+            L(["mousemove", String(ptr.x), String(ptr.y), "click", "3"]),
+            cuClick,
           );
           return;
+        case "scroll": {
+          cuMove(absX, absY);
+          if (os_ === "darwin") {
+            const dy = cuNumber(
+              params.dy === undefined ? params.y : params.dy,
+              0,
+            );
+            const times = Math.max(1, Math.min(50, Math.abs(Math.round(dy))));
+            const argv = [];
+            for (let i = 0; i < times; i++)
+              argv.push("w:" + (dy > 0 ? "+" : "-"));
+            run(L(["scroll", argv.join(" ")]), cuClick);
+            return;
+          }
+          const rawDy = cuNumber(
+            params.dy === undefined ? params.y : params.dy,
+            0,
+          );
+          // xdotool: button 4 = 向上滚，button 5 = 向下滚
+          const btn = rawDy < 0 ? "4" : "5";
+          const times = Math.max(1, Math.min(50, Math.abs(Math.round(rawDy))));
+          const argv = ["mousemove", String(ptr.x), String(ptr.y)];
+          for (let i = 0; i < times; i++) argv.push("click", btn);
+          run(argv);
+          return;
+        }
         case "keypress":
         case "hotkey":
         case "combo": {
-          let spec = String(
+          const spec = normalizeKeySpec(
             params.key || params.keys || params.text || "",
-          ).trim();
-          spec = spec
-            .replace(/\+/g, " plus ")
-            .replace(/ctrl\s*\+\s*ctrl\s*\+/gi, "ctrl+")
-            .split(/\s*\+\s*/)
-            .filter(Boolean)
-            .map((x) => x.toLowerCase().trim())
-            .join("+");
+          );
           if (!spec) {
             sendCmdResult(
               reqId,
@@ -3586,56 +3761,120 @@ function executeHomeagentCmd(capability, reqId) {
           return;
         }
         case "mousedown":
-          run(
-            L([
-              os_ === "darwin" ? "mousedown" : "mousedown",
-              String(absX),
-              String(absY),
-            ]),
-          );
+          cuMove(absX, absY);
+          if (os_ === "darwin") {
+            run(L(["mousedown", String(ptr.x), String(ptr.y)]));
+          } else {
+            const btn =
+              params.button === "right"
+                ? 3
+                : params.button === "middle"
+                  ? 2
+                  : 1;
+            run([
+              "mousemove",
+              String(ptr.x),
+              String(ptr.y),
+              "mousedown",
+              String(btn),
+            ]);
+          }
           return;
         case "mouseup":
-          run(
-            L([
-              os_ === "darwin" ? "mouseup" : "mouseup",
-              String(absX),
-              String(absY),
-            ]),
-          );
+          cuMove(absX, absY);
+          if (os_ === "darwin") {
+            run(L(["mouseup", String(ptr.x), String(ptr.y)]));
+          } else {
+            const btn =
+              params.button === "right"
+                ? 3
+                : params.button === "middle"
+                  ? 2
+                  : 1;
+            run([
+              "mousemove",
+              String(ptr.x),
+              String(ptr.y),
+              "mouseup",
+              String(btn),
+            ]);
+          }
           return;
         case "drag": {
-          const toX = Math.round(ox + (parseFloat(params.tox) || 0) / scale);
-          const toY = Math.round(oy + (parseFloat(params.toy) || 0) / scale);
+          const toX = Math.round(
+            ox +
+              (physical
+                ? parseFloat(params.tox || params.tx) || 0
+                : (parseFloat(params.tox || params.tx) || 0) * scale),
+          );
+          const toY = Math.round(
+            oy +
+              (physical
+                ? parseFloat(params.toy || params.ty) || 0
+                : (parseFloat(params.toy || params.ty) || 0) * scale),
+          );
           const steps = Math.max(
             1,
             Math.min(40, parseInt(params.steps || 12, 10) || 12),
           );
-          run(L(["mousemove", String(absX), String(absY), "mousedown", "1"]));
+          const ptrTo =
+            os_ === "linux"
+              ? linuxX11Point(
+                  parseFloat(params.tox || params.tx) || 0,
+                  parseFloat(params.toy || params.ty) || 0,
+                )
+              : { x: toX, y: toY };
+          cuMove(absX, absY);
+          if (os_ === "darwin") {
+            run(L(["drag"]), () => {
+              cuMove(toX, toY);
+              cuClick();
+            });
+            return;
+          }
+          const btn = 1;
+          const argv = [
+            "mousemove",
+            String(ptr.x),
+            String(ptr.y),
+            "mousedown",
+            String(btn),
+          ];
           for (let i = 1; i <= steps; i++) {
             const tt = i / steps;
-            run(
-              L([
-                "mousemove",
-                String(Math.round(absX + (toX - absX) * tt)),
-                String(Math.round(absY + (toY - absY) * tt)),
-              ]),
+            argv.push(
+              "mousemove",
+              String(Math.round(ptr.x + (ptrTo.x - ptr.x) * tt)),
+              String(Math.round(ptr.y + (ptrTo.y - ptr.y) * tt)),
+              "sleep",
+              "0.01",
             );
           }
-          run(L(["mouseup", "1"]));
+          argv.push("mouseup", String(btn));
+          run(argv, () => {
+            cuMove(toX, toY);
+            cuClick();
+          });
           return;
         }
         case "hover":
-          run(L(["mousemove", String(absX), String(absY)]));
+          cuMove(absX, absY);
+          run(L(["mousemove", String(ptr.x), String(ptr.y)]));
           return;
         case "middleclick":
-          run(L(["mousemove", String(absX), String(absY), "click", "2"]));
+          cuMove(absX, absY);
+          run(
+            L(["mousemove", String(ptr.x), String(ptr.y), "click", "2"]),
+            cuClick,
+          );
           return;
         case "tripleclick":
+          cuMove(absX, absY);
           run(
             L([
               "mousemove",
-              String(absX),
-              String(absY),
+              String(ptr.x),
+              String(ptr.y),
               "click",
               "--repeat",
               "3",
@@ -3643,6 +3882,7 @@ function executeHomeagentCmd(capability, reqId) {
               "60",
               "1",
             ]),
+            cuClick,
           );
           return;
         case "wait":
@@ -3733,6 +3973,175 @@ function executeHomeagentCmd(capability, reqId) {
           );
           return;
       }
+    }
+    case "petuse": {
+      // Agent 主动控制桌宠：动作、移动（作为虚拟鼠标本体）、点击反馈、显隐、状态。
+      // 协议：homeagent-petuse {"action":"state","state":"waving","duration_ms":1200}
+      const raw = String(capability || "")
+        .replace(/^petuse/, "")
+        .trim();
+      let params = {};
+      if (raw) {
+        const jsonM = raw.match(/\{[\s\S]*\}/);
+        try {
+          params = JSON.parse(jsonM ? jsonM[0] : raw);
+        } catch (e) {
+          sendCmdResult(
+            reqId,
+            baseResult(
+              reqId,
+              "error",
+              "",
+              "petuse: invalid JSON params: " + e.message,
+            ),
+          );
+          return;
+        }
+      }
+      if (!params || typeof params !== "object") params = {};
+      const okOut = (obj) =>
+        sendCmdResult(reqId, baseResult(reqId, "ok", JSON.stringify(obj), ""));
+      const errOut = (msg) =>
+        sendCmdResult(reqId, baseResult(reqId, "error", "", msg));
+      if (!petManager) {
+        errOut("petuse: pet manager unavailable");
+        return;
+      }
+      const statusNow = () => {
+        const s = petManager.getStatus();
+        return Object.assign({ ok: true }, s);
+      };
+      const parseTarget = () => {
+        const x = parseFloat(params.x);
+        const y = parseFloat(params.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+          return { error: "petuse move/click 需要数值 x/y 坐标" };
+        }
+        let di = 0;
+        try {
+          const prefs = loadGuiPrefs();
+          di =
+            parseInt((prefs.deviceBridge || {}).screensueDisplay || "0", 10) ||
+            0;
+        } catch (e) {}
+        const displays = screen.getAllDisplays() || [];
+        if (displays.length === 0) {
+          return { error: "petuse: 没有可用显示器" };
+        }
+        if (di >= displays.length) di = 0;
+        const disp = displays[di];
+        const scale = disp && disp.scaleFactor ? disp.scaleFactor : 1;
+        const physical = params.physical !== false;
+        const ox = disp && disp.bounds ? Number(disp.bounds.x) || 0 : 0;
+        const oy = disp && disp.bounds ? Number(disp.bounds.y) || 0 : 0;
+        return {
+          x,
+          y,
+          dispIdx: di,
+          physical,
+          dipX: ox + (physical ? x / scale : x),
+          dipY: oy + (physical ? y / scale : y),
+        };
+      };
+      const action = String(params.action || "status").trim();
+      if (action === "status") {
+        okOut(statusNow());
+        return;
+      }
+      if (action === "show") {
+        updateDesktopPetPrefs({ enabled: true });
+        const s = statusNow();
+        if (s.active)
+          okOut({ ok: true, active: true, petId: s.petId, state: s.state });
+        else errOut("petuse: 没有可用的 PetDex 桌宠，无法显示");
+        return;
+      }
+      if (action === "hide") {
+        updateDesktopPetPrefs({ enabled: false });
+        okOut({ ok: true, active: false });
+        return;
+      }
+      if (action === "state" || action === "play") {
+        const state = String(params.state || params.name || "").trim();
+        if (!state) {
+          errOut(
+            "petuse state 需要 state 参数；可用: " +
+              (statusNow().states || []).join("/"),
+          );
+          return;
+        }
+        const duration =
+          params.duration_ms === undefined
+            ? params.durationMs === undefined
+              ? params.duration
+              : params.durationMs
+            : params.duration_ms;
+        if (!petManager.agentSetState(state, { durationMs: duration })) {
+          errOut(
+            "petuse: 无法设置动作 " +
+              state +
+              "（桌宠未显示或状态未知；可用: " +
+              (statusNow().states || []).join("/") +
+              "）",
+          );
+          return;
+        }
+        okOut(Object.assign(statusNow(), { requestedState: state }));
+        return;
+      }
+      if (action === "move" || action === "moveto") {
+        const t = parseTarget();
+        if (t.error) {
+          errOut(t.error);
+          return;
+        }
+        const duration =
+          params.duration_ms === undefined
+            ? params.durationMs
+            : params.duration_ms;
+        if (!petManager.agentMoveTo(t.dipX, t.dipY, { durationMs: duration })) {
+          errOut(
+            "petuse: 桌宠未显示（可先调用 petuse show，或在设置里开启桌宠）",
+          );
+          return;
+        }
+        okOut(
+          Object.assign(statusNow(), {
+            target: {
+              x: Math.round(t.x),
+              y: Math.round(t.y),
+              physical: t.physical,
+              display: t.dispIdx,
+            },
+          }),
+        );
+        return;
+      }
+      if (action === "click") {
+        if (params.x !== undefined || params.y !== undefined) {
+          const t = parseTarget();
+          if (t.error) {
+            errOut(t.error);
+            return;
+          }
+          if (!petManager.agentMoveTo(t.dipX, t.dipY, {})) {
+            errOut("petuse: 桌宠未显示（可先调用 petuse show）");
+            return;
+          }
+        }
+        if (!petManager.agentClick()) {
+          errOut("petuse: 桌宠未显示（可先调用 petuse show）");
+          return;
+        }
+        okOut(Object.assign(statusNow(), { clicked: true }));
+        return;
+      }
+      errOut(
+        "petuse: unknown action " +
+          action +
+          "（可用: status/show/hide/state/move/click）",
+      );
+      return;
     }
     case "clipboardsee": {
       // 读取设备剪切板当前文字内容（仅文本）。
@@ -4089,6 +4498,7 @@ async function setDeviceAuthorized(authorized) {
             "speakeruse",
             "camerasue",
             "screensue",
+            "petuse",
             "omniparse",
           ],
         },
@@ -4192,6 +4602,23 @@ function buildTrayMenuTemplate() {
     tpl.push({ label: "设备桥: [未连接]", enabled: true });
   }
   tpl.push({ type: "separator" });
+  if (petManager) {
+    let petStatus = { active: false };
+    try {
+      petStatus = petManager.getStatus();
+    } catch (e) {}
+    const petPrefs = loadGuiPrefs().desktopPet || {};
+    tpl.push({
+      label: petStatus.active ? "隐藏桌宠" : "显示桌宠",
+      click: () => toggleDesktopPetFromTray(),
+    });
+    tpl.push({
+      label: "桌宠鼠标穿透",
+      type: "checkbox",
+      checked: !!petPrefs.clickThrough,
+      click: (item) => updateDesktopPetPrefs({ clickThrough: !!item.checked }),
+    });
+  }
   tpl.push({ label: "显示主界面", click: () => showMainWindow() });
   tpl.push({
     label: "退出",
@@ -4342,13 +4769,7 @@ app.whenReady().then(async () => {
   if (running) {
     // 已探测到可用端点：服务端在别处正常运行（远程/WSL/另一台机器）。
     console.log("server reachable, skip homed autostart");
-  } else if (!findHomed()) {
-    // 没有本地 homed 可执行文件 ⇒ 本机根本不具备托管服务端的能力，
-    // 此时干等超时毫无意义，直接说明情况即可。
-    console.log(
-      "no local homed binary and no reachable endpoint; GUI will use configured connection",
-    );
-  } else {
+  } else if (findHomed()) {
     startHomed();
     const started = await waitForServer();
     if (started) {
@@ -4356,6 +4777,12 @@ app.whenReady().then(async () => {
     } else {
       console.error("homed failed to start within timeout");
     }
+  } else {
+    // 没有本地 homed 可执行文件 ⇒ 本机根本不具备托管服务端的能力，
+    // 此时干等超时毫无意义，直接说明情况即可。
+    console.log(
+      "no local homed binary and no reachable endpoint; GUI will use configured connection",
+    );
   }
   // 设备桥：由 GUI 偏好（deviceBridge 开关+网关+token）驱动，独立于连接
   try {
@@ -4375,6 +4802,55 @@ app.whenReady().then(async () => {
     initTray();
   } catch (e) {
     console.error("[tray] whenReady call: " + e.message);
+  }
+  // PetDex 桌宠：独立透明悬浮窗，由 prefs.desktopPet 驱动
+  try {
+    petManager = createPetManager({
+      getPrefs: () => guiPrefs || loadGuiPrefs(),
+      setPrefs: (patch, o) => updateDesktopPetPrefs(patch, o),
+      showMainWindow: () => showMainWindow(),
+      openSettings: () => {
+        showMainWindow();
+        setTimeout(() => {
+          try {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send("pet:open-settings");
+            }
+          } catch (e) {}
+        }, 350);
+      },
+    });
+    petManager.applyPrefs(loadGuiPrefs());
+    // 二合一：agent 的虚拟鼠标移动/点击直接驱动桌宠窗口（桌宠关闭时自动回退 overlay）。
+    agentCursor.setPetBridge({
+      isActive: () => {
+        try {
+          return !!(petManager && petManager.getStatus().active);
+        } catch (e) {
+          return false;
+        }
+      },
+      moveTo: (x, y, dispIdx, opts) => {
+        try {
+          if (!petManager) return false;
+          return petManager.agentMoveTo(x, y, {
+            durationMs: opts && opts.durationMs,
+          });
+        } catch (e) {
+          return false;
+        }
+      },
+      click: () => {
+        try {
+          return !!(petManager && petManager.agentClick());
+        } catch (e) {
+          return false;
+        }
+      },
+      busy: () => true,
+    });
+  } catch (e) {
+    console.error("[pet] init failed: " + e.message);
   }
   // 定时撤销/恢复授权：按 prefs.deviceBridge.authSchedule {revokeTime, restoreTime} 每分钟检查
   try {
@@ -4401,6 +4877,9 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", () => {
+  try {
+    if (petManager) petManager.destroy();
+  } catch (e) {}
   stopHomed();
   try {
     stopDeviceBridge();
@@ -4726,5 +5205,140 @@ ipcMain.handle("prefs:set", (_, p) => {
       : false;
   }
   guiPrefs = saveGuiPrefs(next);
+  if (p && p.desktopPet) {
+    if (petManager) petManager.applyPrefs(guiPrefs);
+    rebuildTrayMenu();
+  }
   return guiPrefs;
+});
+
+// ===== PetDex 桌宠管理 =====
+function updateDesktopPetPrefs(patch, opts) {
+  const cur = loadGuiPrefs();
+  const nextDp = Object.assign({}, cur.desktopPet || {}, patch || {});
+  const merged = Object.assign({}, cur, { desktopPet: nextDp });
+  guiPrefs = saveGuiPrefs(PrefsParse.parsePrefs(JSON.stringify(merged)));
+  if (!opts || !opts.silent) {
+    try {
+      if (petManager) petManager.applyPrefs(guiPrefs);
+    } catch (e) {
+      console.error("[pet] apply failed: " + e.message);
+    }
+    rebuildTrayMenu();
+  }
+  return guiPrefs;
+}
+
+function toggleDesktopPetFromTray() {
+  if (!petManager) return;
+  const cur = loadGuiPrefs();
+  const dp = cur.desktopPet || {};
+  if (dp.enabled) {
+    updateDesktopPetPrefs({ enabled: false });
+    return;
+  }
+  const pets = petManager.listPets();
+  if (pets.length === 0) {
+    showMainWindow();
+    setTimeout(() => {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("pet:open-settings");
+        }
+      } catch (e) {}
+    }, 350);
+    return;
+  }
+  updateDesktopPetPrefs({
+    enabled: true,
+    petId:
+      dp.petId && pets.some((x) => x.id === dp.petId) ? dp.petId : pets[0].id,
+  });
+}
+
+function petListResult() {
+  try {
+    return petManager ? petManager.listPets() : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+ipcMain.handle("pet:list", () => petListResult());
+ipcMain.handle("pet:set", (_, patch) => {
+  updateDesktopPetPrefs(patch || {});
+  return { prefs: guiPrefs, pets: petListResult() };
+});
+ipcMain.handle("pet:state", (_, state) => {
+  try {
+    if (petManager) return petManager.setState(String(state || "idle"));
+  } catch (e) {}
+});
+ipcMain.handle("pet:preview-state", (_, state) => {
+  try {
+    if (petManager)
+      return petManager.setState(String(state || "idle"), { manual: true });
+  } catch (e) {}
+  return false;
+});
+ipcMain.handle("pet:import-folder", async () => {
+  try {
+    const win =
+      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const opts = {
+      title: "导入 PetDex 桌宠文件夹（含 pet.json）",
+      properties: ["openDirectory"],
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (res.canceled || !res.filePaths || !res.filePaths[0]) {
+      return { ok: false, canceled: true, pets: petListResult() };
+    }
+    const destRoot = path.join(app.getPath("userData"), "pets");
+    const imported = PetdexStore.installFolder(res.filePaths[0], destRoot);
+    if (!imported.ok) {
+      return { ok: false, error: imported.error, pets: petListResult() };
+    }
+    updateDesktopPetPrefs({ petId: imported.model.id });
+    return {
+      ok: true,
+      petId: imported.model.id,
+      displayName: imported.model.displayName,
+      pets: petListResult(),
+    };
+  } catch (e) {
+    return { ok: false, error: e.message, pets: petListResult() };
+  }
+});
+ipcMain.handle("pet:import-zip", async () => {
+  try {
+    const win =
+      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const opts = {
+      title: "导入 PetDex 桌宠包（.zip，含 pet.json）",
+      properties: ["openFile"],
+      filters: [{ name: "PetDex 桌宠包", extensions: ["zip"] }],
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (res.canceled || !res.filePaths || !res.filePaths[0]) {
+      return { ok: false, canceled: true, pets: petListResult() };
+    }
+    const destRoot = path.join(app.getPath("userData"), "pets");
+    const imported = PetdexStore.importZip(res.filePaths[0], destRoot);
+    if (!imported.ok) {
+      return { ok: false, error: imported.error, pets: petListResult() };
+    }
+    updateDesktopPetPrefs({ petId: imported.model.id });
+    return {
+      ok: true,
+      petId: imported.model.id,
+      displayName: imported.model.displayName,
+      pets: petListResult(),
+    };
+  } catch (e) {
+    return { ok: false, error: e.message, pets: petListResult() };
+  }
 });

@@ -244,7 +244,7 @@ build_gui() {
   build_ha_conn
   if [ -d "$gui_out" ]; then
     echo ">>> GUI already built at $gui_out（补同步应用源码、连接核与运行依赖）"
-    for f in main.js preload.js package.json agent-cursor.js agent-inject.js ha-conn.js; do
+    for f in main.js preload.js package.json agent-cursor.js agent-inject.js ha-conn.js petdex-format.js petdex-store.js pet-window.js pet-preload.js; do
       cp "$gui_dir/$f" "$gui_out/resources/app/"
     done
     mkdir -p "$gui_out/resources/app/renderer"
@@ -369,6 +369,10 @@ print(m.group(1) if m else '')
   cp "$gui_dir/agent-cursor.js" "$gui_out/resources/app/"
   cp "$gui_dir/agent-inject.js" "$gui_out/resources/app/"
   cp "$gui_dir/ha-conn.js" "$gui_out/resources/app/"
+  cp "$gui_dir/petdex-format.js" "$gui_out/resources/app/"
+  cp "$gui_dir/petdex-store.js" "$gui_out/resources/app/"
+  cp "$gui_dir/pet-window.js" "$gui_out/resources/app/"
+  cp "$gui_dir/pet-preload.js" "$gui_out/resources/app/"
   # C 连接核共享库：GUI 通过 koffi FFI 调它，和 waiter/鸿蒙共用同一份协议实现。
   cp "$PROJECT_ROOT/csrc/build-linux-$ARCH/libha_conn.so" "$gui_out/resources/app/"
   cp "$gui_dir"/*.svg "$gui_out/resources/app/" 2>/dev/null || true

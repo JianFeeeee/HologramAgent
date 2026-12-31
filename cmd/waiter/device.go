@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -545,8 +546,10 @@ func execSpeakeruse(reqID, args string) {
 	var cmd *exec.Cmd
 	switch platform {
 	case "linux":
-		// 尝试多种 TTS 引擎
-		if _, err := exec.LookPath("espeak"); err == nil {
+		// 尝试多种 TTS 引擎（Debian 常只有 espeak-ng，没有 espeak 软链）
+		if _, err := exec.LookPath("espeak-ng"); err == nil {
+			cmd = exec.Command("espeak-ng", args)
+		} else if _, err := exec.LookPath("espeak"); err == nil {
 			cmd = exec.Command("espeak", args)
 		} else if _, err := exec.LookPath("festival"); err == nil {
 			cmd = exec.Command("festival", "--tts", "--pipe")
@@ -556,7 +559,7 @@ func execSpeakeruse(reqID, args string) {
 				stdin.Write([]byte(args))
 			}()
 		} else {
-			sendBridgeResult(reqID, "error", "", "speakeruse: no TTS engine (install espeak/festival)")
+			sendBridgeResult(reqID, "error", "", "speakeruse: no TTS engine (install espeak-ng/espeak/festival)")
 			return
 		}
 	case "windows":
@@ -654,21 +657,73 @@ func pint(params map[string]interface{}, def, max int, keys ...string) int {
 }
 
 // normKeySpec 归一化按键组合写法，让模型自然输出（"Ctrl+C"、"ctrl + c"、"CTRL-C"）都能工作。
+// 修饰键统一小写，但 keysym 名保留 X11 规范大小写（Return/Tab/BackSpace/F1…），
+// 否则 xdotool key 会报 "No such key name 'return'"。
 func normKeySpec(spec string) string {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return ""
 	}
-	// 统一分隔符：+ 与空格
-	spec = strings.ReplaceAll(spec, "+", " ")
-	spec = strings.ReplaceAll(spec, "-", " ")
-	fields := strings.Fields(spec)
-	if len(fields) == 0 {
+	if !strings.Contains(spec, "+") {
+		spec = strings.ReplaceAll(spec, "-", "+")
+	}
+	rawParts := strings.Split(spec, "+")
+	parts := make([]string, 0, len(rawParts))
+	for _, p := range rawParts {
+		for _, f := range strings.Fields(p) {
+			parts = append(parts, f)
+		}
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	out := make([]string, 0, len(fields))
-	for _, f := range fields {
-		out = append(out, strings.ToLower(f))
+	mods := map[string]string{
+		"ctrl": "ctrl", "control": "ctrl",
+		"shift": "shift",
+		"alt":   "alt", "option": "alt",
+		"meta":  "meta",
+		"super": "super", "win": "super", "cmd": "super", "command": "super",
+	}
+	named := map[string]string{
+		"return": "Return", "enter": "Return",
+		"esc": "Escape", "escape": "Escape",
+		"tab":       "Tab",
+		"backspace": "BackSpace",
+		"del":       "Delete", "delete": "Delete",
+		"ins": "Insert", "insert": "Insert",
+		"home": "Home", "end": "End",
+		"pageup": "Page_Up", "page_up": "Page_Up",
+		"pagedown": "Page_Down", "page_down": "Page_Down",
+		"up": "Up", "down": "Down", "left": "Left", "right": "Right",
+		"space": "space", "spacebar": "space",
+		"capslock": "Caps_Lock", "print": "Print", "pause": "Pause", "menu": "Menu",
+		"minus": "minus", "plus": "plus", "equal": "equal",
+		"comma": "comma", "period": "period", "slash": "slash",
+		"semicolon": "semicolon", "apostrophe": "apostrophe", "grave": "grave",
+		"bracketleft": "bracketleft", "bracketright": "bracketright", "backslash": "backslash",
+	}
+	out := make([]string, 0, len(parts))
+	for _, tok := range parts {
+		low := strings.ToLower(tok)
+		if v, ok := mods[low]; ok {
+			out = append(out, v)
+			continue
+		}
+		if v, ok := named[low]; ok {
+			out = append(out, v)
+			continue
+		}
+		if len(low) >= 2 && low[0] == 'f' {
+			if _, err := strconv.Atoi(low[1:]); err == nil {
+				out = append(out, strings.ToUpper(low))
+				continue
+			}
+		}
+		if len(tok) == 1 {
+			out = append(out, low)
+			continue
+		}
+		out = append(out, tok)
 	}
 	return strings.Join(out, "+")
 }

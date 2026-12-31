@@ -14,12 +14,15 @@ const { BrowserWindow, screen } = require("electron");
 let cursorWin = null; // 自绘光标窗口
 let cursorVisible = false;
 let cursorBusy = false; // 正在执行命令时（用于画"忙碌"光环）
-let cursorRaf = null;
+const cursorRaf = null;
 let lastHwnd = null; // 上一次鼠标操作命中的目标窗口（键盘动作投递到这里）
 const cursorPos = { x: 0, y: 0 }; // 物理像素，屏幕坐标
 const cursorTarget = { x: 0, y: 0 };
-let cursorPulse = 0; // 点击脉冲环 0..1，>0 表示正在播放
-let cursorMotion = 0; // 移动拖尾强度
+const cursorPulse = 0; // 点击脉冲环 0..1，>0 表示正在播放
+const cursorMotion = 0; // 移动拖尾强度
+// 桌宠视觉后端（二合一）：启用桌宠时，agent 移动/点击直接驱动桌宠窗口，
+// 不再额外显示 mascot 自绘光标层；桌宠关闭时自动回退到 overlay。
+let petBridge = null;
 
 const CURSOR_PAGE = `<!doctype html>
 <html><head><meta charset="utf-8">
@@ -125,7 +128,9 @@ function ensureCursorWindow(dispIdx) {
   try {
     cursorWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   } catch (e) {}
-  cursorWin.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(CURSOR_PAGE));
+  cursorWin.loadURL(
+    "data:text/html;charset=utf-8," + encodeURIComponent(CURSOR_PAGE),
+  );
   cursorWin.webContents.once("did-finish-load", () => {
     // 把 mascot 注入为 data URL：file:// 在 data: 页面里取不到本地文件
     try {
@@ -134,7 +139,9 @@ function ensureCursorWindow(dispIdx) {
         const b64 = fs.readFileSync(p).toString("base64");
         cursorWin.webContents
           .executeJavaScript(
-            "document.getElementById('mascot').src='data:image/webp;base64," + b64 + "'",
+            "document.getElementById('mascot').src='data:image/webp;base64," +
+              b64 +
+              "'",
           )
           .catch(() => {});
       }
@@ -155,49 +162,136 @@ function agentCursorEval(js, dispIdx) {
   return null;
 }
 
-// 移动自绘光标到屏幕物理坐标（不动真实鼠标）
-function agentCursorMove(x, y, dispIdx) {
+// 物理屏幕坐标 → Electron DIP 坐标（BrowserWindow / overlay CSS 用的坐标空间）。
+// 输入来自 computeruse：abs = displayOrigin(DIP) + rawPhysical。截图给的是物理像素，
+// 在 HiDPI（Linux 1.0625 / Windows 2.0）上不换算会让光标/桌宠跑出屏幕。
+function physicalToDip(x, y, dispIdx) {
+  try {
+    const displays = screen.getAllDisplays();
+    const d = displays[dispIdx] || displays[0] || screen.getPrimaryDisplay();
+    const sf = d.scaleFactor || 1;
+    const b = d.bounds || { x: 0, y: 0 };
+    const ox = Number(b.x) || 0;
+    const oy = Number(b.y) || 0;
+    return {
+      x: ox + (Number(x) - ox) / sf,
+      y: oy + (Number(y) - oy) / sf,
+    };
+  } catch (e) {
+    return { x: Number(x) || 0, y: Number(y) || 0 };
+  }
+}
+
+function petActive() {
+  try {
+    return !!(petBridge && petBridge.isActive && petBridge.isActive());
+  } catch (e) {
+    return false;
+  }
+}
+
+function hideOverlayWindow() {
+  try {
+    if (cursorWin && !cursorWin.isDestroyed()) {
+      agentCursorEval(
+        "window.__agentCursor&&window.__agentCursor.setVisible(0)",
+        0,
+      );
+      cursorWin.hide();
+    }
+  } catch (e) {}
+}
+
+// 移动 agent 光标到屏幕物理坐标（不动真实鼠标）。
+// 桌宠开启时：直接移动桌宠窗口（作为虚拟鼠标本体），返回 true；
+// 桌宠关闭时：回退到独立透明 overlay，返回 false。
+function agentCursorMove(x, y, dispIdx, opts) {
   cursorPos.x = x;
   cursorPos.y = y;
+  const dip = physicalToDip(x, y, dispIdx);
+  if (petActive()) {
+    let handled = false;
+    try {
+      handled = petBridge.moveTo
+        ? petBridge.moveTo(dip.x, dip.y, dispIdx, opts)
+        : false;
+    } catch (e) {}
+    if (handled) {
+      cursorVisible = true;
+      hideOverlayWindow();
+      return true;
+    }
+  }
   agentCursorEval(
     "window.__agentCursor&&window.__agentCursor.move(" +
-      Math.round(x) +
+      Math.round(dip.x) +
       "," +
-      Math.round(y) +
+      Math.round(dip.y) +
       ",1)",
     dispIdx,
   );
   showAgentCursor(dispIdx);
+  return false;
 }
 
-// 点击脉冲
+// 点击反馈：桌宠开启时播放桌宠动作，否则画 overlay 脉冲环。
 function agentCursorClick(dispIdx) {
-  agentCursorEval("window.__agentCursor&&window.__agentCursor.click()", dispIdx);
+  if (petActive()) {
+    try {
+      if (petBridge.click && petBridge.click(dispIdx)) return true;
+    } catch (e) {}
+  }
+  agentCursorEval(
+    "window.__agentCursor&&window.__agentCursor.click()",
+    dispIdx,
+  );
+  return false;
 }
 
-// 忙碌呼吸
+// 忙碌态：桌宠开启时散给桌宠后端（当前保持动作，不额外覆盖），避免叠一层 overlay。
 function agentCursorBusy(busy, dispIdx) {
   cursorBusy = !!busy;
-  agentCursorEval("window.__agentCursor&&window.__agentCursor.setBusy(" + (busy ? "1" : "0") + ")", dispIdx);
+  if (petActive()) {
+    try {
+      if (petBridge.busy) petBridge.busy(!!busy, dispIdx);
+    } catch (e) {}
+    hideOverlayWindow();
+    return true;
+  }
+  agentCursorEval(
+    "window.__agentCursor&&window.__agentCursor.setBusy(" +
+      (busy ? "1" : "0") +
+      ")",
+    dispIdx,
+  );
+  return false;
 }
 
 function showAgentCursor(dispIdx) {
   try {
+    if (petActive()) {
+      cursorVisible = true;
+      hideOverlayWindow();
+      return;
+    }
     const w = ensureCursorWindow(dispIdx);
     cursorVisible = true;
-    agentCursorEval("window.__agentCursor&&window.__agentCursor.setVisible(1)", dispIdx);
+    agentCursorEval(
+      "window.__agentCursor&&window.__agentCursor.setVisible(1)",
+      dispIdx,
+    );
     if (!w.isVisible()) w.showInactive();
   } catch (e) {}
 }
 
 function hideAgentCursor() {
   cursorVisible = false;
-  try {
-    if (cursorWin && !cursorWin.isDestroyed()) {
-      agentCursorEval("window.__agentCursor&&window.__agentCursor.setVisible(0)", 0);
-      cursorWin.hide();
-    }
-  } catch (e) {}
+  hideOverlayWindow();
+}
+
+function setPetBridge(bridge) {
+  petBridge = bridge || null;
+  if (petActive()) hideOverlayWindow();
 }
 
 module.exports = {
@@ -207,6 +301,7 @@ module.exports = {
   agentCursorBusy,
   showAgentCursor,
   hideAgentCursor,
+  setPetBridge,
   isVisible: () => cursorVisible,
   pos: () => ({ ...cursorPos }),
   // 记住最后一次点击命中的窗口句柄。

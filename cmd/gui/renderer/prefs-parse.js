@@ -12,19 +12,27 @@
 //	  · 空/坏 JSON/BOM → 默认值
 //	  · 缺字段 → 逐个用默认值补
 // 调用方（main.js）负责读文件；本模块只管"文本 → 结构"。
-(function (root, factory) {
+((root, factory) => {
   if (typeof module === "object" && module.exports) {
     module.exports = factory();
   } else {
     root.PrefsParse = factory();
   }
-})(typeof self !== "undefined" ? self : this, function () {
+})(typeof self === "undefined" ? this : self, () => {
   // 默认偏好
   function defaultPrefs() {
     return {
       autoLaunch: false,
       silentStart: false,
       exitToTray: true,
+      desktopPet: {
+        enabled: false,
+        petId: "",
+        scale: 0.75,
+        clickThrough: false,
+        x: null,
+        y: null,
+      },
       deviceBridge: {
         enabled: true,
         authorized: false, // 默认不授权，用户手动开启
@@ -63,10 +71,34 @@
       typeof ac.deferMs === "number" && isFinite(ac.deferMs)
         ? Math.max(0, Math.min(10000, ac.deferMs))
         : 3000;
+    var dp = d.desktopPet || {};
+    var dpScale =
+      typeof dp.scale === "number" && isFinite(dp.scale)
+        ? Math.max(0.35, Math.min(1.6, dp.scale))
+        : 0.75;
+    var dpPetId =
+      typeof dp.petId === "string"
+        ? dp.petId
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 64)
+        : "";
+    var dpX = typeof dp.x === "number" && isFinite(dp.x) ? dp.x : null;
+    var dpY = typeof dp.y === "number" && isFinite(dp.y) ? dp.y : null;
     return {
       autoLaunch: !!d.autoLaunch,
       silentStart: !!d.silentStart,
       exitToTray: d.exitToTray === undefined ? true : !!d.exitToTray,
+      desktopPet: {
+        enabled: !!dp.enabled,
+        petId: dpPetId,
+        scale: dpScale,
+        clickThrough: !!dp.clickThrough,
+        x: dpX,
+        y: dpY,
+      },
       deviceBridge: {
         enabled: !!db.enabled,
         authorized: !!db.authorized,

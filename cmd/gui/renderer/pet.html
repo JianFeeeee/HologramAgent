@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src data:; script-src 'self'; style-src 'self' 'unsafe-inline';"
+    />
+    <title>HologramAgent Pet</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #pet {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        object-fit: contain;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+        cursor: grab;
+        -webkit-user-drag: none;
+      }
+      #pet.dragging {
+        cursor: grabbing;
+      }
+      #fallback {
+        color: rgba(255, 255, 255, 0.7);
+        font: 12px sans-serif;
+        text-align: center;
+        padding: 12px;
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="pet"></canvas>
+    <div id="fallback">桌宠图片加载失败</div>
+    <script src="pet.js"></script>
+  </body>
+</html>

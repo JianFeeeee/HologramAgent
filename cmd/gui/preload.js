@@ -50,6 +50,15 @@ contextBridge.exposeInMainWorld("homeagent", {
     get: () => ipcRenderer.invoke("prefs:get"),
     set: (p) => ipcRenderer.invoke("prefs:set", p),
   },
+  pet: {
+    list: () => ipcRenderer.invoke("pet:list"),
+    setConfig: (patch) => ipcRenderer.invoke("pet:set", patch),
+    state: (s) => ipcRenderer.invoke("pet:state", s),
+    previewState: (s) => ipcRenderer.invoke("pet:preview-state", s),
+    importFolder: () => ipcRenderer.invoke("pet:import-folder"),
+    importZip: () => ipcRenderer.invoke("pet:import-zip"),
+    onOpenSettings: (cb) => ipcRenderer.on("pet:open-settings", () => cb()),
+  },
   device: {
     identity: () => ipcRenderer.invoke("device:identity"),
   },
