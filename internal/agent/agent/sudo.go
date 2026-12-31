@@ -76,6 +76,7 @@ func (a *Agent) ClearSudoStack() {
 	if svc := a.sudoService(); svc != nil {
 		svc.ClearStack(string(a.id), "cleared")
 	}
+	a.drainChildSudoWaiters("父 agent sudo 栈已清空")
 }
 
 // BeginSudoBatch 由类型在开始执行一次 LLM 回复里的工具批次前调用，
@@ -248,6 +249,33 @@ func (a *Agent) handleSudoRequireResult(ctx context.Context, call agentAPI.ToolC
 			Arguments:    cloneArgsMap(call.Arguments),
 			RawArguments: call.RawArguments,
 			Timeout:      svc.TimeoutFor(plugin, item),
+		}
+		// 子 agent 的授权必须向父 agent 索要：子不压自己的栈、不暴露 provider，
+		// 而是把帧委托给父（父用它的 provider 流程）；批准后子自己带 grant 重跑。
+		if a.IsChildAgent() {
+			ask := a.sudoChildAsk
+			if ask == nil {
+				msg := fmt.Sprintf("sudo_require: 子 agent %q 没有向父 agent 申请授权的通路（父创建时未安装 SudoChildAsk）", a.id)
+				res.Text = msg
+				res.Raw = msg
+				res.Denied = true
+				return res
+			}
+			dec := ask(ctx, frame)
+			if dec.Approved {
+				return a.rerunWithGrant(ctx, call, res, plugin, item, false, mode, svc)
+			}
+			msg := "sudo 授权未通过（父 agent 处理）"
+			if dec.Reason != "" {
+				msg = "sudo 授权未通过（父 agent 拒绝：" + dec.Reason + "）"
+			}
+			if dec.Err != "" {
+				msg = "sudo 授权请求失败：" + dec.Err
+			}
+			res.Text = msg
+			res.Raw = msg
+			res.Denied = true
+			return res
 		}
 		pushed, err := svc.PushFrame(string(a.id), frame)
 		if err != nil {
@@ -442,6 +470,18 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 			}
 			approvedIDs[frame.ID] = true
 			anyApproved = true
+			// 子 agent 委托上来的帧：父只负责批准，把结果回传给阻塞等待的子；
+			// 原调用由子自己带 grant 重跑（保持子的权限边界，不在父身上执行）。
+			if w := a.takeChildSudoWaiter(frame.ID); w != nil {
+				select {
+				case w.ch <- SudoChildDecision{Approved: true}:
+				default:
+				}
+				rerunByFrame[frame.ID] = agentAPI.BatchResult{
+					Text: fmt.Sprintf("已批准子 agent %s 的 sudo 授权请求", w.childID),
+				}
+				continue
+			}
 			orig := agentAPI.ToolCall{
 				ID:           frame.CallID,
 				Name:         frame.Tool,
@@ -453,6 +493,18 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 			}
 			rerunByFrame[frame.ID] = a.executeApprovedFrame(ctx, orig, frame, mode, svc)
 		} else {
+			// 明确拒绝（Resolve approved=false 且无其他 pending 途径）：
+			// 对子委托帧直接终结并通知子；父自己的帧保持旧语义（留在栈上重选途径）。
+			if !waitRes.TimedOut && strings.TrimSpace(fr.Reason) != "" {
+				if w := a.takeChildSudoWaiter(fr.Frame.ID); w != nil {
+					svc.CancelFrame(string(a.id), fr.Frame.ID)
+					select {
+					case w.ch <- SudoChildDecision{Approved: false, Reason: fr.Reason}:
+					default:
+					}
+					continue
+				}
+			}
 			pendingIDs = append(pendingIDs, fr.Frame.ID)
 		}
 	}

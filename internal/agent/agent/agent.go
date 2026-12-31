@@ -259,6 +259,13 @@ type Agent struct {
 	sudoBatchOpen     bool
 	sudoBatchHadStack bool
 
+	// sudoChildAsk 是父在创建子时装入的上行授权请求通路（子 auth 模式下用它，
+	// 不把 provider 暴露给子模型）。见 sudo_child.go。
+	sudoChildAsk SudoChildAskFunc
+	// sudoChildWait 是父侧等待被处理的子授权请求（frameID → waiter）。
+	sudoChildMu   sync.Mutex
+	sudoChildWait map[string]*sudoChildWaiter
+
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**
 	// （由 gate 按 agentID 持有，见 security_profile.go 的 securityScope）。
 	// ★ 为什么是 per-agent 而不是全局：轮次档位（sessionProfile）是该 agent独有的状态。

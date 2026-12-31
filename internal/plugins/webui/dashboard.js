@@ -1728,7 +1728,7 @@ function updateChatInputState() {
 }
 
 // 窗口尺寸变化（含手机横竖屏/键盘弹出）时同步占位文案与输入框高度。
-window.addEventListener("resize", function () {
+window.addEventListener("resize", () => {
 	var inp = document.getElementById("chat-input");
 	if (!inp) return;
 	updateChatInputState();
@@ -4998,6 +4998,19 @@ function connectSSE() {
 		return;
 	}
 	console.log("[SSE] connected");
+	loadPendingSudo();
+	es.addEventListener("sudo_request", (e) => {
+		try {
+			showSudoPrompt(JSON.parse(e.data));
+		} catch (ex) {
+			console.error("[SSE] sudo_request error", ex);
+		}
+	});
+	es.addEventListener("sudo_resolved", (e) => {
+		try {
+			hideSudoPrompt(JSON.parse(e.data).request_id);
+		} catch (_) {}
+	});
 	es.addEventListener("agent_output", (e) => {
 		try {
 			var ev = JSON.parse(e.data);
@@ -9805,4 +9818,78 @@ function rtFlashInput(source) {
 function rtFlashOutput(agentID, channel) {
 	var el = _rtBoxOut[agentID + "\u0000" + channel];
 	if (el) _rtFlashEl(el, "tp-flash-out");
+}
+
+// ── sudo 授权请求弹窗（SSE sudo_request / POST /api/v1/sudo/resolve）──
+function hideSudoPrompt(requestID) {
+	var el = document.getElementById("sudo-modal-" + requestID);
+	if (el) el.remove();
+}
+function showSudoPrompt(p) {
+	if (!p || !p.request_id) return;
+	if (document.getElementById("sudo-modal-" + p.request_id)) return;
+	var ov = document.createElement("div");
+	ov.id = "sudo-modal-" + p.request_id;
+	ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center";
+	var card = document.createElement("div");
+	card.style.cssText = "background:#1f2329;color:#e6e6e6;padding:18px;border-radius:10px;max-width:560px;width:calc(100% - 40px);font:13px/1.5 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)";
+	var title = document.createElement("div");
+	title.style.cssText = "font-weight:600;font-size:15px;margin-bottom:8px";
+	title.textContent = "sudo 授权请求";
+	var body = document.createElement("pre");
+	body.style.cssText = "white-space:pre-wrap;word-break:break-word;background:#111;padding:10px;border-radius:6px;max-height:40vh;overflow:auto;margin:0 0 12px";
+	body.textContent = [
+		"item: " + (p.target || p.item || ""),
+		"tool: " + (p.tool || ""),
+		"from: " + (p.agent_id || ""),
+		"reason: " + (p.reason || ""),
+		"arguments: " + JSON.stringify(p.arguments || {}, null, 2),
+	].join("\n");
+	var row = document.createElement("div");
+	row.style.cssText = "display:flex;gap:8px;justify-content:flex-end";
+	var btnCss = "padding:6px 14px;border-radius:6px;border:0;cursor:pointer;font:13px system-ui,sans-serif";
+	var deny = document.createElement("button");
+	deny.textContent = "拒绝";
+	deny.style.cssText = btnCss + ";background:#3a3f47;color:#e6e6e6";
+	var approve = document.createElement("button");
+	approve.textContent = "批准";
+	approve.style.cssText = btnCss + ";background:#2f6feb;color:#fff";
+	function finish(approved) {
+		approve.disabled = true;
+		deny.disabled = true;
+		fetch("/api/v1/sudo/resolve", {
+			method: "POST",
+			credentials: "include",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				request_id: p.request_id,
+				approved: approved,
+				reason: approved ? "webui 用户批准" : "webui 用户拒绝",
+			}),
+		}).catch((ex) => {
+			console.error("[sudo] resolve failed", ex);
+		}).finally(() => {
+			overlayRemove(ov);
+		});
+	}
+	approve.addEventListener("click", () => finish(true));
+	deny.addEventListener("click", () => finish(false));
+	row.appendChild(deny);
+	row.appendChild(approve);
+	card.appendChild(title);
+	card.appendChild(body);
+	card.appendChild(row);
+	ov.appendChild(card);
+	document.body.appendChild(ov);
+}
+function overlayRemove(el) {
+	if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+function loadPendingSudo() {
+	fetch("/api/v1/sudo/pending", { credentials: "include" })
+		.then((r) => r.json())
+		.then((d) => {
+			(d.requests || []).forEach(showSudoPrompt);
+		})
+		.catch(() => {});
 }

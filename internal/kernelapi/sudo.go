@@ -92,6 +92,7 @@ type SudoService interface {
 	PushFrame(agentID string, frame SudoFrame) (SudoFrame, error)
 	EnsureRequests(agentID, providerPlugin, providerID, toolName string, frames []SudoFrame) ([]pubsdk.SudoRequest, bool, error)
 	CancelRequests(agentID string, requestIDs []string)
+	CancelFrame(agentID, frameID string) bool
 	WaitFrames(agentID string, frameIDs []string, timeout time.Duration) SudoWaitResult
 	PopFrame(agentID, frameID string) (SudoFrame, bool)
 

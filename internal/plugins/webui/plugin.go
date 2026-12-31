@@ -351,6 +351,9 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	// 受信反代网段：限流要按真实客户端隔离，就得以可信方式拿到客户端 IP。
 	p.handler.trustedProxies = parseTrustedProxies(settingString(s.Settings(), "trusted_proxies"))
 	p.handler.RegisterRoutes(p.mux)
+	if err := p.handler.registerSudoProvider(s); err != nil {
+		return fmt.Errorf("webui: register sudo provider: %w", err)
+	}
 
 	// 最外层套 logged 中间件：记录每个请求的来源 IP / 方法 / 路径 / 认证方式 / 状态码。
 	// 用于排查“谁调用了什么接口”（如插件禁用等变更操作）。
