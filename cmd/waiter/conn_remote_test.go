@@ -51,6 +51,14 @@ func TestRemoteConnAsyncSSEStreaming(t *testing.T) {
 			if async, _ := body["async"].(bool); async {
 				sawAsync = true
 			}
+			if devID, _ := body["device_id"].(string); devID != "cli" {
+				http.Error(w, "missing cli device_id: "+devID, http.StatusBadRequest)
+				return
+			}
+			if devName, _ := body["device_name"].(string); devName != "CLI 客户端" {
+				http.Error(w, "missing cli device_name: "+devName, http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"status":"accepted"}`))
 		default:

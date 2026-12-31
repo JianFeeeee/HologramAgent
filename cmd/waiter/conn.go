@@ -722,6 +722,11 @@ func (c *remoteConn) Send(line string) error {
 		"message":       line,
 		"async":         true,
 		"client_msg_id": fmt.Sprintf("waiter-%d", time.Now().UnixNano()),
+		// 现存 /api/v1/chat 的客户端身份约定：不传 device_id 时后端把来源
+		// 记为裸 webui，agent 会误以为消息来自网页端。waiter 是 CLI 客户端，
+		// 复用同一字段声明身份（后端据此注入"来自设备 [CLI 客户端] (cli)"）。
+		"device_id":   "cli",
+		"device_name": "CLI 客户端",
 	})
 	if err != nil {
 		return err
