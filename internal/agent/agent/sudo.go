@@ -167,9 +167,8 @@ func withArg(args map[string]interface{}, key string, val interface{}) map[strin
 	return out
 }
 
-func sudoGrantJSON(plugin, item string) string {
-	b, _ := json.Marshal(map[string]string{"plugin": plugin, "item": item})
-	return string(b)
+func sudoGrant(plugin, item string) *pubsdk.SudoGrant {
+	return &pubsdk.SudoGrant{Plugin: plugin, Item: item}
 }
 
 func sudoRequireMarker(raw interface{}) (plugin, item, reason string, ok bool) {
@@ -271,7 +270,7 @@ func (a *Agent) handleSudoRequireResult(ctx context.Context, call agentAPI.ToolC
 
 func (a *Agent) rerunWithGrant(ctx context.Context, call agentAPI.ToolCall, base agentAPI.BatchResult,
 	plugin, item string, allowNested bool, mode kernelapi.SudoMode, svc kernelapi.SudoService) agentAPI.BatchResult {
-	out := a.runCallsRaw(ctx, []agentAPI.ToolCall{call}, sudoGrantJSON(plugin, item))
+	out := a.runCallsRaw(ctx, []agentAPI.ToolCall{call}, sudoGrant(plugin, item))
 	if len(out) == 0 {
 		return base
 	}
@@ -289,7 +288,7 @@ func (a *Agent) rerunWithGrant(ctx context.Context, call agentAPI.ToolCall, base
 }
 
 func (a *Agent) executeApprovedFrame(ctx context.Context, call agentAPI.ToolCall, frame kernelapi.SudoFrame, mode kernelapi.SudoMode, svc kernelapi.SudoService) agentAPI.BatchResult {
-	out := a.runCallsRaw(ctx, []agentAPI.ToolCall{call}, sudoGrantJSON(frame.Plugin, frame.Item))
+	out := a.runCallsRaw(ctx, []agentAPI.ToolCall{call}, sudoGrant(frame.Plugin, frame.Item))
 	if len(out) == 0 {
 		msg := fmt.Sprintf("sudo 授权后原调用 %s 未能执行（执行链不可用）", frame.Tool)
 		return agentAPI.BatchResult{CallID: call.ID, Name: call.Name, Text: msg, Raw: msg, Denied: true}
@@ -370,11 +369,10 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 			toolDef:        results[i].Tool,
 		}
 		if created {
-			rb, _ := json.Marshal(reqs)
-			args := withArg(c.Arguments, pubsdk.SudoRequestArgKey, string(rb))
+			args := withArg(c.Arguments, pubsdk.SudoRequestArgKey, &pubsdk.SudoRequestBatch{Requests: reqs})
 			cc := c
 			cc.Arguments = args
-			startRes := a.runCallsRaw(ctx, []agentAPI.ToolCall{cc}, "")[0]
+			startRes := a.runCallsRaw(ctx, []agentAPI.ToolCall{cc}, nil)[0]
 			if startRes.Denied {
 				var ids []string
 				for _, r := range reqs {

@@ -3,6 +3,8 @@ package proc
 import (
 	"encoding/json"
 	"strings"
+
+	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
 // RPC 协议定义：控制面（§3.2 method id 平移为 method 名）。
@@ -88,6 +90,12 @@ const (
 	MethodOutputInvoke = "output.invoke"
 	// MethodSettingsWarn 是内核评估配置警告时**反向调用**插件侧警告 handler。
 	MethodSettingsWarn = "settings.warn"
+	// MethodUpdateInvoke 是内核**反向调用**插件侧自更新 handler。
+	//
+	// 与 tool.invoke / settings.warn 同构：Go 接口过不了 ABI，所以 update 按操作
+	// 拆成三个 request→response 回调（check / dryrun / apply），内核经本 method
+	// 触发，插件侧模板运行时按 op 分派。参数与返回值都是 JSON。
+	MethodUpdateInvoke = "update.invoke"
 	// MethodArenaAlloc 向内核申请一块共享内存（返回偏移与大小）。
 	// MethodArenaFree 通知内核回收先前申请的共享内存。
 	// 这两个是**内部传输层接口**，不由插件开发者直接使用：共享内存是
@@ -120,6 +128,9 @@ const (
 	// provider 工具本身仍走 tool.register（ToolDef.SudoProvider 标记）。
 	MethodSudoRegisterRequire = "sudo.registerRequire"
 	MethodSudoResolve         = "sudo.resolve"
+	// MethodSudoPassword 取回 sudo 密码（B 通道：插件运行时内 exec sudo 用）。
+	// args 是本次工具调用参数（含 sudo 授权旁路）；内核校验授权后才回填。
+	MethodSudoPassword = "sudo.password"
 
 	// IO 注入（原 case 5/6/7/47）
 	MethodIOInjectText      = "io.injectText"      // 5  CORE_INJECT_TEXT
@@ -357,6 +368,17 @@ type ToolInvokeParams struct {
 	Frame   SharedRef              `json:"frame,omitempty"`
 	ArgsLen uint32                 `json:"args_len,omitempty"`
 	Args    map[string]interface{} `json:"args,omitempty"` // 仅直连 RPC 调用方使用
+	// Grant / Requests 是内核在单次调用上绑定的 Go 类型凭据与待验证请求批次。
+	// 它们不能走 args JSON：模型参数与内核旁路键在同一张 map 里时，
+	// JSON 形式可被模型伪造。改由独立字段下发，模板重建为 SDK 的 Go 类型。
+	Grant    *ToolInvokeGrant     `json:"grant,omitempty"`
+	Requests []pubsdk.SudoRequest `json:"requests,omitempty"`
+}
+
+// ToolInvokeGrant 是 tool.invoke 附带的授权凭据载荷（模板收到后重建为 *sdk.SudoGrant）。
+type ToolInvokeGrant struct {
+	Plugin string `json:"plugin,omitempty"`
+	Item   string `json:"item,omitempty"`
 }
 
 type ToolInvokeResult struct {
@@ -458,4 +480,30 @@ type ArenaFreeParams struct {
 type PluginInitParams struct {
 	Name   string                 `json:"name"`
 	Config map[string]interface{} `json:"config,omitempty"`
+}
+
+// UpdateInvokeParams：内核**反向调用**插件侧自更新 handler。
+//
+// ## 为什么按 op 拆而不是传 Go 接口
+//
+// UpdateProvider 是 Go 接口，跨不了 ABI。外部插件（子进程）因此按操作拆成
+// 三个 request→response 回调（与 ToolHandler / ConfigWarningHandler 同构），
+// 内核经 MethodUpdateInvoke 触发，插件侧模板运行时按 Op 分派。
+// 内置插件进程内直接用 UpdateProvider，不走这条。
+//
+// ## Payload 为什么是 RawMessage
+//
+// 三操作的参数/返回值形状不同（check 无参、dryrun 无参、apply 收 grant），
+// 各自的类型定义在公开 SDK（pubsdk.UpdateInfo / UpdatePlan / UpdateResult）。
+// 内核侧只做透传，不在此重复定义 —— 避免两套形状漂移。
+type UpdateInvokeParams struct {
+	// Op 是操作名：check / dryrun / apply（见 pubsdk.UpdateOp*）。
+	Op string `json:"op"`
+	// Payload 是该操作的参数（JSON）；check / dryrun 为空，apply 收 UpdateGrant。
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// UpdateInvokeResult：自更新 handler 的应答，Result 是操作各自的返回值（JSON）。
+type UpdateInvokeResult struct {
+	Result json.RawMessage `json:"result,omitempty"`
 }

@@ -1028,6 +1028,12 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 		Description: "按插件授权项启用，逗号分隔 <plugin>.<item>（支持尾部 *，如 cmd.*）；留空不启用任何项", Category: "security"})
 	reg(ConfigDef{Key: "core.sudo.timeout", Default: "10s", Type: "duration", DisplayName: "sudo 授权超时",
 		Description: "授权请求等待验证的超时时间；不填默认 10s", Category: "security"})
+	// sudo 密码：插件代码/参数里的 {PASSWORDREQUIRE} 占位符，
+	// 只有经 sudo 授权通过才被替换成这里的值；未通过则抛异常。
+	// Secret: true ⇒ 落盘走 EncryptIfNeeded（AES-GCM），与 core.llm.api_key 同款。
+	reg(ConfigDef{Key: "core.sudo.password", Default: "", Type: "string", DisplayName: "Sudo 密码",
+		Description: "sudo 授权通过后回填给 {PASSWORDREQUIRE} 占位符的密码；留空则占位符永远不替换",
+		Category:    "security", Secret: true})
 
 	// 各 agent 类型优先使用的模型源（空 = 用总默认 core.llm.provider）。
 	// 四类 agent 负载不同：主 agent 要强推理、rtchild 要极低首字延迟、

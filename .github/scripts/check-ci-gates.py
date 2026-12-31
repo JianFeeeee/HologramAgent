@@ -139,6 +139,7 @@ _KERNEL_TO_PLUGIN = {
     "MethodPluginStart", "MethodPluginStop", "MethodToolInvoke", "MethodStageInvoke",
     # 内核 → 插件的反向调用（非插件可调用的 method，故不归 capability 表）
     "MethodSettingsWarn",
+    "MethodUpdateInvoke",
 }
 import re as _re
 
@@ -146,9 +147,9 @@ _proto = open("internal/plugin/proc/protocol.go", encoding="utf-8").read()
 _cap = open("internal/plugin/proc/capability.go", encoding="utf-8").read()
 
 # protocol.go 里所有 method 常量名（`MethodXxx = "..."`）
-_proto_methods = set(_re.findall(r'^\t?(Method[A-Za-z0-9]+)\s*=', _proto, _re.M))
+_proto_methods = set(_re.findall(r'^\t?(Method[A-Za-z0-9]+)\s*=', _proto, _re.MULTILINE))
 # capability.go 的 methodCapability 表里登记过的（`MethodXxx: Cap...`）
-_cap_registered = set(_re.findall(r'^\t?(Method[A-Za-z0-9]+)\s*:\s*Cap', _cap, _re.M))
+_cap_registered = set(_re.findall(r'^\t?(Method[A-Za-z0-9]+)\s*:\s*Cap', _cap, _re.MULTILINE))
 
 check(len(_proto_methods) > 50,
       "protocol.go 只抽到 %d 个 method 常量 —— 正则与文件结构漂移了" % len(_proto_methods))
@@ -202,9 +203,9 @@ _kfac = open("internal/kernelapi/kernelapi.go", encoding="utf-8").read()
 _sfac = open("third_party/hologramagentsdk/sdk/facilities.go", encoding="utf-8").read()
 
 # 内核侧：Fac<Name> = "<value>"（只取「插件可依赖」那一段之前的部分）
-_kernel_names = set(_re2.findall(r'^\t(Fac[A-Za-z0-9]+)\s*=\s*"([^"]+)"', _kfac, _re2.M))
+_kernel_names = set(_re2.findall(r'^\t(Fac[A-Za-z0-9]+)\s*=\s*"([^"]+)"', _kfac, _re2.MULTILINE))
 # SDK 侧：Facility<Name> = "<value>"
-_sdk_names = set(_re2.findall(r'^\t(Facility[A-Za-z0-9]+)\s*=\s*"([^"]+)"', _sfac, _re2.M))
+_sdk_names = set(_re2.findall(r'^\t(Facility[A-Za-z0-9]+)\s*=\s*"([^"]+)"', _sfac, _re2.MULTILINE))
 
 check(len(_kernel_names) > 10, "kernelmod/facilities.go 只抽到 %d 个设施" % len(_kernel_names))
 check(len(_sdk_names) > 10, "sdk/facilities.go 只抽到 %d 个设施" % len(_sdk_names))
@@ -230,7 +231,7 @@ check(not _missing_in_kernel,
 import re as _re3
 
 _gomod = open("go.mod", encoding="utf-8").read()
-_m = _re3.search(r'^go\s+([0-9]+)\.([0-9]+)', _gomod, _re3.M)
+_m = _re3.search(r'^go\s+([0-9]+)\.([0-9]+)', _gomod, _re3.MULTILINE)
 check(_m is not None, "go.mod 里找不到 go 指令")
 _gover = "%s.%s" % (_m.group(1), _m.group(2))
 
@@ -241,10 +242,10 @@ _allgo = open("internal/plugins/all.go", encoding="utf-8").read()
 #	                                  它不能 import sdk/plugin，会成环）
 _builtin_imports = _re3.findall(
     r'^\t_ "github\.com/JianFeeeee/HologramAgent/internal/plugins/([a-z0-9_]+)"',
-    _allgo, _re3.M)
+    _allgo, _re3.MULTILINE)
 _builtin_imports += _re3.findall(
     r'^\t_ "github\.com/JianFeeeee/HologramAgent/internal/plugin/builtin/([a-z0-9_]+)"',
-    _allgo, _re3.M)
+    _allgo, _re3.MULTILINE)
 _nbuiltin = len(_builtin_imports)
 
 for _readme in ("README.md", "README_EN.md"):
@@ -326,7 +327,6 @@ check(not _bad,
 # 「白盒测试必须整目录一起搬」这条纪律的判据只有 import 关系**看不出来**，
 # 只有包名能看出来。所以在这里机械地核一遍。
 import os as _os5
-import re as _re5
 
 _bad_pkg = []
 _bad_dir = []
@@ -390,6 +390,7 @@ _DEAD_WHITELIST = {
     "ConPtyWorkDir": "同上",
     # 公开 SDK 的对外 API（文档站收录，第三方插件可能调用）
     "ValidScenePolicy": "third_party/hologramagentsdk/sdk —— 公开 SDK 面，仓库外有调用方",
+    "NewSudoAPI":      "third_party/hologramagentsdk/sdk —— 公开 SDK 面（无密码通道的构造器），仓库外有调用方",
     # 给 CI 门禁自己的诊断出口：本仓 CI 脚本要求它们存在
     "CapabilityOf":         "proc/capability.go —— check-ci-gates.py 对账用的诊断出口",
     "MethodNames":          "同上",
@@ -422,7 +423,7 @@ for _root in ("internal", "cmd", "pkg", "providers", "third_party/hologramagents
             except Exception:
                 continue
             _has_tag = "go:build" in "\n".join(_raw.splitlines()[:3])
-            _txt = _re7.sub(r"/\*.*?\*/", " ", _raw, flags=_re7.S)
+            _txt = _re7.sub(r"/\*.*?\*/", " ", _raw, flags=_re7.DOTALL)
             _txt = _re7.sub(r"//[^\n]*", " ", _txt)
             if _f.endswith("_test.go"):
                 _dead_test[_path] = _txt
@@ -435,7 +436,7 @@ _dead_candidates = []
 for _path, _txt in _dead_prod.items():
     if _path in _dead_buildtag:
         continue  # 平台专用文件里的导出函数不作候选
-    for _m in _re7.finditer(r"^func ([A-Z][A-Za-z0-9_]*)\s*[\[(]", _txt, _re7.M):
+    for _m in _re7.finditer(r"^func ([A-Z][A-Za-z0-9_]*)\s*[\[(]", _txt, _re7.MULTILINE):
         _dead_candidates.append((_path, _m.group(1)))
 
 _dead = []

@@ -396,6 +396,7 @@ func injectBaseDeps(ks *kstate.State) {
 			Resolve(plugin, requestID string, decision pubsdk.SudoDecision) error
 			CancelProvider(plugin string)
 			UnregisterPluginRequires(plugin string)
+			Password() string
 		}); srt != nil {
 			reg.SetSudoRuntime(srt)
 		}

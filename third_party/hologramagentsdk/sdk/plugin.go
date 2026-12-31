@@ -628,6 +628,16 @@ type PluginSDK struct {
 	// 未注入时为 nil（工具链/单测保持安静）。
 	proxyWarn ProxyRegistrarMissing
 
+	// updateReg 是自更新实现的注册回调，由内核注入（见 SetUpdateRegistrar）。
+	// 与上面的 API 字段同受 apiMu 保护——写方是内核注入，读方是插件入口。
+	updateReg UpdateRegistrar
+
+	// updateHandlerReg 是按 op 注册回调的注册面（见 SetUpdateHandlerRegistrar）。
+	//
+	// 外部插件（子进程）走这条：Go 接口过不了 ABI，拆成三个 request→response
+	// 回调，内核经 update.invoke 反向调用。内置插件进程内用 updateReg。
+	updateHandlerReg UpdateHandlerRegistrar
+
 	// apiMu 保护上面这些由内核注入的 API 字段，以及 autoRestart。
 	// 这些字段的写方与读方天然跨 goroutine：
 	//   - 写方是内核（加载/重载插件时注入 API）与插件自己（SetAutoRestart）；
@@ -665,6 +675,52 @@ func New(name string, sett SettingsAPI, regTool ToolRegistrar, regStage StageReg
 
 // PluginName returns the name of the plugin.
 func (s *PluginSDK) PluginName() string { return s.name }
+
+// SetUpdateRegistrar injects the update-registration callback.
+//
+// 由内核在加载插件时调用；未注入时 RegisterUpdate 会 panic
+// （注册了更新实现却没有接收方，属于接线错误，应当立刻暴露）。
+func (s *PluginSDK) SetUpdateRegistrar(reg UpdateRegistrar) {
+	s.apiMu.Lock()
+	defer s.apiMu.Unlock()
+	s.updateReg = reg
+}
+
+// registerUpdate hands the provider to the kernel-injected registrar.
+func (s *PluginSDK) registerUpdate(provider UpdateProvider) {
+	s.apiMu.RLock()
+	reg := s.updateReg
+	s.apiMu.RUnlock()
+	if reg == nil {
+		panic("sdk: RegisterUpdate called but no UpdateRegistrar injected (kernel must call SetUpdateRegistrar)")
+	}
+	reg.RegisterUpdate(provider)
+}
+
+// SetUpdateHandlerRegistrar injects the per-op handler registration surface.
+//
+// 由 hmapdev 生成的插件侧运行时（proc_main.go.tmpl）在 buildPluginSDK 里调用；
+// handler 存在插件进程内，内核经 update.invoke 反向调用。
+func (s *PluginSDK) SetUpdateHandlerRegistrar(reg UpdateHandlerRegistrar) {
+	s.apiMu.Lock()
+	defer s.apiMu.Unlock()
+	s.updateHandlerReg = reg
+}
+
+// RegisterUpdateHandler registers the handler for one update op.
+//
+// op 取 sdk.UpdateOpCheck / UpdateOpDryRun / UpdateOpApply；handler 为 nil 表示注销。
+// 外部插件（子进程）的入口；内置插件请用 RegisterUpdate。
+func (s *PluginSDK) RegisterUpdateHandler(op string, handler UpdateHandler) error {
+	s.apiMu.RLock()
+	reg := s.updateHandlerReg
+	s.apiMu.RUnlock()
+	if reg == nil {
+		return fmt.Errorf("sdk: RegisterUpdateHandler called but no UpdateHandlerRegistrar injected " +
+			"(hmapdev-generated runtime must call SetUpdateHandlerRegistrar)")
+	}
+	return reg.RegisterUpdateHandler(op, handler)
+}
 
 // Settings returns the settings API for reading/writing plugin configuration.
 // sett 在 New 时一次性写入且无 setter，故不需要加锁。

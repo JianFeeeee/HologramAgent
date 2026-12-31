@@ -14,10 +14,12 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
+	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
@@ -253,17 +255,24 @@ func (r *ToolRegistry) ExecuteTool(name string, args map[string]interface{}) (re
 const callerAgentArgKey = "\x00kernel.caller_agent\x00"
 
 // withCallerAgent 把实例身份放进一份**副本**（不改调用方的 map）。
-// 空身份 ⇒ 原样返回：没有实例上下文时不该凭空造一个键出来
-// （插件侧读到空串即按"不裁剪"处理，那是既有契约）。
+// 同时剥掉模型可能带来的内部旁路键（\x00 前缀）：只放行内核签发的
+// Go 类型凭据（*sdk.SudoGrant / *sdk.SudoRequestBatch，JSON 无法构造）。
+// （模型入参在解析入口已剥离 \x00 前缀键，这里再兜底一次。）
 func withCallerAgent(args map[string]interface{}, callerAgent string) map[string]interface{} {
-	if callerAgent == "" {
-		return args
-	}
 	out := make(map[string]interface{}, len(args)+1)
 	for k, v := range args {
+		if strings.HasPrefix(k, "\x00") {
+			switch v.(type) {
+			case *sdk.SudoGrant, *sdk.SudoRequestBatch:
+				out[k] = v
+			}
+			continue
+		}
 		out[k] = v
 	}
-	out[callerAgentArgKey] = callerAgent
+	if callerAgent != "" {
+		out[callerAgentArgKey] = callerAgent
+	}
 	return out
 }
 
@@ -304,6 +313,24 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 			log.Printf("[security] tool %s backfilled %d argument(s) (aliases %v)", name, n, used)
 		}
 	}
+	// ★ sudo 密码占位符：{PASSWORDREQUIRE} 在插件代码/参数里就是密码的位置。
+	//   只有拿到内核签发的 *sdk.SudoGrant（Go 类型）才替换成
+	//   core.sudo.password；未授权则报错——不静默留着占位符，更不静默发出去。
+	if args != nil && argHasSudoPasswordPlaceholder(args) {
+		if g, ok := args[sudoGrantArgKey].(*sdk.SudoGrant); !ok || g == nil {
+			return nil, fmt.Errorf("tool %s: 参数含 sudo 密码占位符 %s 但未经 sudo 授权",
+				name, kernelapi.SudoPasswordPlaceholder)
+		}
+		pw := ""
+		if svc := sudoServiceOf(); svc != nil {
+			pw = svc.Password()
+		}
+		if pw == "" {
+			return nil, fmt.Errorf("tool %s: 未配置 core.sudo.password，占位符 %s 无法回填",
+				name, kernelapi.SudoPasswordPlaceholder)
+		}
+		argReplaceSudoPasswordPlaceholder(args, pw)
+	}
 	// 把 ctx 放进**执行栈**而不是 handler 签名：proc 桥在自己的 CallContext
 	// 里用 CurrentExecuteCtx 取它。这样取消能力只在内核内部流动，
 	// 插件作者的 handler 签名与源码一行不变。
@@ -340,6 +367,66 @@ func withExecuteCtx(ctx context.Context, args map[string]interface{}) map[string
 }
 
 // ── 内部小工具 ──
+
+// sudoGrantArgKey 是内核在工具参数中注入的已授权旁路键（与 pubsdk.SudoGrantArgKey 逐字一致）。
+const sudoGrantArgKey = "\x00kernel.sudo_grant\x00"
+
+// sudoServiceOf 取内核 sudo 服务（未装配 ⇒ nil）。
+func sudoServiceOf() kernelapi.SudoService {
+	ks := kstate.Get()
+	if ks == nil {
+		return nil
+	}
+	impl, ok := ks.Require(kernelapi.FacSudo)
+	if !ok || impl == nil {
+		return nil
+	}
+	svc, _ := impl.(kernelapi.SudoService)
+	return svc
+}
+
+// argHasSudoPasswordPlaceholder 报告参数里是否含 {PASSWORDREQUIRE} 占位符（递归）。
+func argHasSudoPasswordPlaceholder(v interface{}) bool {
+	switch t := v.(type) {
+	case string:
+		return strings.Contains(t, kernelapi.SudoPasswordPlaceholder)
+	case map[string]interface{}:
+		for _, e := range t {
+			if argHasSudoPasswordPlaceholder(e) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, e := range t {
+			if argHasSudoPasswordPlaceholder(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// argReplaceSudoPasswordPlaceholder 把参数里的占位符就地替换成密码（递归）。
+func argReplaceSudoPasswordPlaceholder(v interface{}, password string) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, e := range t {
+			if s, ok := e.(string); ok {
+				t[k] = strings.ReplaceAll(s, kernelapi.SudoPasswordPlaceholder, password)
+				continue
+			}
+			argReplaceSudoPasswordPlaceholder(e, password)
+		}
+	case []interface{}:
+		for i, e := range t {
+			if s, ok := e.(string); ok {
+				t[i] = strings.ReplaceAll(s, kernelapi.SudoPasswordPlaceholder, password)
+				continue
+			}
+			argReplaceSudoPasswordPlaceholder(e, password)
+		}
+	}
+}
 
 func inferToolPlugin(name string) string {
 	for i := 0; i < len(name); i++ {

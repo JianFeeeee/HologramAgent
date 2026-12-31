@@ -345,14 +345,39 @@ func (p *Plugin) invokeTool(name string, args map[string]interface{}) (interface
 		p.pushActiveCaller(caller)
 		defer p.popActiveCaller(caller)
 	}
-	return p.invokeToolCtx(execCtxFromArgs(args), name, stripExecCtx(args))
+	clean, grant, batch := splitKernelSudoArgs(args)
+	return p.invokeToolCtx(execCtxFromArgs(args), name, stripExecCtx(clean), grant, batch)
+}
+
+// splitKernelSudoArgs 取出内核绑在本次调用上的 Go 类型授权凭据与请求批次，
+// 并从下发给插件的参数副本里移除这两个键。它们不能经 JSON 送给插件进程：
+// JSON 会降级成 map/字符串，与模型伪造的参数无法区分。
+func splitKernelSudoArgs(args map[string]interface{}) (map[string]interface{}, *pubsdk.SudoGrant, *pubsdk.SudoRequestBatch) {
+	if args == nil {
+		return nil, nil, nil
+	}
+	grant, _ := args[pubsdk.SudoGrantArgKey].(*pubsdk.SudoGrant)
+	batch, _ := args[pubsdk.SudoRequestArgKey].(*pubsdk.SudoRequestBatch)
+	_, hasGrant := args[pubsdk.SudoGrantArgKey]
+	_, hasBatch := args[pubsdk.SudoRequestArgKey]
+	if !hasGrant && !hasBatch {
+		return args, grant, batch
+	}
+	out := make(map[string]interface{}, len(args))
+	for k, v := range args {
+		if k == pubsdk.SudoGrantArgKey || k == pubsdk.SudoRequestArgKey {
+			continue
+		}
+		out[k] = v
+	}
+	return out, grant, batch
 }
 
 // invokeToolCtx 在插件进程内执行工具，并把 ctx 传给 RPC。
 // ctx 取消时 CallContext 会：① 让调用方立即返回，② 向插件发 call.cancel
 // 通知它别再跑了。**插件作者一行不需要改**——handler 签名不变，取消由
 // 模板运行时接住并让阻塞中的 handler 拿到 context.Canceled。
-func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string]interface{}) (interface{}, error) {
+func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string]interface{}, grant *pubsdk.SudoGrant, batch *pubsdk.SudoRequestBatch) (interface{}, error) {
 	if p.proc == nil {
 		return nil, ErrProcessExited
 	}
@@ -376,11 +401,18 @@ func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string
 		return nil, fmt.Errorf("proc: %s 工具 %s 写入调用帧失败: %w", p.name, name, err)
 	}
 
-	raw, err := p.proc.CallContext(ctx, MethodToolInvoke, ToolInvokeParams{
+	params := ToolInvokeParams{
 		Name:    name,
 		Frame:   frame,
 		ArgsLen: uint32(len(argJSON)),
-	})
+	}
+	if grant != nil {
+		params.Grant = &ToolInvokeGrant{Plugin: grant.Plugin, Item: grant.Item}
+	}
+	if batch != nil {
+		params.Requests = batch.Requests
+	}
+	raw, err := p.proc.CallContext(ctx, MethodToolInvoke, params)
 	if err != nil {
 		return nil, err
 	}
@@ -508,6 +540,99 @@ func (p *Plugin) invokeConfigWarn(ctx context.Context, req pubsdk.ConfigWarningR
 		return pubsdk.ConfigWarning{}, fmt.Errorf("配置警告应答解析失败: %w", err)
 	}
 	return out, nil
+}
+
+// invokeUpdate 反向调用插件进程内的自更新 handler。
+//
+// 三个操作共用一条 method（MethodUpdateInvoke），靠 Op 区分 —— 与 tool.invoke
+// 按工具名分派同构。返回 RawMessage，由三个调用点各自反序列化成
+// pubsdk 的类型，避免在本包重复定义形状。
+func (p *Plugin) invokeUpdate(ctx context.Context, op string, payload interface{}) (json.RawMessage, error) {
+	if p.proc == nil {
+		return nil, fmt.Errorf("插件 %s 进程尚未启动", p.name)
+	}
+	// payload 是操作参数：check / dryrun 传 nil，apply 传 pubsdk.UpdateGrant。
+	// 序列化失败要报出来 —— 否则 apply 的 grant 会静默变成空对象，
+	// 插件拿到空 PlanHash 会拒绝执行，错误信息会指向插件而不是这里。
+	var rawPayload json.RawMessage
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return nil, fmt.Errorf("自更新参数序列化失败: %w", err)
+		}
+		rawPayload = b
+	}
+	raw, err := p.proc.CallContext(ctx, MethodUpdateInvoke, UpdateInvokeParams{Op: op, Payload: rawPayload})
+	if err != nil {
+		return nil, err
+	}
+	var out UpdateInvokeResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("自更新应答解析失败: %w", err)
+	}
+	return out.Result, nil
+}
+
+// invokeUpdateCheck 反向调用 check 操作（只读，无副作用）。
+func (p *Plugin) invokeUpdateCheck(ctx context.Context) (pubsdk.UpdateInfo, error) {
+	raw, err := p.invokeUpdate(ctx, pubsdk.UpdateOpCheck, nil)
+	if err != nil {
+		return pubsdk.UpdateInfo{}, err
+	}
+	var out pubsdk.UpdateInfo
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return pubsdk.UpdateInfo{}, fmt.Errorf("check 应答解析失败: %w", err)
+	}
+	return out, nil
+}
+
+// invokeUpdateDryRun 反向调用 dryrun 操作（只预览，不执行变更）。
+func (p *Plugin) invokeUpdateDryRun(ctx context.Context) (pubsdk.UpdatePlan, error) {
+	raw, err := p.invokeUpdate(ctx, pubsdk.UpdateOpDryRun, nil)
+	if err != nil {
+		return pubsdk.UpdatePlan{}, err
+	}
+	var out pubsdk.UpdatePlan
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return pubsdk.UpdatePlan{}, fmt.Errorf("dryrun 应答解析失败: %w", err)
+	}
+	return out, nil
+}
+
+// invokeUpdateApply 反向调用 apply 操作（唯一允许变更的方法）。
+//
+// grant 是内核在 sudo 授权通过后交给插件的凭据；插件侧必须校验
+// grant.PlanHash 与自己 dryrun 时产出的一致，不一致则拒绝执行。
+func (p *Plugin) invokeUpdateApply(ctx context.Context, grant pubsdk.UpdateGrant) (pubsdk.UpdateResult, error) {
+	raw, err := p.invokeUpdate(ctx, pubsdk.UpdateOpApply, grant)
+	if err != nil {
+		return pubsdk.UpdateResult{}, err
+	}
+	var out pubsdk.UpdateResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return pubsdk.UpdateResult{}, fmt.Errorf("apply 应答解析失败: %w", err)
+	}
+	return out, nil
+}
+
+// ---- 导出版本（供 registry 跨包调用）----
+//
+// registry 持有的是 sdk.Plugin 接口，具体实例是 procPluginAdapter（内嵌
+// *proc.Plugin）。上面的 invoke* 是包内实现，这里包一层导出给 registry 用。
+
+// InvokeUpdateCheck 反向调用 check 操作（只读，无副作用）。
+func (p *Plugin) InvokeUpdateCheck(ctx context.Context) (pubsdk.UpdateInfo, error) {
+	return p.invokeUpdateCheck(ctx)
+}
+
+// InvokeUpdateDryRun 反向调用 dryrun 操作（只预览，不执行变更）。
+func (p *Plugin) InvokeUpdateDryRun(ctx context.Context) (pubsdk.UpdatePlan, error) {
+	return p.invokeUpdateDryRun(ctx)
+}
+
+// InvokeUpdateApply 反向调用 apply 操作（唯一允许变更的方法）。
+func (p *Plugin) InvokeUpdateApply(ctx context.Context, grant pubsdk.UpdateGrant) (pubsdk.UpdateResult, error) {
+	return p.invokeUpdateApply(ctx, grant)
 }
 
 // invokeOutput 经插件输出通道发送，**同步等待真实结果**。

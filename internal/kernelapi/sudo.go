@@ -9,6 +9,9 @@ import (
 // sudo.go —— 内核 sudo 模块对消费方的窄接口（基座/类型只经此访问）。
 // 实现位于 internal/sudo；模块装配在 kernelmod/sudo。
 
+// SudoPasswordPlaceholder 是插件代码/参数里的 sudo 密码占位符（转发公开 SDK）。
+const SudoPasswordPlaceholder = pubsdk.SudoPasswordPlaceholder
+
 // SudoMode 是 agent 实例的三档 sudo 状态。
 type SudoMode string
 
@@ -73,6 +76,14 @@ type SudoService interface {
 	HasRequire(plugin, item string) bool
 	ItemEnabled(plugin, item string) bool
 	TimeoutFor(plugin, item string) time.Duration
+
+	// Password 返回 core.sudo.password（未配置时为空串）。
+	//
+	// 用于替换 {PASSWORDREQUIRE} 占位符：只有经 sudo 授权通过后才回填；
+	// 未通过则占位符不替换并报错。
+	Password() string
+	// VerifyPassword 常数时间比对候选值与 core.sudo.password（供 WebUI/provider 验证输入）。
+	VerifyPassword(input string) bool
 
 	Resolve(plugin, requestID string, decision pubsdk.SudoDecision) error
 

@@ -187,6 +187,33 @@ function sdk.knowledge.add(tag, content) return nil end
 -- !impl
 function sdk.knowledge.list() return {} end
 
+-- ============ update ============
+-- 插件自更新。契约与 Go SDK 的 sdk/update.go 同构：
+--   check_update  只读、无副作用，可任意调用
+--   update_dry_run 只产出计划，不执行任何变更（计划是审批界面的材料）
+--   update_apply  唯一允许变更的方法，必须拿到 sudo 授权后才执行
+-- 实现方是插件自己，pluginmgr 只负责调用、记录授权与转发结果。
+-- 三个方法都返回 table，形状见各函数注释。
+-- !impl
+sdk.update = {}
+-- 返回 { current_version=, latest_version=, has_update=, source=, release_notes=, err= }
+-- 检查失败时 err 非空 —— 那不等于"无更新"，调用方必须区分二者。
+-- !impl
+function sdk.update.check_update() return { has_update = false } end
+-- 返回计划 table：
+--   { source=, from=, to=, fetch_url=, sha256=, target_path=, size_bytes=,
+--     config_migration=, abi_required=, warnings={}, plan_hash= }
+-- 尽量填全 fetch_url / sha256 / target_path —— 它们决定用户能否判断"要替换的是什么"。
+-- !impl
+function sdk.update.update_dry_run() return {} end
+-- 执行更新。参数 grant 是内核在授权通过后交给的凭据：
+--   { plan_hash=, sudo_grant= }
+-- 必须校验 grant.plan_hash 与自己 dry_run 时产出的一致，不一致则拒绝执行。
+-- 返回 { applied=, from=, to=, rollback_path=, logs=, err= }
+-- 失败时应保证可回滚（rollback_path 指向回滚所需产物）。
+-- !impl
+function sdk.update.update_apply(grant) return { applied = false } end
+
 -- ============ text memory ============
 -- !impl
 sdk.text_memory = {}

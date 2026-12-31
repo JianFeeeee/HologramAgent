@@ -147,6 +147,15 @@ func (c procCore) ResolveSudoRequest(requestID string, decision pubsdk.SudoDecis
 	return api.Resolve(requestID, decision)
 }
 
+// SudoPassword 取回 sudo 密码（B 通道）；args 需含 sudo 授权旁路。
+func (c procCore) SudoPassword(item string, args map[string]interface{}) (string, error) {
+	api := c.sdk.Sudo()
+	if api == nil {
+		return "", fmt.Errorf("sudo: API unavailable")
+	}
+	return api.Password(args, item)
+}
+
 // ---- IO 注入 ----
 
 func (c procCore) InjectText(source, channel, text string) {
