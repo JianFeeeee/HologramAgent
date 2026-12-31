@@ -58,6 +58,12 @@ type coreHandler struct {
 	// invokeConfigWarn 把内核的配置警告评估请求反向发到本插件进程，
 	// 由插件侧 handler 返回 OK/WARN/ERROR。nil 表示通道未装配。
 	invokeConfigWarn func(ctx context.Context, req pubsdk.ConfigWarningRequest) (pubsdk.ConfigWarning, error)
+
+	// sudoGrantOK 校验 sudo.password RPC 请求的 item 是否由内核在
+	// **当前本插件在途工具调用**上签发的授权覆盖（proc.Plugin 维护的
+	// activeGrants）。不采信 RPC 传来的 args：跨进程 JSON 无法保留
+	// *pubsdk.SudoGrant 类型，且 args 可被伪造。
+	sudoGrantOK func(item string) bool
 }
 
 // EvtRingSubscriber 是事件环订阅接口，由 internal/plugin.EventRing 实现。

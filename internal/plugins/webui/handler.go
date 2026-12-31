@@ -184,6 +184,10 @@ type Handler struct {
 	chatMsgMu    sync.Mutex
 	chatMsgCache map[string]*chatMsgEntry // client_msg_id -> 首次处理结果
 	chatMsgOrder []string                 // FIFO 淘汰序
+
+	// sudoMu / sudoPending 是 webui 已推送待用户确认的 sudo 请求（见 sudo.go）。
+	sudoMu      sync.Mutex
+	sudoPending map[string]sdk.SudoRequest
 }
 
 func NewHandler(s *sdk.PluginSDK) *Handler {
@@ -551,6 +555,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/terminals", h.requireAPI(h.handleTerminals))
 	mux.HandleFunc("/api/v1/cmd/history", h.requireAPI(h.handleCmdHistory))
 	mux.HandleFunc("/api/v1/kernel", h.requireAPI(h.handleKernel))
+	// sudo 授权承接：查看未处理请求 + 提交批准/拒绝（与 provider 工共享同一份 pending 表）。
+	mux.HandleFunc("/api/v1/sudo/pending", h.requireAPI(h.handleSudoPending))
+	mux.HandleFunc("/api/v1/sudo/resolve", h.requireAPI(h.handleSudoResolve))
 	// 运行态小快照：调度器（排队/四级中断队列/中断栈）+ 驻留子 + 通道拓扑。
 	// 单独一条是为了让前端能秒级刷新而不必反复拉 30KB 的 /kernel。
 	mux.HandleFunc("/api/v1/runtime", h.requireAPI(h.handleRuntime))

@@ -268,12 +268,34 @@ func withCallerAgent(args map[string]interface{}, callerAgent string) map[string
 			}
 			continue
 		}
-		out[k] = v
+		out[k] = deepCloneArgValue(v)
 	}
 	if callerAgent != "" {
 		out[callerAgentArgKey] = callerAgent
 	}
 	return out
+}
+
+// deepCloneArgValue 复制 map/slice 骨架（递归），其余值原样保留。
+// 目的：后续 secret.FillMap / 占位符替换只改副本，不回写调用方的 args
+// （工具调用记录里应留别名/占位符，不能落明文），且顶层字段也能被替换。
+func deepCloneArgValue(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(t))
+		for k, e := range t {
+			out[k] = deepCloneArgValue(e)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, e := range t {
+			out[i] = deepCloneArgValue(e)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // stripCallerAgent 在下发前剥掉旁路键（插件不该看到内核内部约定）。
@@ -308,16 +330,16 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 	// 填在这里就覆盖了全部插件 —— 插件本身完全无感知。
 	// 为何必须填而不是拒绝：模型手上只有别名（它从未见过明文），
 	// 而插件需要真凭据。回填是二者之间唯一的通道。
-	if s := r.secretStore(); s != nil && args != nil {
-		if n, used := s.FillMap(args); n > 0 {
+	if s := r.secretStore(); s != nil && full != nil {
+		if n, used := s.FillMap(full); n > 0 {
 			log.Printf("[security] tool %s backfilled %d argument(s) (aliases %v)", name, n, used)
 		}
 	}
 	// ★ sudo 密码占位符：{PASSWORDREQUIRE} 在插件代码/参数里就是密码的位置。
 	//   只有拿到内核签发的 *sdk.SudoGrant（Go 类型）才替换成
 	//   core.sudo.password；未授权则报错——不静默留着占位符，更不静默发出去。
-	if args != nil && argHasSudoPasswordPlaceholder(args) {
-		if g, ok := args[sudoGrantArgKey].(*sdk.SudoGrant); !ok || g == nil {
+	if full != nil && argHasSudoPasswordPlaceholder(full) {
+		if g, ok := full[sudoGrantArgKey].(*sdk.SudoGrant); !ok || g == nil {
 			return nil, fmt.Errorf("tool %s: 参数含 sudo 密码占位符 %s 但未经 sudo 授权",
 				name, kernelapi.SudoPasswordPlaceholder)
 		}
@@ -329,7 +351,7 @@ func (r *ToolRegistry) ExecuteToolCtx(ctx context.Context, name string, args map
 			return nil, fmt.Errorf("tool %s: 未配置 core.sudo.password，占位符 %s 无法回填",
 				name, kernelapi.SudoPasswordPlaceholder)
 		}
-		argReplaceSudoPasswordPlaceholder(args, pw)
+		argReplaceSudoPasswordPlaceholder(full, pw)
 	}
 	// 把 ctx 放进**执行栈**而不是 handler 签名：proc 桥在自己的 CallContext
 	// 里用 CurrentExecuteCtx 取它。这样取消能力只在内核内部流动，

@@ -455,6 +455,39 @@ func (r *Runtime) CancelRequests(agentID string, requestIDs []string) {
 	}
 }
 
+// CancelFrame 移除一个尚未批准的栈帧及其请求（用于子 agent 向父申请时
+// 子端取消、或被父 agent 拒绝后终结）。已批准的帧不走这里（由 PopFrame 弹出）。
+func (r *Runtime) CancelFrame(agentID, frameID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.agents[agentID]
+	if st == nil {
+		return false
+	}
+	idx := -1
+	for i, fs := range st.frames {
+		if fs.frame.ID == frameID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	for id, rs := range st.requests {
+		if rs.req.FrameID == frameID {
+			if rs.state == "pending" {
+				rs.state = "canceled"
+			}
+			delete(st.requests, id)
+			delete(r.reqIdx, id)
+		}
+	}
+	st.frames = append(st.frames[:idx], st.frames[idx+1:]...)
+	st.broadcastLocked()
+	return true
+}
+
 func (r *Runtime) Resolve(plugin, requestID string, decision pubsdk.SudoDecision) error {
 	plugin = strings.TrimSpace(plugin)
 	r.mu.Lock()
@@ -766,7 +799,9 @@ func (r *Runtime) Status(agentID string) map[string]interface{} {
 	}
 	if st == nil {
 		out["stack_len"] = 0
+		out["stack"] = []map[string]interface{}{}
 		out["pending_requests"] = 0
+		out["observe_hits"] = r.observe[agentID]
 		return out
 	}
 	frames := make([]map[string]interface{}, 0, len(st.frames))

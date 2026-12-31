@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,6 +72,13 @@ type Plugin struct {
 	// 一次真实的在途工具调用（防止子进程伪造 main 身份改全局 skill）。
 	activeCallersMu sync.Mutex
 	activeCallers   map[string]int
+
+	// activeGrants 记录当前在本插件在途工具调用上由内核签发的 sudo 授权
+	// （引用计数，key = plugin\x00item）。用途：插件进程发回 sudo.password
+	// RPC 时，内核用这份**内核侧状态**判定是否已授权（跨进程 JSON 无法
+	// 保留 *pubsdk.SudoGrant 类型，也不应采信 RPC 里的 args）。
+	activeGrantsMu sync.Mutex
+	activeGrants   map[string]int
 }
 
 // New 创建子进程插件（不启动进程）。
@@ -163,6 +171,7 @@ func (p *Plugin) Start(core CoreSDK) error {
 	p.handler.invokeOutput = p.invokeOutput
 	p.handler.invokeConfigWarn = p.invokeConfigWarn
 	p.handler.skillCallerOK = p.hasActiveCaller
+	p.handler.sudoGrantOK = p.hasActiveSudoGrant
 
 	// ★ 显式把插件目录传给**插件进程**（随机化之前的隐式 cwd 不可靠：
 	// 插件自己 chdir 后就失效，而 rawfile 的路径解析依赖它）。
@@ -337,6 +346,62 @@ func (p *Plugin) hasActiveCaller(caller string) bool {
 	return n > 0
 }
 
+// pushActiveGrant / popActiveGrant 维护「当前在本插件在途工具调用上由内核
+// 签发的 sudo 授权」。与 activeCallers 同款：内核不信任 RPC 参数里的授权声明，
+// 只认自己登记过的在途调用。
+func sudoGrantKey(plugin, item string) string { return plugin + "\x00" + item }
+
+func (p *Plugin) pushActiveGrant(g *pubsdk.SudoGrant) {
+	if p == nil || g == nil {
+		return
+	}
+	p.activeGrantsMu.Lock()
+	if p.activeGrants == nil {
+		p.activeGrants = map[string]int{}
+	}
+	p.activeGrants[sudoGrantKey(g.Plugin, g.Item)]++
+	p.activeGrantsMu.Unlock()
+}
+
+func (p *Plugin) popActiveGrant(g *pubsdk.SudoGrant) {
+	if p == nil || g == nil {
+		return
+	}
+	key := sudoGrantKey(g.Plugin, g.Item)
+	p.activeGrantsMu.Lock()
+	if p.activeGrants != nil {
+		if n := p.activeGrants[key]; n <= 1 {
+			delete(p.activeGrants, key)
+		} else {
+			p.activeGrants[key] = n - 1
+		}
+	}
+	p.activeGrantsMu.Unlock()
+}
+
+// hasActiveSudoGrant 判定本插件当前是否有一个内核签发的在途授权覆盖 item。
+func (p *Plugin) hasActiveSudoGrant(item string) bool {
+	if p == nil || item == "" {
+		return false
+	}
+	p.activeGrantsMu.Lock()
+	defer p.activeGrantsMu.Unlock()
+	for key, n := range p.activeGrants {
+		if n <= 0 {
+			continue
+		}
+		i := strings.IndexByte(key, 0)
+		if i < 0 {
+			continue
+		}
+		plugin, it := key[:i], key[i+1:]
+		if (plugin == "*" || plugin == p.name) && (it == "*" || it == item) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Plugin) invokeTool(name string, args map[string]interface{}) (interface{}, error) {
 	// 从 args 旁路取出内核放进来的执行上下文（见 core.executeCtxArgKey）。
 	// 取不到就是 Background —— 直连调用、单测、非 agent 路径都走这里，行为不变。
@@ -408,6 +473,8 @@ func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string
 	}
 	if grant != nil {
 		params.Grant = &ToolInvokeGrant{Plugin: grant.Plugin, Item: grant.Item}
+		p.pushActiveGrant(grant)
+		defer p.popActiveGrant(grant)
 	}
 	if batch != nil {
 		params.Requests = batch.Requests

@@ -81,6 +81,16 @@ func (h *coreHandler) handleRegister(method string, params json.RawMessage) (int
 		if err := unmarshal(params, &p); err != nil {
 			return nil, err
 		}
+		// 授权判定回到内核：只看本插件当前在途工具调用的内核签发 grant
+		// （activeGrants），不认 RPC 里的 args。通过后把内核签发的类型化
+		// grant 写回 args 再走 SDK 的 Password（SDK 只认 Go 类型）。
+		if h.sudoGrantOK == nil || !h.sudoGrantOK(p.Item) {
+			return nil, fmt.Errorf("sudo: %s 未经 sudo 授权，不能取回密码", p.Item)
+		}
+		if p.Args == nil {
+			p.Args = map[string]interface{}{}
+		}
+		p.Args[pubsdk.SudoGrantArgKey] = &pubsdk.SudoGrant{Plugin: h.name, Item: p.Item}
 		pw, err := h.sdk.SudoPassword(p.Item, p.Args)
 		if err != nil {
 			return nil, err
