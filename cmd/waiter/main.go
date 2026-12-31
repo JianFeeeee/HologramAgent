@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -275,20 +276,15 @@ func oneshot(state *State, msg string) {
 		printServerEvent(rl)
 	})
 	stop()
+	sr.finishLine()
 	if err != nil {
 		printlnC(colorRed, fmt.Sprintf("error: %v", err))
 		os.Exit(1)
 	}
 	streamed := sr.content.String()
 	if streamed != "" && strings.TrimSpace(streamed) == strings.TrimSpace(resp) {
-		// 流式已完整显示同一段文本：只补换行，避免最终 response 再打印一遍。
-		fmt.Println()
+		// 流式已完整显示同一段文本，避免最终 response 再打印一遍。
 		return
-	}
-	if streamed != "" {
-		fmt.Print(clearLine)
-	} else if sr.reasoning.Len() > 0 {
-		fmt.Print(clearLine + "\n")
 	}
 	printlnC(colorGreen, resp)
 }
@@ -424,56 +420,98 @@ loop:
 	}
 }
 
-// streamRender 累积 token 级 delta 帧并增量重绘当前行。
-// 聚合帧（reasoning/tool_call/response）到达时清空累积状态（该轮已结束）。
+// streamRender 按到达顺序增量输出 delta 帧（只打印新增片段）。
+//
+// 不再用 clearLine 覆盖重绘整段累计文本：累计文本里一旦出现换行，
+// ESC[2K 只能清当前一行，之前的行会留在滚动区，下一次重绘又把完整文本
+// 重新打印一遍，终端/复制出来的输出就会出现成段重复。按增量追加既不会
+// 重复，也不依赖终端宽度和执行换行。聚合帧/工具帧到达时结束当前行并清空
+// 累积状态。
 type streamRender struct {
 	reasoning strings.Builder
 	content   strings.Builder
+	out       io.Writer
+	phase     byte // 0=当前无未换行的输出，'r'=思考流，'c'=正文流
+}
+
+func (sr *streamRender) writer() io.Writer {
+	if sr.out != nil {
+		return sr.out
+	}
+	return os.Stdout
 }
 
 // handleDelta 处理 delta 帧；返回是否消费了该帧。
-// reset=true 的空帧表示服务端轮次作废（用户中断）：清空累积并定格已显示内容。
+// Reset=true 表示服务端轮次作废（用户中断）：清空累积并定格已显示内容。
 func (sr *streamRender) handleDelta(rl respLine) bool {
 	switch rl.Type {
 	case "reasoning_delta":
 		if rl.Reset {
 			sr.reasoning.Reset()
-			fmt.Print(clearLine)
+			sr.finishLine()
 			return true
+		}
+		if rl.Content == "" {
+			return true
+		}
+		if sr.phase != 'r' {
+			if sr.phase != 0 {
+				sr.finishLine()
+			}
+			if colors {
+				fmt.Fprint(sr.writer(), colorDim+"· ")
+			} else {
+				fmt.Fprint(sr.writer(), "[思考] ")
+			}
+			sr.phase = 'r'
 		}
 		sr.reasoning.WriteString(rl.Content)
 		if colors {
-			fmt.Printf("%s%s· %s%s", clearLine, colorDim, sr.reasoning.String(), colorReset)
+			fmt.Fprint(sr.writer(), colorDim+rl.Content+colorReset)
 		} else {
-			fmt.Printf("%s[思考] %s", clearLine, sr.reasoning.String())
+			fmt.Fprint(sr.writer(), rl.Content)
 		}
 		return true
 	case "content_delta":
 		if rl.Reset {
 			sr.content.Reset()
-			fmt.Print(clearLine + "\n") // 定格已显示的部分内容，换行
+			sr.finishLine()
 			return true
+		}
+		if rl.Content == "" {
+			return true
+		}
+		if sr.phase != 'c' {
+			if sr.phase != 0 {
+				sr.finishLine()
+			}
+			sr.phase = 'c'
 		}
 		sr.content.WriteString(rl.Content)
 		if colors {
-			fmt.Printf("%s%s%s%s", clearLine, colorGreen, sr.content.String(), colorReset)
+			fmt.Fprint(sr.writer(), colorGreen+rl.Content+colorReset)
 		} else {
-			fmt.Printf("%s%s", clearLine, sr.content.String())
+			fmt.Fprint(sr.writer(), rl.Content)
 		}
 		return true
 	}
 	return false
 }
 
+// finishLine 结束当前正在流式输出的行（如果还没换行）。
+func (sr *streamRender) finishLine() {
+	if sr.phase != 0 {
+		fmt.Fprint(sr.writer(), "\n")
+		sr.phase = 0
+	}
+}
+
 // reset 在收到聚合帧/工具帧时调用：delta 流被打断或结束，
-// 下一行输出不再覆盖 delta 内容。
+// 下一行输出不再接在 delta 内容后面。
 func (sr *streamRender) reset() {
-	had := sr.reasoning.Len() > 0 || sr.content.Len() > 0
+	sr.finishLine()
 	sr.reasoning.Reset()
 	sr.content.Reset()
-	if had {
-		fmt.Print(clearLine + "\n")
-	}
 }
 
 // printServerOutput 渲染一行服务器输出（JSON 帧）。
