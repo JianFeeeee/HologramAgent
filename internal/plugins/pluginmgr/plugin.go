@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -71,7 +72,18 @@ var downloadClient = &http.Client{
 
 // defaultHTTPAddr 是 HTTP API 的**内置默认**监听地址。
 // 现在改为实例字段 p.httpAddr（默认值走本常量），不再有可被任意代码改写的包级状态。
-const defaultHTTPAddr = "127.0.0.1:9876"
+const (
+	defaultHTTPAddr = "127.0.0.1:9876"
+
+	// 插件自更新探测/调用超时。老 SDK 编译的外部插件不认识 update.invoke
+	// （请求无应答），没有超时会永远卡住 /plugins/update；探测超时后按 PID
+	// 缓存“不支持”，插件重启换了 PID 会自动重试。
+	updateProbeTimeout  = 2 * time.Second
+	updateCheckTimeout  = 12 * time.Second
+	updateDryRunTimeout = 15 * time.Second
+	updateApplyTimeout  = 10 * time.Minute
+	updateCheckWorkers  = 8
+)
 
 func init() {
 	plugin.RegisterPluginMeta("pluginmgr", "插件管理", "Plugin Manager")
@@ -93,6 +105,9 @@ type Plugin struct {
 
 	// unsubUpdateReq 注销 update_request 订阅（Stop 时调用）。
 	unsubUpdateReq func()
+	// updateNoSupport 记录探测过但不支持自更新 RPC 的外部插件（按名 → PID）。
+	updateNoSupportMu sync.Mutex
+	updateNoSupport   map[string]int
 	// maxPackageBytes 是单个插件包 **压缩后** 的上限（0 = 不限）。
 	// 为什么是配置项而不是常量：内嵌运行时（node+pi 之类）就要 ~100MB，
 	// 硬编码一个数必然在某天成为纯粹的障碍。默认值给得很宽松（见
@@ -102,6 +117,68 @@ type Plugin struct {
 
 func New(name string) *Plugin {
 	return &Plugin{name: name, mux: http.NewServeMux(), httpAddr: defaultHTTPAddr}
+}
+
+func (p *Plugin) pluginPID(name string) int {
+	mgr := p.pluginMgr()
+	if mgr == nil {
+		return 0
+	}
+	if rt, ok := mgr.PluginRuntime(name); ok {
+		return rt.PID
+	}
+	return 0
+}
+
+// updateProbeEnabled 报告该插件是否值得试一次自更新 RPC。
+// 未加载/非子进程（PID=0）不试；缓存的 PID 与当前相同则跳过。
+func (p *Plugin) updateProbeEnabled(name string) bool {
+	pid := p.pluginPID(name)
+	if pid <= 0 {
+		return false
+	}
+	p.updateNoSupportMu.Lock()
+	defer p.updateNoSupportMu.Unlock()
+	if p.updateNoSupport == nil {
+		return true
+	}
+	bad, ok := p.updateNoSupport[name]
+	if !ok {
+		return true
+	}
+	if bad == pid {
+		return false
+	}
+	// 插件重启换了 PID：重新探测（可能已经用新 SDK 重新编译）。
+	delete(p.updateNoSupport, name)
+	return true
+}
+
+func (p *Plugin) markUpdateNoSupport(name string, pid int) {
+	if name == "" || pid <= 0 {
+		return
+	}
+	p.updateNoSupportMu.Lock()
+	if p.updateNoSupport == nil {
+		p.updateNoSupport = map[string]int{}
+	}
+	p.updateNoSupport[name] = pid
+	p.updateNoSupportMu.Unlock()
+}
+
+// updateUnsupportedErr 判定错误是否意味着该插件没实现/不认识 update RPC。
+func updateUnsupportedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "未注册 handler") ||
+		strings.Contains(msg, "does not implement self-update") ||
+		strings.Contains(msg, "unknown method") ||
+		strings.Contains(msg, "未实现自更新")
 }
 
 func (p *Plugin) Name() string { return p.name }
@@ -616,8 +693,11 @@ func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 		// 插件声明自更新说明它知道自己该怎么升（本地自研 / 私有仓 / 拉二进制）。
 		self bool
 	}
-	var items []item
-	var builtIn []string
+	type checkTask struct {
+		manifest *plugin.PluginManifest
+		pdir     string
+	}
+	var tasks []checkTask
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), "_") || strings.HasPrefix(e.Name(), ".") {
 			continue
@@ -627,32 +707,76 @@ func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 		if err != nil {
 			continue // 不是插件目录
 		}
+		tasks = append(tasks, checkTask{manifest: m, pdir: pdir})
+	}
 
-		// 优先：插件自己实现了自更新？
-		// 外部插件的 provider 在**插件自己的进程里**，pluginmgr 拿不到 Go 接口，
-		// 只能经 pluginMgr().UpdateCheck 反向调用（proc 桥 update.invoke）。
-		// 内置插件（编译进 homed、无独立 plugin.bin）不属于自更新范围，
-		// 它们的更新随内核 OTA —— 调 UpdateCheck 会报错，按老路径归类。
-		if p.pluginMgr() != nil {
-			if info, err := p.pluginMgr().UpdateCheck(context.Background(), m.Name); err == nil {
-				items = append(items, item{manifest: m, self: true,
-					info: &update.UpdateInfo{
-						Current:   m.Version,
-						Latest:    info.LatestVersion,
-						HasUpdate: info.HasUpdate,
-						Reason:    info.Err,
-					}})
-				continue
+	// 检查阶段并发执行：外部插件数量多，且老插件 RPC 探测会超时；
+	// 串行会让 /plugins/update 迟迟不返回。每个插件独立超时，整体由并发度兜底。
+	type checkResult struct {
+		item   *item
+		noRepo string
+	}
+	checkResults := make([]checkResult, len(tasks))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, updateCheckWorkers)
+	for i := range tasks {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			m := tasks[i].manifest
+			pdir := tasks[i].pdir
+			// 优先：插件自己实现了自更新？
+			// 外部插件的 provider 在**插件自己的进程里**，pluginmgr 拿不到 Go 接口，
+			// 只能经 pluginMgr().UpdateCheck 反向调用（proc 桥 update.invoke）。
+			// 内置插件（编译进 homed、无独立 plugin.bin）不属于自更新范围；
+			// 老 SDK 二进制不认识 update.invoke，调用会无应答 —— 必须带超时。
+			if mgr := p.pluginMgr(); mgr != nil && p.updateProbeEnabled(m.Name) {
+				pid := p.pluginPID(m.Name)
+				ctx, cancel := context.WithTimeout(context.Background(), updateProbeTimeout)
+				info, err := mgr.UpdateCheck(ctx, m.Name)
+				cancel()
+				if err == nil {
+					checkResults[i].item = &item{manifest: m, self: true,
+						info: &update.UpdateInfo{
+							Current:   m.Version,
+							Latest:    info.LatestVersion,
+							HasUpdate: info.HasUpdate,
+							Reason:    info.Err,
+						}}
+					return
+				}
+				if updateUnsupportedErr(err) {
+					p.markUpdateNoSupport(m.Name, pid)
+				}
 			}
-		}
 
-		repo := update.RepoFromManifest(pdir)
-		if repo == "" {
-			builtIn = append(builtIn, m.Name)
+			repo := update.RepoFromManifest(pdir)
+			if repo == "" {
+				checkResults[i].noRepo = m.Name
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
+			inf := update.CheckContext(ctx, pdir, repo)
+			cancel()
+			checkResults[i].item = &item{manifest: m, repo: repo, info: inf}
+		}()
+	}
+	wg.Wait()
+
+	var items []item
+	var builtIn []string
+	for _, r := range checkResults {
+		if r.noRepo != "" {
+			builtIn = append(builtIn, r.noRepo)
 			continue
 		}
-		items = append(items, item{manifest: m, repo: repo,
-			info: update.Check(pdir, repo)})
+		if r.item != nil {
+			items = append(items, *r.item)
+		}
 	}
 
 	// ── 汇总阶段 1 结果 ──
@@ -741,11 +865,15 @@ func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 		// 先 dryrun 拿计划（含 PlanHash），再 apply 并把 PlanHash 交给插件校验。
 		// dryrun/apply 都是插件进程内的 handler，经 pluginMgr 反向调用；
 		// 插件没实现时两者都报错，自然回落到下面的老路径。
-		if mgr := p.pluginMgr(); mgr != nil {
-			ctx := context.Background()
-			plan, derr := mgr.UpdateDryRun(ctx, name)
+		if mgr := p.pluginMgr(); mgr != nil && p.updateProbeEnabled(name) {
+			pid := p.pluginPID(name)
+			dctx, dcancel := context.WithTimeout(context.Background(), updateDryRunTimeout)
+			plan, derr := mgr.UpdateDryRun(dctx, name)
+			dcancel()
 			if derr == nil {
-				res, aerr := mgr.UpdateApply(ctx, name, sdk.UpdateGrant{PlanHash: plan.PlanHash})
+				actx, acancel := context.WithTimeout(context.Background(), updateApplyTimeout)
+				res, aerr := mgr.UpdateApply(actx, name, sdk.UpdateGrant{PlanHash: plan.PlanHash})
+				acancel()
 				if aerr != nil {
 					results = append(results, result{Name: name, From: plan.From, To: plan.To,
 						Status: "failed", Error: aerr.Error()})
@@ -762,6 +890,9 @@ func (p *Plugin) pluginUpdate(apply bool, scope string) (interface{}, error) {
 				results = append(results, result{Name: name, From: plan.From, To: plan.To,
 					Status: st, Error: res.Err})
 				continue
+			}
+			if updateUnsupportedErr(derr) {
+				p.markUpdateNoSupport(name, pid)
 			}
 		}
 
