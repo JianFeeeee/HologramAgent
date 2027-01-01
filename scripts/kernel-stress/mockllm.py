@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: UP031, EXE001
 """最小 OpenAI 兼容 mock：可控延迟 + SSE 分块 + 可选工具调用。
 
 用途：给压力测试一个**快且可控**的 LLM —— 没有它，无外网的 netns 里每条输入
@@ -124,7 +125,7 @@ def batch_tool_calls(n, mixed=False):
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, *a):
+    def log_message(self, format, *args):
         pass
 
     def _json(self, obj, code=200):
@@ -202,8 +203,9 @@ class H(BaseHTTPRequestHandler):
 
             mb = _RE_BATCH.search(text)
             mm = _RE_MIXED.search(text)
-            if mb or mm:
-                cnt = int((mb or mm).group(1))
+            m_batch = mb or mm
+            if m_batch:
+                cnt = int(m_batch.group(1))
                 cnt = max(2, min(cnt, 32))   # 下限 2（1 个不会并发），上限 32 防止把 mock 压成瓶颈
                 return self._respond(body, content=None,
                                      tool_calls=batch_tool_calls(cnt, mixed=mm is not None))
@@ -225,14 +227,16 @@ class H(BaseHTTPRequestHandler):
         # ★ 为什么这些 marker 必须是**真工具调用**而不是直接回文本：
         #   判据验的是"参数从 admin_child 一路走到判定"这一段装配链，
         #   回文本等于跳过整条链，什么都验不到。
-        if not has_tool_msg and _RE_HELP.search(text):
-            typ = _RE_HELP.search(text).group(1)
+        m_help = _RE_HELP.search(text)
+        if not has_tool_msg and m_help:
+            typ = m_help.group(1)
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "admin_child_help", {"type": typ})])
 
         if "!resn" in text and not has_tool_msg:
             # 一轮内建 N 个驻留子：判据数"独立 id 个数"与内核 started 行。
-            cnt = max(2, min(int(_RE_RESN.search(text).group(1)), 32))
+            m_resn = _RE_RESN.search(text)
+            cnt = max(2, min(int(m_resn.group(1) if m_resn else 2), 32))
             tcs = []
             for i in range(cnt):
                 tcs.append(mk_tool_call(100 + i, "admin_child", {
@@ -248,7 +252,8 @@ class H(BaseHTTPRequestHandler):
             return self._respond(body, content=None, tool_calls=tcs)
 
         if "!mixn" in text and not has_tool_msg:
-            cnt = max(2, min(int(_RE_MIXN.search(text).group(1)), 16))
+            m_mixn = _RE_MIXN.search(text)
+            cnt = max(2, min(int(m_mixn.group(1) if m_mixn else 2), 16))
             tcs = []
             for i in range(cnt):
                 typ = ("resident", "worker", "rt")[i % 3]
@@ -533,6 +538,9 @@ class H(BaseHTTPRequestHandler):
                         "apply": True,
                         "plugins": "sudo-child-probe",
                     })])
+            if "!sudocli" in text:
+                return self._respond(body, content=None, tool_calls=[
+                    mk_tool_call(1, "sudo_request_cli", {})])
             if "!sudowebui" in text:
                 # 栈活跃时调 webui 的授权途径工具（内核下发 SudoRequestBatch）。
                 return self._respond(body, content=None, tool_calls=[
