@@ -4999,7 +4999,6 @@ function connectSSE() {
 	}
 	console.log("[SSE] connected");
 	loadPendingSudo();
-	loadPendingAsk();
 	es.addEventListener("sudo_request", (e) => {
 		try {
 			showSudoPrompt(JSON.parse(e.data));
@@ -5010,18 +5009,6 @@ function connectSSE() {
 	es.addEventListener("sudo_resolved", (e) => {
 		try {
 			hideSudoPrompt(JSON.parse(e.data).request_id);
-		} catch (_) {}
-	});
-	es.addEventListener("ask_request", (e) => {
-		try {
-			showAskPrompt(JSON.parse(e.data));
-		} catch (ex) {
-			console.error("[SSE] ask_request error", ex);
-		}
-	});
-	es.addEventListener("ask_resolved", (e) => {
-		try {
-			hideAskPrompt(JSON.parse(e.data).request_id);
 		} catch (_) {}
 	});
 	es.addEventListener("agent_output", (e) => {
@@ -9903,82 +9890,6 @@ function loadPendingSudo() {
 		.then((r) => r.json())
 		.then((d) => {
 			(d.requests || []).forEach(showSudoPrompt);
-		})
-		.catch(() => {});
-}
-
-// ── ask 提问弹窗（SSE ask_request / POST /api/v1/ask/resolve）──
-function hideAskPrompt(requestID) {
-	var el = document.getElementById("ask-modal-" + requestID);
-	if (el) el.remove();
-}
-function showAskPrompt(p) {
-	if (!p || !p.request_id) return;
-	if (document.getElementById("ask-modal-" + p.request_id)) return;
-	var ov = document.createElement("div");
-	ov.id = "ask-modal-" + p.request_id;
-	ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center";
-	var card = document.createElement("div");
-	card.style.cssText = "background:#1f2329;color:#e6e6e6;padding:18px;border-radius:10px;max-width:560px;width:calc(100% - 40px);font:13px/1.5 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)";
-	var title = document.createElement("div");
-	title.style.cssText = "font-weight:600;font-size:15px;margin-bottom:8px";
-	title.textContent = "agent 提问";
-	var q = document.createElement("pre");
-	q.style.cssText = "white-space:pre-wrap;word-break:break-word;background:#111;padding:10px;border-radius:6px;max-height:30vh;overflow:auto;margin:0 0 10px";
-	q.textContent = (p.question || "") + (p.agent_id ? "\n\nfrom: " + p.agent_id : "");
-	var input = document.createElement("textarea");
-	input.style.cssText = "width:100%;box-sizing:border-box;min-height:72px;background:#111;color:#e6e6e6;border:1px solid #3a3f47;border-radius:6px;padding:8px;font:13px/1.5 system-ui,sans-serif;resize:vertical";
-	input.placeholder = "输入回答...";
-	var row = document.createElement("div");
-	row.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:10px";
-	var btnCss = "padding:6px 14px;border-radius:6px;border:0;cursor:pointer;font:13px system-ui,sans-serif";
-	var cancel = document.createElement("button");
-	cancel.textContent = "取消";
-	cancel.style.cssText = btnCss + ";background:#3a3f47;color:#e6e6e6";
-	var send = document.createElement("button");
-	send.textContent = "回答";
-	send.style.cssText = btnCss + ";background:#2f6feb;color:#fff";
-	function finish(canceled) {
-		var answer = (input.value || "").trim();
-		if (!canceled && !answer) {
-			input.focus();
-			return;
-		}
-		send.disabled = true;
-		cancel.disabled = true;
-		fetch("/api/v1/ask/resolve", {
-			method: "POST",
-			credentials: "include",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				request_id: p.request_id,
-				answer: answer,
-				canceled: canceled,
-				reason: canceled ? "webui 用户取消" : "",
-			}),
-		}).catch((ex) => {
-			console.error("[ask] resolve failed", ex);
-		}).finally(() => {
-			overlayRemove(ov);
-		});
-	}
-	send.addEventListener("click", () => finish(false));
-	cancel.addEventListener("click", () => finish(true));
-	row.appendChild(cancel);
-	row.appendChild(send);
-	card.appendChild(title);
-	card.appendChild(q);
-	card.appendChild(input);
-	card.appendChild(row);
-	ov.appendChild(card);
-	document.body.appendChild(ov);
-	input.focus();
-}
-function loadPendingAsk() {
-	fetch("/api/v1/ask/pending", { credentials: "include" })
-		.then((r) => r.json())
-		.then((d) => {
-			(d.requests || []).forEach(showAskPrompt);
 		})
 		.catch(() => {});
 }

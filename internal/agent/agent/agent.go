@@ -266,12 +266,6 @@ type Agent struct {
 	sudoChildMu   sync.Mutex
 	sudoChildWait map[string]*sudoChildWaiter
 
-	// ask 是本实例的 ask 栈运行时（装配期从 FacAsk 挂载；nil 未装配）。
-	ask   kernelapi.AskService
-	askMu sync.RWMutex
-	// askParentInject 是父在创建子时装入的上行提问投递函数（子 askparent 用）。
-	askParentInject AskParentInjectFunc
-
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**
 	// （由 gate 按 agentID 持有，见 security_profile.go 的 securityScope）。
 	// ★ 为什么是 per-agent 而不是全局：轮次档位（sessionProfile）是该 agent独有的状态。
@@ -540,12 +534,6 @@ func (a *Agent) startOnceBody() {
 		}
 		return map[string]interface{}{"mode": "full", "stack_len": 0}
 	}})
-	a.RegisterStatusSection(StatusSection{Key: "ask", Payload: func() any {
-		if svc := a.askService(); svc != nil {
-			return svc.Status(string(a.id))
-		}
-		return map[string]interface{}{"stack_len": 0}
-	}})
 
 	// 跑起来是**类型**的事（它注册 Runtime.Start）；基座只负责通用登记。
 	if r := a.hooks.Runtime; r.Start != nil {
@@ -585,9 +573,6 @@ func (a *Agent) Stop() {
 		a.hooks.Runtime.DrainTerminal(a, "agent_stopped")
 	}
 	if svc := a.sudoService(); svc != nil {
-		svc.ReleaseAgent(string(a.id))
-	}
-	if svc := a.askService(); svc != nil {
 		svc.ReleaseAgent(string(a.id))
 	}
 	a.cancel()
@@ -791,7 +776,7 @@ func (a *Agent) DialTool(ctx context.Context, call ToolCall) (string, bool) {
 	if a == nil {
 		return "", false
 	}
-	return registry.DispatchTool(registry.ToolCtx{Host: a, Ctx: ctx}, agentAPI.ToolCall{
+	return registry.DispatchTool(registry.ToolCtx{Host: a}, agentAPI.ToolCall{
 		ID: call.ID, Name: call.Name, Arguments: call.Arguments,
 	})
 }

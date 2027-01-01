@@ -354,9 +354,6 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	if err := p.handler.registerSudoProvider(s); err != nil {
 		return fmt.Errorf("webui: register sudo provider: %w", err)
 	}
-	if err := p.handler.registerAskProvider(s); err != nil {
-		return fmt.Errorf("webui: register ask provider: %w", err)
-	}
 
 	// 最外层套 logged 中间件：记录每个请求的来源 IP / 方法 / 路径 / 认证方式 / 状态码。
 	// 用于排查“谁调用了什么接口”（如插件禁用等变更操作）。

@@ -109,14 +109,6 @@ type SudoGrant = pubsdk.SudoGrant
 type SudoRequestBatch = pubsdk.SudoRequestBatch
 type SudoRequireRegistrar = pubsdk.SudoRequireRegistrar
 type SudoResolveFunc = pubsdk.SudoResolveFunc
-
-// Ask 契约别名（公开 SDK → 内部 SDK）。
-type AskProviderDef = pubsdk.AskProviderDef
-type AskRequest = pubsdk.AskRequest
-type AskAnswer = pubsdk.AskAnswer
-type AskRequestBatch = pubsdk.AskRequestBatch
-type AskAPI = pubsdk.AskAPI
-type AskResolveFunc = pubsdk.AskResolveFunc
 type OutputChannelRegistrar = pubsdk.OutputChannelRegistrar
 type OutputChannelUnregistrar = pubsdk.OutputChannelUnregistrar
 type InputChannelRegistrar = pubsdk.InputChannelRegistrar
@@ -564,7 +556,6 @@ type SDKConfig struct {
 	RegOutputUnreg    OutputChannelUnregistrar
 	Sudo              pubsdk.SudoAPI
 	RegSudoRequire    pubsdk.SudoRequireRegistrar
-	Ask               pubsdk.AskAPI
 	// RegChannel 登记一条**完整设备声明**（替代直接 iom.RegisterDevice）。
 	RegChannel ChannelRegistrar
 	// RegChannelUnreg 撤销一条完整设备声明。
@@ -632,9 +623,6 @@ func New(name string, cfg SDKConfig) *PluginSDK {
 	}
 	if cfg.RegSudoRequire != nil {
 		base.SetSudoRequireRegistrar(cfg.RegSudoRequire)
-	}
-	if cfg.Ask != nil {
-		base.SetAskAPI(cfg.Ask)
 	}
 	// ★ 自更新注册面：落到本包的能力目录（internal/sdk/update.go），
 	// pluginmgr 按插件名取用。外部插件由内核在 loadOne 时注入同名 registrar。

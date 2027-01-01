@@ -55,8 +55,6 @@ func (Module) Requires() []string {
 		kernelmod.FacSkills,
 		// ★ FacSudo：sudo 模块（插件 SDK 的 sudo 注册/验证面）。
 		kernelmod.FacSudo,
-		// ★ FacAsk：ask 模块（插件 SDK 的 ask 回答面）。
-		kernelmod.FacAsk,
 	}
 }
 
@@ -401,15 +399,6 @@ func injectBaseDeps(ks *kstate.State) {
 			Password() string
 		}); srt != nil {
 			reg.SetSudoRuntime(srt)
-		}
-	}
-	// ask 运行时注入：插件 SDK 的 Ask().Resolve 面。
-	if impl, ok := ks.Require(kernelapi.FacAsk); ok {
-		if art, _ := impl.(interface {
-			Resolve(plugin, requestID string, answer pubsdk.AskAnswer) error
-			CancelProvider(plugin string)
-		}); art != nil {
-			reg.SetAskRuntime(art)
 		}
 	}
 }

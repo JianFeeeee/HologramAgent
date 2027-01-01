@@ -78,12 +78,6 @@ type SudoBridge interface {
 	Password() string
 }
 
-// AskBridge 是插件宿主持用的 ask 回答窄面（由 ask.Runtime 实现）。
-type AskBridge interface {
-	Resolve(plugin, requestID string, answer pubsdk.AskAnswer) error
-	CancelProvider(plugin string)
-}
-
 type Registry struct {
 	// kernelCtl 是内核重启/关机通道（装配时注入，可 nil）。
 	// 只对声明了该能力的内置插件可见（目前是 WebUI）。
@@ -111,7 +105,6 @@ type Registry struct {
 	// 消费方要的东西不同：SecretsAPI 只要 Store，EventsAPI/DeclareProfile 要 Runtime。
 	securityRT *security.Runtime
 	sudoRT     SudoBridge
-	askRT      AskBridge
 	mu         sync.RWMutex
 	plugins    map[string]sdk.Plugin
 	instances  []sdk.Plugin
@@ -387,13 +380,6 @@ func (r *Registry) SetSudoRuntime(rt SudoBridge) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sudoRT = rt
-}
-
-// SetAskRuntime 注入 ask 运行时（plugin-host 装配期调用）。
-func (r *Registry) SetAskRuntime(rt AskBridge) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.askRT = rt
 }
 
 // SetSecretStore 注入变量库（plugin-host 模块装配时调用）。
@@ -786,7 +772,6 @@ type sdkDeps struct {
 	secretStore    *security.Store
 	securityRT     *security.Runtime
 	sudoRT         SudoBridge
-	askRT          AskBridge
 	promptSections *promptsec.Registry
 	skillReg       kernelapi.SkillRegistry
 	skillViews     func(agentID string) kernelapi.SkillHost
@@ -818,7 +803,6 @@ func (r *Registry) snapshotDeps() sdkDeps {
 		secretStore:    r.secretStore,
 		securityRT:     r.securityRT,
 		sudoRT:         r.sudoRT,
-		askRT:          r.askRT,
 		promptSections: r.promptSections,
 		skillReg:       r.skillReg,
 		skillViews:     r.skillViews,
@@ -949,15 +933,6 @@ func sudoRequireRegistrar(name string, rt SudoBridge) sdk.SudoRequireRegistrar {
 	return func(item string, def pubsdk.SudoRequireDef) error {
 		return rt.RegisterRequire(name, item, def)
 	}
-}
-
-func askProviderAPI(name string, rt AskBridge) pubsdk.AskAPI {
-	if rt == nil {
-		return nil
-	}
-	return pubsdk.NewAskAPI(name, func(requestID string, answer pubsdk.AskAnswer) error {
-		return rt.Resolve(name, requestID, answer)
-	})
 }
 
 func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
@@ -1116,7 +1091,6 @@ func (r *Registry) buildSDK(name string) *sdk.PluginSDK {
 		SkillViews:     deps.skillViews,
 		Sudo:           sudoProviderAPI(name, deps.sudoRT),
 		RegSudoRequire: sudoRequireRegistrar(name, deps.sudoRT),
-		Ask:            askProviderAPI(name, deps.askRT),
 	})
 }
 
@@ -1734,13 +1708,6 @@ func (r *Registry) detachPlugin(name string) {
 	if sudoRT != nil {
 		sudoRT.CancelProvider(name)
 		sudoRT.UnregisterPluginRequires(name)
-	}
-	// ask 回答面清理：取消本插件 provider 的在途提问请求。
-	r.mu.RLock()
-	askRT := r.askRT
-	r.mu.RUnlock()
-	if askRT != nil {
-		askRT.CancelProvider(name)
 	}
 	// Skills stay registered while the plugin is merely stopped/unloaded so the
 	// skill index can tell the model to plugin_start it. Disable/remove paths call

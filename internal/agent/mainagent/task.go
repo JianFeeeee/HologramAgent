@@ -595,7 +595,6 @@ func (m *Module) stepLLM(f *TaskFrame) Outcome {
 
 	if llmErr != nil {
 		m.a.ClearSudoStack()
-		m.a.ClearAskStack()
 		// ★ 上下文超页（上游 ErrContextFull）必须在 provider fallback **之前**处理：
 		//   fallback 会换 provider 重发**同一个**超限请求，换谁都一样超。
 		// 这里**不另立路径**：上游报错只是「判定已被短路」的一种（force=true），

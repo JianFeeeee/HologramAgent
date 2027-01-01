@@ -312,7 +312,6 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	//   子此后只调 CallParent —— 通道名与注入点都由父提供，子不拼、不猜。
 	child.InstallCallParent(agent.BuildCallParent(m.A, opts.ID, parentInCh))
 	child.InstallSudoChildAsk(agent.BuildSudoChildAsk(m.A, opts.ID, parentInCh))
-	child.InstallAskParentInject(agent.BuildAskParentInject(m.A, opts.ID, parentInCh))
 	m.mkResident(child, func(text string) {
 		// 子主动汇报（CallParent 唯一上行出口）：父该尽快看到，L3。
 		_ = child.CallParent(agent.CallLevelInteractive, agent.CallKindNotify, text, nil)
