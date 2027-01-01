@@ -21,6 +21,7 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -106,7 +107,18 @@ var tagSemverRe = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
 //  3. 远端 plg.json 的 version 字段（兜底，覆盖没有打 tag 的仓库）
 //
 // 三种都失败时返回 Reason 说明（不返回 error —— "查不到"本身是可呈现的结果）。
+// 整个检查受默认超时约束（15s），避免网络异常时永久卡住调用方。
 func Check(pluginDir, repo string) *UpdateInfo {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return CheckContext(ctx, pluginDir, repo)
+}
+
+// CheckContext 同 Check，但由调用方控制超时/取消（HTTP 与后台 Check 都应带 deadline）。
+func CheckContext(ctx context.Context, pluginDir, repo string) *UpdateInfo {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	info := &UpdateInfo{
 		Name:    NameFromManifest(pluginDir),
 		Current: VersionFromManifest(pluginDir),
@@ -120,7 +132,7 @@ func Check(pluginDir, repo string) *UpdateInfo {
 		return info
 	}
 
-	latest, how := fetchLatestVersion(repo)
+	latest, how := fetchLatestVersion(ctx, repo)
 	if latest == "" {
 		info.Reason = "仓库不可达或没有版本信息：" + how
 		return info
@@ -131,17 +143,17 @@ func Check(pluginDir, repo string) *UpdateInfo {
 }
 
 // fetchLatestVersion 返回（最新版本, 来源说明）。
-func fetchLatestVersion(repo string) (string, string) {
+func fetchLatestVersion(ctx context.Context, repo string) (string, string) {
 	if owner, name, ok := parseGitHub(repo); ok {
-		if v := ghLatestRelease(owner, name); v != "" {
+		if v := ghLatestRelease(ctx, owner, name); v != "" {
 			return v, "GitHub release"
 		}
-		if v := ghLatestTag(owner, name); v != "" {
+		if v := ghLatestTag(ctx, owner, name); v != "" {
 			return v, "GitHub tag"
 		}
 	}
 	// 非 GitHub 或 GitHub 都空：git ls-remote 拿 tag 列表取最大
-	if v := gitRemoteMaxTag(repo); v != "" {
+	if v := gitRemoteMaxTag(ctx, repo); v != "" {
 		return v, "git tag"
 	}
 	return "", "无可用的版本来源"
@@ -168,24 +180,24 @@ func parseGitHub(repo string) (string, string, bool) {
 var ghHTTPClient = &http.Client{Timeout: 15 * time.Second}
 
 // ghLatestRelease 查 GitHub 最新 release 的 tag。
-func ghLatestRelease(owner, name string) string {
+func ghLatestRelease(ctx context.Context, owner, name string) string {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, name)
 	var body struct {
 		TagName string `json:"tag_name"`
 	}
-	if getJSON(url, &body) != nil {
+	if getJSON(ctx, url, &body) != nil {
 		return ""
 	}
 	return TrimTag(body.TagName)
 }
 
 // ghLatestTag 查 GitHub 全部 tag，取最大的 semver。
-func ghLatestTag(owner, name string) string {
+func ghLatestTag(ctx context.Context, owner, name string) string {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/tags?per_page=100", owner, name)
 	var body []struct {
 		Name string `json:"name"`
 	}
-	if getJSON(url, &body) != nil {
+	if getJSON(ctx, url, &body) != nil {
 		return ""
 	}
 	max := ""
@@ -200,8 +212,8 @@ func ghLatestTag(owner, name string) string {
 }
 
 // gitRemoteMaxTag 用 git ls-remote 拿 tag 列表（非 GitHub 也可用）。
-func gitRemoteMaxTag(repo string) string {
-	cmd := exec.Command("git", "ls-remote", "--tags", repo)
+func gitRemoteMaxTag(ctx context.Context, repo string) string {
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--tags", repo)
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -221,8 +233,8 @@ func gitRemoteMaxTag(repo string) string {
 	return max
 }
 
-func getJSON(url string, v interface{}) error {
-	req, err := http.NewRequest("GET", url, nil)
+func getJSON(ctx context.Context, url string, v interface{}) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return err
 	}
