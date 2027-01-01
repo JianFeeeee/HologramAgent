@@ -188,6 +188,9 @@ type Handler struct {
 	// sudoMu / sudoPending 是 webui 已推送待用户确认的 sudo 请求（见 sudo.go）。
 	sudoMu      sync.Mutex
 	sudoPending map[string]sdk.SudoRequest
+	// askMu / askPending 是 webui 已推送待用户回答的 ask 请求（见 ask.go）。
+	askMu      sync.Mutex
+	askPending map[string]sdk.AskRequest
 }
 
 func NewHandler(s *sdk.PluginSDK) *Handler {
@@ -558,6 +561,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// sudo 授权承接：查看未处理请求 + 提交批准/拒绝（与 provider 工共享同一份 pending 表）。
 	mux.HandleFunc("/api/v1/sudo/pending", h.requireAPI(h.handleSudoPending))
 	mux.HandleFunc("/api/v1/sudo/resolve", h.requireAPI(h.handleSudoResolve))
+	// ask 回答承接：查看未回答提问 + 提交回答/取消（与 provider 工共享同一份 pending 表）。
+	mux.HandleFunc("/api/v1/ask/pending", h.requireAPI(h.handleAskPending))
+	mux.HandleFunc("/api/v1/ask/resolve", h.requireAPI(h.handleAskResolve))
 	// 运行态小快照：调度器（排队/四级中断队列/中断栈）+ 驻留子 + 通道拓扑。
 	// 单独一条是为了让前端能秒级刷新而不必反复拉 30KB 的 /kernel。
 	mux.HandleFunc("/api/v1/runtime", h.requireAPI(h.handleRuntime))

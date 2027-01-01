@@ -411,7 +411,8 @@ func (p *Plugin) invokeTool(name string, args map[string]interface{}) (interface
 		defer p.popActiveCaller(caller)
 	}
 	clean, grant, batch := splitKernelSudoArgs(args)
-	return p.invokeToolCtx(execCtxFromArgs(args), name, stripExecCtx(clean), grant, batch)
+	clean, askBatch := splitKernelAskArgs(clean)
+	return p.invokeToolCtx(execCtxFromArgs(args), name, stripExecCtx(clean), grant, batch, askBatch)
 }
 
 // splitKernelSudoArgs 取出内核绑在本次调用上的 Go 类型授权凭据与请求批次，
@@ -438,11 +439,31 @@ func splitKernelSudoArgs(args map[string]interface{}) (map[string]interface{}, *
 	return out, grant, batch
 }
 
+// splitKernelAskArgs 取出内核绑在本次调用上的 ask 待回答提问批次，
+// 并从下发给插件的参数副本里移除该键（JSON 无法保留 Go 类型）。
+func splitKernelAskArgs(args map[string]interface{}) (map[string]interface{}, *pubsdk.AskRequestBatch) {
+	if args == nil {
+		return nil, nil
+	}
+	batch, _ := args[pubsdk.AskRequestArgKey].(*pubsdk.AskRequestBatch)
+	if _, has := args[pubsdk.AskRequestArgKey]; !has {
+		return args, batch
+	}
+	out := make(map[string]interface{}, len(args))
+	for k, v := range args {
+		if k == pubsdk.AskRequestArgKey {
+			continue
+		}
+		out[k] = v
+	}
+	return out, batch
+}
+
 // invokeToolCtx 在插件进程内执行工具，并把 ctx 传给 RPC。
 // ctx 取消时 CallContext 会：① 让调用方立即返回，② 向插件发 call.cancel
 // 通知它别再跑了。**插件作者一行不需要改**——handler 签名不变，取消由
 // 模板运行时接住并让阻塞中的 handler 拿到 context.Canceled。
-func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string]interface{}, grant *pubsdk.SudoGrant, batch *pubsdk.SudoRequestBatch) (interface{}, error) {
+func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string]interface{}, grant *pubsdk.SudoGrant, batch *pubsdk.SudoRequestBatch, askBatch *pubsdk.AskRequestBatch) (interface{}, error) {
 	if p.proc == nil {
 		return nil, ErrProcessExited
 	}
@@ -478,6 +499,9 @@ func (p *Plugin) invokeToolCtx(ctx context.Context, name string, args map[string
 	}
 	if batch != nil {
 		params.Requests = batch.Requests
+	}
+	if askBatch != nil {
+		params.AskRequests = askBatch.Requests
 	}
 	raw, err := p.proc.CallContext(ctx, MethodToolInvoke, params)
 	if err != nil {

@@ -392,7 +392,11 @@ type ToolDef struct {
 	Parameters  map[string]interface{} `json:"parameters"`
 	// SudoProvider 非空表示该工具是一个 sudo 授权请求途径（provider ID），
 	// 由 PluginSDK.RegisterSudoProvider 自动填写；sudo 栈激活时只暴露此类工具。
-	SudoProvider  string              `json:"sudo_provider,omitempty"`
+	SudoProvider string `json:"sudo_provider,omitempty"`
+	// AskProvider 非空表示该工具是一个 ask 回答途径（provider ID），
+	// 由 PluginSDK.RegisterAskProvider 自动填写；只由内核在 ask 栈等待时内部调用，
+	// 不暴露给模型工具表。
+	AskProvider   string              `json:"ask_provider,omitempty"`
 	NoMemory      bool                `json:"no_memory,omitempty"`      // 此工具输出不参与记忆计算，但原文保留
 	Cleaner       func(string) string `json:"-"`                        // 计算层过滤函数，不改原文；仅在向量化/jieba/蒸馏时调用
 	ContextPolicy string              `json:"context_policy,omitempty"` // 上下文策略：""(默认，不裁剪) / ContextPolicyNone / ContextPolicyPrune
@@ -599,6 +603,7 @@ type PluginSDK struct {
 	regInput       InputChannelRegistrar
 	regSudoRequire SudoRequireRegistrar
 	sudo           SudoAPI
+	ask            AskAPI
 	io             IOInjector
 	mem            MemoryAPI
 	textMem        TextMemoryAPI
@@ -894,6 +899,50 @@ func (s *PluginSDK) SetSudoRequireRegistrar(r SudoRequireRegistrar) {
 	s.apiMu.Lock()
 	s.regSudoRequire = r
 	s.apiMu.Unlock()
+}
+
+// Ask 返回插件使用的 ask 运行时面（Requests / Resolve）。
+func (s *PluginSDK) Ask() AskAPI {
+	s.apiMu.RLock()
+	defer s.apiMu.RUnlock()
+	return s.ask
+}
+
+// SetAskAPI 由内核/桥接运行时注入 AskAPI 实现。
+func (s *PluginSDK) SetAskAPI(api AskAPI) {
+	s.apiMu.Lock()
+	s.ask = api
+	s.apiMu.Unlock()
+}
+
+// RegisterAskProvider 注册本插件的一条 ask 回答途径（默认工具名 ask_reply_<name>）。
+// 该工具不进入模型工具表，只由内核在 ask 栈等待期间内部调用。
+func (s *PluginSDK) RegisterAskProvider(name string, def AskProviderDef, handler ToolHandler) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("ask: provider name must not be empty")
+	}
+	if !validSudoProviderName(name) {
+		return fmt.Errorf("ask: invalid provider name %q (allowed: letters, digits, . _ -)", name)
+	}
+	toolName := strings.TrimSpace(def.ToolName)
+	if toolName == "" {
+		toolName = "ask_reply_" + name
+	}
+	if !validSudoToolName(toolName) {
+		return fmt.Errorf("ask: invalid provider tool name %q", toolName)
+	}
+	params := def.Parameters
+	if params == nil {
+		params = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
+	}
+	td := ToolDef{
+		Name:        toolName,
+		Description: def.Description,
+		Parameters:  params,
+		AskProvider: name,
+	}
+	return s.RegisterTool(toolName, td, handler)
 }
 
 // RegisterSudoRequire 注册本插件的一个 sudo_require 触发项（如 "cmd_run"）。

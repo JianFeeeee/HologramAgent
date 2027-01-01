@@ -156,6 +156,15 @@ func (c procCore) SudoPassword(item string, args map[string]interface{}) (string
 	return api.Password(args, item)
 }
 
+// ResolveAskRequest 提交 ask 回答（外部 provider 插件）。
+func (c procCore) ResolveAskRequest(requestID string, answer pubsdk.AskAnswer) error {
+	api := c.sdk.Ask()
+	if api == nil {
+		return fmt.Errorf("ask: API unavailable")
+	}
+	return api.Resolve(requestID, answer)
+}
+
 // ---- IO 注入 ----
 
 func (c procCore) InjectText(source, channel, text string) {

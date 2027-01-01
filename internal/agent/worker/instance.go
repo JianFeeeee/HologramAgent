@@ -69,6 +69,7 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int, workDir st
 	ent.Child.InboundCh = parentIn
 	a.InstallCallParent(agent.BuildCallParent(parent, id, parentIn))
 	a.InstallSudoChildAsk(agent.BuildSudoChildAsk(parent, id, parentIn))
+	a.InstallAskParentInject(agent.BuildAskParentInject(parent, id, parentIn))
 
 	// ★ 启动延迟到 Agent.Start（registry.StartInstance 在授权声明与 Initialize 之后调用），
 	//   避免子任务在授权生效前读取工具表。

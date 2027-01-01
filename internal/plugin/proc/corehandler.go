@@ -161,6 +161,8 @@ type CoreSDK interface {
 	// SudoPassword 取回 sudo 密码（B 通道）：args 带 sudo 授权旁路时才回填。
 	SudoPassword(item string, args map[string]interface{}) (string, error)
 
+	ResolveAskRequest(requestID string, answer pubsdk.AskAnswer) error
+
 	SetAutoRestart(enabled bool)
 }
 
@@ -182,7 +184,8 @@ func (h *coreHandler) Handle(method string, params json.RawMessage) (interface{}
 
 	switch method {
 	case MethodToolRegister, MethodStageRegister, MethodOutputRegister, MethodAPIRegister,
-		MethodInputRegister, MethodSudoRegisterRequire, MethodSudoResolve, MethodSudoPassword:
+		MethodInputRegister, MethodSudoRegisterRequire, MethodSudoResolve, MethodSudoPassword,
+		MethodAskResolve:
 		return h.handleRegister(method, params)
 
 	case MethodIOInjectText, MethodIOInjectInterrupt, MethodIOInjectTextNoMem,
