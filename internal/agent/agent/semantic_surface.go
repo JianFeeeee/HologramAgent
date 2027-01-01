@@ -274,7 +274,6 @@ func (a *Agent) MountSurface(io *agentIO.IOManager,
 	// 订阅 `EventDevicesChanged`（device 按 agentID 分组发）在这里一次接好 ——与挂面同一个装配点，结构上不可能只挂面不订阅。
 	a.subscribeDeviceFaceFromKernel()
 	a.mountSudoFromKernel()
-	a.mountAskFromKernel()
 }
 
 // subscribeDeviceFaceFromKernel 订阅"我的面需要重建"的通知（装配期一次）。

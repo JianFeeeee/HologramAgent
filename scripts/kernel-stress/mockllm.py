@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa
 """最小 OpenAI 兼容 mock：可控延迟 + SSE 分块 + 可选工具调用。
 
 用途：给压力测试一个**快且可控**的 LLM —— 没有它，无外网的 netns 里每条输入
@@ -307,27 +306,6 @@ class H(BaseHTTPRequestHandler):
             # 子侧：开工第一轮就向父上行（判据数并发上行不丢、不串号）。
             return self._respond(body, content=None, tool_calls=[
                 mk_tool_call(1, "reportparent", {"text": "子已完成统计"})])
-
-        # ---- ask 栈 e2e ----
-        if not has_tool_msg and "[ask-child-request]" in text:
-            m = re.search(r"ask_id=([A-Za-z0-9_]+)", text)
-            ask_id = m.group(1) if m else ""
-            return self._respond(body, content=None, tool_calls=[
-                mk_tool_call(1, "answer_child", {"ask_id": ask_id, "answer": "父回答42"})])
-        if not has_tool_msg:
-            if "!askuser" in text:
-                return self._respond(body, content=None, tool_calls=[
-                    mk_tool_call(1, "askuser", {"question": "请回答测试问题"})])
-            if "!askparentspawn" in text:
-                cid = text.split("!askparentspawn", 1)[1].strip() or f"a-{int(time.time()) % 1000000}"
-                return self._respond(body, content=None, tool_calls=[
-                    mk_tool_call(1, "admin_child", {
-                        "type": "resident", "action": "create",
-                        "arg": {"id": cid, "task_prompt": "ask 子任务 !askparenttool",
-                                "input_chs": "agentcli"}})])
-            if "!askparenttool" in text:
-                return self._respond(body, content=None, tool_calls=[
-                    mk_tool_call(1, "askparent", {"text": "子提问：请父回答"})])
 
         if "!ask" in text and not has_tool_msg:
             return self._respond(body, content=None, tool_calls=[

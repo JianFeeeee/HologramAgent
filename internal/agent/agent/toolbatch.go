@@ -98,14 +98,6 @@ func (a *Agent) runCallsRaw(ctx context.Context, calls []ToolCall, grant *pubsdk
 				continue
 			}
 		}
-		if _, _, isAskProv := a.askProviderOf(c.Name); isAskProv {
-			// ask 回答途径工具只由内核内部调用；只认内核构造的 *pubsdk.AskRequestBatch。
-			if b, ok := call.Arguments[pubsdk.AskRequestArgKey].(*pubsdk.AskRequestBatch); !ok || b == nil || len(b.Requests) == 0 {
-				msg := fmt.Sprintf("工具 %s 是 ask 回答途径工具，但当前没有内核下发的待回答提问", c.Name)
-				out[i] = BatchResult{CallID: call.ID, Name: call.Name, Text: msg, Raw: msg, Denied: true}
-				continue
-			}
-		}
 		if grant != nil {
 			call.Arguments = withArg(c.Arguments, pubsdk.SudoGrantArgKey, grant)
 		}
@@ -169,7 +161,7 @@ func (a *Agent) runOwnTool(ctx context.Context, c ToolCall) BatchResult {
 		c.Arguments = bctx.ToolCalls[0].Arguments
 	}
 
-	text, handled := registry.DispatchTool(registry.ToolCtx{Host: a, Ctx: ctx}, agentAPI.ToolCall{
+	text, handled := registry.DispatchTool(registry.ToolCtx{Host: a}, agentAPI.ToolCall{
 		ID: c.ID, Name: c.Name, Arguments: c.Arguments,
 	})
 	if !handled {

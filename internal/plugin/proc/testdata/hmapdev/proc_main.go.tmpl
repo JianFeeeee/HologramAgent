@@ -1002,11 +1002,6 @@ func buildPluginSDK(name string) *sdk.PluginSDK {
 		return callCoreVoid("sudo.resolve", map[string]interface{}{"request_id": requestID, "decision": decision})
 	}))
 
-	// ask 回答面：provider 插件提交用户/父对提问的回答。
-	base.SetAskAPI(sdk.NewAskAPI(name, func(requestID string, answer sdk.AskAnswer) error {
-		return callCoreVoid("ask.resolve", map[string]interface{}{"request_id": requestID, "answer": answer})
-	}))
-
 	base.SetProxyRegistrar(func(svc string, d sdk.ProxyDef) {
 		// 整个结构体传（同 input.register）：手写字段白名单会让
 		// ProxyDef 新增字段静默丢失。
@@ -1917,7 +1912,6 @@ func handleKernelRequest(req *rpcRequest) {
 				Item   string `json:"item"`
 			} `json:"grant"`
 			Requests []sdk.SudoRequest `json:"requests"`
-			AskRequests []sdk.AskRequest `json:"ask_requests"`
 		}
 		json.Unmarshal(req.Params, &p)
 
@@ -1942,15 +1936,11 @@ func handleKernelRequest(req *rpcRequest) {
 		}
 		delete(args, sdk.SudoGrantArgKey)
 		delete(args, sdk.SudoRequestArgKey)
-		delete(args, sdk.AskRequestArgKey)
 		if p.Grant != nil {
 			args[sdk.SudoGrantArgKey] = &sdk.SudoGrant{Plugin: p.Grant.Plugin, Item: p.Grant.Item}
 		}
 		if len(p.Requests) > 0 {
 			args[sdk.SudoRequestArgKey] = &sdk.SudoRequestBatch{Requests: p.Requests}
-		}
-		if len(p.AskRequests) > 0 {
-			args[sdk.AskRequestArgKey] = &sdk.AskRequestBatch{Requests: p.AskRequests}
 		}
 
 		handlerMu.RLock()

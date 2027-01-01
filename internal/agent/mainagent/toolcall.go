@@ -15,7 +15,6 @@ import (
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
 	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
-	"github.com/JianFeeeee/HologramAgent/internal/agent/registry"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
 )
 
@@ -60,11 +59,6 @@ func (m *Module) resolveToolTimeout(toolName string, args map[string]interface{}
 	declared := strings.TrimSpace(def.Timeout)
 	if declared == "" {
 		declared = builtinToolTimeout(toolName)
-	}
-	if declared == "" {
-		if t, ok := registry.LookupTool(toolName); ok {
-			declared = strings.TrimSpace(t.Timeout)
-		}
 	}
 	if declared != "" {
 		if d, err := time.ParseDuration(declared); err == nil && d > 0 {

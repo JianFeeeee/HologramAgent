@@ -131,8 +131,6 @@ const (
 	// MethodSudoPassword 取回 sudo 密码（B 通道：插件运行时内 exec sudo 用）。
 	// args 是本次工具调用参数（含 sudo 授权旁路）；内核校验授权后才回填。
 	MethodSudoPassword = "sudo.password"
-	// ask 回答面：插件作为 ask provider 提交回答。
-	MethodAskResolve = "ask.resolve"
 
 	// IO 注入（原 case 5/6/7/47）
 	MethodIOInjectText      = "io.injectText"      // 5  CORE_INJECT_TEXT
@@ -375,8 +373,6 @@ type ToolInvokeParams struct {
 	// JSON 形式可被模型伪造。改由独立字段下发，模板重建为 SDK 的 Go 类型。
 	Grant    *ToolInvokeGrant     `json:"grant,omitempty"`
 	Requests []pubsdk.SudoRequest `json:"requests,omitempty"`
-	// AskRequests 是内核在单次 provider 调用上绑定的待回答提问批次（Go 类型）。
-	AskRequests []pubsdk.AskRequest `json:"ask_requests,omitempty"`
 }
 
 // ToolInvokeGrant 是 tool.invoke 附带的授权凭据载荷（模板收到后重建为 *sdk.SudoGrant）。

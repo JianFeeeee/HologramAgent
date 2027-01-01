@@ -263,7 +263,7 @@ func withCallerAgent(args map[string]interface{}, callerAgent string) map[string
 	for k, v := range args {
 		if strings.HasPrefix(k, "\x00") {
 			switch v.(type) {
-			case *sdk.SudoGrant, *sdk.SudoRequestBatch, *sdk.AskRequestBatch:
+			case *sdk.SudoGrant, *sdk.SudoRequestBatch:
 				out[k] = v
 			}
 			continue

@@ -195,7 +195,7 @@ func (a *Agent) pluginToolDefs() []agentIO.ToolDef {
 		out = append(out, agentIO.ToolDef{
 			Name: td.Name, Description: td.Description,
 			Parameters: td.Parameters, ParallelSafe: td.ParallelSafe,
-			SudoProvider: td.SudoProvider, AskProvider: td.AskProvider,
+			SudoProvider: td.SudoProvider,
 		})
 	}
 	return out
@@ -220,7 +220,7 @@ func (a *Agent) pluginToolDef(name string) *agentIO.ToolDef {
 	return &agentIO.ToolDef{
 		Name: d.Name, Description: d.Description,
 		Parameters: d.Parameters, ParallelSafe: d.ParallelSafe,
-		SudoProvider: d.SudoProvider, AskProvider: d.AskProvider,
+		SudoProvider: d.SudoProvider,
 	}
 }
 

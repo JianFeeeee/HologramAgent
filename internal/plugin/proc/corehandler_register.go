@@ -97,16 +97,6 @@ func (h *coreHandler) handleRegister(method string, params json.RawMessage) (int
 		}
 		return map[string]interface{}{"password": pw}, nil
 
-	case MethodAskResolve:
-		var p struct {
-			RequestID string           `json:"request_id"`
-			Answer    pubsdk.AskAnswer `json:"answer"`
-		}
-		if err := unmarshal(params, &p); err != nil {
-			return nil, err
-		}
-		return nil, h.sdk.ResolveAskRequest(p.RequestID, p.Answer)
-
 	case MethodProxyRegister:
 		var p struct {
 			Name string          `json:"name"`
