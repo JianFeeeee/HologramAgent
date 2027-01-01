@@ -104,6 +104,8 @@ const (
 	FacSkills = "skill"
 	// FacSudo 是 sudo 授权设施（sudo 模块提供）。
 	FacSudo = "sudo"
+	// FacAsk 是 ask 栈设施（ask 模块提供）。
+	FacAsk = "ask"
 	// FacUpdate 是更新子系统的状态面（update 模块提供）。
 	FacUpdate = "update"
 	// FacUpdateCapabilities 是本机升级能力快照（update 模块提供）。
