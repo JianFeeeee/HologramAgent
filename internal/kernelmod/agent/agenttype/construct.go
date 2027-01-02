@@ -76,6 +76,9 @@ func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]i
 	cfg.TypeName = def.Type
 	a := agent.New(cfg)
 	a.MountSurface(childIOOf(root), root.Gate(), root.AgentsRegistry(), "", root.LLM())
+	// ★ 底座统一注入父子上行链路：插件类型子实例同样获得 askparent/reportparent
+	//   与 sudo 子→父授权委托，不再依赖各类型自己记着装。
+	a.LinkToParent(root, id, def.Type)
 	// ★ 父声明类（系统提示词素材 / 优先模型源）：不是配置项，也不是设施句柄，
 	//   是**父在创建这一刻传给子的**（docs §2 的 12 字段里没有它们）。
 	//   与 MountDevice 同形：装配期写一次，运行期只读。

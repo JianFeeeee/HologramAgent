@@ -552,15 +552,9 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 	// ## 不阻塞 rt 流（计划 §2.4）
 	// 投递是**异步**的：InjectInterruptTextOpts 只登记，不等待。
 	// rt 轮次继续跑，不被这次发问卡住。
-	// ★ 入站通道**只登记一次**（在这里），回调里只投递。
-	//   初版在回调里调 residentInboundChannel（它内部会 Register）⇒ 每发一次
-	//   就重复登记一次，而该表按 name 全局唯一 —— 是纯粹的写放大 + 脏登记。
+	// ★ 接线上行通路（基座统一入口）：登记父侧入站通道 + 装 CallParent / SudoChildAsk。
 	rtInboundCh := agent.ChildInboundChannel("rt/" + opts.ID)
-	m.A.RegisterInboundChannel(rtInboundCh, "rt")
-	// ★ 上行通路：父一次性把"怎么投给父"装进 rt 载体（与驻留子同一套）。
-	//   rt 的交接/发问走它，不再自己拼 "rt/"+id 与注入点。
-	carrier.InstallCallParent(agent.BuildCallParent(m.A, "rt/"+opts.ID, rtInboundCh))
-	carrier.InstallSudoChildAsk(agent.BuildSudoChildAsk(m.A, "rt/"+opts.ID, rtInboundCh))
+	carrier.LinkToParent(m.A, "rt/"+opts.ID, "rt")
 	m.st.notifyParent = func(text string) {
 		// rt 通话里"向父发问"是**用户的话**：父必须尽快看到，L3（交互级）。
 		// 不用 L4 —— 那是内核级插件的立即打断权，子 agent 不该有。

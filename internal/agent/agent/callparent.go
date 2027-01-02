@@ -126,6 +126,28 @@ var callParentReservedKeys = map[string]bool{
 	"callparent_parent": true,
 }
 
+// LinkToParent 在**基座层**一次性装好本实例到父的上行链路：
+//   - 父侧登记 `child/<childID>` 入站通道（若父已挂设备面，经面登记）；
+//   - 安装子→父唯一上行 `CallParent`（BuildCallParent）；
+//   - 安装子→父 sudo 授权委托 `SudoChildAsk`（BuildSudoChildAsk）。
+//
+// 所有子类型（resident / rtchild / worker / 插件 agenttype）创建时都只调这一个入口，
+// 不再各自拼通道名、各自直连 io/面，也不会漏装导致 askparent/sudo 在某个类型里失效。
+// 具体行为由**实例自身状态**决定：父 ID、是否子实例、sudo 模式、栈是否活跃。
+func (a *Agent) LinkToParent(parent *Agent, childID, plugin string) {
+	if a == nil || parent == nil || childID == "" {
+		return
+	}
+	ch := ChildInboundChannel(childID)
+	if df := parent.DeviceFaceOf(); df != nil {
+		_ = df.RegisterInbound(agentIO.InputChannel{Name: ch, Plugin: plugin})
+	} else {
+		parent.RegisterInboundChannel(ch, plugin)
+	}
+	a.InstallCallParent(BuildCallParent(parent, childID, ch))
+	a.InstallSudoChildAsk(BuildSudoChildAsk(parent, childID, ch))
+}
+
 // BuildCallParent 是**父侧**构造上行投递函数的唯一实现。
 // 参数由父给出（它知道自己的 io、子的 id、那条入站通道名），于是：
 //

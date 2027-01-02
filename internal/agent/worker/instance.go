@@ -59,16 +59,11 @@ func (m *M) newInstance(id, task, parentChannel string, maxTurns int, workDir st
 	a.SetPreferredProvider(parent.PreferredProvider())
 
 	ent := newWorkerEntry(id, a, m, string(parent.ID()), childIO, ctx, cancel)
-	// ★ 上行通路：父在创建子时一次性装入，worker 的 askparent/reportparent 才能工作。
-	parentIn := "child/" + id
-	if df := parent.DeviceFaceOf(); df != nil {
-		if err := df.RegisterInbound(agentIO.InputChannel{Name: parentIn}); err != nil {
-			return nil, fmt.Errorf("worker: 注册父侧入站通道 %s 失败: %w", parentIn, err)
-		}
-	}
+	// ★ 上行通路：基座 LinkToParent 统一登记父侧入站通道并装入 CallParent /
+	//   SudoChildAsk，worker 的 askparent/reportparent 与 sudo 委托都走同一条链路。
+	parentIn := agent.ChildInboundChannel(id)
 	ent.Child.InboundCh = parentIn
-	a.InstallCallParent(agent.BuildCallParent(parent, id, parentIn))
-	a.InstallSudoChildAsk(agent.BuildSudoChildAsk(parent, id, parentIn))
+	a.LinkToParent(parent, id, "")
 
 	// ★ 启动延迟到 Agent.Start（registry.StartInstance 在授权声明与 Initialize 之后调用），
 	//   避免子任务在授权生效前读取工具表。
