@@ -8,6 +8,8 @@ package agent
 //   消费方按 key 取、自己解码（`ks.Sections["llm"]`）。
 
 import (
+	"encoding/json"
+
 	"github.com/JianFeeeee/HologramAgent/internal/agent/kit"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	sdk "github.com/JianFeeeee/HologramAgent/internal/sdk"
@@ -42,6 +44,19 @@ func (a *Agent) GetKernelStatus() *KernelStatus {
 
 	// 类型注册的段：谁持有数据谁注册。
 	ks.Sections = a.CollectStatusSections()
+	// 类型注册的自描述共享数据段：固定头自解释，基座不解释 payload；
+	// JSON 类型的 payload 同时投影到 Sections[typeName] 兼容现有消费方。
+	if rawShared, typeSections := a.collectSharedData(); len(rawShared) > 0 || len(typeSections) > 0 {
+		ks.SharedData = rawShared
+		if len(typeSections) > 0 {
+			if ks.Sections == nil {
+				ks.Sections = map[string]json.RawMessage{}
+			}
+			for k, v := range typeSections {
+				ks.Sections[k] = v
+			}
+		}
+	}
 	// 插件注册的段走 sdk 的全局表，合进同一份快照。
 	for k, v := range sdk.CollectPluginStatusSections() {
 		_ = k
