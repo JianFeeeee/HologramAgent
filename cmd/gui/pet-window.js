@@ -19,6 +19,12 @@ const SOCIAL_MARGIN = 40;
 const SOCIAL_COOLDOWN_MS = 12000;
 const SOCIAL_IDLE_COOLDOWN_MS = 18000;
 const SOCIAL_TICK_MS = 6000;
+// 拖动一只桌宠时，其余桌宠自主寻路到它周围的编队位置。
+const FOLLOW_GAP = 14;
+const FOLLOW_SPEED = 220; // DIP/秒，肉眼可见的步行/奔跑速度
+const FOLLOW_REPLAN_MS = 180;
+const PATH_CELL = 40;
+const PATH_AVOID_GAP = 4;
 
 function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n));
@@ -99,6 +105,8 @@ function createPetManager(options) {
       agentStateTimer: null,
       layoutKey: "",
       userPos: null,
+      follow: null,
+      _followAssigned: false,
       _lastDragSocialAt: 0,
     };
   }
@@ -181,7 +189,8 @@ function createPetManager(options) {
   }
 
   function stopAgentMove(slot, restoreVisual) {
-    if (slot.agentMove && slot.agentMove.timer) clearInterval(slot.agentMove.timer);
+    if (slot.agentMove && slot.agentMove.timer)
+      clearInterval(slot.agentMove.timer);
     slot.agentMove = null;
     if (restoreVisual && !slot.agentAction) {
       slot.agentVisual = "";
@@ -221,10 +230,7 @@ function createPetManager(options) {
     }
     // waving/jumping/failed 期间收到 idle（例如回合收尾 reset 帧）时不截断瞬态动作，
     // 由 transientTimer 在动作完整播完后统一回到 idle。
-    if (
-      next === "idle" &&
-      TRANSIENT_STATES.indexOf(slot.currentState) !== -1
-    ) {
+    if (next === "idle" && TRANSIENT_STATES.indexOf(slot.currentState) !== -1) {
       clearPendingState(slot);
       return true;
     }
@@ -266,7 +272,9 @@ function createPetManager(options) {
       agentId: slot.id,
       isRoot: !!slot.isRoot,
       config: {
-        scale: slot.scale || agentScaleForRank(cfg.scale, slot.isRoot ? 0 : slot.rank),
+        scale:
+          slot.scale ||
+          agentScaleForRank(cfg.scale, slot.isRoot ? 0 : slot.rank),
         clickThrough: !!cfg.clickThrough,
         playbackSpeed: PLAYBACK_SPEED,
       },
@@ -319,6 +327,8 @@ function createPetManager(options) {
     slot.agentVisual = "";
     slot.stateChangedAt = 0;
     slot.drag = null;
+    slot.follow = null;
+    slot._followAssigned = false;
     const oldWin = slot.win;
     slot.win = null;
     if (oldWin && !oldWin.isDestroyed()) {
@@ -358,9 +368,7 @@ function createPetManager(options) {
   }
 
   function pairKey(a, b) {
-    return String(a.id) < String(b.id)
-      ? a.id + "|" + b.id
-      : b.id + "|" + a.id;
+    return String(a.id) < String(b.id) ? a.id + "|" + b.id : b.id + "|" + a.id;
   }
 
   // 用视觉覆盖层做社交动作，避免把 agent 的思考/工作基态冲成 idle。
@@ -448,8 +456,10 @@ function createPetManager(options) {
           ) {
             continue;
           }
-          const aIdle = a.currentState === "idle" || a.currentState === "waiting";
-          const bIdle = b.currentState === "idle" || b.currentState === "waiting";
+          const aIdle =
+            a.currentState === "idle" || a.currentState === "waiting";
+          const bIdle =
+            b.currentState === "idle" || b.currentState === "waiting";
           if (!aIdle || !bIdle) continue;
           const ba = socialBounds(a);
           const bb = socialBounds(b);
@@ -464,6 +474,663 @@ function createPetManager(options) {
         }
       }
     }, SOCIAL_TICK_MS);
+  }
+
+  function rectsOverlap(a, b, gap) {
+    const g = gap || 0;
+    return (
+      a.x < b.x + b.width + g &&
+      a.x + a.width + g > b.x &&
+      a.y < b.y + b.height + g &&
+      a.y + a.height + g > b.y
+    );
+  }
+
+  function workAreaForBounds(b) {
+    try {
+      return screen.getDisplayMatching({
+        x: Math.round(b.x),
+        y: Math.round(b.y),
+        width: Math.max(1, Math.round(b.width)),
+        height: Math.max(1, Math.round(b.height)),
+      }).workArea;
+    } catch (e) {
+      return screen.getPrimaryDisplay().workArea;
+    }
+  }
+
+  function pathObstacles(slot) {
+    const list = [];
+    for (const other of slots.values()) {
+      if (other === slot) continue;
+      const b = socialBounds(other);
+      if (b && b.width > 0 && b.height > 0) {
+        list.push({ x: b.x, y: b.y, width: b.width, height: b.height });
+      }
+    }
+    return list;
+  }
+
+  function pathBlockedAt(cx, cy, w, h, obstacles, gap) {
+    const left = cx - w / 2 - gap;
+    const right = cx + w / 2 + gap;
+    const top = cy - h / 2 - gap;
+    const bottom = cy + h / 2 + gap;
+    for (const o of obstacles) {
+      if (
+        right > o.x &&
+        left < o.x + o.width &&
+        bottom > o.y &&
+        top < o.y + o.height
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function pathLineClear(x1, y1, x2, y2, w, h, obstacles) {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const steps = Math.max(1, Math.ceil(dist / 10));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const cx = x1 + (x2 - x1) * t + w / 2;
+      const cy = y1 + (y2 - y1) * t + h / 2;
+      if (pathBlockedAt(cx, cy, w, h, obstacles, PATH_AVOID_GAP)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // 在屏幕工作区上做轻量 A* 栅格寻路，绕开其他桌宠窗口，再做视线拉直。
+  function planPetPath(slot, goalX, goalY) {
+    const win = slot.win;
+    if (!win || win.isDestroyed()) return [];
+    const cur = win.getBounds();
+    const w = slot.windowSize ? slot.windowSize.width : cur.width;
+    const h = slot.windowSize ? slot.windowSize.height : cur.height;
+    const goal = clampToWorkArea(goalX, goalY, w, h);
+    const obstacles = pathObstacles(slot);
+    if (pathLineClear(cur.x, cur.y, goal.x, goal.y, w, h, obstacles)) {
+      return [goal];
+    }
+    const wa = workAreaForBounds({
+      x: goal.x,
+      y: goal.y,
+      width: w,
+      height: h,
+    });
+    const minCx = wa.x + w / 2;
+    const maxCx = wa.x + wa.width - w / 2;
+    const minCy = wa.y + h / 2;
+    const maxCy = wa.y + wa.height - h / 2;
+    if (!(maxCx > minCx && maxCy > minCy)) return [goal];
+    const cols = Math.max(
+      2,
+      Math.ceil((maxCx - minCx) / PATH_CELL) + 1,
+    );
+    const rows = Math.max(
+      2,
+      Math.ceil((maxCy - minCy) / PATH_CELL) + 1,
+    );
+    const stepX = (maxCx - minCx) / (cols - 1);
+    const stepY = (maxCy - minCy) / (rows - 1);
+    const cellX = (i) => minCx + i * stepX;
+    const cellY = (j) => minCy + j * stepY;
+    const total = cols * rows;
+    const blocked = new Uint8Array(total);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        if (
+          pathBlockedAt(
+            cellX(i),
+            cellY(j),
+            w,
+            h,
+            obstacles,
+            PATH_AVOID_GAP,
+          )
+        ) {
+          blocked[j * cols + i] = 1;
+        }
+      }
+    }
+    const indexFor = (x, y) => {
+      const i = clamp(
+        Math.round((x + w / 2 - minCx) / stepX),
+        0,
+        cols - 1,
+      );
+      const j = clamp(
+        Math.round((y + h / 2 - minCy) / stepY),
+        0,
+        rows - 1,
+      );
+      return j * cols + i;
+    };
+    const startIdx = indexFor(cur.x, cur.y);
+    let targetIdx = indexFor(goal.x, goal.y);
+    const goalCx = goal.x + w / 2;
+    const goalCy = goal.y + h / 2;
+    if (blocked[targetIdx]) {
+      let best = -1;
+      let bestD = Infinity;
+      for (let idx = 0; idx < total; idx++) {
+        if (blocked[idx]) continue;
+        const i = idx % cols;
+        const j = (idx - i) / cols;
+        const d = Math.hypot(cellX(i) - goalCx, cellY(j) - goalCy);
+        if (d < bestD) {
+          bestD = d;
+          best = idx;
+        }
+      }
+      if (best === -1) return [goal];
+      targetIdx = best;
+    }
+    blocked[startIdx] = 0;
+    const gScore = new Float64Array(total);
+    gScore.fill(Infinity);
+    const fScore = new Float64Array(total);
+    fScore.fill(Infinity);
+    const parent = new Int32Array(total);
+    parent.fill(-1);
+    const closed = new Uint8Array(total);
+    const heap = [];
+    const push = (idx, f) => {
+      heap.push(idx);
+      fScore[idx] = f;
+      let k = heap.length - 1;
+      while (k > 0) {
+        const p = (k - 1) >> 1;
+        if (fScore[heap[p]] <= fScore[heap[k]]) break;
+        const tmp = heap[p];
+        heap[p] = heap[k];
+        heap[k] = tmp;
+        k = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let k = 0;
+        for (;;) {
+          const l = 2 * k + 1;
+          const r = l + 1;
+          let m = k;
+          if (l < heap.length && fScore[heap[l]] < fScore[heap[m]]) m = l;
+          if (r < heap.length && fScore[heap[r]] < fScore[heap[m]]) m = r;
+          if (m === k) break;
+          const tmp = heap[m];
+          heap[m] = heap[k];
+          heap[k] = tmp;
+          k = m;
+        }
+      }
+      return top;
+    };
+    const heuristic = (idx) => {
+      const i = idx % cols;
+      const j = (idx - i) / cols;
+      return Math.hypot(cellX(i) - goalCx, cellY(j) - goalCy);
+    };
+    gScore[startIdx] = 0;
+    push(startIdx, heuristic(startIdx));
+    while (heap.length) {
+      const idx = pop();
+      if (closed[idx]) continue;
+      closed[idx] = 1;
+      if (idx === targetIdx) break;
+      const i = idx % cols;
+      const j = (idx - i) / cols;
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue;
+          const ni = i + di;
+          const nj = j + dj;
+          if (ni < 0 || ni >= cols || nj < 0 || nj >= rows) continue;
+          const nidx = nj * cols + ni;
+          if (blocked[nidx] && nidx !== startIdx) continue;
+          if (
+            di &&
+            dj &&
+            (blocked[j * cols + ni] || blocked[nj * cols + i])
+          ) {
+            continue;
+          }
+          const step = Math.hypot(di * stepX, dj * stepY);
+          const tentative = gScore[idx] + step;
+          if (tentative + 0.01 < gScore[nidx]) {
+            gScore[nidx] = tentative;
+            parent[nidx] = idx;
+            push(nidx, tentative + heuristic(nidx));
+          }
+        }
+      }
+    }
+    if (gScore[targetIdx] === Infinity) return [goal];
+    const nodes = [];
+    for (let at = targetIdx; at !== -1; at = parent[at]) {
+      const i = at % cols;
+      const j = (at - i) / cols;
+      nodes.push({ x: cellX(i) - w / 2, y: cellY(j) - h / 2 });
+      if (at === startIdx) break;
+    }
+    nodes.reverse();
+    const points = nodes.slice(1);
+    if (!points.length) return [goal];
+    const last = points[points.length - 1];
+    if (Math.hypot(last.x - goal.x, last.y - goal.y) < 1) {
+      points[points.length - 1] = goal;
+    } else if (
+      pathLineClear(last.x, last.y, goal.x, goal.y, w, h, obstacles)
+    ) {
+      points.push(goal);
+    }
+    const smoothed = [];
+    let base = { x: cur.x, y: cur.y };
+    let idx = 0;
+    while (idx < points.length) {
+      let far = idx;
+      for (let j = points.length - 1; j > idx; j--) {
+        if (
+          pathLineClear(
+            base.x,
+            base.y,
+            points[j].x,
+            points[j].y,
+            w,
+            h,
+            obstacles,
+          )
+        ) {
+          far = j;
+          break;
+        }
+      }
+      smoothed.push(points[far]);
+      base = points[far];
+      idx = far + 1;
+    }
+    return smoothed;
+  }
+
+  // 通用平滑步行：resolveTarget 每帧读取目标，拖动中的目标移动时会边追边重规划，
+  // 不会把窗口一次性 setBounds 到终点造成“闪一下过去”。
+  function walkSlotTo(slot, targetResolver, opts) {
+    if (destroyed || !slot || !slot.win || slot.win.isDestroyed())
+      return false;
+    if (!slot.currentModel) return false;
+    const win = slot.win;
+    const resolve =
+      typeof targetResolver === "function"
+        ? targetResolver
+        : () => targetResolver;
+    const initial = resolve();
+    if (
+      !initial ||
+      !Number.isFinite(initial.x) ||
+      !Number.isFinite(initial.y)
+    ) {
+      return false;
+    }
+    const cur = win.getBounds();
+    const w = slot.windowSize ? slot.windowSize.width : cur.width;
+    const h = slot.windowSize ? slot.windowSize.height : cur.height;
+    const stopDist =
+      opts && Number.isFinite(opts.stopDistance) ? opts.stopDistance : 2;
+    const startGoal = clampToWorkArea(initial.x, initial.y, w, h);
+    if (Math.hypot(startGoal.x - cur.x, startGoal.y - cur.y) <= stopDist) {
+      if (opts && opts.onArrive) {
+        try {
+          opts.onArrive(slot, cur);
+        } catch (e) {}
+      }
+      return true;
+    }
+    stopAgentMove(slot, false);
+    stopAgentAction(slot, false);
+    const speedRaw = Number(opts && opts.speed);
+    const speed =
+      Number.isFinite(speedRaw) && speedRaw > 0 ? speedRaw : FOLLOW_SPEED;
+    const move = {
+      kind: (opts && opts.kind) || "walk",
+      resolveTarget: resolve,
+      w,
+      h,
+      speed,
+      timer: null,
+      path: [],
+      lastPlanAt: 0,
+      lastGoalX: NaN,
+      lastGoalY: NaN,
+      dir: "",
+      lastTick: Date.now(),
+      stopDist,
+      onArrive: (opts && opts.onArrive) || null,
+    };
+    slot.agentMove = move;
+    const setMoveDir = (dir) => {
+      if (!dir || dir === move.dir) return;
+      move.dir = dir;
+      if (!slot.agentAction) {
+        slot.agentVisual = dir;
+        sendEffectiveState(slot);
+      }
+    };
+    const finish = (arrived) => {
+      if (slot.agentMove !== move) return;
+      if (move.timer) clearInterval(move.timer);
+      slot.agentMove = null;
+      if (!slot.agentAction) {
+        slot.agentVisual = "";
+        sendEffectiveState(slot);
+      }
+      if (arrived && move.onArrive) {
+        try {
+          move.onArrive(slot, win.getBounds());
+        } catch (e) {}
+      }
+    };
+    const tick = () => {
+      if (destroyed || slot.agentMove !== move || !win || win.isDestroyed())
+        return;
+      if (slot.drag) {
+        finish(false);
+        return;
+      }
+      const now = Date.now();
+      const dt = clamp((now - move.lastTick) / 1000, 0.001, 0.05);
+      move.lastTick = now;
+      const raw = move.resolveTarget();
+      if (
+        !raw ||
+        !Number.isFinite(raw.x) ||
+        !Number.isFinite(raw.y)
+      ) {
+        finish(false);
+        return;
+      }
+      const goal = clampToWorkArea(raw.x, raw.y, w, h);
+      const curB = win.getBounds();
+      if (Math.hypot(goal.x - curB.x, goal.y - curB.y) <= move.stopDist) {
+        finish(true);
+        return;
+      }
+      const goalMoved =
+        !Number.isFinite(move.lastGoalX) ||
+        Math.hypot(goal.x - move.lastGoalX, goal.y - move.lastGoalY) > 24;
+      if (
+        !move.path.length ||
+        now - move.lastPlanAt > FOLLOW_REPLAN_MS ||
+        goalMoved
+      ) {
+        move.path = planPetPath(slot, goal.x, goal.y);
+        move.lastPlanAt = now;
+        move.lastGoalX = goal.x;
+        move.lastGoalY = goal.y;
+      }
+      while (
+        move.path.length &&
+        Math.hypot(move.path[0].x - curB.x, move.path[0].y - curB.y) <= 6
+      ) {
+        move.path.shift();
+      }
+      const aim = move.path.length ? move.path[0] : goal;
+      const dx = aim.x - curB.x;
+      const dy = aim.y - curB.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.001) return;
+      const distGoal = Math.hypot(goal.x - curB.x, goal.y - curB.y);
+      const step = Math.min(move.speed * dt, len);
+      let nx = curB.x + (dx / len) * step;
+      let ny = curB.y + (dy / len) * step;
+      if (!move.path.length && step >= distGoal) {
+        nx = goal.x;
+        ny = goal.y;
+      }
+      nx = Math.round(nx);
+      ny = Math.round(ny);
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      const nextDir =
+        absX >= absY * 0.45
+          ? dx < 0
+            ? "running-left"
+            : "running-right"
+          : "running";
+      setMoveDir(nextDir);
+      try {
+        win.setBounds({ x: nx, y: ny, width: move.w, height: move.h }, false);
+      } catch (e) {}
+    };
+    slot.agentVisual = "running";
+    sendEffectiveState(slot);
+    tick();
+    if (slot.agentMove === move) move.timer = setInterval(tick, 16);
+    return true;
+  }
+
+  function chooseFollowCandidate(
+    follower,
+    leaderBounds,
+    fw,
+    fh,
+    assignedRects,
+    wa,
+  ) {
+    const fb = socialBounds(follower);
+    const fx = fb ? fb.x : leaderBounds.x;
+    const fy = fb ? fb.y : leaderBounds.y;
+    const lcx = leaderBounds.x + leaderBounds.width / 2;
+    const lcy = leaderBounds.y + leaderBounds.height / 2;
+    const baseRx = (leaderBounds.width + fw) / 2 + FOLLOW_GAP;
+    const baseRy = (leaderBounds.height + fh) / 2 + FOLLOW_GAP;
+    const candidates = [];
+    for (let layer = 0; layer < 3; layer++) {
+      const rx = baseRx + layer * (fw + FOLLOW_GAP) * 0.9;
+      const ry = baseRy + layer * (fh + FOLLOW_GAP) * 0.9;
+      for (let k = 0; k < 20; k++) {
+        const angle = (k / 20) * Math.PI * 2 + Math.PI / 20;
+        let x = lcx + Math.cos(angle) * rx - fw / 2;
+        let y = lcy + Math.sin(angle) * ry - fh / 2;
+        x = clamp(x, wa.x, Math.max(wa.x, wa.x + wa.width - fw));
+        y = clamp(y, wa.y, Math.max(wa.y, wa.y + wa.height - fh));
+        x = Math.round(x);
+        y = Math.round(y);
+        const rect = { x, y, width: fw, height: fh };
+        if (rectsOverlap(rect, leaderBounds, 4)) continue;
+        if (
+          candidates.some(
+            (c) => Math.hypot(c.x - x, c.y - y) < 4,
+          )
+        ) {
+          continue;
+        }
+        candidates.push({
+          x,
+          y,
+          layer,
+          dist: Math.hypot(x - fx, y - fy),
+        });
+      }
+    }
+    // 优先贴近被拖桌宠的内圈，再在同圈里挑离自己当前位置最近的角度，
+    // 避免为了少走几步就被排到外圈、最后散成松散的远距离大圈。
+    candidates.sort((a, b) => a.layer - b.layer || a.dist - b.dist);
+    for (const c of candidates) {
+      const rect = { x: c.x, y: c.y, width: fw, height: fh };
+      if (assignedRects.some((r) => rectsOverlap(rect, r, 6))) continue;
+      return c;
+    }
+    if (candidates.length) return candidates[0];
+    return {
+      x: Math.round(
+        clamp(
+          leaderBounds.x + leaderBounds.width + FOLLOW_GAP,
+          wa.x,
+          Math.max(wa.x, wa.x + wa.width - fw),
+        ),
+      ),
+      y: Math.round(
+        clamp(
+          leaderBounds.y,
+          wa.y,
+          Math.max(wa.y, wa.y + wa.height - fh),
+        ),
+      ),
+    };
+  }
+
+  function followTargetFor(slot) {
+    const f = slot && slot.follow;
+    if (!f) return null;
+    const leader = slots.get(f.leaderId);
+    if (!leader || !leader.win || leader.win.isDestroyed()) return null;
+    const lb = leader.win.getBounds();
+    const wa = workAreaForBounds(lb);
+    return {
+      x: Math.round(
+        clamp(lb.x + f.relX, wa.x, Math.max(wa.x, wa.x + wa.width - f.w)),
+      ),
+      y: Math.round(
+        clamp(lb.y + f.relY, wa.y, Math.max(wa.y, wa.y + wa.height - f.h)),
+      ),
+    };
+  }
+
+  function followerArrive(slot, b) {
+    if (slot.isRoot) {
+      setPrefs({ x: b.x, y: b.y }, { silent: true });
+    } else {
+      slot.userPos = { x: b.x, y: b.y };
+    }
+    const leader = slot.follow ? slots.get(slot.follow.leaderId) : null;
+    if (!leader || !leader.drag) slot.follow = null;
+    socialCheckAround(slot, { margin: 44 });
+  }
+
+  function startFollowerWalk(slot) {
+    if (destroyed || !slot || !slot.follow) return false;
+    if (!slot.win || slot.win.isDestroyed() || slot.drag) return false;
+    const target = followTargetFor(slot);
+    if (!target) {
+      slot.follow = null;
+      return false;
+    }
+    if (slot.agentMove && slot.agentMove.kind === "follow") return true;
+    const cur = slot.win.getBounds();
+    if (Math.hypot(target.x - cur.x, target.y - cur.y) <= 3) {
+      if (slot.isRoot) {
+        setPrefs({ x: cur.x, y: cur.y }, { silent: true });
+      } else {
+        slot.userPos = { x: cur.x, y: cur.y };
+      }
+      const leader = slots.get(slot.follow.leaderId);
+      if (!leader || !leader.drag) slot.follow = null;
+      return true;
+    }
+    return walkSlotTo(slot, () => followTargetFor(slot), {
+      speed: FOLLOW_SPEED,
+      kind: "follow",
+      onArrive: followerArrive,
+    });
+  }
+
+  function ensureDragFollowers(leader) {
+    if (destroyed || !leader || !leader.drag) return false;
+    if (!leader.win || leader.win.isDestroyed()) return false;
+    const lb = leader.win.getBounds();
+    const wa = workAreaForBounds(lb);
+    const followers = Array.from(slots.values())
+      .filter(
+        (s) =>
+          s !== leader &&
+          s.win &&
+          !s.win.isDestroyed() &&
+          !s.drag &&
+          s.currentModel,
+      )
+      .sort((a, b) => (a.rank || 0) - (b.rank || 0));
+    if (leader._followAssigned) {
+      const assignedRects = [];
+      for (const f of followers) {
+        if (!f.follow || f.follow.leaderId !== leader.id) continue;
+        const t = followTargetFor(f);
+        if (t) {
+          assignedRects.push({
+            x: t.x,
+            y: t.y,
+            width: f.follow.w,
+            height: f.follow.h,
+          });
+        }
+      }
+      for (const f of followers) {
+        if (f.follow && f.follow.leaderId === leader.id) continue;
+        const fw = f.windowSize ? f.windowSize.width : lb.width;
+        const fh = f.windowSize ? f.windowSize.height : lb.height;
+        const cand = chooseFollowCandidate(
+          f,
+          lb,
+          fw,
+          fh,
+          assignedRects,
+          wa,
+        );
+        if (!cand) continue;
+        f.follow = {
+          leaderId: leader.id,
+          relX: cand.x - lb.x,
+          relY: cand.y - lb.y,
+          w: fw,
+          h: fh,
+        };
+        assignedRects.push({ x: cand.x, y: cand.y, width: fw, height: fh });
+      }
+    } else {
+      for (const s of slots.values()) {
+        if (s === leader) continue;
+        if (s.follow && s.follow.leaderId === leader.id) {
+          if (!s.drag && s.agentMove && s.agentMove.kind === "follow") {
+            stopAgentMove(s, true);
+          }
+          s.follow = null;
+        }
+      }
+      const assignedRects = [];
+      for (const f of followers) {
+        const fw = f.windowSize ? f.windowSize.width : lb.width;
+        const fh = f.windowSize ? f.windowSize.height : lb.height;
+        const cand = chooseFollowCandidate(
+          f,
+          lb,
+          fw,
+          fh,
+          assignedRects,
+          wa,
+        );
+        if (!cand) continue;
+        f.follow = {
+          leaderId: leader.id,
+          relX: cand.x - lb.x,
+          relY: cand.y - lb.y,
+          w: fw,
+          h: fh,
+        };
+        assignedRects.push({ x: cand.x, y: cand.y, width: fw, height: fh });
+      }
+      leader._followAssigned = true;
+    }
+    for (const f of followers) {
+      if (!f.follow || f.follow.leaderId !== leader.id) continue;
+      if (f.agentMove && f.agentMove.kind === "follow") continue;
+      startFollowerWalk(f);
+    }
+    return true;
   }
 
   function desiredPosition(slot, width, height, cfg) {
@@ -484,12 +1151,7 @@ function createPetManager(options) {
       Number.isFinite(slot.userPos.x) &&
       Number.isFinite(slot.userPos.y)
     ) {
-      return clampToWorkArea(
-        slot.userPos.x,
-        slot.userPos.y,
-        width,
-        height,
-      );
+      return clampToWorkArea(slot.userPos.x, slot.userPos.y, width, height);
     }
     const root = slots.get(rootId);
     let rootBounds = null;
@@ -540,7 +1202,8 @@ function createPetManager(options) {
     const root = slots.get(rootId);
     let rootPart = "";
     if (slot.isRoot) {
-      rootPart = (cfg.x == null ? "" : cfg.x) + "," + (cfg.y == null ? "" : cfg.y);
+      rootPart =
+        (cfg.x == null ? "" : cfg.x) + "," + (cfg.y == null ? "" : cfg.y);
     } else if (root && root.win && !root.win.isDestroyed()) {
       try {
         const rb = root.win.getBounds();
@@ -560,7 +1223,10 @@ function createPetManager(options) {
 
   function ensureSlotWindow(slot, cfg, model) {
     if (!slot || destroyed) return false;
-    const scale = agentScaleForRank(cfg.scale, slot.isRoot ? 0 : slot.rank || 1);
+    const scale = agentScaleForRank(
+      cfg.scale,
+      slot.isRoot ? 0 : slot.rank || 1,
+    );
     const width = Math.round(model.frameWidth * scale);
     const height = Math.round(model.frameHeight * scale);
     const key = model.dir + "|" + scale + "|" + width + "x" + height;
@@ -575,17 +1241,31 @@ function createPetManager(options) {
       slot.currentModel = model;
       slot.scale = scale;
       applyClickThroughSlot(slot);
-      if (!slot.drag) {
+      if (!slot.drag && !slot.agentMove) {
         const b = slot.win.getBounds();
         const shouldMove =
-          b.x !== pos.x || b.y !== pos.y || b.width !== width || b.height !== height;
-        if (shouldMove && (slot.isRoot || (!slot.userPos && slot.layoutKey !== layoutKey))) {
-          try {
-            slot.win.setBounds(
-              { x: pos.x, y: pos.y, width, height },
-              false,
-            );
-          } catch (e) {}
+          b.x !== pos.x ||
+          b.y !== pos.y ||
+          b.width !== width ||
+          b.height !== height;
+        if (
+          shouldMove &&
+          (slot.isRoot || (!slot.userPos && slot.layoutKey !== layoutKey))
+        ) {
+          if (slot.isRoot) {
+            try {
+              slot.win.setBounds(
+                { x: pos.x, y: pos.y, width, height },
+                false,
+              );
+            } catch (e) {}
+          } else {
+            // 子桌宠的自动布局位移也走平滑步行，禁止一次性瞬移。
+            walkSlotTo(slot, () => ({ x: pos.x, y: pos.y }), {
+              speed: FOLLOW_SPEED,
+              kind: "layout",
+            });
+          }
         }
       }
       slot.layoutKey = layoutKey;
@@ -625,7 +1305,9 @@ function createPetManager(options) {
       alwaysOnTop: true,
       hasShadow: false,
       acceptFirstMouse: true,
-      title: slot.isRoot ? "HologramAgent Pet" : "HologramAgent Pet · " + slot.id,
+      title: slot.isRoot
+        ? "HologramAgent Pet"
+        : "HologramAgent Pet · " + slot.id,
       icon: path.join(__dirname, "icon.ico"),
       show: false,
       webPreferences: {
@@ -951,6 +1633,8 @@ function createPetManager(options) {
       const windowSize = slot.windowSize;
       const ww = windowSize ? windowSize.width : b.width;
       const wh = windowSize ? windowSize.height : b.height;
+      slot.follow = null;
+      slot._followAssigned = false;
       slot.drag = { sx, sy, wx: b.x, wy: b.y, ww, wh };
       return true;
     });
@@ -975,6 +1659,14 @@ function createPetManager(options) {
           false,
         );
       } catch (e) {}
+      // 第一次真正拖动后，其余桌宠进入跟随编队并自主寻路围拢过来。
+      if (
+        slot._followAssigned ||
+        Math.abs(p.x - drag.wx) > 1 ||
+        Math.abs(p.y - drag.wy) > 1
+      ) {
+        ensureDragFollowers(slot);
+      }
       const now = Date.now();
       if (!slot._lastDragSocialAt || now - slot._lastDragSocialAt > 350) {
         slot._lastDragSocialAt = now;
@@ -991,7 +1683,18 @@ function createPetManager(options) {
       const win = slot.win;
       const drag = slot.drag;
       const fixed = drag ? { ww: drag.ww, wh: drag.wh } : null;
+      if (moved && slot._followAssigned) ensureDragFollowers(slot);
       slot.drag = null;
+      for (const other of slots.values()) {
+        if (
+          other !== slot &&
+          other.follow &&
+          other.follow.leaderId === slot.id &&
+          !other.agentMove
+        ) {
+          other.follow = null;
+        }
+      }
       if (moved) {
         let b = win.getBounds();
         if (fixed && (b.width !== fixed.ww || b.height !== fixed.wh)) {
@@ -1015,8 +1718,7 @@ function createPetManager(options) {
     ipcMain.handle("pet:click", (event) => {
       const slot = slotForSender(event.sender);
       if (!slot) return "";
-      const next =
-        slot.currentState === "idle" ? "jumping" : "waving";
+      const next = slot.currentState === "idle" ? "jumping" : "waving";
       setSlotState(slot, next);
       return next;
     });
@@ -1167,6 +1869,7 @@ function createPetManager(options) {
     const dist = Math.hypot(dx, dy);
     if (dist < 1) return true;
     stopAgentMove(slot, false);
+    slot.follow = null;
     if (slot.agentAction && slot.agentAction.timer)
       clearTimeout(slot.agentAction.timer);
     slot.agentAction = null;
@@ -1276,8 +1979,3 @@ function createPetManager(options) {
 }
 
 module.exports = { createPetManager };
-
-
-
-
-
