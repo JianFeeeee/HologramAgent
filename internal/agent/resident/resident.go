@@ -294,7 +294,9 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	}
 
 	// ④ 子 → 父的主动消息（**L3 中断**，带子标识）：投进父的 inputch。
-	parentInCh := m.residentInboundChannel(opts.ID)
+	// ★ 上行通路：基座 LinkToParent 一次性登记父侧入站通道并装入 CallParent /
+	//   SudoChildAsk；所有子类型同一条装配路径。
+	parentInCh := agent.ChildInboundChannel(opts.ID)
 	// 登记了入站 inputch 就必须有回滚路径：注册点与 residents 登记之间
 	// 当前无可失败步骤，但一旦将来插入（或 child.Start 变更），早退会把这条
 	// 登记留在共享表里——就是 child/<id> 残留那只 bug 的另一条入口。
@@ -305,13 +307,10 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 			return
 		}
 		if df := m.A.DeviceFaceOf(); df != nil {
-			_ = df.UnregisterInbound(inboundChannelName(opts.ID))
+			_ = df.UnregisterInbound(parentInCh)
 		}
 	}()
-	// ★ 上行通路：父一次性把"怎么投给父"装进子的基座。
-	//   子此后只调 CallParent —— 通道名与注入点都由父提供，子不拼、不猜。
-	child.InstallCallParent(agent.BuildCallParent(m.A, opts.ID, parentInCh))
-	child.InstallSudoChildAsk(agent.BuildSudoChildAsk(m.A, opts.ID, parentInCh))
+	child.LinkToParent(m.A, opts.ID, "")
 	m.mkResident(child, func(text string) {
 		// 子主动汇报（CallParent 唯一上行出口）：父该尽快看到，L3。
 		_ = child.CallParent(agent.CallLevelInteractive, agent.CallKindNotify, text, nil)
@@ -352,20 +351,6 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 
 // residentParentSource 是"父给子投递"的输入来源名（子的视角里能看出是谁发的）。
 func (m *M) residentParentSource() string { return "parent/" + string(m.A.ID()) }
-
-// residentInboundChannel 是"父接收某个子的消息"的 inputch 名（登记进登记表可见）。
-// inboundChannelName 只拼名字，不产生副作用（注销路径要用它算出同一个名字，
-// 不能再去调 residentInboundChannel——那会顺手把刚摘掉的登记又写回去）。
-func inboundChannelName(childID string) string { return "child/" + childID }
-
-func (m *M) residentInboundChannel(childID string) string {
-	ch := inboundChannelName(childID)
-	if df := m.A.DeviceFaceOf(); df != nil {
-		// 归属父自己：它是父的入站 inputch（面的 RegisterInbound 会把它写成本实例）。
-		_ = df.RegisterInbound(agentIO.InputChannel{Name: ch})
-	}
-	return ch
-}
 
 // DestroyResident 立刻销毁一个驻留子并从登记表移除（父的"销毁"动作；不收割）。
 // 销毁是父**随时**可做的；父退出时由 StopResidents 对全部子执行。
