@@ -269,8 +269,6 @@ type Agent struct {
 	// ask 是本实例的 ask 栈运行时（装配期从 FacAsk 挂载；nil 未装配）。
 	ask   kernelapi.AskService
 	askMu sync.RWMutex
-	// askParentInject 是父在创建子时装入的上行提问投递函数（子 askparent 用）。
-	askParentInject AskParentInjectFunc
 
 	// securityScopeView / securityScopeOnce 是本 agent 的**策略执行视图**
 	// （由 gate 按 agentID 持有，见 security_profile.go 的 securityScope）。
