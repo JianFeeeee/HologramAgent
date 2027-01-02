@@ -113,6 +113,24 @@ func (p *Plugin) Start(s *sdk.PluginSDK) error {
 	// chunk 推送，携带 agent 标识。
 	s.RegisterStage(sdk.StageOnLLMCall, p.stageOnLLMCall())
 
+	// sudo 授权承接：CLI 作为 provider 把待授权请求推到当前连接，
+	// 用户用 /sudo approve|deny <request_id> [reason] 处理。
+	if err := s.RegisterSudoProvider("cli", sdk.SudoProviderDef{
+		Description: "在 CLI 连接上推送 sudo 授权请求；用 /sudo approve <request_id> [reason] 或 /sudo deny <request_id> [reason] 处理",
+	}, func(args map[string]interface{}) (interface{}, error) {
+		reqs := s.Sudo().Requests(args)
+		ids := make([]string, 0, len(reqs))
+		for _, r := range reqs {
+			ids = append(ids, r.ID)
+		}
+		if len(reqs) > 0 {
+			p.broadcast(map[string]interface{}{"type": "sudo_request", "requests": reqs})
+		}
+		return map[string]interface{}{"status": "pending", "request_ids": ids}, nil
+	}); err != nil {
+		return fmt.Errorf("cli: register sudo provider: %w", err)
+	}
+
 	s.Settings().RegisterDef(sdk.ConfigDef{
 		Key: "api_key", Type: "password", DisplayName: "CLI API 密钥",
 		Description: "CLI 客户端连接时需提供的认证密钥（留空则使用 WebUI 密钥）",
@@ -165,6 +183,7 @@ func (p *Plugin) handleConn(conn net.Conn, s *sdk.PluginSDK) {
 	defer conn.Close()
 	defer p.wg.Done()
 
+	w := &connWriter{Conn: conn}
 	scanner := bufio.NewScanner(conn)
 
 	apiKey := p.cliAPIKey(s)
@@ -174,17 +193,33 @@ func (p *Plugin) handleConn(conn net.Conn, s *sdk.PluginSDK) {
 		}
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "/auth ") || strings.TrimSpace(line[6:]) != apiKey {
-			writeLine(conn, map[string]interface{}{
+			writeLine(w, map[string]interface{}{
 				"type":  "error",
 				"error": "unauthorized",
 			})
 			return
 		}
-		writeLine(conn, map[string]interface{}{
+		writeLine(w, map[string]interface{}{
 			"type":    "response",
 			"content": "authenticated",
 		})
 	}
+
+	// 连接从认证后一直到断开都登记为 active：sudo provider 需要把
+	// 待授权请求广播给当前连接（不只是正在对话的那一路）。
+	defer p.trackConn(w)()
+
+	// 读循环与对话轮次解耦：InjectTextSync 阻塞期间仍能读取并处理
+	// /sudo approve|deny 等内置命令（否则等待授权时用户无法输入）。
+	chatCh := make(chan string, 16)
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		for line := range chatCh {
+			p.handleChat(w, line, s)
+		}
+	}()
+	defer close(chatCh)
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -193,41 +228,45 @@ func (p *Plugin) handleConn(conn net.Conn, s *sdk.PluginSDK) {
 		}
 
 		if line[0] == '/' {
-			if p.handleBuiltin(conn, line, s) {
+			if p.handleBuiltin(w, line, s) {
 				continue
 			}
 		}
 
-		p.handleChat(&connWriter{conn: conn}, line, s)
+		select {
+		case chatCh <- line:
+		default:
+			writeLine(w, map[string]interface{}{"type": "error", "error": "chat queue is full"})
+		}
 	}
 }
 
 // connWriter 为单条连接提供互斥保护的 JSON 行写入。
 // 对话过程中事件订阅回调运行在事件总线的发布 goroutine 上，
 // 与主循环写最终响应并发，因此写入必须串行化。
+// 它实现 net.Conn（嵌入底层连接并覆盖 Write），这样把 *connWriter
+// 传给仍接收 net.Conn 的内置命令 helper 时，writeLine(conn, ...)
+// 也会走同一把锁。
 type connWriter struct {
-	conn net.Conn
-	mu   sync.Mutex
+	net.Conn
+	mu sync.Mutex
+}
+
+func (w *connWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.Conn.Write(p)
 }
 
 func (w *connWriter) writeLine(v interface{}) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return
-	}
-	data = append(data, '\n')
-	w.mu.Lock()
-	w.conn.Write(data)
-	w.mu.Unlock()
+	writeLine(w, v)
 }
 
 // handleChat 处理一条对话消息：订阅内核的推理/工具调用事件并实时
 // 转发给客户端（流式过程输出），InjectTextSync 返回后写出最终响应。
 // 仅插件层改动：通过 SDK 订阅事件，不触碰内核。
 func (p *Plugin) handleChat(w *connWriter, line string, s *sdk.PluginSDK) {
-	// ★ 登记这一路连接：输出通道 handler 与 stage 处理器要能把增量/进度
-	//   推给它（插件自己的状态，不经总线）。
-	defer p.trackConn(w)()
+	// 连接登记已移到 handleConn（认证后即 active），这里不再重复 trackConn。
 
 	unsubReasoning := s.Subscribe(sdk.EventReasoning, func(evt *sdk.Event) {
 		if ch, _ := evt.Payload["channel"].(string); ch != cliChannel {
@@ -376,6 +415,8 @@ func (p *Plugin) handleBuiltin(conn net.Conn, line string, s *sdk.PluginSDK) boo
 		p.cmdCmdHistory(conn, s)
 	case "/terminal":
 		p.cmdTerminal(conn, parts, s)
+	case "/sudo":
+		p.cmdSudo(conn, parts, s)
 	default:
 		return false
 	}
@@ -419,9 +460,43 @@ func (p *Plugin) cmdHelp(conn net.Conn) {
   /terminals                   终端会话列表（与 WebUI /terminals 同源）
   /cmd/history                 命令执行历史（cmd_run）
   /terminal create|write|read|close …  创建/写入/读取/关闭终端（调 agentcli 工具）
+  /sudo approve|deny <id> [reason]     处理 sudo 授权请求
   /agents                      列出 Agent
 
 其他文本直接发送给 Agent 处理。`,
+	})
+}
+
+// ======== /sudo ========
+
+// cmdSudo 处理 sudo 授权请求的批准/拒绝。
+// 读循环与对话轮次解耦后，等待授权期间仍可输入本命令。
+func (p *Plugin) cmdSudo(conn net.Conn, parts []string, s *sdk.PluginSDK) {
+	usage := "用法: /sudo approve <request_id> [reason] | /sudo deny <request_id> [reason]"
+	if len(parts) < 3 || (parts[1] != "approve" && parts[1] != "deny") {
+		writeLine(conn, map[string]interface{}{"type": "response", "content": usage})
+		return
+	}
+	id := strings.TrimSpace(parts[2])
+	reason := strings.TrimSpace(strings.Join(parts[3:], " "))
+	api := s.Sudo()
+	if api == nil {
+		writeLine(conn, map[string]interface{}{"type": "error", "error": "sudo API unavailable"})
+		return
+	}
+	approved := parts[1] == "approve"
+	if err := api.Resolve(id, sdk.SudoDecision{Approved: approved, Reason: reason}); err != nil {
+		writeLine(conn, map[string]interface{}{"type": "error", "error": err.Error()})
+		return
+	}
+	p.broadcast(map[string]interface{}{"type": "sudo_resolved", "request_id": id, "approved": approved})
+	state := "已拒绝"
+	if approved {
+		state = "已批准"
+	}
+	writeLine(conn, map[string]interface{}{
+		"type":    "response",
+		"content": fmt.Sprintf("sudo 请求 %s %s", id, state),
 	})
 }
 
