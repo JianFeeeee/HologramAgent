@@ -8,7 +8,6 @@ import (
 	"time"
 
 	agentAPI "github.com/JianFeeeee/HologramAgent/internal/agent/api"
-	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
 	"github.com/JianFeeeee/HologramAgent/internal/kstate"
 	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
@@ -609,12 +608,4 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 		}
 	}
 	return results
-}
-
-// toolDefForSudoProvider returns the provider ID for a tool if it is a sudo route.
-func toolDefForSudoProvider(td *agentIO.ToolDef) string {
-	if td == nil {
-		return ""
-	}
-	return td.SudoProvider
 }

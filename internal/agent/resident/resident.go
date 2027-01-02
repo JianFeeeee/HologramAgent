@@ -247,15 +247,17 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	child.SetPreferredProvider(firstNonEmpty(opts.PreferredProvider, m.A.PreferredProvider()))
 	child.SetHooks(h)
 
+	parentInCh := agent.ChildInboundChannel(opts.ID)
 	rc := &residentChild{
 		Child: &childpkg.Child{
 			ID:   opts.ID,
 			Kind: childpkg.KindResident,
 			// 驻留子的 ctx 用**子自己载体的**（它已 Start，有自己的调度循环）。
 			// 与 rt 不同：rt 的 carrier 不 Start，ctx 由骨架单独派生。
-			Ctx:      child.Ctx(),
-			Cancel:   child.Cancel(),
-			ParentID: string(m.A.ID()),
+			Ctx:       child.Ctx(),
+			Cancel:    child.Cancel(),
+			ParentID:  string(m.A.ID()),
+			InboundCh: parentInCh,
 		},
 		agent: child, parentAgent: m.A,
 		tempPath: opts.TempPath, dir: filepath.Dir(opts.TempPath),
@@ -296,7 +298,6 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 	// ④ 子 → 父的主动消息（**L3 中断**，带子标识）：投进父的 inputch。
 	// ★ 上行通路：基座 LinkToParent 一次性登记父侧入站通道并装入 CallParent /
 	//   SudoChildAsk；所有子类型同一条装配路径。
-	parentInCh := agent.ChildInboundChannel(opts.ID)
 	// 登记了入站 inputch 就必须有回滚路径：注册点与 residents 登记之间
 	// 当前无可失败步骤，但一旦将来插入（或 child.Start 变更），早退会把这条
 	// 登记留在共享表里——就是 child/<id> 残留那只 bug 的另一条入口。
@@ -306,9 +307,7 @@ func (m *M) SpawnResident(opts ResidentOptions) (ResidentInfo, error) {
 		if registered {
 			return
 		}
-		if df := m.A.DeviceFaceOf(); df != nil {
-			_ = df.UnregisterInbound(parentInCh)
-		}
+		m.A.UnregisterChildInbound(opts.ID)
 	}()
 	child.LinkToParent(m.A, opts.ID, "")
 	m.mkResident(child, func(text string) {
@@ -499,6 +498,7 @@ func (m *M) teardownResidentWith(rc *residentChild, persistTemp bool) {
 	// 操作 ⇒ 新一代用上一代父留的约束运行；且表随 create/destroy 单调增长。
 	// 与 rtchild 留档串线（rtClosedTranscripts）同一形态。
 	m.A.RevokeChildPolicy(rc.ID)
+	m.A.UnregisterChildInbound(rc.ID)
 
 	rc.agent.Stop() // 停子的调度器（取消其运行中的任务）
 
@@ -669,7 +669,7 @@ func (m *M) handleChildContextFull(rc *residentChild) {
 	rc.mu.Lock()
 	rc.state = "contextfull"
 	rc.mu.Unlock()
-	m.raiseKernelInterruptAt("child/"+rc.ID, "kernel", residentContextFullText(rc.ID), sched.LevelCritical)
+	m.raiseKernelInterruptAt(agent.ChildInboundChannel(rc.ID), "kernel", residentContextFullText(rc.ID), sched.LevelCritical)
 }
 
 // ★ 基座不算水位：它只承接内核上报的 contextfull 异常，然后调类型注册的

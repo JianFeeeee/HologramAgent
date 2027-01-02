@@ -98,25 +98,12 @@ func (a *Agent) askProviderToolDefs() []agentIO.ToolDef {
 	}
 	var out []agentIO.ToolDef
 	for _, td := range a.pluginToolDefs() {
-		if td.AskProvider == "" {
+		if td.AskProvider == "" || !a.toolAllowedForRender(td.Name) {
 			continue
 		}
 		out = append(out, td)
 	}
 	return out
-}
-
-func (a *Agent) askProviderToolNames() []string {
-	if a == nil {
-		return nil
-	}
-	var names []string
-	for _, td := range a.pluginToolDefs() {
-		if td.AskProvider != "" {
-			names = append(names, td.Name)
-		}
-	}
-	return names
 }
 
 func askTimeoutText(timeout interface{ String() string }) string {

@@ -40,6 +40,22 @@ func (a *Agent) RegisterInboundChannel(ch, plugin string) {
 	_ = reg.Register(agentIO.InputChannel{Name: ch, Plugin: plugin, Owner: string(a.id)})
 }
 
+// UnregisterChildInbound 注销父侧为某个子登记的入站 inputch。
+// 子实例销毁/回滚时由基座或骨架统一调用，避免 `child/<id>` 脏登记残留。
+func (a *Agent) UnregisterChildInbound(childID string) {
+	if a == nil || childID == "" {
+		return
+	}
+	ch := ChildInboundChannel(childID)
+	if df := a.DeviceFaceOf(); df != nil {
+		_ = df.UnregisterInbound(ch)
+		return
+	}
+	if reg := a.channelReg(); reg != nil {
+		reg.Unregister(ch)
+	}
+}
+
 // FirstNonEmpty 返回第一个非空字符串（类型装配参数的常见缺省链）。
 func FirstNonEmpty(a, b string) string {
 	if a != "" {

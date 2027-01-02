@@ -546,10 +546,7 @@ func (r *Runtime) ReleaseAgent(agentID string) {
 	if st == nil {
 		return
 	}
-	for id, rs := range st.requests {
-		delete(r.reqIdx, id)
-		_ = rs
-	}
+	r.clearStackLocked(st)
 	delete(r.agents, agentID)
 }
 

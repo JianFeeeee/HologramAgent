@@ -3,8 +3,8 @@ package agent
 // callparent.go —— 子 agent → 父 agent 的**唯一**上行接口。
 // ## 复用的是什么（不新开通道、不新开注入原语）
 // 子 → 父的通道**本来就是"父的一个入站 inputch"**：
-//	名字     `inboundChannelName(childID)`
-//	归属     Owner = 父（创建子时由 `residentInboundChannel` 登记进共享登记表）
+//	名字     `ChildInboundChannel(childID)`
+//	归属     Owner = 父（创建子时由 `LinkToParent` 登记进共享登记表）
 //	注入     `IOManager.InjectInterrupt*Opts`
 //	级别     `InjectOptions.Priority`（L1..L4）
 // 所以本文件**不新增**通道类型、注入方法或优先级枚举。它只做两件事：
@@ -151,7 +151,7 @@ func (a *Agent) LinkToParent(parent *Agent, childID, plugin string) {
 // BuildCallParent 是**父侧**构造上行投递函数的唯一实现。
 // 参数由父给出（它知道自己的 io、子的 id、那条入站通道名），于是：
 //
-//	· 通道名只由 `inboundChannelName(childID)` 一处产生（不再各拼一次）
+//	· 通道名只由 `ChildInboundChannel(childID)` 一处产生（不再各拼一次）
 //	· 注入发生在**父的 IOManager** 上（不会误投进子自己的队列）
 //	· 级别 / 保留键 / 记忆与场面策略在这里统一处理
 //

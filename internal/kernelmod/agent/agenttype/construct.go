@@ -90,8 +90,11 @@ func constructImpl(def pubsdk.AgentTypeDef, host registry.Host, arg map[string]i
 	// → `initialize(def, instance)`）。在这里再调一次会让钩子装两遍。
 
 	// 交给骨架登记（走内核统一的实例生命周期）。
-	if err := root.Children().Add(newEntry(def, a, id)); err != nil {
+	entry := newEntry(def, a, id, string(root.ID()))
+	entry.Base().InboundCh = agent.ChildInboundChannel(id)
+	if err := root.Children().Add(entry); err != nil {
 		a.Stop()
+		root.UnregisterChildInbound(id)
 		return "", fmt.Errorf("agenttype: 登记实例失败: %w", err)
 	}
 	// ★ 交出"刚造的那个" + 记创建参数（交接给内核，不是类型自己起运行期）。
