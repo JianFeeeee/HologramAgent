@@ -41,17 +41,23 @@ type KernelStatus struct {
 
 	// Sections 是**由持有者注册**的状态段。
 	// 现在：谁持有数据谁注册（`Agent.RegisterStatusSection` / 插件
-	// `s.Status().RegisterSection`），消费方按 key 取、自己解码。
+	// `s.Status().RegisterSection` / 类型共享数据段），消费方按 key 取、自己解码。
 	//	"context"      主 agent（自己的策略形态：5 个数字 + 记账）
 	//	"scheduler"    主 agent / 驻留子各自那份（各自持有实例）
 	//	"memory"       主 agent（数据由 memory 模块算）
 	//	"knowledge"    knowledge 插件自己
-	//	"resident"     驻留子
+	//	"resident"     驻留子（类型通过 SharedData 注册，基座按自描述头解码出该兼容段）
 	//	"rt"           rt 子
 	//	"runtime"     基座（纯 Go runtime 事实，与任何 agent 无关）
 	//	"llm"         基座（Provider* 是 AgentConfig 公有字段，每类型都有）
 	//	"security"    基座/安全模块（Guarded/Unguarded 运行态）
 	Sections map[string]json.RawMessage `json:"sections,omitempty"`
+
+	// SharedData 是**类型自描述的共享数据段**（见 agent/shareddata.go）。
+	// 每个段带固定 32 字节头：类型名长度、schema 版本、payload 格式、长度、CRC。
+	// 消费方无需事先知道有哪些类型，按头即可遍历解析；JSON 类型的 payload 也会
+	// 同步投影到 Sections[typeName] 作为兼容读面。
+	SharedData []byte `json:"shared_data,omitempty"`
 
 	// Usage 是本进程的**累计**用量账目（token 与缓存命中）。
 	// 为何单列：内核早已在每次 LLM 调用后记账（agent.core 的 usageLedger），
