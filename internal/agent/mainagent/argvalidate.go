@@ -298,17 +298,8 @@ func batchRunnable(f *TaskFrame, a *agent.Agent) bool {
 	if f == nil || len(f.PendingTools) <= 1 {
 		return false
 	}
-	if a != nil && a.SudoStackActive() {
-		allProviders := true
-		for _, tc := range f.PendingTools {
-			if !a.IsSudoProviderTool(tc.Name) {
-				allProviders = false
-				break
-			}
-		}
-		if allProviders {
-			return true
-		}
+	if a != nil && a.SudoProviderOnlyBatch(f.PendingTools) {
+		return true
 	}
 	chans := map[string]bool{}
 	for _, tc := range f.PendingTools {

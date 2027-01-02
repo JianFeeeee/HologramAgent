@@ -130,12 +130,12 @@ func (a *Agent) SudoProviderToolDefs() []interface{} {
 	}
 	var tools []interface{}
 	for _, td := range a.pluginToolDefs() {
-		if td.SudoProvider == "" {
+		if td.SudoProvider == "" || !a.toolAllowedForRender(td.Name) {
 			continue
 		}
 		tools = append(tools, llmToolSchema(td.Name, td.Description, cleanParamsOf(td.Parameters)))
 	}
-	return tools
+	return a.FilterToolDefsForRender(tools)
 }
 
 func (a *Agent) sudoProviderToolNames() []string {
@@ -144,11 +144,26 @@ func (a *Agent) sudoProviderToolNames() []string {
 	}
 	var names []string
 	for _, td := range a.pluginToolDefs() {
-		if td.SudoProvider != "" {
-			names = append(names, td.Name)
+		if td.SudoProvider == "" || !a.toolAllowedForRender(td.Name) {
+			continue
 		}
+		names = append(names, td.Name)
 	}
 	return names
+}
+
+// SudoProviderOnlyBatch 报告给定批次是否全部是 sudo 授权请求途径工具。
+// 供各类型的并发判定复用：sudo 栈活跃时 provider 工具彼此独立，可并发。
+func (a *Agent) SudoProviderOnlyBatch(calls []agentAPI.ToolCall) bool {
+	if a == nil || len(calls) == 0 || !a.SudoStackActive() {
+		return false
+	}
+	for _, tc := range calls {
+		if !a.IsSudoProviderTool(tc.Name) {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneArgsMap(args map[string]interface{}) map[string]interface{} {

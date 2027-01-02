@@ -401,7 +401,7 @@ func (m *Module) collectPrivateNames(raw []interface{}) []string {
 func (m *Module) BuildToolDefs() []interface{} {
 	if m.a.SudoStackActive() {
 		m.DeclarePrivateTools(nil)
-		return m.a.SudoProviderToolDefs()
+		return m.a.PublicToolDefs()
 	}
 	raw := m.buildToolDefs()
 	m.DeclarePrivateTools(m.collectPrivateNames(raw))

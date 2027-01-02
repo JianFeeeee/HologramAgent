@@ -585,6 +585,7 @@ func (a *Agent) Stop() {
 	if svc := a.sudoService(); svc != nil {
 		svc.ReleaseAgent(string(a.id))
 	}
+	a.drainChildSudoWaiters("父 agent 已停止")
 	if svc := a.askService(); svc != nil {
 		svc.ReleaseAgent(string(a.id))
 	}
