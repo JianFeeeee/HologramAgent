@@ -21,9 +21,7 @@ import (
 	"context"
 	"fmt"
 
-	agentIO "github.com/JianFeeeee/HologramAgent/internal/agent/io"
 	"github.com/JianFeeeee/HologramAgent/internal/kernelapi"
-	pubsdk "github.com/JianFeeeee/hologramagentsdk/sdk"
 )
 
 // SudoChildDecision 是父 agent 对子授权请求的处理结果。
@@ -92,14 +90,19 @@ func BuildSudoChildAsk(parent *Agent, childID, inboundCh string) SudoChildAskFun
 		providers := parent.sudoProviderToolNames()
 		text := fmt.Sprintf("[sudo-child-request] 子 agent %s 请求 sudo 授权：\n%s",
 			childID, sudoRequireText(pushed, providers))
-		parent.io.InjectInterruptOpts(childID, inboundCh, map[string]interface{}{
-			"type":    "text",
-			"content": text,
-		}, agentIO.InjectOptions{
-			Priority:     string(CallLevelInteractive),
-			RecallPolicy: pubsdk.RecallPolicyNone,
-			ScenePolicy:  pubsdk.ScenePolicyNone,
-		})
+		// 复用基座现有的子→父上行通路（BuildCallParent / CallParent 的唯一实现），
+		// 不另写一套 InjectInterruptOpts 载荷；父侧因此拿到 callparent_* 元数据。
+		notify := BuildCallParent(parent, childID, inboundCh)
+		if notify == nil {
+			parent.takeChildSudoWaiter(pushed.ID)
+			svc.CancelFrame(string(parent.id), pushed.ID)
+			return SudoChildDecision{Err: "父 agent 的请求注入通路未就绪"}
+		}
+		if err := notify(CallLevelInteractive, CallKindAsk, text, map[string]interface{}{"sudo_frame_id": pushed.ID}); err != nil {
+			parent.takeChildSudoWaiter(pushed.ID)
+			svc.CancelFrame(string(parent.id), pushed.ID)
+			return SudoChildDecision{Err: "通知父 agent 失败：" + err.Error()}
+		}
 
 		select {
 		case res := <-ch:
