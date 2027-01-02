@@ -4,7 +4,6 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"log"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +35,6 @@ type requireItem struct {
 type frameState struct {
 	frame         kernelapi.SudoFrame
 	state         kernelapi.SudoFrameState
-	failRounds    int
 	winningReqID  string
 	winningPlugin string
 	winningTool   string
@@ -266,48 +264,6 @@ func (r *Runtime) Password() string {
 		return ""
 	}
 	return r.cfg.GetString("core.sudo.password", "")
-}
-
-// MaxFailRounds 返回单帧允许的失败轮次上限；<=0 表示不限。
-func (r *Runtime) MaxFailRounds() int {
-	if r == nil || r.cfg == nil {
-		return 3
-	}
-	raw := strings.TrimSpace(r.cfg.GetString("core.sudo.max_fail_rounds", "3"))
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return 3
-	}
-	return n
-}
-
-// bumpFailRoundLocked 给未终结的帧记一次失败轮次；达到上限时把帧置为
-// SudoFrameDenied 并写 abort 审计。调用方必须持有 r.mu。
-func (r *Runtime) bumpFailRoundLocked(st *agentState, agentID string, fst *frameState, reason string) bool {
-	if fst == nil || fst.state != kernelapi.SudoFramePending {
-		return false
-	}
-	fst.failRounds++
-	limit := r.MaxFailRounds()
-	if limit <= 0 || fst.failRounds < limit {
-		return false
-	}
-	fst.state = kernelapi.SudoFrameDenied
-	if strings.TrimSpace(reason) != "" {
-		fst.denyReason = reason
-	}
-	for id, rs := range st.requests {
-		if rs.req.FrameID == fst.frame.ID {
-			if rs.state == "pending" {
-				rs.state = "canceled"
-			}
-			delete(st.requests, id)
-			delete(r.reqIdx, id)
-		}
-	}
-	r.appendAuditLocked(AuditEntry{AgentID: agentID, Plugin: fst.frame.Plugin, Item: fst.frame.Item,
-		Tool: fst.frame.Tool, Reason: reason, Kind: "abort"})
-	return true
 }
 
 // VerifyPassword 常数时间比对输入与 core.sudo.password。
@@ -594,10 +550,8 @@ func (r *Runtime) Resolve(plugin, requestID string, decision pubsdk.SudoDecision
 			}
 		}
 		if !hasPending && fst.state == kernelapi.SudoFramePending {
-			// 拒绝不终结栈帧：保留 pending 让 agent 重新选择其他授权途径；
-			// 但每拒绝一轮记一次失败，达到 core.sudo.max_fail_rounds 后终结。
+			// 拒绝不终结栈帧：保留 pending 让 agent 重新选择其他授权途径。
 			fst.denyReason = decision.Reason
-			r.bumpFailRoundLocked(st, agentID, fst, decision.Reason)
 		}
 		r.appendAuditLocked(AuditEntry{AgentID: agentID, Plugin: rs.provider, Item: rs.providerTool,
 			Tool: fst.frame.Tool, Reason: decision.Reason, Kind: "deny", Request: rs.req.ID, Provider: rs.provider})
@@ -673,13 +627,11 @@ func (r *Runtime) WaitFrames(agentID string, frameIDs []string, timeout time.Dur
 			if !allDone {
 				timedOut = true
 				now := time.Now()
-				hadPending := map[string]bool{}
 				for _, rs := range st.requests {
 					if rs.state == "pending" {
 						for _, id := range frameIDs {
 							if rs.req.FrameID == id {
 								rs.state = "canceled"
-								hadPending[id] = true
 								r.appendAuditLocked(AuditEntry{AgentID: agentID, Plugin: rs.provider, Item: rs.providerTool,
 									Kind: "timeout", Request: rs.req.ID, Provider: rs.provider, Time: now})
 								break
@@ -687,19 +639,7 @@ func (r *Runtime) WaitFrames(agentID string, frameIDs []string, timeout time.Dur
 						}
 					}
 				}
-				// 超时也计一轮失败；达到上限的帧置为 Denied（由基座弹出并终结）。
-				for _, id := range frameIDs {
-					if !hadPending[id] {
-						continue
-					}
-					for _, fs := range st.frames {
-						if fs.frame.ID == id {
-							r.bumpFailRoundLocked(st, agentID, fs, "timeout")
-							break
-						}
-					}
-				}
-				// refresh results after cancel/abort
+				// refresh results after cancel（帧仍为 pending，等待重新选择）
 				results = results[:0]
 				for _, id := range frameIDs {
 					var fs *frameState
@@ -740,7 +680,7 @@ func (r *Runtime) PopFrame(agentID, frameID string) (kernelapi.SudoFrame, bool) 
 	var out kernelapi.SudoFrame
 	for i, fs := range st.frames {
 		if fs.frame.ID == frameID {
-			if fs.state != kernelapi.SudoFrameApproved && fs.state != kernelapi.SudoFrameDenied {
+			if fs.state != kernelapi.SudoFrameApproved {
 				return kernelapi.SudoFrame{}, false
 			}
 			idx = i
@@ -753,10 +693,11 @@ func (r *Runtime) PopFrame(agentID, frameID string) (kernelapi.SudoFrame, bool) 
 	}
 	st.frames = append(st.frames[:idx], st.frames[idx+1:]...)
 	for id, rs := range st.requests {
-		if rs.req.FrameID == frameID {
-			if rs.state == "pending" {
-				rs.state = "canceled"
-			}
+		if rs.req.FrameID == frameID && rs.state == "pending" {
+			rs.state = "canceled"
+			delete(st.requests, id)
+			delete(r.reqIdx, id)
+		} else if rs.req.FrameID == frameID {
 			delete(st.requests, id)
 			delete(r.reqIdx, id)
 		}
@@ -854,8 +795,7 @@ func (r *Runtime) Status(agentID string) map[string]interface{} {
 	defer r.mu.Unlock()
 	st := r.agents[agentID]
 	out := map[string]interface{}{
-		"mode":            string(r.modeLocked(agentID)),
-		"max_fail_rounds": r.MaxFailRounds(),
+		"mode": string(r.modeLocked(agentID)),
 	}
 	if st == nil {
 		out["stack_len"] = 0
@@ -867,12 +807,11 @@ func (r *Runtime) Status(agentID string) map[string]interface{} {
 	frames := make([]map[string]interface{}, 0, len(st.frames))
 	for _, fs := range st.frames {
 		frames = append(frames, map[string]interface{}{
-			"id":          fs.frame.ID,
-			"item":        itemKey(fs.frame.Plugin, fs.frame.Item),
-			"tool":        fs.frame.Tool,
-			"reason":      fs.frame.Reason,
-			"state":       string(fs.state),
-			"fail_rounds": fs.failRounds,
+			"id":     fs.frame.ID,
+			"item":   itemKey(fs.frame.Plugin, fs.frame.Item),
+			"tool":   fs.frame.Tool,
+			"reason": fs.frame.Reason,
+			"state":  string(fs.state),
 		})
 	}
 	pending := 0

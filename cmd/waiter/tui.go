@@ -518,24 +518,6 @@ func (m *tuiModel) handleServerLine(line string) {
 		m.busy = false
 		m.sealLastAgent()
 		m.append(chatMsg{kind: msgError, text: rl.Error})
-	case "sudo_request":
-		var reqs []struct {
-			ID     string `json:"id"`
-			Target string `json:"target"`
-			Tool   string `json:"tool"`
-			Reason string `json:"reason"`
-		}
-		if len(rl.Requests) > 0 && json.Unmarshal(rl.Requests, &reqs) == nil {
-			for _, r := range reqs {
-				m.append(chatMsg{kind: msgSystem, text: fmt.Sprintf("sudo 请求 %s：%s tool=%s reason=%s — 用 /sudo approve %s 或 /sudo deny %s", r.ID, r.Target, r.Tool, r.Reason, r.ID, r.ID)})
-			}
-		}
-	case "sudo_resolved":
-		state := "已拒绝"
-		if rl.Approved {
-			state = "已批准"
-		}
-		m.append(chatMsg{kind: msgSystem, text: fmt.Sprintf("sudo 请求 %s %s", rl.RequestID, state)})
 	default:
 		// 非 JSON 旧行（旧服务器）：当最终输出
 		m.busy = false

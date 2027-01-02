@@ -149,10 +149,6 @@ type respLine struct {
 	Event  string `json:"event,omitempty"`
 	Plugin string `json:"plugin,omitempty"`
 	Reset  bool   `json:"reset,omitempty"` // delta 帧：服务端轮次作废，清空累积
-	// sudo 请求帧的字段（cli provider 广播）。
-	Requests  json.RawMessage `json:"requests,omitempty"`
-	RequestID string          `json:"request_id,omitempty"`
-	Approved  bool            `json:"approved,omitempty"`
 }
 
 // parseRespLineStruct 解析一行 JSON 响应帧，解析失败时将原文放入 Content。
