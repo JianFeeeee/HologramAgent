@@ -137,6 +137,9 @@ type ToolDef struct {
 	ParallelSafe bool `json:"parallel_safe,omitempty"`
 	// SudoProvider 非空表示这是 sudo 授权请求途径工具（provider ID）。
 	SudoProvider string `json:"sudo_provider,omitempty"`
+	// AskProvider 非空表示这是 ask 回答途径工具（provider ID）；只由内核内部调用，
+	// 不暴露给模型工具表。
+	AskProvider string `json:"ask_provider,omitempty"`
 	// Serial 与 SDK 的 ToolDef.Serial 同义：声明此设备工具**必须**串行。
 	// 判定标准优先级高于 ParallelSafe（显式声明不允许被任何默认值覆盖）。
 	// 对设备工具尤其重要：设备侧（C 实现）工具的并发安全性内核无从审核，

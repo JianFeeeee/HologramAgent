@@ -63,6 +63,9 @@ const (
 	// FacSudo 是 sudo 授权设施（sudo 模块提供）。
 	FacSudo = kernelapi.FacSudo
 
+	// FacAsk 是 ask 栈设施（ask 模块提供）。
+	FacAsk = kernelapi.FacAsk
+
 	// FacDevice 是**设备/工具数据面**设施（device 模块提供）。
 	// 统一拥有：工具注册与分发、inputch、outputch、设备登记。
 	FacDevice = kernelapi.FacDevice

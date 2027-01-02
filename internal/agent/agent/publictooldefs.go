@@ -48,9 +48,10 @@ func (a *Agent) PublicToolDefs() []interface{} {
 	}
 
 	// ③ 插件工具：**经虚拟设备面取**（本实例可见的那些）。
-	// sudo 授权途径工具只在 sudo 栈活跃时暴露（栈活跃时本函数已提前返回）。
+	// sudo 授权途径工具只在 sudo 栈活跃时暴露（栈活跃时本函数已提前返回）；
+	// ask 回答途径工具只由内核内部调用，永不暴露给模型。
 	for _, td := range a.pluginToolDefs() {
-		if td.SudoProvider != "" {
+		if td.SudoProvider != "" || td.AskProvider != "" {
 			continue
 		}
 		tools = append(tools, llmToolSchema(td.Name, td.Description, cleanParamsOf(td.Parameters)))

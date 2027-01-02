@@ -60,10 +60,14 @@ func registerCallParentTools() {
 				},
 			},
 			Required: []string{"text"},
+			Timeout:  "10m",
 			Handle: func(c registry.ToolCtx, tc agentAPI.ToolCall) string {
 				a, _ := c.Host.(*Agent)
 				if a == nil {
 					return t.name + ": 执行宿主不是 agent（装配错误）"
+				}
+				if kind == CallKindAsk {
+					return a.ExecuteAskParent(c.Ctx, tc)
 				}
 				text, _ := tc.Arguments["text"].(string)
 				return a.ExecuteCallParent(level, kind, text)
@@ -82,7 +86,7 @@ func callParentTools() []callParentTool {
 	return []callParentTool{
 		{
 			name: "askparent",
-			desc: "向你的父 agent 提问并**要求它答复**（L3 交互级：它会尽快看到）。" +
+			desc: "向你的父 agent 提问并等待它答复（走 ask 栈：父用 answer_child 按 ask_id 回答，答案会直接返回给你）。" +
 				"用于：需要它的决定才能继续（用哪个源、要不要删、这条规则怎么理解）；" +
 				"或你发现了必须它处理的情况。正文写清楚你要它回答什么 —— " +
 				"它看到的是你写的字，不是你的上下文。",

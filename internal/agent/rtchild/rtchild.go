@@ -561,6 +561,7 @@ func (m *M) SpawnRTChild(opts RTChildOptions) (string, error) {
 	//   rt 的交接/发问走它，不再自己拼 "rt/"+id 与注入点。
 	carrier.InstallCallParent(agent.BuildCallParent(m.A, "rt/"+opts.ID, rtInboundCh))
 	carrier.InstallSudoChildAsk(agent.BuildSudoChildAsk(m.A, "rt/"+opts.ID, rtInboundCh))
+	carrier.InstallAskParentInject(agent.BuildAskParentInject(m.A, "rt/"+opts.ID, rtInboundCh))
 	m.st.notifyParent = func(text string) {
 		// rt 通话里"向父发问"是**用户的话**：父必须尽快看到，L3（交互级）。
 		// 不用 L4 —— 那是内核级插件的立即打断权，子 agent 不该有。
