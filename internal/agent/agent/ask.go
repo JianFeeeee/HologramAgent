@@ -219,9 +219,6 @@ func (a *Agent) ExecuteAskParent(ctx context.Context, tc agentAPI.ToolCall) stri
 	if svc == nil {
 		return "askparent: ask 模块未装配"
 	}
-	if a.askParentInject == nil {
-		return "askparent: 上行提问通路未装配（父创建本实例时必须调 InstallAskParentInject）"
-	}
 	if ctx == nil {
 		ctx = a.Ctx()
 	}
@@ -239,7 +236,11 @@ func (a *Agent) ExecuteAskParent(ctx context.Context, tc agentAPI.ToolCall) stri
 	if err != nil {
 		return "askparent: 压栈失败：" + err.Error()
 	}
-	if err := a.askParentInject(pushed); err != nil {
+	// 复用基座现有的子→父上行通路（CallParent / BuildCallParent / 父侧入站 channel），
+	// 不另造一套注入回调；ask_id 放 meta 与正文里，父用 answer_child 按 id 回填。
+	text := fmt.Sprintf("[ask-child-request] 子 agent %s 提问（ask_id=%s）：\n%s\n请用 answer_child 回答（ask_id=%s）",
+		string(a.id), pushed.ID, question, pushed.ID)
+	if err := a.CallParent(CallLevelInteractive, CallKindAsk, text, map[string]interface{}{"ask_id": pushed.ID}); err != nil {
 		svc.CancelFrame(string(a.id), pushed.ID)
 		return "askparent: 投递失败：" + err.Error()
 	}
