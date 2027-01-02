@@ -105,7 +105,7 @@ HTTP/QQ/命令行/文件/设备/浏览器等外围能力由**独立进程插件*
 - **打包分发**：`.hmap` 插件包，经 WebUI / pluginmgr / `hmapdev` 安装；内核发布包
   full / server / client 三种变体；
 - **语言与平台**：Go 1.27+、CGO（sqlite3 / gojieba / onnxruntime）、仅 Linux（Windows 需 WSL2）；
-- **许可**：AGPL-3.0-only（随包第三方组件保持各自许可）。
+- **许可**：NOCLAUDE（随包第三方组件保持各自许可）。
 
 进一步阅读：
 

@@ -207,7 +207,7 @@ macOS 要原生构建 `homed`（CGO + sqlite3）。Windows 走 WSL2。
 
 ## 许可
 
-以 **AGPL-3.0-only** 发布，全文见 [LICENSE](LICENSE)。
+以 **NOCLAUDE** 许可发布，全文见 [LICENSE](LICENSE)。
 
 随包的第三方组件保持各自许可，全文在 `/usr/share/doc/hologramagent/licenses/`。
 
@@ -218,6 +218,6 @@ macOS 要原生构建 `homed`（CGO + sqlite3）。Windows 走 WSL2。
 | Chinese-CLIP ViT-B/16（ONNX 产物） | Apache-2.0 | `/usr/lib/hologram/models/chinese-clip-vit-b16-onnx/` |
 | ONNX Runtime（`libonnxruntime.so`） | MIT | `/usr/lib/hologram/onnxruntime/` |
 | jieba 词库（内嵌进二进制） | MIT | 源码 `internal/jiebalib/jiebadict/` |
-| Go 依赖（go-sqlite3、gojieba、bubbletea 等） | MIT / BSD-3 / Apache-2.0 | 均为宽松许可，与 AGPL-3.0 兼容 |
+| Go 依赖（go-sqlite3、gojieba、bubbletea 等） | MIT / BSD-3 / Apache-2.0 | 均为宽松许可，与 NOCLAUDE 兼容 |
 
-发行包在 dep/rpm 元数据里声明本包许可为 `AGPL-3.0-only`。
+发行包在 dep/rpm 元数据里声明本包许可为 `NOCLAUDE`。

@@ -128,7 +128,7 @@ Core is runnable; plugin system and SDK are ready for independent plugin develop
   releases ship as full / server / client;
 - **Language / platform**: Go 1.27+, CGO (sqlite3 / gojieba / onnxruntime), Linux only
   (Windows via WSL2);
-- **License**: AGPL-3.0-only (bundled third-party components keep their own licenses).
+- **License**: NOCLAUDE (bundled third-party components keep their own licenses).
 
 Further reading:
 

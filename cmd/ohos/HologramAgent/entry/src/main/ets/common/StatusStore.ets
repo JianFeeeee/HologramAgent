@@ -238,8 +238,7 @@ class StatusStore {
       }
       groups.push({ title: '内核', fields: kernelFields });
 
-      // 开源许可：只给一个源码链接、不写协议名，使用者看不出这受什么许可约束，
-      // 也看不出网络服务场景下的 §13 义务。
+      // 开源许可：只给一个源码链接、不写协议名，使用者看不出这受什么许可约束。
       const legalFields: StatField[] = [];
       if (lic.length > 0) {
         legalFields.push({ label: '许可协议', value: lic });

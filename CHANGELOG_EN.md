@@ -80,17 +80,15 @@ Entry points: [README](README_EN.md) · [Architecture](assets/docs/en/ARCHITECTU
   that printed credentials without writing any, fresh installs were misdetected as "already
   configured" so default seeding was skipped entirely (0 plugins installed), and the deb
   `postinst` looked for the unit in the wrong path so `enable` never ran.
-- Licensed **AGPL-3.0-only** from this version on (network clause included; statically linked
-  plugins must match — see License).
+- Historical releases were licensed **AGPL-3.0-only**; this repository is now licensed under
+  **NOCLAUDE** (see [LICENSE](LICENSE)).
 
 > The historical entries below are kept verbatim to show the evolution; two mechanisms in them
 > were **removed in v1.2.0**: text-description-based media indexing, and reference-counted media GC.
 >
-> **One licensing statement has also changed** (2026-09-24): "statically linked plugins must match"
-> in the v1.2.0 entry below **no longer holds**. The SDK is now released under **MIT** (a permissive
-> license that does not inherit the kernel's AGPL), so external plugins are **not** derivative works
-> of this project: authors choose their own license (closed-source, commercial or private included)
-> and are not bound by §13. The original text is kept to show the position at the time.
+> **One licensing statement has also changed**: the kernel and SDK are now both released under the
+> **NOCLAUDE** license; external plugins may choose their own license (closed-source, commercial or
+> private included). The original text is kept to show the position at the time.
 >
 > **Two performance claims also need correcting** (measured 2026-09-20):
 > "crash-to-recovery under 1s" does not hold — restarts are **linearly backed off**, i.e.

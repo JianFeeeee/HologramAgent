@@ -2350,7 +2350,6 @@ function renderRuntimePanel() {
 }
 
 // 开源许可卡：协议标识 + 协议全文 + 源码仓库。
-// AGPL-3.0 §13 的义务是「向网络使用者提供取得 Corresponding Source 的机会」——
 // 只给一个仓库链接、不写协议名，使用者看不出这受什么许可约束。
 function renderLegalCard() {
   var b = (state.kernel || {}).build || {};

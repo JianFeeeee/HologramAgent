@@ -657,22 +657,8 @@ Source: https://github.com/JianFeeeee/HologramAgent
 
 Files: *
 Copyright: HologramAgent contributors
-License: AGPL-3.0-only
- This program is free software: you can redistribute it and/or modify it under
- the terms of the GNU Affero General Public License as published by the Free
- Software Foundation, version 3 of the License.
- .
- This program is distributed in the hope that it will be useful, but WITHOUT
- ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
- FOR A PARTICULAR PURPOSE.  See the GNU Affero General Public License for more
- details.
- .
- You should have received a copy of the GNU Affero General Public License along
- with this program.  If not, see <https://www.gnu.org/licenses/>.
- .
- The license is AGPL-3.0-only: no later version may be chosen. Note the network
- clause (§13 Remote Network Interaction) — offering modified versions of this
- software to users over a network also requires offering them the source.
+License: NOCLAUDE
+ This project is distributed under the NOCLAUDE License, Version 1.0.
  .
  Full text: /usr/share/doc/hologramagent/LICENSE
 
@@ -680,7 +666,7 @@ Files: usr/lib/hologram/models/chinese-clip-vit-b16-onnx/*
 Copyright: OFA-Sys / Chinese-CLIP authors
 License: Apache-2.0
  Full text: /usr/share/doc/hologramagent/licenses/Chinese-CLIP-Apache-2.0.txt
- Comment: pre-trained model artifacts; NOT covered by this package's AGPL grant
+ Comment: pre-trained model artifacts; NOT covered by this package's NOCLAUDE grant
 
 Files: usr/lib/hologram/onnxruntime/*
 Copyright: Microsoft Corporation
@@ -983,7 +969,7 @@ build_rpm() {
     -a "$RPM_ARCH" \
     --description "HologramAgent ${variant^} package" \
     --url "https://github.com/JianFeeeee/HologramAgent" \
-    --license "AGPL-3.0-only" \
+    --license "NOCLAUDE" \
     "${fpm_args[@]}" \
     -C "$staging" \
     -p "$rpm_dir/$pkg_name" \

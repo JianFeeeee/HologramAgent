@@ -52,28 +52,18 @@ var (
 	SDKCompatibleVersion = "1.4.0"
 
 	// SourceURL 是本内核构建所对应的源码地址。
-	// AGPL-3.0 §13（Remote Network Interaction）要求：当你把修改过的版本
-	// 作为网络服务提供出去时，必须给使用者提供取得 Corresponding Source 的机会。
-	// WebUI 的状态页会把这个值渲染成可见链接，所以：
-	// ❗**修改后对外部署的分支必须把它改指向自己的源码仓库**，否则链接指向的
-	// 不是你实际运行的那份代码，§13 的提供义务并未履行。
+	// WebUI 的状态页会把这个值渲染成可见链接，方便使用者查看对应源码。
 	// 构建时可用 -ldflags 覆盖，无需改源码：
 	//   -X github.com/JianFeeeee/HologramAgent/internal/meta.SourceURL=<你的仓库>
 	SourceURL = "https://github.com/JianFeeeee/HologramAgent"
 
-	// License 是本项目的开源许可标识（SPDX 表达式）。
-	// AGPL-3.0-only 带**网络条款**：把修改过的版本作为网络服务对外提供时，
-	// 必须给使用者提供取得 Corresponding Source 的机会（§13）。所以 WebUI
-	// 总览底部把「许可标识 + 许可全文 + 源码仓库」三者一起渲染成可见的许可卡——
-	// 只给一个源码链接、不标明协议名，使用者在界面上根本看不出这是什么许可。
-	License = "AGPL-3.0-only"
+	// License 是本项目的许可标识。
+	// WebUI 总览底部把「许可标识 + 许可全文 + 源码仓库」渲染成可见的许可卡。
+	License = "NOCLAUDE"
 
 	// LicenseURL 是上述许可的全文地址。
-	// 默认指向 GNU 官方的 AGPL-3.0 全文页：与仓库托管方、分支名、文件路径都
-	// 无关，换仓库/换分支都不会失效。若你的发行版把 LICENSE 放在别处，
-	// 用 -ldflags 覆盖即可：
-	//   -X github.com/JianFeeeee/HologramAgent/internal/meta.LicenseURL=<你的链接>
-	LicenseURL = "https://www.gnu.org/licenses/agpl-3.0.html"
+	// 默认指向本仓库根 LICENSE；若发行版把 LICENSE 放在别处，可用 -ldflags 覆盖。
+	LicenseURL = "https://github.com/JianFeeeee/HologramAgent/blob/main/LICENSE"
 )
 
 // FullVersion 返回完整的版本字符串。

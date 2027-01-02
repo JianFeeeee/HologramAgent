@@ -223,7 +223,7 @@ macOS can build `waiter`/`initconfig`; `homed` must be built on native macOS.
 
 ## License
 
-**AGPL-3.0-only**. See [LICENSE](LICENSE).
+**NOCLAUDE**. See [LICENSE](LICENSE).
 
 Bundled third-party components keep their own licenses; full texts ship in
 `/usr/share/doc/hologramagent/licenses/`.
@@ -235,6 +235,6 @@ Bundled third-party components keep their own licenses; full texts ship in
 | Chinese-CLIP ViT-B/16 (ONNX artifacts) | Apache-2.0 | `/usr/lib/hologram/models/chinese-clip-vit-b16-onnx/` |
 | ONNX Runtime (`libonnxruntime.so`) | MIT | `/usr/lib/hologram/onnxruntime/` |
 | jieba dictionary (embedded in the binary) | MIT | `internal/jiebalib/jiebadict/` |
-| Go dependencies (go-sqlite3, gojieba, bubbletea, …) | MIT / BSD-3 / Apache-2.0 | permissive, AGPL-3.0-compatible |
+| Go dependencies (go-sqlite3, gojieba, bubbletea, …) | MIT / BSD-3 / Apache-2.0 | permissive, NOCLAUDE-compatible |
 
-The package metadata declares this package as `AGPL-3.0-only`.
+The package metadata declares this package as `NOCLAUDE`.
