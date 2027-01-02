@@ -24,6 +24,7 @@ package registry
 // 侧别是**注册时声明的事实**，基座只做「按我的侧别取表」。
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -53,6 +54,9 @@ type ToolCtx struct {
 	// Host 是执行宿主。由**注册者与调用方**约定具体类型（registry 不解释）：
 	// 内置工具注册者拿到的是 `*agent.Agent`。
 	Host any
+	// Ctx 是本次工具执行的上下文（取消/超时）。需要阻塞等待外部结果的
+	// 基座工具（askuser/askparent）用它做取消，不改变 ToolHandler 签名。
+	Ctx context.Context
 	// Channel 是本次工具调用的输出通道名（spawn_child 需要它授权子）。
 	Channel    string
 	TurnScenes []string

@@ -1028,8 +1028,9 @@ func (r *ConfigRegistry) seedCoreDefs(dataDir string, fresh bool) {
 		Description: "按插件授权项启用，逗号分隔 <plugin>.<item>（支持尾部 *，如 cmd.*）；留空不启用任何项", Category: "security"})
 	reg(ConfigDef{Key: "core.sudo.timeout", Default: "10s", Type: "duration", DisplayName: "sudo 授权超时",
 		Description: "授权请求等待验证的超时时间；不填默认 10s", Category: "security"})
-	reg(ConfigDef{Key: "core.sudo.max_fail_rounds", Default: "3", Type: "int", DisplayName: "sudo 授权失败轮次上限",
-		Description: "同一授权帧被拒绝/超时的最大轮次；达到后终止该请求并告知模型不要重试；<=0 表示不限", Category: "security"})
+	// ask 栈：askuser/askparent 等待外部回答的超时（与 sudo 授权超时独立）。
+	reg(ConfigDef{Key: "core.ask.timeout", Default: "5m", Type: "duration", DisplayName: "ask 等待超时",
+		Description: "askuser/askparent 等待用户或父 agent 回答的超时时间；不填默认 5m", Category: "agent"})
 	// sudo 密码：插件代码/参数里的 {PASSWORDREQUIRE} 占位符，
 	// 只有经 sudo 授权通过才被替换成这里的值；未通过则抛异常。
 	// Secret: true ⇒ 落盘走 EncryptIfNeeded（AES-GCM），与 core.llm.api_key 同款。

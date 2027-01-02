@@ -442,7 +442,6 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 
 	mode := svc.Mode(string(a.id))
 	rerunByFrame := map[string]agentAPI.BatchResult{}
-	terminalByFrame := map[string]string{}
 	approvedIDs := map[string]bool{}
 	var pendingIDs []string
 	anyApproved := false
@@ -450,27 +449,6 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 	for _, fr := range waitRes.Results {
 		if fr.State == kernelapi.SudoFrameHandled {
 			anyHandled = true
-			continue
-		}
-		if fr.State == kernelapi.SudoFrameDenied {
-			frame, ok := svc.PopFrame(string(a.id), fr.Frame.ID)
-			if !ok {
-				anyHandled = true
-				continue
-			}
-			reason := strings.TrimSpace(fr.Reason)
-			msg := fmt.Sprintf("sudo 授权失败次数达到上限（core.sudo.max_fail_rounds），已终止 %s.%s 的授权请求；请勿重试该操作", frame.Plugin, frame.Item)
-			if reason != "" {
-				msg += "（最后原因：" + reason + "）"
-			}
-			if w := a.takeChildSudoWaiter(frame.ID); w != nil {
-				select {
-				case w.ch <- SudoChildDecision{Approved: false, Reason: "sudo 授权失败次数达到上限，已终止"}:
-				default:
-				}
-				msg = fmt.Sprintf("已终止子 agent %s 的 sudo 授权请求（失败次数达到上限）", w.childID)
-			}
-			terminalByFrame[frame.ID] = msg
 			continue
 		}
 		if fr.State == kernelapi.SudoFrameApproved {
@@ -544,14 +522,7 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 	}
 	for _, pc := range active {
 		var wins []string
-		var terminals []string
 		for _, fr := range waitRes.Results {
-			if fr.State == kernelapi.SudoFrameDenied {
-				if m := terminalByFrame[fr.Frame.ID]; m != "" {
-					terminals = append(terminals, m)
-				}
-				continue
-			}
 			if fr.State != kernelapi.SudoFrameApproved || !approvedIDs[fr.Frame.ID] {
 				continue
 			}
@@ -561,19 +532,12 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 			}
 		}
 		var text string
-		denied := false
 		switch {
 		case len(wins) > 0:
 			text = strings.Join(wins, "\n")
-			if len(terminals) > 0 {
-				text += "\n" + strings.Join(terminals, "\n")
-			}
 			if len(pendingIDs) > 0 {
 				text += "\n仍有未完成的 sudo 授权请求，请重新选择授权请求途径工具：" + namesJoined
 			}
-		case len(terminals) > 0:
-			text = strings.Join(terminals, "\n")
-			denied = true
 		case anyApproved || anyHandled:
 			text = "该 sudo 授权请求已由其他授权途径通过（幂等忽略）"
 			if len(pendingIDs) > 0 {
@@ -589,7 +553,7 @@ func (a *Agent) runSudoStackBatch(ctx context.Context, calls []agentAPI.ToolCall
 			Name:   pc.toolName,
 			Text:   text,
 			Raw:    text,
-			Denied: denied,
+			Denied: false,
 			Tool:   pc.toolDef,
 		}
 	}

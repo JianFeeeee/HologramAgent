@@ -45,6 +45,7 @@ func (a *Agent) completeLLM(ctx context.Context, req *agentAPI.CompletionRequest
 		})
 		if err != nil {
 			a.ClearSudoStack()
+			a.ClearAskStack()
 			return nil, err
 		}
 		final, _ := a.PushLLMFinal(1, resp)
@@ -52,11 +53,13 @@ func (a *Agent) completeLLM(ctx context.Context, req *agentAPI.CompletionRequest
 	}
 	if a.provider == nil {
 		a.ClearSudoStack()
+		a.ClearAskStack()
 		return nil, fmt.Errorf("%w: no provider configured", kernelapi.ErrLLMAllFailed)
 	}
 	resp, err := a.provider.Chat(ctx, req)
 	if err != nil {
 		a.ClearSudoStack()
+		a.ClearAskStack()
 		return nil, kernelapi.ClassifyLLMError(err)
 	}
 	final, _ := a.PushLLMFinal(1, resp)
@@ -79,6 +82,7 @@ func (a *Agent) streamLLM(ctx context.Context, req *agentAPI.CompletionRequest) 
 		})
 		if err != nil {
 			a.ClearSudoStack()
+			a.ClearAskStack()
 			return nil, err
 		}
 		// ★ 流式增量在**基座**这一层推送（见 llmstage.go）：
@@ -87,11 +91,13 @@ func (a *Agent) streamLLM(ctx context.Context, req *agentAPI.CompletionRequest) 
 	}
 	if a.provider == nil {
 		a.ClearSudoStack()
+		a.ClearAskStack()
 		return nil, fmt.Errorf("%w: no provider configured", kernelapi.ErrLLMAllFailed)
 	}
 	ch, err := a.provider.ChatStream(ctx, req)
 	if err != nil {
 		a.ClearSudoStack()
+		a.ClearAskStack()
 		return nil, kernelapi.ClassifyLLMError(err)
 	}
 	return a.wrapStreamWithStage(ctx, ch, 1), nil
