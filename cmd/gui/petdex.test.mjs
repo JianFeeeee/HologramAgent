@@ -479,6 +479,21 @@ function zipBuffer(files) {
       /running-right/.test(petRenderer),
   );
   check(
+    "桌宠竖向移动上跳/下跳且寻路带灵动摆动、拖拽有悬空倾斜阴影样式",
+    /function movementDirFor/.test(petWin) &&
+      /jumping-up/.test(petWin) &&
+      /jumping-down/.test(petWin) &&
+      /wobblePhase/.test(petWin) &&
+      /speedBias/.test(petWin) &&
+      /offsetFollowCandidate/.test(petWin) &&
+      /VERTICAL_JUMP/.test(petRenderer) &&
+      /jumping-up/.test(petRenderer) &&
+      /jumping-down/.test(petRenderer) &&
+      /dragTiltTarget/.test(petRenderer) &&
+      /ctx\.ellipse\(/.test(petRenderer) &&
+      /ctx\.rotate\(/.test(petRenderer),
+  );
+  check(
     "聊天生命周期驱动桌宠状态（running/review/waving/failed/idle）",
     /petSetState\("running"\)/.test(appjs) &&
       /petSetState\("review"\)/.test(appjs) &&

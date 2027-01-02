@@ -15,10 +15,11 @@ const PLAYBACK_SPEED = 0.6;
 const MIN_LOOP_STATE_MS = 700;
 // 多 agent 大小区分：rank 0 是主 agent，其余按出现顺序逐级缩小。
 const AGENT_SCALE_FACTORS = [1, 0.78, 0.66, 0.58, 0.52, 0.48];
-const SOCIAL_MARGIN = 40;
-const SOCIAL_COOLDOWN_MS = 12000;
-const SOCIAL_IDLE_COOLDOWN_MS = 18000;
-const SOCIAL_TICK_MS = 6000;
+const SOCIAL_MARGIN = 48;
+const SOCIAL_COOLDOWN_MS = 4200;
+const SOCIAL_IDLE_COOLDOWN_MS = 4200;
+const SOCIAL_TICK_MS = 1600;
+const SOCIAL_GROUP_MARGIN = 96;
 // 拖动一只桌宠时，其余桌宠自主寻路到它周围的编队位置。
 const FOLLOW_GAP = 14;
 const FOLLOW_SPEED = 220; // DIP/秒，肉眼可见的步行/奔跑速度
@@ -79,6 +80,7 @@ function createPetManager(options) {
   let socialTimer = null;
   let socialTickCount = 0;
   const pairCooldown = new Map();
+  const socialTimers = new Set();
 
   function makeSlot(id) {
     return {
@@ -107,6 +109,10 @@ function createPetManager(options) {
       userPos: null,
       follow: null,
       _followAssigned: false,
+      _followStartTimer: null,
+      _followRound: 0,
+      motionSeed: stableHash(String(id)),
+      socialEpoch: 0,
       _lastDragSocialAt: 0,
     };
   }
@@ -188,10 +194,20 @@ function createPetManager(options) {
     }
   }
 
+  function clearFollowStart(slot) {
+    if (slot && slot._followStartTimer) {
+      clearTimeout(slot._followStartTimer);
+      slot._followStartTimer = null;
+    }
+  }
+
   function stopAgentMove(slot, restoreVisual) {
+    clearFollowStart(slot);
     if (slot.agentMove && slot.agentMove.timer)
       clearInterval(slot.agentMove.timer);
     slot.agentMove = null;
+    // 开始新的移动/被用户抓取时，丢弃此前排队的社交动作，避免拖动结束后突然补做旧招呼。
+    slot.socialEpoch = (slot.socialEpoch || 0) + 1;
     if (restoreVisual && !slot.agentAction) {
       slot.agentVisual = "";
       sendEffectiveState(slot);
@@ -318,6 +334,7 @@ function createPetManager(options) {
     clearTransient(slot);
     clearPendingState(slot);
     clearAgentStateTimer(slot);
+    clearFollowStart(slot);
     if (slot.agentAction && slot.agentAction.timer)
       clearTimeout(slot.agentAction.timer);
     if (slot.agentMove && slot.agentMove.timer)
@@ -371,14 +388,139 @@ function createPetManager(options) {
     return String(a.id) < String(b.id) ? a.id + "|" + b.id : b.id + "|" + a.id;
   }
 
+  function pairSeed(a, b, extra) {
+    const s = String(a.id) + "|" + String(b.id);
+    let h = (Number(extra) || 0) * 31;
+    for (let i = 0; i < s.length; i++) {
+      h = (h * 33 + s.charCodeAt(i)) % 2147483647;
+    }
+    return Math.abs(h);
+  }
+
+  function scheduleSocial(fn, delay) {
+    const ms = Number.isFinite(delay) ? Math.max(0, delay) : 0;
+    const id = setTimeout(() => {
+      socialTimers.delete(id);
+      if (destroyed || !petCfg().enabled) return;
+      try {
+        fn();
+      } catch (e) {}
+    }, ms);
+    socialTimers.add(id);
+    return id;
+  }
+
+  function clearSocialTimers() {
+    for (const id of socialTimers) clearTimeout(id);
+    socialTimers.clear();
+  }
+
+  // 每个动作组合都带一点先后错峰，避免两只桌宠像同一帧镜像播放那么机械。
+  function socialStyleFor(seed) {
+    const styles = [
+      { a: ["waving"], b: ["jumping"] },
+      { a: ["jumping"], b: ["waving"] },
+      { a: ["waving", "jumping"], b: ["waving"] },
+      { a: ["jumping"], b: ["waving", "jumping"] },
+      { a: ["waving"], b: ["waving", "jumping"] },
+      { a: ["jumping", "waving"], b: ["jumping"] },
+      { a: ["waving", "jumping"], b: ["jumping"] },
+    ];
+    return styles[seed % styles.length];
+  }
+
+  function cueSocialGesture(slot, gestures, delay, opts) {
+    if (!slot || !slot.win || slot.win.isDestroyed()) return false;
+    const seq = (Array.isArray(gestures) ? gestures : [gestures]).filter(
+      (g) => VALID_STATES.indexOf(g) !== -1,
+    );
+    if (!seq.length) return false;
+    const epoch = slot.socialEpoch || 0;
+    const idleOnly = !!(opts && opts.idleOnly);
+    scheduleSocial(() => {
+      if (!slot || !slot.win || slot.win.isDestroyed()) return;
+      if ((slot.socialEpoch || 0) !== epoch) return;
+      if (slot.drag || slot.agentMove || slot.agentAction) return;
+      if (
+        idleOnly &&
+        slot.currentState !== "idle" &&
+        slot.currentState !== "waiting"
+      ) {
+        return;
+      }
+      gestureFor(
+        slot,
+        seq[0],
+        seq.length > 1 ? { then: seq.slice(1) } : undefined,
+      );
+    }, delay);
+    return true;
+  }
+
+  function findGroupReactor(a, b, margin) {
+    const ba = socialBounds(a);
+    const bb = socialBounds(b);
+    if (!ba || !bb) return null;
+    const candidates = [];
+    for (const s of slots.values()) {
+      if (s === a || s === b) continue;
+      if (!s.win || s.win.isDestroyed()) continue;
+      if (s.drag || s.agentMove || s.agentAction) continue;
+      if (s.currentState !== "idle" && s.currentState !== "waiting") continue;
+      const bs = socialBounds(s);
+      if (!bs) continue;
+      if (boundsNear(ba, bs, margin) || boundsNear(bb, bs, margin)) {
+        candidates.push(s);
+      }
+    }
+    if (!candidates.length) return null;
+    return candidates[socialTickCount % candidates.length];
+  }
+
+  function socialPairInteract(a, b, seed, opts) {
+    if (destroyed || !a || !b || a === b) return false;
+    const options = opts || {};
+    const baseDelay = Number.isFinite(options.delay)
+      ? Math.max(0, options.delay)
+      : 0;
+    const n = Math.abs(Math.floor(Number(seed) || 0));
+    const style = socialStyleFor(n);
+    const bDelay = 240 + (n % 4) * 85;
+    const idleOnly = !!options.idleOnly;
+    const cueA = cueSocialGesture(a, style.a, baseDelay, { idleOnly });
+    const cueB = cueSocialGesture(b, style.b, baseDelay + bDelay, {
+      idleOnly,
+    });
+    if (options.group) {
+      const third = findGroupReactor(a, b, SOCIAL_GROUP_MARGIN);
+      if (third) {
+        const thirdGestures =
+          n % 3 === 0
+            ? ["jumping", "waving"]
+            : [n % 2 === 0 ? "waving" : "jumping"];
+        cueSocialGesture(
+          third,
+          thirdGestures,
+          baseDelay + bDelay + 320 + (n % 3) * 140,
+          { idleOnly: true },
+        );
+      }
+    }
+    return cueA || cueB;
+  }
+
   // 用视觉覆盖层做社交动作，避免把 agent 的思考/工作基态冲成 idle。
-  function gestureFor(slot, gesture) {
+  function gestureFor(slot, gesture, opts) {
     if (!slot || !slot.win || slot.win.isDestroyed() || !slot.currentModel)
       return false;
     if (slot.agentAction || slot.agentMove) return false;
     const st = slot.currentModel.states.find((s) => s.id === gesture);
     if (!st) return false;
     const ms = (st.durationMs || 900) / PLAYBACK_SPEED;
+    const then =
+      opts && Array.isArray(opts.then) && opts.then.length
+        ? opts.then.slice()
+        : null;
     const token = { state: gesture, timer: null };
     slot.agentAction = token;
     slot.agentVisual = gesture;
@@ -388,11 +530,13 @@ function createPetManager(options) {
       slot.agentAction = null;
       slot.agentVisual = slot.agentMove ? slot.agentMove.dir : "";
       sendEffectiveState(slot);
+      if (then && then.length) cueSocialGesture(slot, then, 90, {});
     }, ms);
     return true;
   }
 
-  // 邻近互动：较小者跳一下、较大者挥手；拖动中的桌宠由邻居先回应。
+  // 邻近互动：错峰挥手/跳跃/连续动作，并让附近第三只桌宠也来凑热闹；
+  // 拖动中的桌宠由邻居先回应。
   function socialCheckAround(slot, opts) {
     if (destroyed || !slot || !slot.win || slot.win.isDestroyed()) return false;
     if (!petCfg().enabled) return false;
@@ -405,7 +549,7 @@ function createPetManager(options) {
         : SOCIAL_COOLDOWN_MS;
     const bA = socialBounds(slot);
     if (!bA) return false;
-    let acted = false;
+    let acted = 0;
     for (const other of slots.values()) {
       if (other === slot) continue;
       const bb = socialBounds(other);
@@ -415,22 +559,22 @@ function createPetManager(options) {
       if (now - (pairCooldown.get(pk) || 0) < cooldown) continue;
       if (other.agentMove) continue;
       pairCooldown.set(pk, now);
-      const aw = slot.windowSize ? slot.windowSize.width : bA.width;
-      const bw = other.windowSize ? other.windowSize.width : bb.width;
-      let smaller = slot;
-      if (bw < aw) smaller = other;
-      if (!slot.drag) gestureFor(slot, slot === smaller ? "jumping" : "waving");
-      if (!other.drag) {
-        gestureFor(other, other === smaller ? "jumping" : "waving");
-      }
-      acted = true;
+      const seed = pairSeed(slot, other, socialTickCount + acted);
+      socialPairInteract(slot, other, seed, {
+        delay: acted * 190 + (seed % 120),
+        group: acted === 0,
+        idleOnly: false,
+      });
+      acted++;
+      if (acted >= 3) break;
     }
-    return acted;
+    return acted > 0;
   }
 
   function stopSocialTimer() {
     if (socialTimer) clearInterval(socialTimer);
     socialTimer = null;
+    clearSocialTimers();
   }
 
   function startSocialTimer() {
@@ -438,42 +582,69 @@ function createPetManager(options) {
     socialTimer = setInterval(() => {
       if (destroyed || !petCfg().enabled) return;
       socialTickCount++;
-      const list = Array.from(slots.values()).filter(
-        (s) => s.win && !s.win.isDestroyed(),
-      );
       const now = Date.now();
+      const list = Array.from(slots.values()).filter((s) => {
+        if (!s.win || s.win.isDestroyed()) return false;
+        if (s.drag || s.agentMove || s.agentAction) return false;
+        return s.currentState === "idle" || s.currentState === "waiting";
+      });
+      if (list.length < 2) return;
+      const candidates = [];
       for (let i = 0; i < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
           const a = list[i];
           const b = list[j];
-          if (
-            a.drag ||
-            b.drag ||
-            a.agentMove ||
-            b.agentMove ||
-            a.agentAction ||
-            b.agentAction
-          ) {
-            continue;
-          }
-          const aIdle =
-            a.currentState === "idle" || a.currentState === "waiting";
-          const bIdle =
-            b.currentState === "idle" || b.currentState === "waiting";
-          if (!aIdle || !bIdle) continue;
           const ba = socialBounds(a);
           const bb = socialBounds(b);
-          if (!ba || !bb || !boundsNear(ba, bb, 26)) continue;
+          if (!ba || !bb || !boundsNear(ba, bb, SOCIAL_MARGIN)) continue;
           const pk = pairKey(a, b);
-          if (now - (pairCooldown.get(pk) || 0) < SOCIAL_IDLE_COOLDOWN_MS)
-            continue;
-          pairCooldown.set(pk, now);
-          const aFirst = (i + j + socialTickCount) % 2 === 0;
-          gestureFor(a, aFirst ? "waving" : "jumping");
-          gestureFor(b, aFirst ? "jumping" : "waving");
+          const last = pairCooldown.get(pk) || 0;
+          if (now - last < SOCIAL_IDLE_COOLDOWN_MS) continue;
+          candidates.push({ a, b, pk, last });
         }
       }
+      if (!candidates.length) return;
+      // 先让最久没互动的组合上场，避免总是同一对邻居在表演。
+      candidates.sort(
+        (x, y) => x.last - y.last || x.pk.localeCompare(y.pk),
+      );
+      const want = socialTickCount % 4 === 0 ? 1 : 2;
+      const picked = new Set();
+      let scheduled = 0;
+      for (const c of candidates) {
+        if (scheduled >= want) break;
+        if (picked.has(c.a) || picked.has(c.b)) continue;
+        pairCooldown.set(c.pk, now);
+        picked.add(c.a);
+        picked.add(c.b);
+        const seed = pairSeed(c.a, c.b, socialTickCount + scheduled);
+        const delay = scheduled * 360 + (seed % 160);
+        socialPairInteract(c.a, c.b, seed, {
+          delay,
+          group: true,
+          idleOnly: true,
+        });
+        scheduled++;
+      }
     }, SOCIAL_TICK_MS);
+  }
+
+  function greetAfterStateChange(slot, next, meta, changed) {
+    if (!changed || (meta && meta.manual)) return;
+    if (next !== "idle" && next !== "waiting") return;
+    if (!slot || !slot.win || slot.win.isDestroyed()) return;
+    const epoch = slot.socialEpoch || 0;
+    scheduleSocial(() => {
+      if (destroyed || !petCfg().enabled) return;
+      if (!slot.win || slot.win.isDestroyed()) return;
+      if ((slot.socialEpoch || 0) !== epoch) return;
+      if (slot.drag || slot.agentMove) return;
+      if (slot.currentState !== next) return;
+      socialCheckAround(slot, {
+        margin: SOCIAL_MARGIN,
+        cooldown: SOCIAL_COOLDOWN_MS,
+      });
+    }, 820);
   }
 
   function rectsOverlap(a, b, gap) {
@@ -566,14 +737,8 @@ function createPetManager(options) {
     const minCy = wa.y + h / 2;
     const maxCy = wa.y + wa.height - h / 2;
     if (!(maxCx > minCx && maxCy > minCy)) return [goal];
-    const cols = Math.max(
-      2,
-      Math.ceil((maxCx - minCx) / PATH_CELL) + 1,
-    );
-    const rows = Math.max(
-      2,
-      Math.ceil((maxCy - minCy) / PATH_CELL) + 1,
-    );
+    const cols = Math.max(2, Math.ceil((maxCx - minCx) / PATH_CELL) + 1);
+    const rows = Math.max(2, Math.ceil((maxCy - minCy) / PATH_CELL) + 1);
     const stepX = (maxCx - minCx) / (cols - 1);
     const stepY = (maxCy - minCy) / (rows - 1);
     const cellX = (i) => minCx + i * stepX;
@@ -583,30 +748,15 @@ function createPetManager(options) {
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
         if (
-          pathBlockedAt(
-            cellX(i),
-            cellY(j),
-            w,
-            h,
-            obstacles,
-            PATH_AVOID_GAP,
-          )
+          pathBlockedAt(cellX(i), cellY(j), w, h, obstacles, PATH_AVOID_GAP)
         ) {
           blocked[j * cols + i] = 1;
         }
       }
     }
     const indexFor = (x, y) => {
-      const i = clamp(
-        Math.round((x + w / 2 - minCx) / stepX),
-        0,
-        cols - 1,
-      );
-      const j = clamp(
-        Math.round((y + h / 2 - minCy) / stepY),
-        0,
-        rows - 1,
-      );
+      const i = clamp(Math.round((x + w / 2 - minCx) / stepX), 0, cols - 1);
+      const j = clamp(Math.round((y + h / 2 - minCy) / stepY), 0, rows - 1);
       return j * cols + i;
     };
     const startIdx = indexFor(cur.x, cur.y);
@@ -694,11 +844,7 @@ function createPetManager(options) {
           if (ni < 0 || ni >= cols || nj < 0 || nj >= rows) continue;
           const nidx = nj * cols + ni;
           if (blocked[nidx] && nidx !== startIdx) continue;
-          if (
-            di &&
-            dj &&
-            (blocked[j * cols + ni] || blocked[nj * cols + i])
-          ) {
+          if (di && dj && (blocked[j * cols + ni] || blocked[nj * cols + i])) {
             continue;
           }
           const step = Math.hypot(di * stepX, dj * stepY);
@@ -725,9 +871,7 @@ function createPetManager(options) {
     const last = points[points.length - 1];
     if (Math.hypot(last.x - goal.x, last.y - goal.y) < 1) {
       points[points.length - 1] = goal;
-    } else if (
-      pathLineClear(last.x, last.y, goal.x, goal.y, w, h, obstacles)
-    ) {
+    } else if (pathLineClear(last.x, last.y, goal.x, goal.y, w, h, obstacles)) {
       points.push(goal);
     }
     const smoothed = [];
@@ -758,11 +902,28 @@ function createPetManager(options) {
     return smoothed;
   }
 
+  function stableHash(text) {
+    const s = String(text || "");
+    let h = 7;
+    for (let i = 0; i < s.length; i++) {
+      h = (h * 33 + s.charCodeAt(i)) % 2147483647;
+    }
+    return Math.abs(h);
+  }
+
+  function movementDirFor(dx, dy, fallback) {
+    const ax = Math.abs(dx);
+    const ay = Math.abs(dy);
+    if (ay > ax && ay > 0.5) return dy < 0 ? "jumping-up" : "jumping-down";
+    if (dx < -0.5) return "running-left";
+    if (dx > 0.5) return "running-right";
+    return fallback || "running";
+  }
+
   // 通用平滑步行：resolveTarget 每帧读取目标，拖动中的目标移动时会边追边重规划，
   // 不会把窗口一次性 setBounds 到终点造成“闪一下过去”。
   function walkSlotTo(slot, targetResolver, opts) {
-    if (destroyed || !slot || !slot.win || slot.win.isDestroyed())
-      return false;
+    if (destroyed || !slot || !slot.win || slot.win.isDestroyed()) return false;
     if (!slot.currentModel) return false;
     const win = slot.win;
     const resolve =
@@ -808,6 +969,13 @@ function createPetManager(options) {
       lastGoalX: NaN,
       lastGoalY: NaN,
       dir: "",
+      hopPhase: 0,
+      wobblePhase: ((slot.motionSeed || stableHash(slot.id)) % 628) / 100,
+      wobbleAmp:
+        0.045 + ((slot.motionSeed || stableHash(slot.id)) % 45) / 1000,
+      speedBias:
+        0.9 + ((slot.motionSeed || stableHash(slot.id)) % 21) / 100,
+      speedNow: 0,
       lastTick: Date.now(),
       stopDist,
       onArrive: (opts && opts.onArrive) || null,
@@ -846,11 +1014,7 @@ function createPetManager(options) {
       const dt = clamp((now - move.lastTick) / 1000, 0.001, 0.05);
       move.lastTick = now;
       const raw = move.resolveTarget();
-      if (
-        !raw ||
-        !Number.isFinite(raw.x) ||
-        !Number.isFinite(raw.y)
-      ) {
+      if (!raw || !Number.isFinite(raw.x) || !Number.isFinite(raw.y)) {
         finish(false);
         return;
       }
@@ -884,30 +1048,74 @@ function createPetManager(options) {
       const dy = aim.y - curB.y;
       const len = Math.hypot(dx, dy);
       if (len < 0.001) return;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      const verticalMove = absY > absX && absY > 0.5;
+      // 竖向移动不是匀速平移：按跳跃周期做速度脉冲，配合渲染层的上跳/下跳动作。
+      let rhythm = 1;
+      if (verticalMove) {
+        move.hopPhase = ((move.hopPhase || 0) + dt / 0.42) % 1;
+        rhythm = 0.55 + 0.95 * Math.abs(Math.sin(Math.PI * move.hopPhase));
+      } else {
+        move.hopPhase = 0;
+      }
+      // 每只桌宠有独立的步速/摆动相位与轻微加减速，路径不再是直线匀速平移。
+      const seed = slot.motionSeed || stableHash(slot.id);
+      move.wobblePhase +=
+        dt * (1.55 + 0.55 * Math.sin(move.wobblePhase * 0.7 + seed * 0.001));
+      rhythm *= 0.94 + 0.1 * Math.sin(move.wobblePhase * 0.9);
+      const targetSpeed = move.speed * move.speedBias * rhythm;
+      const accel = targetSpeed > move.speedNow ? 760 : 1500;
+      move.speedNow += clamp(targetSpeed - move.speedNow, -accel * dt, accel * dt);
+      move.speedNow = clamp(move.speedNow, 0, move.speed * 1.35);
       const distGoal = Math.hypot(goal.x - curB.x, goal.y - curB.y);
-      const step = Math.min(move.speed * dt, len);
+      const step = Math.min(move.speedNow * dt, len);
       let nx = curB.x + (dx / len) * step;
       let ny = curB.y + (dy / len) * step;
       if (!move.path.length && step >= distGoal) {
         nx = goal.x;
         ny = goal.y;
+      } else if (step > 0.01) {
+        // 在直线路径上叠加轻微蛇形/摆动，绕障时仍沿 A* 路径点前进。
+        const bend = Math.sin(move.wobblePhase) * move.wobbleAmp;
+        const cosB = Math.cos(bend);
+        const sinB = Math.sin(bend);
+        const ux = dx / len;
+        const uy = dy / len;
+        const cleanX = curB.x + ux * step;
+        const cleanY = curB.y + uy * step;
+        const curvedX = curB.x + (ux * cosB - uy * sinB) * step;
+        const curvedY = curB.y + (ux * sinB + uy * cosB) * step;
+        if (
+          pathBlockedAt(
+            curvedX + move.w / 2,
+            curvedY + move.h / 2,
+            move.w,
+            move.h,
+            pathObstacles(slot),
+            PATH_AVOID_GAP,
+          )
+        ) {
+          nx = cleanX;
+          ny = cleanY;
+        } else {
+          nx = curvedX;
+          ny = curvedY;
+        }
       }
       nx = Math.round(nx);
       ny = Math.round(ny);
-      const absX = Math.abs(dx);
-      const absY = Math.abs(dy);
-      const nextDir =
-        absX >= absY * 0.45
-          ? dx < 0
-            ? "running-left"
-            : "running-right"
-          : "running";
+      const nextDir = movementDirFor(dx, dy, "running");
       setMoveDir(nextDir);
       try {
         win.setBounds({ x: nx, y: ny, width: move.w, height: move.h }, false);
       } catch (e) {}
     };
-    slot.agentVisual = "running";
+    slot.agentVisual = movementDirFor(
+      startGoal.x - cur.x,
+      startGoal.y - cur.y,
+      "running",
+    );
     sendEffectiveState(slot);
     tick();
     if (slot.agentMove === move) move.timer = setInterval(tick, 16);
@@ -943,11 +1151,7 @@ function createPetManager(options) {
         y = Math.round(y);
         const rect = { x, y, width: fw, height: fh };
         if (rectsOverlap(rect, leaderBounds, 4)) continue;
-        if (
-          candidates.some(
-            (c) => Math.hypot(c.x - x, c.y - y) < 4,
-          )
-        ) {
+        if (candidates.some((c) => Math.hypot(c.x - x, c.y - y) < 4)) {
           continue;
         }
         candidates.push({
@@ -976,11 +1180,7 @@ function createPetManager(options) {
         ),
       ),
       y: Math.round(
-        clamp(
-          leaderBounds.y,
-          wa.y,
-          Math.max(wa.y, wa.y + wa.height - fh),
-        ),
+        clamp(leaderBounds.y, wa.y, Math.max(wa.y, wa.y + wa.height - fh)),
       ),
     };
   }
@@ -1010,7 +1210,7 @@ function createPetManager(options) {
     }
     const leader = slot.follow ? slots.get(slot.follow.leaderId) : null;
     if (!leader || !leader.drag) slot.follow = null;
-    socialCheckAround(slot, { margin: 44 });
+    socialCheckAround(slot, { margin: SOCIAL_MARGIN });
   }
 
   function startFollowerWalk(slot) {
@@ -1038,6 +1238,42 @@ function createPetManager(options) {
       kind: "follow",
       onArrive: followerArrive,
     });
+  }
+
+  function offsetFollowCandidate(
+    slot,
+    cand,
+    lb,
+    fw,
+    fh,
+    wa,
+    assignedRects,
+    round,
+  ) {
+    if (!cand) return cand;
+    const seed =
+      (slot.motionSeed || stableHash(slot.id)) + (Number(round) || 1) * 131;
+    const jitter = Math.min(14, Math.max(5, fw * 0.1));
+    const jx = (((seed % 101) / 100) * 2 - 1) * jitter;
+    const jy = ((((Math.floor(seed / 101)) % 101) / 100) * 2 - 1) * jitter;
+    const x = Math.round(
+      clamp(
+        cand.x + jx,
+        wa.x,
+        Math.max(wa.x, wa.x + wa.width - fw),
+      ),
+    );
+    const y = Math.round(
+      clamp(
+        cand.y + jy,
+        wa.y,
+        Math.max(wa.y, wa.y + wa.height - fh),
+      ),
+    );
+    const rect = { x, y, width: fw, height: fh };
+    if (rectsOverlap(rect, lb, 4)) return cand;
+    if (assignedRects.some((r) => rectsOverlap(rect, r, 6))) return cand;
+    return { ...cand, x, y };
   }
 
   function ensureDragFollowers(leader) {
@@ -1073,13 +1309,16 @@ function createPetManager(options) {
         if (f.follow && f.follow.leaderId === leader.id) continue;
         const fw = f.windowSize ? f.windowSize.width : lb.width;
         const fh = f.windowSize ? f.windowSize.height : lb.height;
-        const cand = chooseFollowCandidate(
+        let cand = chooseFollowCandidate(f, lb, fw, fh, assignedRects, wa);
+        cand = offsetFollowCandidate(
           f,
+          cand,
           lb,
           fw,
           fh,
-          assignedRects,
           wa,
+          assignedRects,
+          leader._followRound || 1,
         );
         if (!cand) continue;
         f.follow = {
@@ -1092,9 +1331,11 @@ function createPetManager(options) {
         assignedRects.push({ x: cand.x, y: cand.y, width: fw, height: fh });
       }
     } else {
+      leader._followRound = (leader._followRound || 0) + 1;
       for (const s of slots.values()) {
         if (s === leader) continue;
         if (s.follow && s.follow.leaderId === leader.id) {
+          clearFollowStart(s);
           if (!s.drag && s.agentMove && s.agentMove.kind === "follow") {
             stopAgentMove(s, true);
           }
@@ -1105,13 +1346,16 @@ function createPetManager(options) {
       for (const f of followers) {
         const fw = f.windowSize ? f.windowSize.width : lb.width;
         const fh = f.windowSize ? f.windowSize.height : lb.height;
-        const cand = chooseFollowCandidate(
+        let cand = chooseFollowCandidate(f, lb, fw, fh, assignedRects, wa);
+        cand = offsetFollowCandidate(
           f,
+          cand,
           lb,
           fw,
           fh,
-          assignedRects,
           wa,
+          assignedRects,
+          leader._followRound || 1,
         );
         if (!cand) continue;
         f.follow = {
@@ -1125,10 +1369,32 @@ function createPetManager(options) {
       }
       leader._followAssigned = true;
     }
+    let startOrder = 0;
     for (const f of followers) {
       if (!f.follow || f.follow.leaderId !== leader.id) continue;
       if (f.agentMove && f.agentMove.kind === "follow") continue;
-      startFollowerWalk(f);
+      if (f._followStartTimer) continue;
+      // 其余桌宠不是同一帧齐刷刷起步：按 rank 和各自相位错峰出发，更有反应感。
+      const wait =
+        startOrder === 0
+          ? 0
+          : Math.min(
+              260,
+              startOrder * 44 + ((f.motionSeed || 0) % 36),
+            );
+      startOrder++;
+      if (wait <= 0) {
+        startFollowerWalk(f);
+        continue;
+      }
+      f._followStartTimer = setTimeout(() => {
+        f._followStartTimer = null;
+        if (destroyed || !leader || !leader.drag) return;
+        if (!f.follow || f.follow.leaderId !== leader.id) return;
+        if (f.drag || !f.win || f.win.isDestroyed()) return;
+        if (f.agentMove && f.agentMove.kind === "follow") return;
+        startFollowerWalk(f);
+      }, wait);
     }
     return true;
   }
@@ -1254,10 +1520,7 @@ function createPetManager(options) {
         ) {
           if (slot.isRoot) {
             try {
-              slot.win.setBounds(
-                { x: pos.x, y: pos.y, width, height },
-                false,
-              );
+              slot.win.setBounds({ x: pos.x, y: pos.y, width, height }, false);
             } catch (e) {}
           } else {
             // 子桌宠的自动布局位移也走平滑步行，禁止一次性瞬移。
@@ -1339,13 +1602,14 @@ function createPetManager(options) {
           win.show();
         } catch (e2) {}
       }
-      setTimeout(() => socialCheckAround(slot, { margin: 44 }), 500);
+      setTimeout(() => socialCheckAround(slot, { margin: SOCIAL_MARGIN }), 500);
     });
     win.on("closed", () => {
       if (slot.win !== win) return;
       clearTransient(slot);
       clearPendingState(slot);
       clearAgentStateTimer(slot);
+      clearFollowStart(slot);
       if (slot.agentMove && slot.agentMove.timer)
         clearInterval(slot.agentMove.timer);
       if (slot.agentAction && slot.agentAction.timer)
@@ -1546,7 +1810,10 @@ function createPetManager(options) {
       slots.set(aid, slot);
       applyWindows();
     }
-    return setSlotState(slot, next, meta);
+    const changed = slot.currentState !== next;
+    const ok = setSlotState(slot, next, meta);
+    if (ok && changed) greetAfterStateChange(slot, next, meta, changed);
+    return ok;
   }
 
   function primarySlot() {
@@ -1565,9 +1832,18 @@ function createPetManager(options) {
       applyWindows();
       root = slots.get(rootId);
     }
-    if (root) return setSlotState(root, next, meta);
+    if (root) {
+      const changed = root.currentState !== next;
+      const ok = setSlotState(root, next, meta);
+      if (ok && changed) greetAfterStateChange(root, next, meta, changed);
+      return ok;
+    }
     const primary = primarySlot();
-    return primary ? setSlotState(primary, next, meta) : false;
+    if (!primary) return false;
+    const changed = primary.currentState !== next;
+    const ok = setSlotState(primary, next, meta);
+    if (ok && changed) greetAfterStateChange(primary, next, meta, changed);
+    return ok;
   }
 
   function buildMenu(slot) {
@@ -1670,7 +1946,7 @@ function createPetManager(options) {
       const now = Date.now();
       if (!slot._lastDragSocialAt || now - slot._lastDragSocialAt > 350) {
         slot._lastDragSocialAt = now;
-        socialCheckAround(slot, { margin: 44, cooldown: 4000 });
+        socialCheckAround(slot, { margin: SOCIAL_MARGIN, cooldown: 3000 });
       }
     });
     ipcMain.handle("pet:drag-end", (event, info) => {
@@ -1692,6 +1968,7 @@ function createPetManager(options) {
           other.follow.leaderId === slot.id &&
           !other.agentMove
         ) {
+          clearFollowStart(other);
           other.follow = null;
         }
       }
@@ -1711,7 +1988,7 @@ function createPetManager(options) {
         } else {
           slot.userPos = { x: b.x, y: b.y };
         }
-        socialCheckAround(slot, { margin: 44 });
+        socialCheckAround(slot, { margin: SOCIAL_MARGIN });
       }
       return moved;
     });
@@ -1884,9 +2161,10 @@ function createPetManager(options) {
       slot.agentMove = null;
       slot.agentVisual = "";
       sendEffectiveState(slot);
-      socialCheckAround(slot, { margin: 44 });
+      socialCheckAround(slot, { margin: SOCIAL_MARGIN });
       return true;
     }
+    const seed = slot.motionSeed || stableHash(slot.id);
     const move = {
       fromX: cur.x,
       fromY: cur.y,
@@ -1898,20 +2176,48 @@ function createPetManager(options) {
       start: Date.now(),
       duration,
       timer: null,
+      // 主 agent / 虚拟光标移动也带独立相位的弧线摆动，避免看起来像机械直线。
+      wobblePhase: (seed % 628) / 100,
+      wobbleAmp: Math.min(16, Math.max(4, dist * 0.04)),
+      perpX: dist > 0.001 ? -dy / dist : 0,
+      perpY: dist > 0.001 ? dx / dist : 0,
     };
     slot.agentMove = move;
-    const dirFor = (remainX, remainY) => {
-      if (remainX < -0.5) return "running-left";
-      if (remainX > 0.5) return "running-right";
-      if (Math.abs(remainY) > 0.5) return "running";
-      return move.dir || "running";
-    };
+    const dirFor = (remainX, remainY) =>
+      movementDirFor(remainX, remainY, move.dir || "running");
+    const verticalTrip =
+      Math.abs(move.toY - move.fromY) > Math.abs(move.toX - move.fromX) &&
+      Math.abs(move.toY - move.fromY) > 0.5;
+    const tripDirY = move.toY < move.fromY ? -1 : 1;
+    const tripHopAmp = Math.min(
+      22,
+      Math.max(6, Math.abs(move.toY - move.fromY) * 0.06),
+    );
     const tick = () => {
       if (slot.agentMove !== move || !win || win.isDestroyed()) return;
       const t = Math.min(1, (Date.now() - move.start) / move.duration);
       const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      const cx = Math.round(move.fromX + (move.toX - move.fromX) * e);
-      const cy = Math.round(move.fromY + (move.toY - move.fromY) * e);
+      let cx = Math.round(move.fromX + (move.toX - move.fromX) * e);
+      let cy = Math.round(move.fromY + (move.toY - move.fromY) * e);
+      if (dist > 24 && t > 0 && t < 1) {
+        const lateral =
+          Math.sin(Math.PI * t) *
+          Math.sin(Math.PI * 2 * t + move.wobblePhase) *
+          move.wobbleAmp;
+        cx = Math.round(
+          clamp(cx + move.perpX * lateral, db.x, Math.max(db.x, db.x + db.width - w)),
+        );
+        cy = Math.round(
+          clamp(cy + move.perpY * lateral, db.y, Math.max(db.y, db.y + db.height - h)),
+        );
+      }
+      if (verticalTrip && t < 1) {
+        cy = Math.round(
+          move.fromY +
+            (move.toY - move.fromY) * e +
+            tripDirY * tripHopAmp * Math.sin(Math.PI * t),
+        );
+      }
       const nextDir = dirFor(move.toX - cx, move.toY - cy);
       if (nextDir !== move.dir) {
         move.dir = nextDir;
@@ -1939,7 +2245,7 @@ function createPetManager(options) {
         slot.agentVisual = "";
         sendEffectiveState(slot);
       }
-      socialCheckAround(slot, { margin: 44 });
+      socialCheckAround(slot, { margin: SOCIAL_MARGIN });
     };
     move.dir = dirFor(dx, dy);
     if (!slot.agentAction) {

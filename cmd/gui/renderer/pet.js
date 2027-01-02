@@ -16,25 +16,44 @@
   var dragging = false;
   var dragStart = null;
   var dragMoved = false;
+  var dragStartAt = 0;
+  var dragTilt = 0;
+  var dragTiltTarget = 0;
   var lastScreenX = 0;
   var pendingMove = null;
   var moveRaf = 0;
   var TRANSIENT = { waving: true, jumping: true, failed: true };
+  // 竖向移动没有独立图集行，复用 jumping 帧并叠加方向性弹跳：
+  // jumping-up 向上跃、jumping-down 向下跃，避免竖向移动看起来只是平移。
+  var VERTICAL_JUMP = { "jumping-up": -1, "jumping-down": 1 };
+  var lastScreenY = 0;
 
   function normState(s) {
+    if (VERTICAL_JUMP[s] !== undefined) return "jumping";
     return stateMap[s] ? s : "idle";
+  }
+
+  function jumpDirFor(s) {
+    var dir = VERTICAL_JUMP[s];
+    return dir === undefined ? 0 : dir;
+  }
+
+  function isKnownVisualState(s) {
+    return VERTICAL_JUMP[s] !== undefined || !!stateMap[s];
   }
 
   function draw(now) {
     window.requestAnimationFrame(draw);
     if (!model || !img || !img.complete || !img.naturalWidth) return;
-    var st = stateMap[normState(visualState)] || stateMap.idle;
+    var canonical = normState(visualState);
+    var st = stateMap[canonical] || stateMap.idle;
     if (!st) return;
+    var jumpDir = jumpDirFor(visualState);
     var elapsed = ((now || performance.now()) - stateStarted) * playbackSpeed;
     var total = st.durationMs || 1;
     var local = elapsed;
     var holdEnd = false;
-    if (TRANSIENT[st.id]) {
+    if (TRANSIENT[st.id] && !jumpDir) {
       if (local >= total) {
         local = total - 1;
         holdEnd = true;
@@ -54,12 +73,66 @@
       frame = i;
     }
     if (holdEnd) frame = st.frames - 1;
+    var jumpOffset = 0;
+    if (jumpDir) {
+      var jumpAmp = Math.max(4, Math.round(model.frameHeight * 0.06));
+      var phase = Math.max(0, Math.min(1, local / total));
+      jumpOffset = Math.round(
+        jumpDir * jumpAmp * Math.sin(Math.PI * phase),
+      );
+    }
+    var dragAngle = 0;
+    var dragLift = 0;
+    if (dragging) {
+      dragTilt += (dragTiltTarget - dragTilt) * 0.24;
+      // 被抓住时悬空轻摆：倾斜 + 轻微钟摆 + 离地阴影，明确区别于走路/跳跃。
+      dragAngle =
+        dragTilt +
+        Math.sin(((now || performance.now()) - dragStartAt) * 0.012) * 0.055;
+      dragLift = 4;
+    } else {
+      dragTilt = 0;
+      dragTiltTarget = 0;
+    }
     var key =
-      st.id + ":" + frame + ":" + model.frameWidth + "x" + model.frameHeight;
+      st.id +
+      ":" +
+      frame +
+      ":" +
+      jumpOffset +
+      (dragging ? ":" + Math.round(dragAngle * 1000) + ":" + dragLift : "") +
+      ":" +
+      model.frameWidth +
+      "x" +
+      model.frameHeight;
     if (key === lastFrameKey) return;
     lastFrameKey = key;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
+    if (dragging) {
+      ctx.save();
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.ellipse(
+        model.frameWidth / 2,
+        model.frameHeight - Math.max(6, model.frameHeight * 0.04),
+        model.frameWidth * 0.28,
+        Math.max(4, model.frameHeight * 0.028),
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.save();
+    if (dragging) {
+      ctx.translate(model.frameWidth / 2, model.frameHeight / 2 - dragLift);
+      ctx.rotate(dragAngle);
+      ctx.translate(-model.frameWidth / 2, -model.frameHeight / 2);
+    }
+    if (jumpOffset) ctx.translate(0, jumpOffset);
     ctx.drawImage(
       img,
       frame * model.frameWidth,
@@ -71,11 +144,12 @@
       model.frameWidth,
       model.frameHeight,
     );
+    ctx.restore();
   }
 
   function syncVisualState() {
-    var next =
-      dragging && dragAnimState ? dragAnimState : normState(currentState);
+    var raw = dragging && dragAnimState ? dragAnimState : currentState;
+    var next = isKnownVisualState(raw) ? raw : "idle";
     if (next === visualState) {
       if (!stateStarted) stateStarted = performance.now();
       return;
@@ -87,7 +161,7 @@
   }
 
   function applyState(next) {
-    if (!stateMap[next]) next = "idle";
+    if (!isKnownVisualState(next)) next = "idle";
     if (next === currentState) {
       syncVisualState();
       return;
@@ -115,7 +189,12 @@
     dragging = true;
     dragMoved = false;
     dragAnimState = "";
+    dragStartAt = performance.now();
+    dragTilt = 0;
+    dragTiltTarget = 0;
+    lastFrameKey = "";
     lastScreenX = e.screenX;
+    lastScreenY = e.screenY;
     dragStart = {
       screenX: e.screenX,
       screenY: e.screenY,
@@ -137,12 +216,23 @@
       if (dx * dx + dy * dy > 16) dragMoved = true;
     }
     if (dragMoved) {
-      // 拖动时按移动方向播放 running-left / running-right，避免桌宠僵住。
-      if (!dragAnimState) setDragAnim("running-right");
+      // 拖动时横向播放 running-left/right；竖向播放向上跳/向下跳，不再横移滑行。
       var moveDx = e.screenX - lastScreenX;
-      if (moveDx < -0.5) setDragAnim("running-left");
-      else if (moveDx > 0.5) setDragAnim("running-right");
+      var moveDy = e.screenY - lastScreenY;
+      if (Math.abs(moveDy) > Math.abs(moveDx) && Math.abs(moveDy) > 0.5) {
+        setDragAnim(moveDy < 0 ? "jumping-up" : "jumping-down");
+        dragTiltTarget = Math.max(-0.14, Math.min(0.14, -moveDx * 0.02));
+      } else if (moveDx < -0.5) {
+        setDragAnim("running-left");
+        dragTiltTarget = Math.max(0.02, Math.min(0.26, -moveDx * 0.035));
+      } else if (moveDx > 0.5) {
+        setDragAnim("running-right");
+        dragTiltTarget = Math.max(-0.26, Math.min(-0.02, -moveDx * 0.035));
+      } else if (!dragAnimState) {
+        setDragAnim("running-right");
+      }
       lastScreenX = e.screenX;
+      lastScreenY = e.screenY;
       pendingMove = { screenX: e.screenX, screenY: e.screenY };
       if (!moveRaf) moveRaf = window.requestAnimationFrame(flushMove);
     }
@@ -152,6 +242,9 @@
     if (!dragging) return;
     dragging = false;
     dragAnimState = "";
+    dragTilt = 0;
+    dragTiltTarget = 0;
+    lastFrameKey = "";
     canvas.classList.remove("dragging");
     syncVisualState();
     if (moveRaf) {
