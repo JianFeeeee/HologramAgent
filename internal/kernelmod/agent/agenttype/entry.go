@@ -24,14 +24,14 @@ type pluginChild struct {
 	a *agent.Agent
 }
 
-func newEntry(def pubsdk.AgentTypeDef, a *agent.Agent, id string) *pluginChild {
+func newEntry(def pubsdk.AgentTypeDef, a *agent.Agent, id, parentID string) *pluginChild {
 	ctx, cancel := context.WithCancel(a.Ctx())
 	return &pluginChild{
 		base: &child.Child{
 			LogIdentity: child.LogIdentity{ID: id, Kind: child.Kind(def.Type)},
 			Ctx:         ctx,
 			Cancel:      cancel,
-			ParentID:    a.ParentSource(),
+			ParentID:    parentID,
 		},
 		def: def,
 		a:   a,

@@ -831,9 +831,7 @@ func (r *Runtime) ReleaseAgent(agentID string) {
 	if st == nil {
 		return
 	}
-	for id := range st.requests {
-		delete(r.reqIdx, id)
-	}
+	r.clearStackLocked(st, agentID, "released")
 	delete(r.agents, agentID)
 	delete(r.observe, agentID)
 }
