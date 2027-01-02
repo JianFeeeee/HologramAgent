@@ -508,7 +508,8 @@ function zipBuffer(files) {
       /SOCIAL_IDLE_COOLDOWN_MS/.test(petWin) &&
       /startSocialTimer/.test(petWin) &&
       /agentAction/.test(petWin) &&
-      /agentVisual/.test(petWin),
+      /agentVisual/.test(petWin) &&
+      /fanRight/.test(petWin),
   );
   const pkg = JSON.parse(
     readFileSync(join(import.meta.dirname, "package.json"), "utf8"),

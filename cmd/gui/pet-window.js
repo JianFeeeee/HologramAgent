@@ -516,8 +516,20 @@ function createPetManager(options) {
       const cw = c.windowSize ? c.windowSize.width : width;
       offsetX += cw + 10;
     }
+    let wa = screen.getPrimaryDisplay().workArea;
+    try {
+      wa = screen.getDisplayMatching(rootBounds).workArea;
+    } catch (e) {}
+    const leftSpace = rootBounds.x - wa.x;
+    const rightSpace = wa.x + wa.width - (rootBounds.x + rootBounds.width);
+    // 根桌宠贴左边缘时没有向左的空间：改向右侧扇出，
+    // 否则所有子桌宠会被 clamp 到同一条竖线上互相重叠。
+    const fanRight = leftSpace < rightSpace;
+    const x = fanRight
+      ? rootBounds.x + rootBounds.width + offsetX
+      : rootBounds.x - offsetX - width;
     return clampToWorkArea(
-      rootBounds.x - offsetX - width,
+      x,
       rootBounds.y + rootBounds.height - height,
       width,
       height,
