@@ -486,6 +486,30 @@ function zipBuffer(files) {
       /petSetState\("failed"\)/.test(appjs) &&
       /petSetState\("idle"\)/.test(appjs),
   );
+  check(
+    "多 agent 桌宠：按 agent ID 分流、大小区分并注册同步 IPC",
+    /syncAgents/.test(petWin) &&
+      /setAgentState/.test(petWin) &&
+      /agentScaleForRank/.test(petWin) &&
+      /AGENT_SCALE_FACTORS/.test(petWin) &&
+      /petManager\.syncAgents\(/.test(main) &&
+      /ipcMain\.handle\("pet:sync-agents"/.test(main) &&
+      /syncAgents/.test(preload) &&
+      /syncPetAgentsFromRuntime/.test(appjs) &&
+      /evtAgentId/.test(appjs) &&
+      /petSetState\("running", evtAgentId\)/.test(appjs),
+  );
+  check(
+    "多桌宠具备邻近互动（挥手/跳跃、拖动响应、冷却与周期空闲互动）",
+    /gestureFor/.test(petWin) &&
+      /socialCheckAround/.test(petWin) &&
+      /pairCooldown/.test(petWin) &&
+      /SOCIAL_MARGIN/.test(petWin) &&
+      /SOCIAL_IDLE_COOLDOWN_MS/.test(petWin) &&
+      /startSocialTimer/.test(petWin) &&
+      /agentAction/.test(petWin) &&
+      /agentVisual/.test(petWin),
+  );
   const pkg = JSON.parse(
     readFileSync(join(import.meta.dirname, "package.json"), "utf8"),
   );

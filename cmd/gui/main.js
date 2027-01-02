@@ -5305,10 +5305,27 @@ ipcMain.handle("pet:set", (_, patch) => {
   updateDesktopPetPrefs(patch || {});
   return { prefs: guiPrefs, pets: petListResult() };
 });
-ipcMain.handle("pet:state", (_, state) => {
+ipcMain.handle("pet:state", (_, state, agentId) => {
   try {
-    if (petManager) return petManager.setState(String(state || "idle"));
+    if (!petManager) return false;
+    if (agentId) {
+      return petManager.setAgentState(
+        String(agentId),
+        String(state || "idle"),
+      );
+    }
+    return petManager.setState(String(state || "idle"));
   } catch (e) {}
+});
+ipcMain.handle("pet:sync-agents", (_, agents, rootId) => {
+  try {
+    if (petManager) {
+      return petManager.syncAgents(Array.isArray(agents) ? agents : [], {
+        rootId: rootId ? String(rootId) : "",
+      });
+    }
+  } catch (e) {}
+  return { active: false, count: 0, agents: [] };
 });
 ipcMain.handle("pet:preview-state", (_, state) => {
   try {
