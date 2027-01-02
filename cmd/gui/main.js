@@ -607,23 +607,41 @@ function createWindow(show = true) {
 // 不再被任何 OS 层机制拦截。
 let _dragTimer = null;
 let _dragStart = null;
+let _dragLast = null;
 
 ipcMain.handle("window:dragStart", (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
-  if (!win) return false;
+  if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) {
+    return false;
+  }
   const { screen } = require("electron");
   const pt = screen.getCursorScreenPoint();
-  const [wx, wy] = win.getPosition();
-  _dragStart = { mouseX: pt.x, mouseY: pt.y, winX: wx, winY: wy };
+  const b = win.getBounds();
+  // 锁定按下瞬间的逻辑尺寸。Linux/XWayland 分数缩放下，反复 setPosition
+  // 会让窗口 bounds 取整逐次累加、宽度高度自己变大；必须每帧用固定宽高
+  // 的 setBounds，且光标未移动时不重复调用原生窗口接口。
+  _dragStart = {
+    mouseX: pt.x,
+    mouseY: pt.y,
+    winX: b.x,
+    winY: b.y,
+    winW: b.width,
+    winH: b.height,
+  };
+  _dragLast = { x: b.x, y: b.y };
   if (_dragTimer) clearInterval(_dragTimer);
   _dragTimer = setInterval(() => {
     if (!_dragStart) return;
     try {
       if (win.isDestroyed()) return;
       const p = screen.getCursorScreenPoint();
-      win.setPosition(
-        _dragStart.winX + (p.x - _dragStart.mouseX),
-        _dragStart.winY + (p.y - _dragStart.mouseY),
+      const x = _dragStart.winX + (p.x - _dragStart.mouseX);
+      const y = _dragStart.winY + (p.y - _dragStart.mouseY);
+      if (x === _dragLast.x && y === _dragLast.y) return;
+      _dragLast = { x, y };
+      win.setBounds(
+        { x, y, width: _dragStart.winW, height: _dragStart.winH },
+        false,
       );
     } catch (err) {
       console.log("[drag] tick err: " + err.message);
@@ -632,12 +650,30 @@ ipcMain.handle("window:dragStart", (e) => {
   return true;
 });
 
-ipcMain.handle("window:dragEnd", () => {
+ipcMain.handle("window:dragEnd", (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const fixed = _dragStart
+    ? { width: _dragStart.winW, height: _dragStart.winH }
+    : null;
   if (_dragTimer) {
     clearInterval(_dragTimer);
     _dragTimer = null;
   }
   _dragStart = null;
+  _dragLast = null;
+  // 结束时再兜底校正一次尺寸：即使中途被窗口管理器改了 bounds，也不能
+  // 把变大的尺寸留到下一次拖拽基准里。
+  if (win && !win.isDestroyed() && fixed && !win.isMaximized()) {
+    try {
+      const b = win.getBounds();
+      if (b.width !== fixed.width || b.height !== fixed.height) {
+        win.setBounds(
+          { x: b.x, y: b.y, width: fixed.width, height: fixed.height },
+          false,
+        );
+      }
+    } catch (err) {}
+  }
   return true;
 });
 
