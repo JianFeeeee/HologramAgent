@@ -1042,6 +1042,7 @@ async function refreshDataOnly() {
   try {
     // 运行态快照：只给指标与队列/阶段展示用，不影响其他卡片。
     state.runtime = await api("/runtime");
+    syncPetAgentsFromRuntime();
   } catch (e) {}
   try {
     var s = await api("/settings");
@@ -1145,6 +1146,7 @@ async function refreshAll() {
   try {
     // 运行态快照（调度器/驻留子/通道），供总览的运行态面板使用。
     state.runtime = await api("/runtime");
+    syncPetAgentsFromRuntime();
   } catch (e) {}
   try {
     var s = await api("/settings");
@@ -1502,6 +1504,7 @@ function startUptimeTicker() {
       api("/runtime")
         .then((rt) => {
           state.runtime = rt;
+          syncPetAgentsFromRuntime();
           renderChatAgentSidebar();
           updateChatOwner();
           updateChatInputState();
@@ -4959,16 +4962,76 @@ function buildChatStarmapGraph() {
 // 回合收尾：由 SSE 事件（agent_output final / reset 帧）或 watchdog 驱动。
 // POST 结束 ≠ 回合结束：agent 可能还在生成（排队+长生成），提前复位
 // chatLoading 会让后续 delta 走全量重建、停止按钮消失、用户误发重复消息。
-var _lastPetState = "";
-function petSetState(s) {
-  if (!s || _lastPetState === s) return;
-  _lastPetState = s;
+var _lastPetStates = {};
+var _lastPetRuntimeStates = {};
+function petSetState(s, agentId) {
+  if (!s) return;
+  var aid =
+    agentId ||
+    (typeof activeChatAgent === "function" ? activeChatAgent() : "") ||
+    (state.runtime && state.runtime.agent_id) ||
+    "main";
+  aid = String(aid);
+  if (_lastPetStates[aid] === s) return;
+  _lastPetStates[aid] = s;
   try {
     if (window.homeagent && window.homeagent.pet) {
-      var p = window.homeagent.pet.state(s);
+      var p = window.homeagent.pet.state(s, aid);
       if (p && p.catch) p.catch(() => {});
     }
   } catch (e) {}
+}
+function petRuntimeStateForAgent(a) {
+  var st = String((a && a.state) || "").toLowerCase();
+  if (st === "running" || st === "active" || st === "ready") return "running";
+  if (st === "contextfull" || st === "context_full") return "review";
+  return "waiting";
+}
+// 把 /runtime 里的 agent 身份列表同步给主进程桌面宠物窗口管理器：
+// 每个 agent 一只桌宠（主最大、子按序缩小）；子 agent 的运行态变化
+// 单独映射，根桌宠仍由 SSE/聊天生命周期驱动，避免 3s 轮询覆盖精细状态。
+function syncPetAgentsFromRuntime() {
+  if (!window.homeagent || !window.homeagent.pet) return;
+  var rt = state.runtime || {};
+  var root = (rt.agent_id && String(rt.agent_id)) || chatRootAgent();
+  var raw = (rt.agents && rt.agents.agents) || [];
+  var map = {};
+  map[root] = {
+    id: root,
+    type: "main",
+    state: "running",
+    child: false,
+  };
+  raw.forEach((a) => {
+    if (a && a.id) {
+      var id = String(a.id);
+      if (!map[id]) map[id] = a;
+    }
+  });
+  var agents = Object.keys(map).map((k) => map[k]);
+  agents.sort((a, b) => {
+    if (String(a.id) === root) return -1;
+    if (String(b.id) === root) return 1;
+    return String(a.id).localeCompare(String(b.id));
+  });
+  try {
+    var p = window.homeagent.pet.syncAgents(agents, root);
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+  var seen = {};
+  agents.forEach((a) => {
+    var id = String(a.id);
+    if (id === root) return;
+    seen[id] = 1;
+    var rs = String(a.state || "");
+    if (_lastPetRuntimeStates[id] !== rs) {
+      _lastPetRuntimeStates[id] = rs;
+      petSetState(petRuntimeStateForAgent(a), id);
+    }
+  });
+  Object.keys(_lastPetRuntimeStates).forEach((id) => {
+    if (!seen[id]) delete _lastPetRuntimeStates[id];
+  });
 }
 
 function endChatTurn() {
@@ -9672,7 +9735,16 @@ async function connectFetchSSE(url) {
           ev && ev.payload && typeof ev.payload === "object"
             ? ev.payload
             : ev || {};
+        // 桌宠按帧所属 agent 分发（没有 agent_id 的帧归根 agent），
+        // 这样即使正在查看子 agent，主 agent 的桌宠也会同步状态。
+        var evtAgentId =
+          (p && typeof p.agent_id === "string" && p.agent_id) ||
+          (ev && typeof ev.agent_id === "string" && ev.agent_id) ||
+          chatRootAgent();
         if (type === "agent_output") {
+          if (p.kind !== "channel_output" && p.content) {
+            petSetState("waving", evtAgentId);
+          }
           if (!sseChatActiveFor(ev, p)) return;
           if (!p.content) return;
           state.chatStage = __("AI 回复中...", "AI replying...");
@@ -9762,8 +9834,9 @@ async function connectFetchSSE(url) {
           rerenderChatIfActive();
           endChatTurn();
         } else if (type === "reasoning") {
-          if (!sseChatActiveFor(ev, p)) return;
           if (p.channel === "_consolidation_") return;
+          if (p.content) petSetState("review", evtAgentId);
+          if (!sseChatActiveFor(ev, p)) return;
           if (p.content) {
             state.chatStage = __("AI 思考中...", "AI thinking...");
             petSetState("review");
@@ -9786,8 +9859,10 @@ async function connectFetchSSE(url) {
           }
         } else if (type === "reasoning_delta") {
           // token 级思考流式增量：逐块追加到当前思考内容；reset 帧表示轮次作废
-          if (!sseChatActiveFor(ev, p)) return;
           if (p.channel === "_consolidation_") return;
+          if (p.reset) petSetState("idle", evtAgentId);
+          else if (p.content) petSetState("review", evtAgentId);
+          if (!sseChatActiveFor(ev, p)) return;
           if (p.reset) {
             var lm = state.messages.length
               ? state.messages[state.messages.length - 1]
@@ -9821,8 +9896,10 @@ async function connectFetchSSE(url) {
           rerenderChatIfActive();
         } else if (type === "content_delta") {
           // token 级回复流式增量：逐块追加到当前回复内容；reset 帧表示轮次作废（中断）
-          if (!sseChatActiveFor(ev, p)) return;
           if (p.channel === "_consolidation_") return;
+          if (p.reset) petSetState("idle", evtAgentId);
+          else if (p.content) petSetState("running", evtAgentId);
+          if (!sseChatActiveFor(ev, p)) return;
           if (p.reset) {
             var lm = state.messages.length
               ? state.messages[state.messages.length - 1]
@@ -9907,6 +9984,7 @@ async function connectFetchSSE(url) {
             // 阶段轨迹：本轮真实发生过什么，按阶段落到运行态面板的对应框里。
             // 与 WebUI 同一套 g（阶段组）编号，见 rtPhaseGroup。
             if (phase === "on_input") {
+              petSetState("running", evtAgentId);
               bucket.trail = [];
               rtTrailPushTo(
                 bucket,
@@ -9916,6 +9994,7 @@ async function connectFetchSSE(url) {
                 __("输入", "input"),
               );
             } else if (phase === "pre_action") {
+              petSetState("review", evtAgentId);
               rtTrailPushTo(
                 bucket,
                 1,
@@ -9928,6 +10007,7 @@ async function connectFetchSSE(url) {
                 petSetState("review");
               }
             } else if (phase === "before_toolcall") {
+              petSetState("running", evtAgentId);
               if (tool)
                 rtTrailPushTo(
                   bucket,
@@ -9953,6 +10033,7 @@ async function connectFetchSSE(url) {
                 rerenderChatIfActive();
               }
             } else if (phase === "after_toolcall") {
+              petSetState("review", evtAgentId);
               // ★ 工具跑完了（对齐 WebUI「补齐全部 8 个阶段」那次修）。
               //
               // 此前 GUI 只处理 5 个阶段，**缺 after_toolcall / post_action**
@@ -9975,6 +10056,7 @@ async function connectFetchSSE(url) {
                 }
               }
             } else if (phase === "before_output") {
+              petSetState("running", evtAgentId);
               rtTrailPushTo(
                 bucket,
                 3,
@@ -9985,6 +10067,7 @@ async function connectFetchSSE(url) {
               if (chatActive)
                 state.chatStage = __("生成回复中...", "Generating response...");
             } else if (phase === "post_action") {
+              petSetState("review", evtAgentId);
               // 思考轮收尾（此前未接）。它不改变管道归属（同属第 1 组），
               // 但让「思考中」的停留状态有个明确的结束点。
               if (
@@ -9996,6 +10079,7 @@ async function connectFetchSSE(url) {
                 state.chatStage = __("继续处理...", "Working...");
               }
             } else if (phase === "after_output") {
+              petSetState("waving", evtAgentId);
               rtTrailPushTo(
                 bucket,
                 4,

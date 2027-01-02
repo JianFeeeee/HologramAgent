@@ -249,6 +249,32 @@ console.log("");
     mainSrc.indexOf('"window:dragStart"') >= 0 && mainSrc.indexOf('"window:dragEnd"') >= 0,
     "缺 IPC handler",
   );
+  // 2026-12-31 实测：按住顶部栏不动，窗口也会一点点变大。
+  // 原因是拖拽定时器每 16ms 调一次 setPosition；Linux/XWayland 分数缩放下
+  // 反复定位会累加 bounds 取整误差。必须锁定起始宽高、用 setBounds 固定尺寸，
+  // 并在光标没动时直接跳过原生调用。
+  {
+    const dragStartAt = mainSrc.indexOf('ipcMain.handle("window:dragStart"');
+    const dragEndAt = mainSrc.indexOf('ipcMain.handle("window:dragEnd"');
+    const dragBlock =
+      dragStartAt >= 0 && dragEndAt > dragStartAt
+        ? mainSrc.slice(dragStartAt, mainSrc.indexOf('ipcMain.handle("window:minimize"', dragEndAt))
+        : "";
+    check(
+      "拖拽锁定起始尺寸并用 setBounds（不再反复 setPosition）",
+      dragBlock.indexOf("winW") >= 0 &&
+        dragBlock.indexOf("winH") >= 0 &&
+        dragBlock.indexOf("win.setBounds(") >= 0 &&
+        dragBlock.indexOf("win.setPosition(") < 0,
+      "拖拽未锁定宽高或仍用 setPosition：按住顶部栏时窗口会因缩放取整持续变大",
+    );
+    check(
+      "拖拽光标未移动时不重复调用窗口定位",
+      dragBlock.indexOf("_dragLast") >= 0 &&
+        dragBlock.indexOf("x === _dragLast.x && y === _dragLast.y") >= 0,
+      "定时器原地空转仍调用原生定位，会触发尺寸漂移",
+    );
+  }
   const preloadSrc = readFileSync(join(here, "preload.js"), "utf8");
   check(
     "preload 暴露 dragStart / dragEnd",

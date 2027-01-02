@@ -479,12 +479,52 @@ function zipBuffer(files) {
       /running-right/.test(petRenderer),
   );
   check(
+    "桌宠竖向移动上跳/下跳且寻路带灵动摆动、拖拽有悬空倾斜阴影样式",
+    /function movementDirFor/.test(petWin) &&
+      /jumping-up/.test(petWin) &&
+      /jumping-down/.test(petWin) &&
+      /wobblePhase/.test(petWin) &&
+      /speedBias/.test(petWin) &&
+      /offsetFollowCandidate/.test(petWin) &&
+      /VERTICAL_JUMP/.test(petRenderer) &&
+      /jumping-up/.test(petRenderer) &&
+      /jumping-down/.test(petRenderer) &&
+      /dragTiltTarget/.test(petRenderer) &&
+      /ctx\.ellipse\(/.test(petRenderer) &&
+      /ctx\.rotate\(/.test(petRenderer),
+  );
+  check(
     "聊天生命周期驱动桌宠状态（running/review/waving/failed/idle）",
     /petSetState\("running"\)/.test(appjs) &&
       /petSetState\("review"\)/.test(appjs) &&
       /petSetState\("waving"\)/.test(appjs) &&
       /petSetState\("failed"\)/.test(appjs) &&
       /petSetState\("idle"\)/.test(appjs),
+  );
+  check(
+    "多 agent 桌宠：按 agent ID 分流、大小区分并注册同步 IPC",
+    /syncAgents/.test(petWin) &&
+      /setAgentState/.test(petWin) &&
+      /agentScaleForRank/.test(petWin) &&
+      /AGENT_SCALE_FACTORS/.test(petWin) &&
+      /petManager\.syncAgents\(/.test(main) &&
+      /ipcMain\.handle\("pet:sync-agents"/.test(main) &&
+      /syncAgents/.test(preload) &&
+      /syncPetAgentsFromRuntime/.test(appjs) &&
+      /evtAgentId/.test(appjs) &&
+      /petSetState\("running", evtAgentId\)/.test(appjs),
+  );
+  check(
+    "多桌宠具备邻近互动（挥手/跳跃、拖动响应、冷却与周期空闲互动）",
+    /gestureFor/.test(petWin) &&
+      /socialCheckAround/.test(petWin) &&
+      /pairCooldown/.test(petWin) &&
+      /SOCIAL_MARGIN/.test(petWin) &&
+      /SOCIAL_IDLE_COOLDOWN_MS/.test(petWin) &&
+      /startSocialTimer/.test(petWin) &&
+      /agentAction/.test(petWin) &&
+      /agentVisual/.test(petWin) &&
+      /fanRight/.test(petWin),
   );
   const pkg = JSON.parse(
     readFileSync(join(import.meta.dirname, "package.json"), "utf8"),

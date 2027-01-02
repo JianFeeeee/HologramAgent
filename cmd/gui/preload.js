@@ -53,7 +53,9 @@ contextBridge.exposeInMainWorld("homeagent", {
   pet: {
     list: () => ipcRenderer.invoke("pet:list"),
     setConfig: (patch) => ipcRenderer.invoke("pet:set", patch),
-    state: (s) => ipcRenderer.invoke("pet:state", s),
+    state: (s, agentId) => ipcRenderer.invoke("pet:state", s, agentId),
+    syncAgents: (agents, rootId) =>
+      ipcRenderer.invoke("pet:sync-agents", agents, rootId),
     previewState: (s) => ipcRenderer.invoke("pet:preview-state", s),
     importFolder: () => ipcRenderer.invoke("pet:import-folder"),
     importZip: () => ipcRenderer.invoke("pet:import-zip"),
